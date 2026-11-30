@@ -162,6 +162,12 @@ A conflict, a merge git refuses, or a merge commit the hooks reject is a failed 
 merge or pick stays in progress; the fix of section 4 resolves it in place, its commit step concludes
 it, and the next synth step continues with what is left.
 
+A producer deploy, which the SSM check makes of another repository's develop, would remove what that
+repository's open Stories have in AWS dev. Its throwaway worktree first takes in each of their deployed
+commits exactly as deployed (`deploy_integration.join`, `--detached`). The worktree is on no branch and
+nothing of it is pushed, so no pull request can carry that code. A conflict no rule settles deploys
+nothing. A producer deploy is made once for the same develop head and deployed commits.
+
 The lock is held from there through the synth, the SSM check, the deploy and the verification, so what
 is deployed is what was synthesized. The SSM check releases it while it deploys producers. When the
 lock was released since the synth, the SSM check or the deploy step plans the synth again and deploys

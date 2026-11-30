@@ -6,6 +6,11 @@ the integration branch, then brings in the commit every other open Story of the 
 deployed and has not merged, by the rules a Task's producers follow
 (``build_integration.bring_in``): only finished Tasks' work arrives, and nothing is discarded.
 
+With ``--detached`` the tree is the throwaway worktree another repository's deployment makes of the
+integration branch to deploy a resource it needs. Each open Story's exact deployed commit is joined
+there (:func:`join`), because AWS already holds what it defines. Its commits are on no branch and
+are never pushed, so no pull request can carry them.
+
 It prints one JSON object. ``ok`` is false, with ``problem``, when a merge or pick conflicts, git
 refuses it, or the repository's commit hooks reject it; the deploy fix resolves that in place and
 the next run continues from there. Any other failure exits 1.
@@ -28,17 +33,18 @@ from orchestrator.core import portfolio_bootstrap  # ruff: ignore[unused-import]
 # isort: split
 import beadgraph
 
-from orchestrator.core.handback_contract import COMMIT
+from orchestrator.core.handback_contract import COMMIT, OTHER_CAUSE
 from orchestrator.core.models import StepError
 from orchestrator.core.tool_locks import control_repo
 from orchestrator.core.tools import Tools
-from orchestrator.flows import build_integrate, build_integration, build_tree
+from orchestrator.flows import build_integrate, build_integration, build_tree, conflict_rules
 from orchestrator.flows.build_workspace import HookRejectionError
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from orchestrator.core.io import JsonValue
+    from orchestrator.core.tools import CommandResult
 
 STAGE: Final = "deploy:synth"
 SEPARATOR: Final = "="
@@ -63,6 +69,8 @@ class Deployment:
     """The integration branch's name."""
     lock: build_tree.WorktreeLock
     """The worktree's lock, which keeps every other process out of it while this object exists."""
+    detached: bool = False
+    """Whether the tree is a throwaway worktree on no branch."""
 
 
 def include(
@@ -107,11 +115,7 @@ def include(
     def is_closed(task: str) -> bool:
         return task in graph.beads and graph.beads[task].closed
 
-    others: list[Deployed] = [
-        other
-        for other in deployed
-        if other.story != deployment.story and other.story in graph.beads and not is_closed(other.story)
-    ]
+    others: list[Deployed] = _open_others(deployment, deployed, graph)
     consumer = build_integration.Consumer(
         deployment.story,
         f"{subject} the deployed work of Story",
@@ -132,6 +136,98 @@ def include(
         )
         for other in others
     ]
+
+
+def _open_others(deployment: Deployment, deployed: Sequence[Deployed], graph: beadgraph.Graph) -> list[Deployed]:
+    """Keep what other Stories that are still open deployed; a closed Story's work is on the integration branch.
+
+    Returns:
+        Their deployed commits.
+
+    """
+    return [
+        other
+        for other in deployed
+        if other.story != deployment.story and other.story in graph.beads and not graph.beads[other.story].closed
+    ]
+
+
+def join(
+    tools: Tools,
+    deployment: Deployment,
+    deployed: Sequence[Deployed],
+    graph: beadgraph.Graph,
+) -> list[build_integration.Integrated]:
+    """Join every open Story's exact deployed commit into a throwaway worktree of the integration branch.
+
+    Args:
+        tools: The command boundary.
+        deployment: The throwaway worktree; the caller holds its repository's deploy lock.
+        deployed: What each Story of the repository last deployed.
+        graph: The tracker graph.
+
+    Returns:
+        How each commit reached the worktree.
+
+    Raises:
+        StepError: The worktree is on a branch; nothing was changed.
+
+    ``StepError`` propagates when git or GitHub fails, ``IntegrationConflictError`` when two
+    deployments cannot both hold and ``IntegrationRefusedError`` when git refuses the merge.
+
+    """
+    tree: Path = deployment.tree
+    on_branch: CommandResult = tools.command(
+        ["git", "symbolic-ref", "--quiet", "HEAD"],
+        stage=STAGE,
+        cwd=tree,
+        check=False,
+    )
+    if not on_branch.exit:
+        raise StepError(STAGE, OTHER_CAUSE, (f"{tree} is on {on_branch.stdout.strip()}, not a throwaway worktree",))
+    tools.git(tree, ["fetch", "origin"], stage=STAGE)
+    return [_joined(tools, deployment, other) for other in _open_others(deployment, deployed, graph)]
+
+
+def _joined(tools: Tools, deployment: Deployment, other: Deployed) -> build_integration.Integrated:
+    """Join one deployed commit, unless the worktree or the integration branch already holds its work.
+
+    Returns:
+        How it reached the worktree.
+
+    Raises:
+        IntegrationConflictError: A conflict is left that no rule settles.
+        IntegrationRefusedError: Git refused the merge for another reason.
+
+    """
+    tree: Path = deployment.tree
+    producer = build_integration.Producer(other.story, other.story, other.commit, story_done=True)
+    held: bool = build_tree.is_ancestor(tools, tree, other.commit, "HEAD")
+    if not held and not build_integration.landed(tools, tree, producer, deployment.base):
+        what: str = f"the deployed work of Story {other.story} ({other.commit})"
+        merged: CommandResult = tools.command(
+            ["git", "merge", "--no-ff", "--no-commit", other.commit],
+            stage=STAGE,
+            cwd=tree,
+            check=False,
+        )
+        notes: list[str] = conflict_rules.settle(tools, tree) if build_tree.unmerged(tools, tree) else []
+        left: list[str] = build_tree.unmerged(tools, tree)
+        if left:
+            raise build_integration.IntegrationConflictError(what, left, notes)
+        if not build_integration.in_progress(tools, tree):
+            reason: str = f"joining {what}: {(merged.stdout + merged.stderr)[-2000:]}"
+            raise build_integration.IntegrationRefusedError(STAGE, OTHER_CAUSE, (reason,))
+        content: str = tools.git(tree, ["write-tree"], stage=STAGE).stdout.strip()
+        commit: str = tools.git(
+            tree,
+            ["commit-tree", content, "-p", "HEAD", "-p", other.commit, "-m", f"Join {what}"],
+            stage=STAGE,
+        ).stdout.strip()
+        tools.git(tree, ["merge", "--quit"], stage=STAGE)
+        tools.git(tree, ["update-ref", "--no-deref", "HEAD", commit], stage=STAGE)
+    head: str = tools.git(tree, ["rev-parse", "HEAD"], stage=STAGE).stdout.strip()
+    return build_integration.Integrated(other.story, other.commit, "ancestor" if held else "merge", (), head)
 
 
 def unfinished_lines(tools: Tools, tree: Path, base: str) -> list[build_integration.UnfinishedLine]:
@@ -160,7 +256,7 @@ def unfinished_lines(tools: Tools, tree: Path, base: str) -> list[build_integrat
 
 
 def _result(tools: Tools, deployment: Deployment, deployed: Sequence[Deployed]) -> dict[str, JsonValue]:
-    """Run :func:`include`, and state a problem the deploy fix resolves in the worktree.
+    """Run :func:`include` or :func:`join`, and state a problem the deploy fix resolves in the worktree.
 
     Returns:
         The printed object.
@@ -172,9 +268,11 @@ def _result(tools: Tools, deployment: Deployment, deployed: Sequence[Deployed]) 
             if deployed
             else beadgraph.Graph(beads={}, source="", records=[])
         )
-        found: list[build_integration.Integrated] = include(tools, deployment, deployed, graph)
+        run = join if deployment.detached else include
+        found: list[build_integration.Integrated] = run(tools, deployment, deployed, graph)
     except build_integration.IntegrationConflictError as conflict:
-        return {"ok": False, "problem": f"{conflict}; the merge or pick is in progress in {deployment.tree}"}
+        place: str = "" if deployment.detached else f"; the merge or pick is in progress in {deployment.tree}"
+        return {"ok": False, "problem": f"{conflict}{place}"}
     except HookRejectionError as rejection:
         hooks: str = ", ".join(rejection.hooks)
         return {"ok": False, "problem": f"the commit hooks {hooks} reject the merge commit:\n{rejection.report}"}
@@ -213,11 +311,12 @@ def main() -> int:
     parser.add_argument("--base", required=True, help="the integration branch")
     parser.add_argument("--evidence", required=True, type=Path, help="where the commands' evidence goes")
     parser.add_argument("--deployed", action="append", default=[], type=_deployed, metavar="STORY=COMMIT")
+    parser.add_argument("--detached", action="store_true", help="the tree is a throwaway worktree on no branch")
     args: argparse.Namespace = parser.parse_args()
     tools = Tools(args.evidence)
     try:
         lock: build_tree.WorktreeLock = build_tree.WorktreeLock().take(tools, args.tree)
-        deployment = Deployment(args.story, args.tree, args.base, lock)
+        deployment = Deployment(args.story, args.tree, args.base, lock, detached=args.detached)
         result: dict[str, JsonValue] = _result(tools, deployment, args.deployed)
     except StepError as error:
         sys.stdout.write(json.dumps({"ok": False, "error": str(error)}) + "\n")
