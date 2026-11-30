@@ -1220,7 +1220,7 @@
     },
     {
       "name": "deploy-failure-fixer",
-      "description": "Diagnoses a failed package publish, cdk synth, cdk deploy to AWS dev or stack verification from its output and the CloudFormation stack events, fixes the CDK (or whatever else the deploy needs) in the Story's worktree, runs the repository's synth assertion tests, corrects a test the fix proves wrong, and names the command that runs them. Never deploys, commits or publishes.",
+      "description": "Diagnoses a failed integration of deployed work, cdk synth, cdk deploy to AWS dev or stack verification from its output and the CloudFormation stack events, resolves the conflict or fixes the CDK (or whatever else the deploy needs) in the Story's worktree, runs the repository's synth assertion tests, corrects a test the fix proves wrong, and names the command that runs them. Never deploys, commits or publishes.",
       "skills": [
         "agent-teams-workforce:subagent-contract",
         "agent-teams-workforce:validation-protocol",

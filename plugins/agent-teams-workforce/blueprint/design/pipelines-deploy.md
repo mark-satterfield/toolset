@@ -4,8 +4,8 @@ Parent: [The pipelines: overview](pipelines.md)
 
 The deploy pipeline runs once per Story. It takes a Story whose Tasks are all built, with their
 code and tests on the Story's branch in the Story's worktree, and produces the Story's repository
-integrated into develop, conditionally published to CodeArtifact after merge, or explicitly deployed to AWS dev with CDK, the
-deployment working, and one pull request that GitHub merges once the shepherd has its checks
+deployed to AWS dev with CDK when it has anything to deploy, the deployment working, and one pull request
+into develop that GitHub merges once the shepherd has its checks
 passing and its threads resolved. When the Story's test passes (its CI checks and the test that its
 CDK deployment works), what the Story built and tested is set verified in the matrix, before and
 apart from the merge. This document draws the deploy
@@ -43,7 +43,7 @@ the only way to prove tht the architecture is likely to work."
 | arc42 (vault) | The arc42 architecture and design documents in the `skillspoke-docs` vault |
 | vault | The `skillspoke-docs` vault outside arc42, for example the record of what was built (`tech/architecture/built/`) |
 | git / GitHub | The Story's repository: its worktree, the Story's branch, the pull request and `develop` |
-| AWS dev | The one development AWS account: CodeArtifact and the CloudFormation stacks CDK deploys |
+| AWS dev | The one development AWS account, with the CloudFormation stacks CDK deploys |
 | "(no agent yet)" | A role the owner's design has that no agent file implements today |
 
 Agents are named by their role. Where a roster agent fits a role, it is named "for example", with
@@ -66,14 +66,13 @@ and every Task of it is closed (`storyscope.deployable`), before any deploy step
 agent runs; a Story with no Task is never deployed. Elaboration creates a Story bead only in the
 transaction that creates its Tasks (`beadwrite.write_story_tasks`), and its done rule closes, with
 reason "no Tasks", any open Story of the Epic left with no Task, blocked or not, after moving each
-bead that waits for it onto what it waits for. It takes one
-Story at a time per repository, and runs its deploy through `storydeploy.run`, whose
+bead that waits for it onto what it waits for. One deploy of a repository runs in AWS dev at a
+time (section 2). It runs a Story's deploy through `storydeploy.run`, whose
 `deploy:close` step closes the Story bead (`ops/sdlc-automation/keeper.py`, `supervisor.py`, `selection.py`, `storyscope.py` and `storydeploy.py`); the requirements row for Deploy:
-"A Story whose Tasks are all built" producing "The Story's repository published and deployed to
-the development environment and verified, the record of what was built, and one merged pull
-request" ([requirements/pipelines.md](../requirements/pipelines.md)); custom Python libraries,
-[requirements/matrix.md](../requirements/matrix.md) R34: "every custom Python library as a package
-published to CodeArtifact"; not every repository has a stack, the owner: "I want to remind you
+"A Story whose Tasks are all built" ([requirements/pipelines.md](../requirements/pipelines.md));
+publishing, the owner: "deploy means deploy to AWS. It doesn't mean publish to codeartifact" (a
+package is published by its release Task's build, [build](pipelines-build.md), "Releasing a package");
+not every repository has a stack, the owner: "I want to remind you
 that not all repos have stacks."; verification, the owner, quoted above; the pull request,
 `git-conventions.md`: "The agent that writes a change commits it, pushes the branch, and opens the
 PR with `skillspoke-pr` before it reports." and "PRs merge automatically. Never ask the owner to
@@ -81,12 +80,11 @@ merge, and never merge yourself."
 
 ```mermaid
 flowchart TD
-    start(["keeper.py runs supervisor.py, whose deploy lane takes a Story whose Tasks are all built"]) --> look["deploy-mechanism: read the repository's stack command declarations from the matrix"]
-    look --> what{"What does the repository publish and deploy?"}
-    what -->|"publishes a package"| merge2
-    what -->|"CDK stacks only"| dep
-    what -->|"neither"| none["Record nothing to deploy"]
-    dep["Authorized CDK deployment - section 3"]
+    start(["keeper.py runs supervisor.py, whose deploy lane takes a Story whose Tasks are all built"]) --> look["deploy-mechanism: read the repository's recorded deploy command and whether its code holds a CDK app"]
+    look --> what{"Does the repository have anything to deploy to AWS?"}
+    what -->|"yes"| dep
+    what -->|"no"| none["Record nothing to deploy"]
+    dep["Take in what other Stories deployed - section 2 - and deploy with CDK - section 3"]
     merge2(("integration"))
     dep --> works{"Every stack complete and the smoke tests passing?"}
     works -->|"yes"| merge2
@@ -104,82 +102,88 @@ flowchart TD
     ver --> gh["GitHub auto-merge merges the pull request, a separate step after the test"]
     ok -->|"no: the shepherd cannot fix what is left"| blocked2(["Pull request and Story stay open, cause reported to the owner"])
     gh --> clean["The shepherd removes the Story's worktree, local branch and GitHub branch immediately after the merge"]
-    clean --> package{"Publishes a package?"}
-    package -->|"yes"| pub["Publish exact merged develop commit - section 2"]
-    pub --> doneS(["Integration completed: close the Story"])
-    package -->|"no"| doneS
+    clean --> doneS(["Close the Story"])
 ```
 
 Notes on the diagram:
 
 - The deployment fix loop returns to the deploy decision and exits when the deployment works,
   when three fix-and-redeploy attempts are spent, or when the fix would change the design.
-- Scripts run the publish command and `cdk deploy`, and an agent works only on a failure, because
-  running a named command needs no reasoning.
-- A repository that neither publishes a package nor deploys a stack records "nothing to deploy"
-  and goes on to its pull request, because not every repository has a stack and the Story still
-  needs its one merged pull request.
+- A script runs `cdk deploy`, and an agent works only on a failure, because running a named command
+  needs no reasoning.
+- A repository deploys when one of its stacks records a deploy command in the matrix, or when the
+  Story's branch holds a root `cdk.json`, because a repository can hold a CDK app before the matrix
+  records its command. Whether it publishes a package plays no part.
+- A repository with nothing to deploy records that and goes on to its pull request, because not every
+  repository has a stack and the Story still needs its code merged. A branch that would change no file
+  on develop, whose work another Story's pull request already merged, closes with no pull request.
 - After three fixes in one dispatch the Story is held until its inputs change, so one
   failing Story's work is bounded and does not hold up the rest.
 - When the shepherd cannot finish, the pull request and the Story stay open and the cause is
   reported to the owner, because merge is automatic and never forced.
 - The shepherd, which waits for the merge, removes the Story's worktree, local branch and GitHub
   branch right after it, as the last step of landing, so no leftover branch outlives its work.
-- A Story is done when its pull request has merged and its deploy was verified working, because
-  both are proof; the driver then closes the Story bead, in the close step of `storydeploy.py`
+- A Story is done when its code has merged and its deploy, when its repository has one, was verified
+  working, because both are proof; the driver then closes the Story bead, in the close step of `storydeploy.py`
   that the deploy lane of `supervisor.py` runs, because the driver is the one setter of bead
   states.
 - A value known only at deploy time, such as the region or the environment, is supplied at
   deploy time and stops nothing (section 3). The environment is the one the driver names in
   `ATW_DEPLOY_ENV`; every CDK command of the deploy passes it as `--context env=<name>`.
-- The deploy checks nothing the build already did. The one check that stays is the test suite of
-  a shared library, run once more before its package is published (section 2), because a
-  published library is used by every repository that depends on it: the owner's exception, "like
-  if B is going to be a universal or shared component". Every other check of an upstream step is
-  removed, because the owner wants trust: "I need more fault-tolerance for the pipeline, and need
-  more trust."
+- The deploy checks nothing the build already did, because the owner wants trust: "I need more
+  fault-tolerance for the pipeline, and need more trust." Tests that need deployed resources run here,
+  after the stacks are verified: the `deployed` runs of the Story's regression ledger, in the Story's
+  own worktree (`regression.py deployed`).
 - The deploy adds no Story and no Task to the matrix. The owner: "The matrix does not include
   stories and tasks (it isn't a build tracker), and it doesn't care about what has actually been
   deployed."
 
-## 2. Publish a custom Python library
+## 2. What a deployment takes in first
 
-The owner's pipeline publishes only after the Story's checked PR merges into develop.
-The matrix supplies the repository's declared publish command. GitHub supplies the PR base,
-state and exact merge commit; a detached publication worktree isolates that commit from
-later develop changes and from cleanup of the Story worktree. The library suite runs against
-that merged source before publication.
+A deployment replaces a repository's stacks with the ones the deployed branch defines, so a resource
+the branch lacks is removed. Stories of one repository deploy from their own branches and nothing
+waits for another Story to merge. Before each synth, retries included, the Story's run therefore
+holds the repository's deploy lock and puts into its branch (`orchestrator/flows/deploy_integration.py`):
 
-The driver passes `SKILLSPOKE_PUBLISH_COMMIT` and an absolute `SKILLSPOKE_PUBLICATION_RECEIPT`
-path to the existing command. The validated `packagePublication` receipt records `checkedCommit`,
-package/version, CodeArtifact domain/owner/repository and exact-version availability. A successful
-version skip is not proof that the requested package version exists. The publisher verifies
-that exact commit and its develop provenance, applies the source-controlled version and
-conditional publication policy, and rejects collisions. The driver records the merged commit
-only after the command succeeds. A failure preserves its worktree and stops; it never asks an
-agent to edit merged source or silently chooses another package version. Retry completes the
-same immutable publication or requires a correcting PR.
+1. `origin/develop`;
+2. the commit each other open Story of the repository has in AWS dev and has not merged. It arrives by
+   the rules that bring a producer Task's work into a dependent Task (`build_integration.bring_in`):
+   the whole commit when every commit it adds is finished Tasks' work, otherwise only the finished
+   commits. The Story's pull request may then hold another Story's code.
 
-Publisher Stories skip CDK synthesis, deployment and smoke checks in this integration path,
-including repositories that also contain a layer. Publication schedules no deployment. Matrix verification records built/tested architecture, not deployed AWS state.
-Layer/CDK work requires its separately authorized deployment. Existing queued publication
-before merge, or queued deployment on a publishing Story, stops with an actionable journal
-reconciliation message; no historical completed step is rewritten.
+The driver keeps those commits as refs of the repository: `refs/atw/deploying/<Story>` from before
+`cdk deploy` until the stacks are read, and `refs/atw/deployed/<Story>` once the deploy exited 0 or left
+a stack in a verified status. A run stopped in between leaves the first, and its commit counts as
+deployed, because AWS may still finish that deploy. A deploy that left nothing leaves the deployed
+commit as it was, so code that cannot deploy does not reach the other Stories. Closing a Story removes
+its refs: develop holds its work.
+
+A conflict, a merge git refuses, or a merge commit the hooks reject is a failed `integrate` step. The
+merge or pick stays in progress; the fix of section 4 resolves it in place, its commit step concludes
+it, and the next synth step continues with what is left.
+
+The lock is held from there through the synth, the SSM check, the deploy and the verification, so what
+is deployed is what was synthesized. The SSM check releases it while it deploys producers. When the
+lock was released since the synth, the SSM check or the deploy step plans the synth again and deploys
+nothing.
 
 ```mermaid
 flowchart LR
-    branch[Story branch] --> checks[PR checks pass]
-    checks --> merge[PR merged into develop]
-    merge --> source[Detached exact merge commit]
-    source --> suite[Library suite]
-    suite --> publish[Conditional package publication]
-    publish --> close[Record build verification and close Story]
+    lock[Take the deploy lock] --> dev[Merge develop]
+    dev --> others[Bring in what other open Stories deployed]
+    others -->|conflict or refusal| fix[Fix in place - section 4]
+    fix --> lock
+    others --> synth[Synth]
+    synth --> ssm[SSM check]
+    ssm -->|lock released to deploy producers| lock
+    ssm --> deploy[cdk deploy]
+    deploy --> verify[Verify the stacks, run the deployed tests]
 ```
 
 ## 3. Deploy to AWS dev with CDK
 
 **Subject:** the `cdk deploy` of the stacks a Story's repository holds.
-**Scope:** from the published package (when there is one) to every stack deployed in AWS dev and
+**Scope:** from what the deployment takes in (section 2) to every stack deployed in AWS dev and
 the deployment working.
 **Purpose:** where a stack finds another stack's SSM parameter, in what order stacks deploy, how
 values known only at deploy time are handled, and what decides that the deployment works.
@@ -255,7 +259,7 @@ Notes on the diagram:
 
 ## 4. The fix of a failed deploy (story-deploy-fix)
 
-**Subject:** the fix of a Story's failed synth, deploy or deployment check.
+**Subject:** the fix of a Story's failed integration, synth, deploy or deployment check.
 **Scope:** from the failure's output to a fix committed on the Story's branch, or to the fix
 stopping.
 **Purpose:** what the fix is given, who makes it, what it may change, where it commits, and where
@@ -276,10 +280,14 @@ report." and "`git commit --no-verify` / `git push --no-verify` / `git commit -n
 
 ```mermaid
 flowchart TD
-    in(["A failed synth, deploy or deployment check, with its output"]) --> new{"A commit on the branch that neither failed nor is the fixer's own?"}
+    in(["A failed integration, synth, deploy or deployment check, with its output"]) --> progress{"A merge or pick in progress?"}
+    progress -->|"yes"| who
+    progress -->|"no"| new{"A commit on the branch that neither failed nor is the fixer's own?"}
     new -->|"yes"| redeploy
-    new -->|"no"| up{"Output names an SSM parameter or export missing upstream?"}
-    up -->|"yes"| ssm["Synth and SSM check again: deploy the producer repositories, the Story waits for them - section 2"]
+    new -->|"no"| integ{"The integration failed?"}
+    integ -->|"yes"| who
+    integ -->|"no"| up{"Output names an SSM parameter or export missing upstream?"}
+    up -->|"yes"| ssm["Synth and SSM check again: deploy the producer repositories, the Story waits for them - section 3"]
     up -->|"no"| synthfail{"The synth failed?"}
     synthfail -->|"yes: no assembly and no stack to recover"| who
     synthfail -->|"no"| vain{"The fix before this one only deleted stacks?"}
@@ -325,7 +333,9 @@ Notes on the diagram:
   shows that the deploy commands reach the account of the `dev` AWS profile; nothing is deleted
   in any other account. A producer repository's deploy recovers its stacks the same way.
 - Before any other cause is looked for, a commit on the Story's branch that neither failed nor is the
-  fixer's own counts as the fix, so it is synthesized and deployed.
+  fixer's own counts as the fix, so it is synthesized and deployed. A merge or pick in progress never
+  counts as one: the fixer resolves it, the measuring step refuses a file that still holds a conflict
+  marker, and the commit step concludes the operation with every edit made for it.
 - A fix that only deleted stacks runs the same deploy again. When that fails too, the fixer works on
   the failure, before the stack is deleted again.
 - The failed step plans the synth, SSM check and deploy that follow its fix. A fix settled in code
@@ -478,13 +488,11 @@ sequenceDiagram
 
 Notes on the diagram:
 
-- A change the shepherd pushes re-runs the repository's checks. Package publication waits for
-  the exact develop merge; an authorized pre-PR deployment is not repeated by the merge. The PR waits for
-  GitHub to report the pull request merged.
+- A change the shepherd pushes re-runs the repository's checks. The deployment made before the pull
+  request is not repeated by the merge. The Story waits for GitHub to report the pull request merged.
 - The loop exits when the checks pass and the threads are resolved, and GitHub merges; or when
   the shepherd cannot fix what is left, when the pull request and the Story stay open and the cause
   is reported to the owner, because merge is automatic and never forced.
-- Eligible package publication follows the develop merge; main and tag events publish nothing.
 - No agent merges and the owner is never asked to merge.
 
 ## 7. Verification: the matrix's verified marks
@@ -557,7 +565,6 @@ Notes on the diagram:
 stateDiagram-v2
     state "Tasks being built" as building
     state "every Task built" as built
-    state "publishing the package - the repository's publish command" as publishing
     state "deploying to AWS dev" as deploying
     state "checking - stacks complete, smoke tests" as checking
     state "fixing - story-deploy-fix" as fixing
@@ -572,18 +579,14 @@ stateDiagram-v2
 
     [*] --> building
     building --> built : the last Task built and tested
-    built --> record : the repository publishes a package
-    built --> deploying : the deploy lane starts the deploy [stacks only]
-    built --> record : the deploy lane starts the deploy [neither] / nothing to deploy recorded
-    publishing --> closed : published [layer deployment is separate work]
-    publishing --> closed : published [no stacks]
-    publishing --> stuck : publish failed
+    built --> deploying : the deploy lane starts the deploy [something to deploy to AWS]
+    built --> record : the deploy lane starts the deploy [nothing to deploy to AWS] / recorded
+    deploying --> fixing : what other Stories deployed conflicts
     deploying --> checking : every stack complete
     deploying --> fixing : a stack failed
     checking --> record : the smoke tests pass
     checking --> fixing : a smoke test fails
-    publishing --> stuck : immutable publication failed
-    fixing --> deploying : fix committed or deploy-time value supplied [stacks only]
+    fixing --> deploying : fix committed or deploy-time value supplied
     fixing --> held : this dispatch's three fixes spent, or no file changed
     held --> fixing : code or stacks changed, or the supervisor started
     fixing --> design : the fix would change the design
@@ -592,8 +595,8 @@ stateDiagram-v2
     shepherding --> verifiedS : checks pass / what the Story built and tested set verified
     verifiedS --> merged : threads resolve / GitHub auto-merge
     shepherding --> stuck : the shepherd cannot fix what is left
-    merged --> publishing : the repository publishes a package
-    merged --> closed : no package publication
+    merged --> closed : the driver closes the Story
+    record --> closed : develop already holds its content
     closed --> [*]
 ```
 
@@ -615,7 +618,6 @@ in sections 3 and 6. For the deploy lane, the code: `ops/sdlc-automation/keeper.
 sequenceDiagram
     autonumber
     participant KP as keeper.py - supervisor.py deploy lane
-    participant PB as Publish script
     participant DP as cdk deploy script and check
     participant FX as story-deploy-fix
     participant BR as Built record
@@ -632,8 +634,7 @@ sequenceDiagram
     end
 
     KP->>BD: reads the Story and its Tasks
-    PB->>MX: reads whether the stack is a shared library, and its test command
-    PB-)AWS: runs the repository's recorded publish command, which publishes to CodeArtifact
+    DP-)G: merges develop and what other open Stories deployed, keeps the deployed commit as a ref
     DP->>MX: reads stacks, SSM parameter names, writing and reading stacks
     DP->>G: synthesizes from the Story's branch
     DP-)AWS: deploys stacks in dependency order, which read and write SSM parameters
@@ -673,11 +674,12 @@ knows to deploy a story."; `ops/sdlc-automation/keeper.py`, `supervisor.py`, `se
 | Role | Who fills it | Reason it is used |
 |---|---|---|
 | Starts the deploy of a Story, starts the verification of what it built, and closes the Story bead | The deploy lane of `supervisor.py`, which `keeper.py` runs (the owner: "keeper is what knows to deploy a story"; `selection.select_deploy`, `storydeploy.py`) | Knows the Story's Tasks are all built, and is the one setter of bead states |
-| Reads what the repository publishes and deploys, and its publish command | `orchestrator/flows/deploy_mechanism.py` | The matrix's repository stack command declarations |
-| Runs the publish command and `cdk deploy` | A script | Running a named command needs no reasoning |
+| Reads whether the repository has anything to deploy to AWS | `orchestrator/flows/deploy_mechanism.py` | The matrix's recorded deploy commands, and whether the Story's branch holds a CDK app |
+| Takes in what other Stories deployed | `orchestrator/flows/deploy_integration.py` | A deployment removes what its branch lacks |
+| Runs `cdk deploy` | A script | Running a named command needs no reasoning |
 | Writes the smoke tests | `smoke-test-author`, before the deploy | Its subject: smoke tests of a change's critical paths, parameterized by environment variables so they run against the deployment |
 | Decides that the deployment works | A script: every stack complete and the smoke tests passing | Deploy success alone does not show the code runs |
-| Fixes a failed deploy | `deploy-failure-fixer` | Its subject: diagnosing a failed synth, deploy or verification and fixing it in the worktree, with the synth assertion tests |
+| Fixes a failed deploy | `deploy-failure-fixer` | Its subject: diagnosing a failed integration, synth, deploy or verification and fixing it in the worktree, with the synth assertion tests |
 | Records what was built where it differs | For example `built-architecture-comparer` | Its subject: "Compare the code one Story built with the approved architecture for its elements and record each difference" |
 | Corrects arc42 and the matrix from the built record, and takes a design-changing finding | `architecture-maintainer`, in the architecture stage | The arc42 writer; architecture has one approver |
 | Approves that correction | The architecture agent responsible for approving the architecture | An `effective` document is an approved one |

@@ -506,10 +506,13 @@ the path it names, to `specialist-answer.schema.json`. Both schemas are in
 
 ### What a repository publishes and deploys
 
-Before a Story deploys, the `deploy-mechanism` workflow asks you what its repository publishes
-and what it deploys. Rule it read-only, changing nothing, from your records of the repository
-and the repository's own declarations: its `AGENTS.md` or `CLAUDE.md`, its CI workflows, its
-package manifest and its CDK app. A repository can do one, both or neither:
+Publishing a package to CodeArtifact and deploying to AWS are separate: neither implies or prevents
+the other. The pipeline asks you neither. The release Task's build reads the publish command the matrix
+records for the repository's stacks. The deploy lane reads their deploy commands, and whether the
+Story's branch holds a root `cdk.json`. When someone asks you, answer read-only, changing nothing,
+from your records of the repository and the repository's own declarations: its `AGENTS.md` or
+`CLAUDE.md`, its CI workflows, its package manifest and its CDK app. A repository can do one, both or
+neither:
 
 - **Publishes**: it publishes a package to CodeArtifact. Name the command, as an argument list
   run from the repository root, that builds and publishes that package the way the repository

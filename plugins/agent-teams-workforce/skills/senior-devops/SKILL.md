@@ -18,7 +18,7 @@ The project's delivery stack, its shared libraries, its environments and which o
 - **CI:** GitHub Actions runs the repository's checks on pull requests; work that goes through pull requests opens them with the project's PR command.
 - **Monitoring:** CloudWatch metrics, logs and alarms, X-Ray and ADOT, and the observability events the project's event standard defines.
 
-What a repository publishes and deploys is answered by the `polyrepo-steward` (the `deploy-mechanism` workflow), from the repository's own declarations.
+Ask the `polyrepo-steward` what a repository publishes and what it deploys. They are separate: publishing a package deploys nothing, and a deployment publishes nothing.
 
 ## Core Capabilities
 

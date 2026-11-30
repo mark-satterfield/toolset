@@ -349,14 +349,14 @@ No workflow starts these agents; each is available to a caller that chooses it.
 
 ## Deployment and Landing
 
-The `deploy` workflow starts `smoke-test-author` and then `dev-deployer`. A Story's deploy pipeline publishes, synthesizes and deploys with no agent and, when one of those steps fails, runs `story-deploy-fix`, which starts `deploy-failure-fixer`. `settle` starts `worktree-lander`. Deploys go only to AWS dev; the other agents here are available to a caller that chooses them.
+The `deploy` workflow starts `smoke-test-author` and then `dev-deployer`. A Story's deploy pipeline takes in what other Stories deployed, synthesizes and deploys with no agent and, when one of those steps fails, runs `story-deploy-fix`, which starts `deploy-failure-fixer`. `settle` starts `worktree-lander`. Deploys go only to AWS dev; the other agents here are available to a caller that chooses them.
 
 | Agent | Category | Purpose |
 | --- | --- | --- |
 | deployment-lead | orchestrate | Routes the feature deployment sequence, validates preconditions per step, and assembles the deployment evidence packet. |
 | smoke-test-author | test | Writes, before the deploy, the smoke tests that verify a change's critical paths against the endpoints of a deployment, parameterized by environment variables so the deploy session can run them against AWS dev once it has deployed. Never deploys and never runs them against a deployment. |
 | dev-deployer | execute | Deploys one repository to AWS dev by the mechanism the repository deploys by (cdk deploy of the affected stacks, or the repository's own deploy path such as a static-site build, S3 sync and CloudFront invalidation), then runs its smoke tests or names the one command that runs them. Never deploys to any other environment and never writes code. |
-| deploy-failure-fixer | execute | Diagnoses a failed package publish, cdk synth, cdk deploy to AWS dev or stack verification from its output and the CloudFormation stack events, fixes the CDK (or whatever else the deploy needs) in the Story's worktree, runs the repository's synth assertion tests, corrects a test the fix proves wrong, and names the command that runs them. Never deploys, commits or publishes. |
+| deploy-failure-fixer | execute | Diagnoses a failed integration of deployed work, cdk synth, cdk deploy to AWS dev or stack verification from its output and the CloudFormation stack events, resolves the conflict or fixes the CDK (or whatever else the deploy needs) in the Story's worktree, runs the repository's synth assertion tests, corrects a test the fix proves wrong, and names the command that runs them. Never deploys, commits or publishes. |
 | worktree-lander | execute | Lands the work in a git worktree: commits every change through the repository's hooks (fixing every finding they report, never bypassing them), and when asked pushes the branch and opens its pull request with the project's PR command. Never pushes to the default branch and never merges. |
 | github-actions-pipeline-implementer | execute | Writes and changes a repository's GitHub Actions workflows: OIDC authentication to AWS with no stored credentials, dependency and build caching, and the build, test, lint and deploy jobs the repository's own commands define. A specialist a caller chooses when a repository's CI/CD workflows must be created or changed. |
 | cdk-infrastructure-drift-detector | test | Detects drift between a repository's deployed CloudFormation stacks and its CDK app (cdk diff, CloudFormation drift detection, template comparison) and reports each divergence with evidence; read-only, never remediates. A specialist a caller chooses to check deployed infrastructure against its code. |
@@ -405,7 +405,7 @@ Sessions the named workflows start for one mechanical or judging step.
 
 ## Standalone
 
-Reached through the `polyrepo-router` skill or the `/polyrepo-steward` command; `deploy-mechanism` also asks it what a repository publishes and deploys.
+Reached through the `polyrepo-router` skill or the `/polyrepo-steward` command.
 
 | Agent | Category | Purpose |
 | --- | --- | --- |

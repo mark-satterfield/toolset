@@ -46,6 +46,7 @@
       "paths": [
         "workflows/deploy.js",
         "orchestrator/flows/deploy_mechanism.py",
+        "orchestrator/flows/deploy_integration.py",
         "orchestrator/flows/story_deploy_fix.py",
         "orchestrator/flows/built_version.py",
         "orchestrator/flows/deploy_support.py",
