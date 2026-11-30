@@ -21,7 +21,7 @@ tool: start from `doctor --json`, or `doctor --fix --json` to repair first.
 
 | Check | What it runs | Clean when |
 |---|---|---|
-| `reconcile` | `reconcile` | no open finding; a deprecated or archived repo with no local clone is normal (`deprecate` deletes the clone) and raises none. A manifest entry with no tier is a `tier-missing` finding, repaired by `reconcile --fix` |
+| `reconcile` | `reconcile` | no open finding; a deprecated or archived repo with no local clone is normal (`deprecate` deletes the clone) and raises none. A manifest entry with no tier is a `tier-missing` finding, repaired by `reconcile --fix`. A `create-unfinished` finding has no automatic repair: `create` finishes that repository (the **polyrepo-repo** skill), and the other checks leave it out |
 | `agents-sync` | `agents-sync --check` | every repo on disk that is not deprecated has the current shared `AGENTS.md` blocks |
 | `hooks-sync` | `hooks-sync --check` | every repo on disk that is not deprecated registers the current shared hooks in its `.claude/settings.json` |
 | `checks-sync` | `checks-sync --check` | every repo on disk that is not deprecated has the current canonical code checks of its technologies (`.code-checks/`, the canonical configuration files, the assembled `.pre-commit-config.yaml`, the `lint` task), nothing that contradicts them, every repository file consuming them, and the commit hook installed. A note on a repository's own file (a tsconfig or ESLint config that weakens the base, missing Node devDependencies) is tier 1 work in that repository |

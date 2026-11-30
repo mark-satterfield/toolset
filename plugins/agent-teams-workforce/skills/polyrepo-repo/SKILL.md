@@ -74,7 +74,7 @@ commit the tool makes.
 | `commit --message TEXT` | Commit and push the steward's files after a hand edit. |
 
 A record carries `name`, `space`, `path`, `lifecycle`, `tier`, `present` (disk, github,
-manifest), `branch`, `uncommitted`, `uncommitted_files`, `last_commit`, `main`,
+manifest), `branch`, `uncommitted`, `uncommitted_files`, `last_commit`, `create_unfinished` (`create` has not finished the repository), `main`,
 `origin_url`, `github`, `groups` (only for a repo that exists and is active) and, in
 `inventory` and in `search` on `stacks`, `stacks`: the matrix's stacks that name the repo, each
 with its `id`, `name`, `type`, `side`, `purpose`, `executionUse` and what it holds. A record
@@ -98,6 +98,7 @@ judgment, and each has an obvious next step:
 
 | Finding | Settle it by |
 |---|---|
+| `create-unfinished` | `create` started the repository and has not finished it, or is making it now. `reconcile --fix` never publishes, registers or changes it. When no `create` of it is running, fix what stopped it (the `error` it reported) and run `create <name> --space S` again. Never publish it, commit in it, add its manifest entry or delete its folder by hand. |
 | `deprecated-undated` | Find the date the repo was deprecated (`git log` of the manifest and of the registries it replaced) and write it as `deprecated_on` in the manifest, then `commit`. Never record today's date as a stand-in: it restarts the clock to archiving. |
 | `deprecation-not-renamed` | `deprecate <repo>` if it is deprecated; otherwise set its `lifecycle` to `active` in the manifest. |
 | `tier-invalid` | The entry's `tier` is neither `product` nor `tooling`: decide it (see *Tiers*) and `set-tier <repo> <tier>`. |
@@ -115,7 +116,7 @@ judgment, and each has an obvious next step:
   product or tooling is a question for the user, answered before `create`.
   Creating a repo includes its beads setup, its entry in the control repo's beads repository
   list, and a correct `.gitignore`; `create` does all three, and fails (exit 1) when beads setup
-  fails, after the repo and manifest entry exist. `beads-setup` repairs it.
+  fails, after the repo and manifest entry exist. Run `create` again: it finishes what is left.
   Creating a repo also ends with a working development environment: `create` runs the
   template's setup task (`task install`) before the first commit (so the lockfile is committed),
   then verifies `.venv/bin/python`, every declared dependency, and for an infra or service
@@ -123,16 +124,29 @@ judgment, and each has an obvious next step:
   first commit and exits 1 with the cause in `error`. When the commit hook rewrites files of the
   first commit, `create` stages those fixes (only files already staged) and commits once more; a
   first commit the hook still refuses stops it the same way.
-  A `create` that stopped before its manifest entry is rerun as it was run, with no cleanup.
-  Right after `git init`, `create` writes `.git/polyrepo-create` naming the template; a folder
-  with that file and a `.copier-answers.yml` naming the same template is its own output, and
-  any other existing folder is refused, as is a name the manifest has. A rerun replaces its own
-  output that holds no commit and is not on GitHub; it finishes its own output that holds only
-  the scaffold commit, pushing it to GitHub (using the GitHub repo an earlier run created, when
-  there is one) and then adding the manifest entry and the other records. A copier render that
-  fails leaves no folder. The result's `resumes` says where the run started (`new`, `replace`,
-  `push`, `push-existing`), and after a stop `rerunnable` says whether a rerun will replace or
-  finish what the stopped run left. Fix the cause (a template that no longer builds is fixed in
+  A `create` that stopped is rerun as it was run, with no cleanup. `create` renders, initializes
+  and marks the repository (`.git/polyrepo-create`, naming the template) in a hidden folder and
+  moves it into place, so its output always carries that file. A folder with that file and a
+  `.copier-answers.yml` naming the same template is its own output; any other existing folder is
+  refused. A repository's creation is unfinished while it has that file and no commit after the
+  scaffold commit, or while its branches are still being initialized
+  (`.git/product-branch-initialization.json`). Until `create` finishes it, `reconcile` reports it
+  as `create-unfinished` and changes nothing, the syncs, `beads-setup`, `beads-fleet`,
+  `environment` and the matrix check leave it out (naming one to a sync or `beads-setup` is refused),
+  and elaboration counts it as missing and runs `create`. Its records may exist already: a
+  rerun uses the GitHub repository of the name and a manifest entry that records that repository
+  or only the name. When the output has no commit, the GitHub repository must be empty (`git
+  ls-remote` lists nothing; a read that fails is a refusal). A name the manifest or GitHub has is
+  refused when there is no unfinished output of that name.
+  A rerun replaces its own output that holds no commit, and loses nothing it did not make: it
+  deletes the folder only when the folder still has the digest the stopped run recorded
+  (`.git/polyrepo-create-output`), and otherwise moves it whole to
+  `.<name>.set-aside-<time>` beside it (`set_aside` in the result; report it). A render that
+  fails leaves the earlier output as it was. It finishes its own output that holds only the
+  scaffold commit, pushing it and then adding the manifest entry and the other records. The
+  result's `resumes` says where the run started (`new`, `replace`, `replace-existing`, `push`,
+  `push-existing`, `product-branches`), and after a stop `rerunnable` says whether a rerun will
+  replace or finish what the stopped run left. Fix the cause (a template that no longer builds is fixed in
   the template, then `templates-check`), then run `create` again.
   It also records the repo's stack in the matrix (see *The matrix*); the stack's purpose is
   the architect's, so `create` takes none.

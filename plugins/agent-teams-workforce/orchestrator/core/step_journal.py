@@ -1088,6 +1088,7 @@ def record_artifact(journal: Journal, step_id: StepId, artifact: Artifact) -> St
 
     An artifact with the name of one the step already holds replaces it. The artifact is
     validated against the schema's ``artifact``; one it does not allow raises ``StepJournalError``.
+    A file is recorded only once it is written: a later step is handed every recorded file.
 
     Args:
         journal: The journal; changed in place.
@@ -1098,13 +1099,16 @@ def record_artifact(journal: Journal, step_id: StepId, artifact: Artifact) -> St
         The step, holding the artifact.
 
     Raises:
-        StepRefusedError: No such step, or the step is not running.
+        StepRefusedError: No such step, the step is not running, or a file artifact's file does not exist.
 
     """
     checked: Artifact = validate_artifact(artifact, "the artifact")
     step: Step = find_step(journal, step_id)
     if step["status"] != STATUS_RUNNING:
         message: str = f"step {step_id} is {step['status']}; an artifact is recorded while the step is running"
+        raise StepRefusedError(message)
+    if checked["kind"] == "file" and not Path(checked["path"]).is_file():
+        message = f"step {step_id} records {checked['name']} at {checked['path']}, and no such file exists"
         raise StepRefusedError(message)
     step["artifacts"] = [held for held in step["artifacts"] if held["name"] != checked["name"]]
     step["artifacts"].append(checked)

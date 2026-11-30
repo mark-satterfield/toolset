@@ -361,16 +361,16 @@ create` runs the template's setup task (`task install`), then verifies `.venv/bi
 every declared dependency is installed and importable, `aws_cdk` imports where the code uses it,
 and, for an infra or service template, `cdk synth --profile dev` succeeds, all before the first
 commit. When any of these does not hold, or the commit hook refuses the first commit (the
-`polyrepo-repo` skill says how `create` commits), `create` stops before the first commit and exits 1 with the cause in `error`, and nothing outside the
-folder records the repository yet. Repair the cause (a template fault in the template, checked
+`polyrepo-repo` skill says how `create` commits), `create` stops before the first commit and exits 1 with the cause in `error`. Repair the cause (a template fault in the template, checked
 with `polyrepo.py templates-check`, which builds every template as `create` would) and run the
-same `create` again. A folder is `create`'s own output when its `.git` holds the
-`polyrepo-create` file naming the template (written right after `git init`) and its
-`.copier-answers.yml` names the same template. A rerun replaces such a folder that holds no
-commit and is not on GitHub, and finishes one that holds only the scaffold commit: it pushes it
-(to the GitHub repository an earlier run created, when there is one) and adds the manifest
-entry and the other records. It refuses any other existing folder and a name the manifest has,
-so no person cleans up a failed create. Never report a created repository as done while `error` is present.
+same `create` again. Only `create` finishes an unfinished creation: `reconcile` reports it as
+`create-unfinished` and neither publishes nor registers it, and the syncs and `beads-setup` leave
+it alone. Never publish it, commit in it, write its manifest entry or delete its folder yourself.
+A rerun works when an empty GitHub repository and the manifest entry of the name already exist. It
+deletes earlier output only when nothing in it changed since `create` wrote it; otherwise it moves
+that output to a hidden folder beside the repository, named in `set_aside`: report that folder,
+and never delete it yourself. The `polyrepo-repo` skill ("create" under *Operations*) says what `create`
+accepts as its own output and what it refuses. Never report a created repository as done while `error` or `create-unfinished` is present.
 `polyrepo.py environment <repo> --fix` repairs an existing repository's environment: it removes
 a `.venv` whose interpreter is missing, a dangling link or does not start, then runs
 `task install --force` so a Taskfile `status` check on the `.venv` folder cannot skip it.
@@ -438,7 +438,8 @@ Every name the tool checks or builds comes from the naming command `ATW_NAMING_C
 
 Local and GitHub always move together. A repo created here is created on GitHub and
 pushed; a rename here is a rename on GitHub. `reconcile` finds a local-only repo, unpushed
-commits on `main`, and a rename not mirrored on GitHub, and `--fix` repairs them.
+commits on `main`, and a rename not mirrored on GitHub, and `--fix` repairs them. A repository
+whose creation is unfinished is the exception: only `create` publishes it (*Development environment*).
 
 ### The matrix, and the solutions architect's placement
 

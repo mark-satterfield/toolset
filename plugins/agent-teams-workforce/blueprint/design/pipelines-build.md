@@ -63,8 +63,8 @@ leaves out as not required, so no session assesses it again.
 
 `regression.py` exits 0 with `ok` false for the problems it finds. A non-zero exit means the checker
 stopped before it could judge: it writes its error to the output file where it can, and the step fails
-with the command's whole output as its evidence. `journal_changes.apply_completion` refuses a step
-result that records a file that does not exist.
+with the command's whole output as its evidence. `step_journal.record_artifact`, through which every
+artifact is recorded, refuses a file that does not exist.
 
 `build_workspace.py` calls the existing git utilities directly to create or reuse the Story's
 worktree and independently confirm its repository and branch. Every command pins its working

@@ -110,27 +110,29 @@ The order is fixed, and only the stacks of what the Stories build are reached:
    after promotion does not undo the Epic's approval.
 3. The items are grouped by repository (`repository_stacks`), and `_ruling` looks each name up in
    the inventory. A repository exists only when its row shows it cloned, on GitHub and in the
-   manifest (`present`, `PRESENT_WHERE`); only then is its path placed. A repository is a
+   manifest (`present`, `PRESENT_WHERE`), its creation finished (`create_unfinished` false) and a
+   commit (`last_commit`) (`_existing_path`); only then is its path placed. A repository is a
    frontend repository when the type of its stacks is `web`.
-4. Each name that does not exist in all three places becomes a missing repository (`_missing`),
-   a folder an earlier failed `polyrepo create` left on disk included: its stacks must have one
-   app.
+4. Each name that does not exist becomes a missing repository (`_missing`), one an earlier
+   `polyrepo create` left unfinished included, whatever records of it exist: its stacks must have
+   one app.
 5. `create_repositories` takes each missing repository's creation lock (a file beside the
    matrix's lock, named for the repository), then reads the inventory for that name again: a
-   repository that is cloned, on GitHub and in the manifest (another Epic created it meanwhile)
-   is used; one absent or present in only some of them is created, since `polyrepo create`
-   completes a repository an earlier run made in part. It checks once that the
+   repository that now exists by the same rule (another Epic created it meanwhile) is used; any
+   other is created, since `polyrepo create` completes a repository an earlier run made in part. It checks once that the
    GitHub CLI is signed in as an active member of the organisation, then runs
    `polyrepo create <name> --space <app>` once, with no retry and a timeout of
    `$ATW_REPO_CREATE_TIMEOUT` (3600 s); the `polyrepo` tool takes the template from the name.
-   Success is judged from the JSON object it prints: it names the repository's absolute path and
-   no `error`. An environment that does not set up or synthesize, and a first commit the commit
+   Success is judged from the JSON object it prints: it names the repository's absolute path, no
+   `error` and no `create_unfinished`. An environment that does not set up or synthesize, and a first commit the commit
    hook refuses, stop `polyrepo create` before its first commit with an `error`; the folder it
    leaves is its own unfinished output, which the next `polyrepo create` of the name replaces.
    A failed GitHub creation or push after the first commit leaves the scaffold commit, and the
    next `polyrepo create` of the name continues from the push and the manifest entry. A
-   failed step after the push to GitHub (formatting, matrix, beads, GitNexus) leaves
-   the repository made and is kept in the creation record as a problem. A name the naming command refuses (checked for every name before any is created)
+   failed step after the push to GitHub (formatting, matrix, beads, GitNexus) that leaves the
+   creation finished leaves the repository made and is kept in the creation record as a problem;
+   one that leaves it unfinished (a product repository's branches wait for the matrix, beads and
+   GitNexus steps) fails the step, and the next `polyrepo create` of the name finishes it. A name the naming command refuses (checked for every name before any is created)
    and a failed `polyrepo create` fail the step as an item failure at stage `repo-creation`,
    cause `other`, with the cause as evidence; a failed GitHub check is a setup failure
    (`SessionSetupError`). Either is recorded in the creation record, and the next dispatch

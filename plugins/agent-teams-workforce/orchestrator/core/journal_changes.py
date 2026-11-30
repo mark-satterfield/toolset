@@ -42,23 +42,6 @@ from step_journal_contract import (
 type ChildBeadType = Literal["story", "task"]
 
 
-def _require_written(step_id: StepId, artifacts: Sequence[Artifact]) -> None:
-    """Refuse a result that records a file nothing wrote, which a later step would be handed and fail on.
-
-    Raises:
-        StepRefusedError: A file artifact's file does not exist.
-
-    """
-    missing: list[str] = [
-        f"{artifact['name']} at {artifact['path']}"
-        for artifact in artifacts
-        if artifact["kind"] == "file" and not Path(artifact["path"]).is_file()
-    ]
-    if missing:
-        message: str = f"step {step_id} records a file that does not exist: {'; '.join(missing)}"
-        raise step_journal.StepRefusedError(message)
-
-
 def _plan(new: NewStep, completing: StepId) -> StepPlan:
     """Turn one planned step into the step plan the journal takes.
 
@@ -151,8 +134,8 @@ def apply_completion(journal: Journal, step_id: StepId, completion: Completion, 
     on the completing step as the value artifact :func:`step_journal.planned_for_name` names, each
     step the result names to run again is set back (``step_journal.replan_step``), each step it
     names to drop is taken out (``step_journal.remove_steps``), and the step is marked done
-    unless it waits for child steps planned under it. A change the journal refuses, or a file
-    artifact whose file does not exist, raises ``StepRefusedError``, and nothing is written.
+    unless it waits for child steps planned under it. A change the journal refuses raises
+    ``StepRefusedError``, and nothing is written.
 
     Args:
         journal: The journal; changed in place.
@@ -164,7 +147,6 @@ def apply_completion(journal: Journal, step_id: StepId, completion: Completion, 
         The step after the change.
 
     """
-    _require_written(step_id, completion.artifacts)
     artifact: Artifact
     for artifact in completion.artifacts:
         step_journal.record_artifact(journal, step_id, artifact)

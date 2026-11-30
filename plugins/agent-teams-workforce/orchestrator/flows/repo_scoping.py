@@ -351,11 +351,12 @@ def _create(missing: MissingRepo, tools: Tools, home: RepositoryStacks) -> dict[
 
     The tool runs once, with no retry: a second attempt finds the repository it half made. Its
     success is judged from the JSON object it prints, not its exit status: the repository is made
-    when the object names its absolute path and no ``error``, the error of a step that stops
-    before or at the push to GitHub. A later step's failure (:data:`CREATE_PROBLEMS`) leaves the
-    repository made and is kept in the outcome.
+    when the object names its absolute path, no ``error`` (the error of a step that stops before
+    or at the push to GitHub) and no unfinished creation (``create_unfinished``). Another later
+    step's failure (:data:`CREATE_PROBLEMS`) leaves the repository made and is kept in the outcome.
 
-    A printed object that is not JSON, or names an ``error`` or no absolute path, fails the step.
+    Any other output fails the step, and the next dispatch runs ``create`` again, which finishes
+    what is left.
 
     Returns:
         The path of the new clone, and the problems of the steps after the push.
@@ -374,7 +375,7 @@ def _create(missing: MissingRepo, tools: Tools, home: RepositoryStacks) -> dict[
     except ValueError:
         raise tools.failure(CREATION_STAGE, OTHER_CAUSE, result.to_json()) from None
     path = check_type(value.get("path"), str | None)
-    if value.get("error") or not path or not Path(path).is_absolute():
+    if value.get("error") or value.get("create_unfinished") or not path or not Path(path).is_absolute():
         raise tools.failure(CREATION_STAGE, OTHER_CAUSE, {**result.to_json(), "result": value})
     created = check_type(value.get("repo"), str | None)
     if created and created != name:
@@ -393,25 +394,31 @@ def _creation_lock(name: str) -> Path:
     return matrix_path(None, os.environ).parent / LOCK_DIRECTORY / f"{CREATE_LOCK_PREFIX}{name.casefold()}{LOCK_SUFFIX}"
 
 
-def _present(tools: Tools, name: str) -> dict[str, JsonValue] | None:
-    """Read where a repository is present now, from a fresh inventory of that one name.
+def _existing_path(row: Mapping[str, JsonValue]) -> str | None:
+    """Read the path of a repository that exists in full, from its inventory row.
 
     Returns:
-        Its path and where it is present (:data:`PRESENT_WHERE`); None when it is present nowhere.
+        Its path when it is cloned, on GitHub and in the manifest (:data:`PRESENT_WHERE`), its
+        creation is finished and it has a commit; None otherwise.
+
+    """
+    present: dict[str, JsonValue] = json_object(row.get("present") or {})
+    path: JsonValue = row.get("path")
+    if not isinstance(path, str) or not path or row.get("create_unfinished") or not row.get("last_commit"):
+        return None
+    return path if all(present.get(place) for place in PRESENT_WHERE) else None
+
+
+def _present(tools: Tools, name: str) -> str | None:
+    """Read whether a repository exists in full now, from a fresh inventory of that one name.
+
+    Returns:
+        Its path (:func:`_existing_path`), or None.
 
     """
     folded: str = name.casefold()
-    record = next(
-        (r for r in _objects(inventory(tools, name)["repos"]) if check_type(r["name"], str).casefold() == folded),
-        None,
-    )
-    if record is None:
-        return None
-    present = json_object(record["present"])
-    where: dict[str, JsonValue] = {place: bool(present.get(place)) for place in PRESENT_WHERE}
-    if not any(where.values()):
-        return None
-    return {**where, KEY_REPO_PATH: record.get("path")}
+    rows: list[dict[str, JsonValue]] = _objects(inventory(tools, name)["repos"])
+    return next((_existing_path(row) for row in rows if check_type(row["name"], str).casefold() == folded), None)
 
 
 def _ensure_repository(
@@ -425,9 +432,9 @@ def _ensure_repository(
     """Use the repository when it exists in full, or create it, under the lock of its creation.
 
     The inventory is read again under the lock, so a repository another Epic created while this
-    one waited is used, not created twice. A repository is used only when it is cloned, on GitHub
-    and in the manifest; one absent or present in only some of them is created, since
-    ``polyrepo create`` completes a repository an earlier run made in part.
+    one waited is used, not created twice. A repository is used only when it exists in full
+    (:func:`_existing_path`); any other is created, since ``polyrepo create`` completes a
+    repository an earlier run made in part.
 
     Returns:
         The outcome (the path) and whether GitHub access was verified.
@@ -435,9 +442,9 @@ def _ensure_repository(
     """
     name: str = missing[KEY_NAME]
     with file_lock(_creation_lock(name), seconds(CREATE_TIMEOUT_ENV, CREATE_TIMEOUT) * 2):
-        present = _present(tools, name)
-        if present is not None and all(present[place] for place in PRESENT_WHERE) and present[KEY_REPO_PATH]:
-            return {KEY_REPO_PATH: present[KEY_REPO_PATH], "existed": True}, preflight_done
+        existing: str | None = _present(tools, name)
+        if existing is not None:
+            return {KEY_REPO_PATH: existing, "existed": True}, preflight_done
         if not preflight_done:
             _preflight(tools, owner)
         return _create(missing, tools, home), True
@@ -1150,10 +1157,9 @@ def _ruling(
 ) -> PlacementRuling:
     """Group what the Stories build by the repository of the stack each item is built in.
 
-    A repository counts as existing only when the inventory row of its name shows it cloned, on
-    GitHub and in the manifest (:data:`PRESENT_WHERE`). Every other name, a folder an earlier
-    failed ``polyrepo create`` left on disk included, is a missing repository, so the step runs
-    ``polyrepo create`` on it again.
+    A repository counts as existing only when the inventory row of its name shows that it exists
+    in full (:func:`_existing_path`). Every other name, one an earlier ``polyrepo create`` left
+    unfinished included, is a missing repository, so the step runs ``polyrepo create`` on it again.
 
     Returns:
         The span in the placement contract's shape: one placement per repository, with its path
@@ -1177,9 +1183,8 @@ def _ruling(
     }
     for name, built in grouped.items():
         row: dict[str, JsonValue] = live.get(name.casefold(), {})
-        present = json_object(row.get("present") or {})
-        known: JsonValue = row.get("path") if all(present.get(place) for place in PRESENT_WHERE) else None
-        path: str | None = str(Path(known).resolve()) if isinstance(known, str) and known else None
+        known: str | None = _existing_path(row)
+        path: str | None = str(Path(known).resolve()) if known else None
         if path is not None and forbidden(Path(path), control, arch):
             record_for_run(
                 run,

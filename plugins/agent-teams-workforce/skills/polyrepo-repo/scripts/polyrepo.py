@@ -1810,6 +1810,7 @@ class State:
                 "github": g is not None,
                 "manifest": bool(e),
             },
+            "create_unfinished": r is not None and create_unfinished(r.path),
             "branch": r.branch if r else None,
             "uncommitted": r.uncommitted if r else None,
             "uncommitted_files": r.uncommitted_files if r else None,
@@ -1992,12 +1993,16 @@ def default_tier(cfg: Config, name: str) -> str:
 def reconcile(st: State) -> list[Finding]:
     """Compare disk, GitHub and the manifest, and name every disagreement with its fix.
 
+    A repo whose creation is unfinished (`create_unfinished`) has one finding and no fix: only
+    `create` publishes, registers and finishes it.
+
     Returns:
         The findings, each carrying its fix action when the fix is mechanical.
 
     """
     entries = st.manifest.entries()
     local_ids = {rid: name for name, r in st.local.items() if (rid := st.local_id(r))}
+    unfinished = {name for name, r in st.local.items() if create_unfinished(r.path)}
     out: list[Finding] = [
         Finding(
             "duplicate-name",
@@ -2012,11 +2017,16 @@ def reconcile(st: State) -> list[Finding]:
     # Repos on disk.
     tracked_ids = {str(e[ENTRY_ID]) for e in entries.values() if e.get(ENTRY_ID)}
     for name, r in sorted(st.local.items(), key=lambda kv: kv[0].lower()):
+        if name in unfinished:
+            detail = f"creation stopped before it finished at {r.path}: run `create {name} --space {r.space}`"
+            out.append(Finding("create-unfinished", name, detail))
+            continue
         out.extend(_check_local(st, name, r, entries, tracked_ids))
 
     # Every tracked name, on disk or not: manifest fields that GitHub decides.
     for name in st.tracked_names():
-        out.extend(_check_tracked(st, name, entries))
+        if name not in unfinished:
+            out.extend(_check_tracked(st, name, entries))
 
     out.extend(_check_relationships(st))
     out.extend(_check_open_items(st))
@@ -3448,14 +3458,19 @@ def _local_repos(
 ) -> list[LocalRepo]:
     """Return the repos on disk, optionally narrowed to names (or paths) and one app space.
 
-    A name that is not a repo on disk propagates the PolyrepoError of `resolve_names`.
+    A repo whose creation is unfinished is left out: a commit or a registration would keep
+    `create` from finishing it. A name that is not a repo on disk propagates the PolyrepoError
+    of `resolve_names`, and a named unfinished one that of `_refuse_unfinished`.
 
     Returns:
         The repos, sorted by name.
 
     """
     local, _ = discover(cfg)
-    picked = [local[n] for n in resolve_names(local, local, names)] if names else list(local.values())
+    chosen = [local[n] for n in resolve_names(local, local, names)] if names else list(local.values())
+    if names:
+        _refuse_unfinished(chosen)
+    picked = [r for r in chosen if not create_unfinished(r.path)]
     if space:
         picked = [r for r in picked if r.space == space]
     return sorted(picked, key=lambda r: r.name.lower())
@@ -4033,13 +4048,63 @@ It marks the folder as `create`'s own output, which a later `create` of the name
 finish; git never commits it.
 """
 
-type CreateResume = Literal["new", "replace", "push", "push-existing"]
+CREATE_OUTPUT = "polyrepo-create-output"
+"""The file a `create` that stops before the first commit writes inside `.git`: the digest of what it left.
+
+While the folder still has that digest, nothing in it was changed or added since, so `create` may
+delete it (`_clear_unfinished`).
+"""
+
+OUTPUT_IGNORED = frozenset({".git", ".gitnexus"})
+"""The top folders the output digest leaves out: git's own, and the index the background indexer writes."""
+
+type CreateResume = Literal["new", "replace", "replace-existing", "push", "push-existing"]
 """Where `create` starts for a destination (`_create_resume`).
 
 new: no folder. replace: its own output with no commit, rendered again. push: its own output
-holding only the scaffold commit, not yet on GitHub. push-existing: the same, with the GitHub
-repo an earlier run created.
+holding only the scaffold commit, not yet on GitHub. replace-existing and push-existing: the same,
+with the GitHub repo of the name that is already there (an empty one, for replace-existing).
 """
+
+RESUME_REPLACES: frozenset[CreateResume] = frozenset({"replace", "replace-existing"})
+RESUME_RENDERS: frozenset[CreateResume] = RESUME_REPLACES | {"new"}
+RESUME_ON_GITHUB: frozenset[CreateResume] = frozenset({"replace-existing", "push-existing"})
+
+
+def create_unfinished(repo: Path) -> bool:
+    """Tell whether a repo is one `create` started and has not finished, or is making now.
+
+    Such a repo holds `CREATE_MARKER` and no commit after the scaffold commit (the beads setup
+    that ends a creation commits another), or it still holds `PRODUCT_BRANCH_MARKER`. One git
+    cannot read counts as unfinished, so nothing publishes or registers it.
+
+    Returns:
+        True when only `create` may publish, register or change it.
+
+    """
+    if (repo / ".git" / PRODUCT_BRANCH_MARKER).is_file():
+        return True
+    if not (repo / ".git" / CREATE_MARKER).is_file():
+        return False
+    commits = git_out(repo, "rev-list", "--all", "--max-count=2")
+    return commits is None or len(commits.split()) < FINISHED_COMMITS
+
+
+FINISHED_COMMITS = 2
+"""The fewest commits a repo `create` finished holds: the scaffold and its beads setup."""
+
+
+def _refuse_unfinished(repos: Iterable[LocalRepo]) -> None:
+    """Refuse to work on a repo whose creation is unfinished.
+
+    Raises:
+        PolyrepoError: when one is, naming the command that finishes it.
+
+    """
+    for r in repos:
+        if create_unfinished(r.path):
+            msg = f"{r.name}: its creation is unfinished; run `create {r.name} --space {r.space}` to finish it"
+            raise PolyrepoError(msg)
 
 
 def _scaffold_message(name: str, template: str) -> str:
@@ -4080,8 +4145,8 @@ def _create_checks(args: argparse.Namespace, cfg: Config) -> tuple[Path, Path, C
     """Validate a create request against the naming command, the templates, disk and GitHub.
 
     A destination folder that already exists is accepted only when it is the output of an
-    earlier `create` of the same name from the same template that stopped before its manifest
-    entry (`_create_resume`); `create` then replaces or finishes it.
+    earlier `create` of the same name from the same template that stopped before it finished
+    (`_create_resume`); `create` then replaces or finishes it.
 
     Returns:
         (template folder, destination folder, where create starts).
@@ -4116,18 +4181,65 @@ def _create_checks(args: argparse.Namespace, cfg: Config) -> tuple[Path, Path, C
     return tdir, dest, _create_resume(cfg, name, tdir, dest)
 
 
+def _require_empty_on_github(cfg: Config, name: str, dest: Path) -> None:
+    """Check that the GitHub repo of the name holds no ref, so `create` may push a new scaffold to it.
+
+    Raises:
+        PolyrepoError: when it holds a ref, or cannot be read, which does not show that it is empty.
+
+    """
+    listed = git(dest, "ls-remote", cfg.github_url(name))
+    if listed.returncode != 0:
+        msg = f"{cfg.owner}/{name} already exists on GitHub, and its refs cannot be read: {_last_line(listed)}"
+        raise PolyrepoError(msg)
+    if listed.stdout.strip():
+        msg = f"{cfg.owner}/{name} already exists on GitHub with content, and {dest} holds no commit"
+        raise PolyrepoError(msg)
+
+
+def _scaffold_commits(name: str, tdir: Path, dest: Path) -> int:
+    """Count the commits of `create`'s own unfinished output: none, or the scaffold commit.
+
+    Returns:
+        0 or 1.
+
+    Raises:
+        PolyrepoError: when git cannot read the repository, or it holds any other commit.
+
+    """
+    listed = git_out(dest, "rev-list", "--all")
+    if listed is None:
+        msg = f"git cannot read the repository at {dest}"
+        raise PolyrepoError(msg)
+    commits = listed.split()
+    if not commits:
+        return 0
+    if len(commits) != 1 or git_out(dest, "log", "-1", "--format=%s", commits[0]) != _scaffold_message(
+        name,
+        tdir.name,
+    ):
+        msg = f"{dest} holds commits other than the one scaffold commit create makes"
+        raise PolyrepoError(msg)
+    return 1
+
+
 def _create_resume(cfg: Config, name: str, tdir: Path, dest: Path) -> CreateResume:
     """Check that a new repo's name is free, and tell where `create` starts for its folder.
 
+    For `create`'s own unfinished output, the name's records may be there already: a manifest
+    entry of the same repository, and its GitHub repo, which must be empty when the folder holds
+    no commit.
+
     Returns:
         new when the folder does not exist; replace when it is `create`'s own output with no
-        commit; push when it holds only the scaffold commit and GitHub lacks the name;
-        push-existing when GitHub has the name as well.
+        commit, or replace-existing when GitHub has the name as an empty repo; push when it holds
+        only the scaffold commit, or push-existing when GitHub has the name as well.
 
     Raises:
-        PolyrepoError: when a repo of the name is on disk elsewhere, the manifest has the name,
-            GitHub has the name and the folder holds no scaffold commit, or the folder exists
-            and is anything but `create`'s own output.
+        PolyrepoError: when a repo of the name is on disk elsewhere; the folder does not exist
+            and the manifest or GitHub has the name; the folder is anything but `create`'s own
+            output; or the manifest entry is another repository's. The refusals of
+            `_scaffold_commits` and `_require_empty_on_github` propagate.
 
     """
     local, _ = discover(cfg)
@@ -4138,36 +4250,29 @@ def _create_resume(cfg: Config, name: str, tdir: Path, dest: Path) -> CreateResu
         msg = f"{name} already exists on disk at {', '.join(elsewhere)}"
         raise PolyrepoError(msg)
     gh = GitHub(cfg, use_cache=False)
-    if name in Manifest(cfg.manifest, gh).entries():
-        msg = f"{name} already has a manifest entry"
-        raise PolyrepoError(msg)
-    on_github = gh.holder(name) is not None
-    taken = f"{cfg.owner}/{name} already exists on GitHub"
+    entry = Manifest(cfg.manifest, gh).entries().get(name)
+    holder = gh.holder(name)
     if not dest.exists():
-        if on_github:
-            raise PolyrepoError(taken)
+        if entry is not None:
+            msg = f"{name} already has a manifest entry"
+            raise PolyrepoError(msg)
+        if holder is not None:
+            msg = f"{cfg.owner}/{name} already exists on GitHub"
+            raise PolyrepoError(msg)
         return "new"
     problem = _unfinished_create_problem(dest, tdir)
     if problem is not None:
         msg = f"{name} already exists on disk at {dest}, and it is not unfinished output of create: {problem}"
         raise PolyrepoError(msg)
-    listed = git_out(dest, "rev-list", "--all")
-    if listed is None:
-        msg = f"git cannot read the repository at {dest}"
+    if entry is not None and entry.get(ENTRY_ID) not in {None, holder["id"] if holder else None}:
+        msg = f"{name} already has a manifest entry, and it does not record {cfg.owner}/{name} on GitHub"
         raise PolyrepoError(msg)
-    commits = listed.split()
-    if not commits:
-        if on_github:
-            msg = f"{taken}, and {dest} holds no commit to push to it"
-            raise PolyrepoError(msg)
+    if _scaffold_commits(name, tdir, dest):
+        return "push" if holder is None else "push-existing"
+    if holder is None:
         return "replace"
-    if len(commits) != 1 or git_out(dest, "log", "-1", "--format=%s", commits[0]) != _scaffold_message(
-        name,
-        tdir.name,
-    ):
-        msg = f"{dest} holds commits other than the one scaffold commit create makes"
-        raise PolyrepoError(msg)
-    return "push-existing" if on_github else "push"
+    _require_empty_on_github(cfg, name, dest)
+    return "replace-existing"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -4338,17 +4443,22 @@ def cmd_create(args: argparse.Namespace, cfg: Config) -> int:
     """
     name, b = args.name, cfg.default_branch
     product_policy = _creation_branch_policy(cfg, args.tier or default_tier(cfg, name))
+    args.template = args.template or _template_of_name(cfg, name)
     if product_policy is not None:
         local, _ = discover(cfg)
         if name in local and (local[name].path / ".git" / PRODUCT_BRANCH_MARKER).is_file():
-            resumed: dict[str, object] = {"repo": name, "resumes": "product-branches"}
+            resumed: dict[str, object] = {
+                "repo": name,
+                "path": str(local[name].path),
+                "resumes": "product-branches",
+            }
             if args.dry_run:
                 emit(args, resumed, lambda: f"{name}: resume product branch initialization")
                 return 0
             code = _finish_product_creation(args, cfg, local[name].path, resumed, product_policy)
+            resumed["create_unfinished"] = create_unfinished(local[name].path)
             emit(args, resumed, lambda: f"{name}: product branch initialization resumed")
             return code
-    args.template = args.template or _template_of_name(cfg, name)
     tdir, dest, resume = _create_checks(args, cfg)
     data = _template_data(cfg, name, tdir)
     res: dict[str, object] = {
@@ -4360,14 +4470,25 @@ def cmd_create(args: argparse.Namespace, cfg: Config) -> int:
         "dry_run": args.dry_run,
         "resumes": resume,
         "steps": [
-            *([f"remove the unfinished output an earlier create left at {dest}"] if resume == "replace" else []),
+            *(
+                [
+                    (
+                        f"take the unfinished output an earlier create left out of {dest}: delete it when it is "
+                        "unchanged since that create wrote it, else move it to a hidden folder beside it"
+                    ),
+                ]
+                if resume in RESUME_REPLACES
+                else []
+            ),
             *(
                 [f"finish the repo an earlier create committed at {dest}: push it, then add its records"]
                 if resume in {"push", "push-existing"}
                 else []
             ),
-            f"render the {args.template} template into {dest}",
-            f"git init on {b}, write .git/{CREATE_MARKER} naming the template, exclude {WORKTREES_LINE} locally",
+            (
+                f"render the {args.template} template, git init on {b}, write .git/{CREATE_MARKER} naming the "
+                f"template, put it all at {dest} at once, and exclude {WORKTREES_LINE} locally"
+            ),
             "write the shared AGENTS.md blocks, including GitNexus",
             "merge the shared hook registrations into .claude/settings.json (hooks_sync)",
             (
@@ -4382,7 +4503,11 @@ def cmd_create(args: argparse.Namespace, cfg: Config) -> int:
                 "--profile dev; stop before the first commit when any of it fails; then commit, and when the "
                 "commit hook rewrote staged files, stage its fixes and commit once more"
             ),
-            f"create the private GitHub repo {cfg.owner}/{name} and push {b}",
+            (
+                f"use the GitHub repo {cfg.owner}/{name} that exists and push {b}"
+                if resume in RESUME_ON_GITHUB
+                else f"create the private GitHub repo {cfg.owner}/{name} and push {b}"
+            ),
             *(
                 [
                     (
@@ -4405,8 +4530,9 @@ def cmd_create(args: argparse.Namespace, cfg: Config) -> int:
     }
     if args.dry_run:
         return _create_dry_run(args, cfg, tdir, data, res)
-    if resume in {"new", "replace"}:
-        _render_new(cfg, tdir, dest, data, replace=resume == "replace")
+    if resume in RESUME_RENDERS:
+        aside = _render_new(cfg, tdir, dest, data, replace=resume in RESUME_REPLACES)
+        res["set_aside"] = None if aside is None else str(aside)
     try:
         _create_scaffold(args, cfg, dest, res, resume)
     except (GitFailedError, CreateStoppedError) as exc:
@@ -4417,6 +4543,7 @@ def cmd_create(args: argparse.Namespace, cfg: Config) -> int:
             res,
             lambda: (
                 f"{name}: created at {dest} but stopped: {res['error']}"
+                + (f"; the earlier output is kept at {res['set_aside']}" if res.get("set_aside") else "")
                 + (
                     "; fix the cause and run create again: it replaces or finishes this unfinished output"
                     if res["rerunnable"]
@@ -4432,16 +4559,19 @@ def cmd_create(args: argparse.Namespace, cfg: Config) -> int:
             json.dumps({"name": name, "policy": dataclasses.asdict(product_policy)}),
         )
         code = _finish_product_creation(args, cfg, dest, res, product_policy)
+    res["create_unfinished"] = create_unfinished(dest)
     emit(
         args,
         res,
         lambda: "\n".join(
             [
                 f"{name}: created at {dest} and pushed to GitHub"
+                + (f"; the earlier output is kept at {res['set_aside']}" if res.get("set_aside") else "")
                 + (f"; formatting left findings: {res['format_error']}" if res.get("format_error") else "")
                 + (f"; matrix update failed: {res['matrix_error']}" if res.get("matrix_error") else "")
                 + (f"; beads setup failed: {res['beads_error']}" if res.get("beads_error") else "")
-                + (f"; GitNexus index failed: {res['gitnexus_error']}" if res.get("gitnexus_error") else ""),
+                + (f"; GitNexus index failed: {res['gitnexus_error']}" if res.get("gitnexus_error") else "")
+                + ("; its creation is unfinished: run create again" if res["create_unfinished"] else ""),
                 *_placement_lines(res),
                 *_records_line(res),
             ],
@@ -4450,24 +4580,94 @@ def cmd_create(args: argparse.Namespace, cfg: Config) -> int:
     return code
 
 
-def _render_new(cfg: Config, tdir: Path, dest: Path, data: dict[str, str], *, replace: bool) -> None:
-    """Render the template into the destination, removing first the unfinished output it replaces.
+def _output_digest(dest: Path) -> str:
+    """Fingerprint everything a folder holds: the name and content of every file, and git's staged entries.
 
-    A render that fails leaves no folder, so the next `create` of the name starts anew.
-
-    Raises:
-        PolyrepoError: when the template does not render.
+    Returns:
+        The SHA-256 digest; the `OUTPUT_IGNORED` folders at the top are left out.
 
     """
-    if replace:
+    digest = hashlib.sha256((git_out(dest, "ls-files", "--stage") or "").encode())
+    for folder, folders, files in dest.walk():
+        folders[:] = sorted(f for f in folders if folder != dest or f not in OUTPUT_IGNORED)
+        for path in sorted(folder / f for f in files):
+            digest.update(f"\0{path.relative_to(dest).as_posix()}\0".encode())
+            digest.update(_content_digest(path))
+    return digest.hexdigest()
+
+
+def _content_digest(path: Path) -> bytes:
+    """Fingerprint one file: a link by where it points, a regular file by its content.
+
+    Returns:
+        The digest; that of nothing for any other kind of file.
+
+    """
+    if path.is_symlink():
+        return hashlib.sha256(str(path.readlink()).encode()).digest()
+    if not path.is_file():
+        return hashlib.sha256().digest()
+    with path.open("rb") as content:
+        return hashlib.file_digest(content, "sha256").digest()
+
+
+def _clear_unfinished(dest: Path) -> Path | None:
+    """Take an earlier create's unfinished output out of the destination, losing nothing create did not make.
+
+    It is deleted only when it still has the digest the stopped create recorded (`CREATE_OUTPUT`).
+    Anything else, output with no recorded digest included, is moved whole to a hidden folder
+    beside it, which `discover` never takes for a repo.
+
+    Returns:
+        Where it was moved, or None when it was deleted.
+
+    """
+    recorded = dest / ".git" / CREATE_OUTPUT
+    if recorded.is_file() and recorded.read_text().strip() == _output_digest(dest):
         shutil.rmtree(dest)
+        return None
+    stamp = dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%S%fZ")
+    return dest.rename(dest.with_name(f".{dest.name}.set-aside-{stamp}"))
+
+
+def _start_repository(cfg: Config, dest: Path, template: str) -> None:
+    """Make a rendered template a git repository that carries `create`'s marker.
+
+    A git failure propagates as the GitFailedError that `must` raises.
+    """
+    must(git(dest, "init", f"--initial-branch={cfg.default_branch}"))
+    (dest / ".git" / CREATE_MARKER).write_text(f"{template}\n")
+
+
+def _render_new(cfg: Config, tdir: Path, dest: Path, data: dict[str, str], *, replace: bool) -> Path | None:
+    """Render the template into the destination, first clearing the unfinished output it replaces.
+
+    The repository is rendered, initialized and marked in a hidden folder beside the destination
+    and then moved there, so the destination never holds a repository without `create`'s marker.
+    A render or git init that fails leaves the destination as it was.
+
+    Returns:
+        Where the output it replaced was moved (`_clear_unfinished`), or None.
+
+    Raises:
+        PolyrepoError: when the template does not render or git cannot initialize it.
+
+    """
     dest.parent.mkdir(parents=True, exist_ok=True)
-    cp = _copier_render(cfg, tdir, dest, data)
-    if cp.returncode != 0:
-        if dest.exists():
-            shutil.rmtree(dest)
-        msg = f"copier failed: {_last_line(cp)}"
-        raise PolyrepoError(msg)
+    with tempfile.TemporaryDirectory(prefix=".polyrepo-create-", dir=dest.parent) as tmp:
+        rendered = Path(tmp) / dest.name
+        cp = _copier_render(cfg, tdir, rendered, data)
+        if cp.returncode != 0:
+            msg = f"copier failed: {_last_line(cp)}"
+            raise PolyrepoError(msg)
+        try:
+            _start_repository(cfg, rendered, tdir.name)
+        except GitFailedError as exc:
+            msg = f"git init of the rendered {dest.name} failed: {exc}"
+            raise PolyrepoError(msg) from exc
+        aside = _clear_unfinished(dest) if replace else None
+        rendered.rename(dest)
+    return aside
 
 
 def _rerunnable(cfg: Config, name: str, tdir: Path, dest: Path) -> bool:
@@ -4537,18 +4737,17 @@ class NewRepo:
 def _prepare_rendered(cfg: Config, repo: NewRepo, dest: Path, res: dict[str, object]) -> None:
     """Make a rendered template a repo ready for its first commit, as `create` does.
 
-    It writes the shared AGENTS.md blocks and hook registrations, runs git init, writes the
-    canonical code checks, sets up and verifies the environment (with `cdk synth --profile dev`
-    for a kind that synthesizes), installs GitNexus's files, copies the shared tooling and runs
-    the repo's own formatters. What each step did is recorded in res.
+    The repository is already started (`_start_repository`). It writes the shared AGENTS.md
+    blocks and hook registrations, writes the canonical code checks, sets up and verifies the
+    environment (with `cdk synth --profile dev` for a kind that synthesizes), installs GitNexus's
+    files, copies the shared tooling and runs the repo's own formatters. What each step did is
+    recorded in res.
 
     Raises:
         CreateStoppedError: when the environment does not set up or verify.
 
     """
     name, space = repo.name, repo.space
-    must(git(dest, "init", f"--initial-branch={cfg.default_branch}"))
-    (dest / ".git" / CREATE_MARKER).write_text(f"{repo.template}\n")
     _exclude_worktrees(dest)
     agents = dest / "AGENTS.md"
     agents.write_text(
@@ -4613,14 +4812,24 @@ def _create_scaffold(
 ) -> None:
     """Prepare the rendered repo and commit it, unless an earlier run did, then create it on GitHub.
 
-    A failed git or gh step propagates as the GitFailedError that `must` raises; an environment
-    that does not set up stops it before the first commit as a CreateStoppedError.
+    A stop before the first commit records the digest of what it leaves (`CREATE_OUTPUT`).
+
+    Raises:
+        GitFailedError: when a git or gh step fails.
+        CreateStoppedError: when the environment does not set up.
+        PolyrepoError: when a preparation step's input is missing or invalid.
+        OSError: when a preparation step cannot read or write a file.
+
     """
     name = args.name
-    if resume in {"new", "replace"}:
-        _prepare_rendered(cfg, NewRepo(name=name, space=args.space, template=args.template), dest, res)
-        _first_commit(dest, name, args.template)
-    create_on_github(cfg, name, dest, exists=resume == "push-existing")
+    if resume in RESUME_RENDERS:
+        try:
+            _prepare_rendered(cfg, NewRepo(name=name, space=args.space, template=args.template), dest, res)
+            _first_commit(dest, name, args.template)
+        except GitFailedError, CreateStoppedError, PolyrepoError, OSError:
+            (dest / ".git" / CREATE_OUTPUT).write_text(f"{_output_digest(dest)}\n")
+            raise
+    create_on_github(cfg, name, dest, exists=resume in RESUME_ON_GITHUB)
     failure = gitnexus_index(cfg, dest)
     failures = [*([failure] if failure else []), *gitnexus_register(cfg, dest, name)]
     if failures:
@@ -4659,6 +4868,7 @@ def _create_records(args: argparse.Namespace, cfg: Config, dest: Path, res: dict
     man.save()
     log = [
         f"{name}: created in {args.space} from the {args.template} template and pushed to {cfg.owner}/{name}",
+        *([f"the earlier unfinished output is kept at {res['set_aside']}"] if res.get("set_aside") else []),
     ]
     code = 0
     try:
@@ -4952,7 +5162,7 @@ def scope_names(st: State, repos: list[str], space: str | None) -> list[str] | N
 
 
 def environment_findings(st: State, only: list[str] | None = None) -> list[Finding]:
-    """Check that every active Python repo has a working environment.
+    """Check that every active Python repo whose creation is finished has a working environment.
 
     Returns:
         One finding per repo with a problem.
@@ -4967,6 +5177,7 @@ def environment_findings(st: State, only: list[str] | None = None) -> list[Findi
         and st.lifecycle(name) not in LIFECYCLES_INACTIVE
         and os.path.normpath(r.path) != control
         and env_applicable(r.path)
+        and not create_unfinished(r.path)
     ]
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
         probed = list(ex.map(lambda r: probe_environment(r.path), todo))
@@ -5368,9 +5579,7 @@ def _run_slow(argv: list[str]) -> subprocess.CompletedProcess[str]:
 def _first_branch_commit(cfg: Config, name: str, t: _BeadsTarget) -> str:
     """Make the first commit of a repo that has none, so its default branch can be pushed.
 
-    The output of an unfinished `create` gets its scaffold commit, through the commit hook. Any
-    other repo starts its branch with its beads config. Files staged by anything but `create`
-    are not this setup's to commit.
+    The branch starts with the repo's beads config. Staged files are not this setup's to commit.
 
     Returns:
         A line naming what was committed.
@@ -5380,10 +5589,6 @@ def _first_branch_commit(cfg: Config, name: str, t: _BeadsTarget) -> str:
 
     """
     path, b = t.path, cfg.default_branch
-    marker = path / ".git" / CREATE_MARKER
-    if marker.is_file():
-        _first_commit(path, name, marker.read_text().strip())
-        return "committed the scaffold create left uncommitted"
     if git(path, "diff", "--cached", "--quiet").returncode != 0:
         msg = f"{name} has no commit and has staged files: commit them on {b}, then run beads-setup again"
         raise GitFailedError(msg)
@@ -5649,7 +5854,7 @@ def beads_setup_findings(st: State, space: str | None = None) -> list[Finding]:
     """Check that every active repo (or every active repo of one app space) carries its beads setup.
 
     The setup is its config files committed, its entry in the fleet list, and a complete
-    `.gitignore`.
+    `.gitignore`. `create` sets up a repo whose creation is unfinished.
 
     Returns:
         One finding per gap. The database on the server is the beads audit's check.
@@ -5664,6 +5869,7 @@ def beads_setup_findings(st: State, space: str | None = None) -> list[Finding]:
             st.lifecycle(name) in LIFECYCLES_INACTIVE
             or os.path.normpath(r.path) == control
             or (space and r.space != space)
+            or create_unfinished(r.path)
         ):
             continue
         missing = [p for p in BEADS_REQUIRED if not (r.path / p).is_file()]
@@ -5757,7 +5963,9 @@ def _beads_setup_names(
 ) -> list[str]:
     """Choose the repos beads-setup works on: the named ones, or with --all every gap.
 
-    With --all, a repo is chosen when it has a setup gap or no database on the server.
+    With --all, a repo is chosen when it has a setup gap or no database on the server. A repo
+    whose creation is unfinished is never chosen, and naming one propagates the PolyrepoError of
+    `_refuse_unfinished`.
 
     Returns:
         The repo names.
@@ -5767,7 +5975,9 @@ def _beads_setup_names(
 
     """
     if args.repos:
-        return st.resolve(args.repos)
+        wanted = st.resolve(args.repos)
+        _refuse_unfinished([st.local[n] for n in wanted if n in st.local])
+        return wanted
     if not args.all:
         msg = "give repo names, --all, or --check"
         raise PolyrepoError(msg)
@@ -5780,6 +5990,7 @@ def _beads_setup_names(
             st.lifecycle(n) in LIFECYCLES_INACTIVE
             or os.path.normpath(r.path) == control
             or (args.space and r.space != args.space)
+            or create_unfinished(r.path)
         ):
             continue
         try:
@@ -9399,6 +9610,7 @@ def _build_until_first_commit(cfg: Config, tdir: Path, dest: Path, build: Templa
         raise PolyrepoError(msg)
     build["steps"].append("rendered")
     res: dict[str, object] = {}
+    _start_repository(cfg, dest, tdir.name)
     _prepare_rendered(cfg, NewRepo(name=name, space=cfg.expected_space(name), template=tdir.name), dest, res)
     build["steps"].extend(_strs(_map(res.get("environment") or {"steps": []}, "environment")["steps"], "steps"))
     if res.get("format_error"):
@@ -9562,7 +9774,8 @@ def fleet_findings(st: State) -> tuple[list[Finding], set[Path], list[Path]]:
     """Check the beads fleet list against the repos on disk.
 
     Every listed path must exist and be an active repo of the fleet; every active repo on
-    disk with a `.beads` folder (other than the control repo itself) must be listed.
+    disk with a `.beads` folder (other than the control repo itself) must be listed, unless its
+    creation is unfinished: `create` lists it.
 
     Returns:
         The findings, the paths to remove and the paths to add.
@@ -9599,7 +9812,7 @@ def fleet_findings(st: State) -> tuple[list[Finding], set[Path], list[Path]]:
         )
         remove.add(Path(p))
     for p, name in sorted(active.items(), key=lambda kv: kv[1].lower()):
-        if p not in listed and (Path(p) / ".beads").is_dir():
+        if p not in listed and (Path(p) / ".beads").is_dir() and not create_unfinished(Path(p)):
             out.append(
                 Finding(
                     "fleet-repo-unlisted",
@@ -10482,8 +10695,8 @@ def _matrix_findings(st: State) -> list[Finding]:
     """Check the matrix's stacks against the repositories (S6), with the repair for each.
 
     The findings are an active code repository (the naming command reads its name as a
-    repository that holds a stack, and it is not in a space the matrix leaves alone) that no
-    stack names as its repository; a stack whose repository is deprecated or archived, or exists
+    repository that holds a stack, its creation is finished, and it is not in a space the matrix
+    leaves alone) that no stack names as its repository; a stack whose repository is deprecated or archived, or exists
     nowhere; and a matrix that
     `atw-matrix check` finds invalid. A stack whose repository exists nowhere may belong to a
     repository elaboration has yet to create, so it is reported and not repaired.
@@ -10501,7 +10714,7 @@ def _matrix_findings(st: State) -> list[Finding]:
         if name in named or st.lifecycle(name) in LIFECYCLES_INACTIVE or (r is None and st.gh.get(name) is None):
             continue
         space = r.space if r else cfg.expected_space(name)
-        if not holds_stack(cfg, name):
+        if not holds_stack(cfg, name) or (r is not None and create_unfinished(r.path)):
             continue
         out.append(
             Finding(

@@ -242,7 +242,8 @@ Error: push to origin/main: Error 1105: failed to get remote db; ... git remote 
 
 **Fix** — run `polyrepo beads-setup <repo>`, which gives the repository its default branch so the
 push can succeed. If it stops because the repo has no commit and has staged files, commit those
-files on the default branch and run it again.
+files on the default branch and run it again. It refuses a repository whose creation is
+unfinished: run `polyrepo create` for that one.
 
 ---
 

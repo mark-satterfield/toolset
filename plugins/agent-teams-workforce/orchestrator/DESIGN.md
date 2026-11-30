@@ -1179,8 +1179,9 @@ container per repository, each with its first step `spec_authoring.context`.
 
 ### 11.3 Repository creation (QUESTIONS 9; the verifier's finding 16)
 
-A repository of a stack a Story builds in that is not cloned, on GitHub and in the manifest all
-three (the `present` of its row in `polyrepo.py inventory`) is created by the span step with
+A repository of a stack a Story builds in exists when its row in `polyrepo.py inventory` shows it
+cloned, on GitHub and in the manifest (`present`), its creation finished (`create_unfinished`) and a
+commit (`last_commit`). One that does not exist is created by the span step with
 `polyrepo.py create`, which requires `--space` and takes the template from the name. A folder an
 earlier failed `create` left is `create`'s own output, which the next `create` replaces or
 finishes.
