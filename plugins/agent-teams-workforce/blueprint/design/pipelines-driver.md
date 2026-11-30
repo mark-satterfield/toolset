@@ -12,7 +12,7 @@ drawn here. It produces no artifact of its own; what it produces is pipeline run
 project progress, each done by agents in headless Claude sessions that do the work and get out.
 This document draws the driver **as the owner wants it**. For `keeper.py` and `supervisor.py` the
 code is the source: `ops/sdlc-automation/keeper.py`, `supervisor.py`, `lane.py`, `selection.py`,
-`storyorder.py`, `storydeploy.py`, `dispatch.py`, `control.py` and `campaign.py`. The other
+`storyscope.py`, `storydeploy.py`, `dispatch.py`, `control.py` and `campaign.py`. The other
 sources are the owner's messages of 2026-10-19 (quoted with their qualifiers in Part 1 of the
 elaboration plan), the owner's statements "keeper is what knows to deploy a story.", "I never run
 supervisor directly. I only ever run `keeper.py`." and "Your scope does not require you to think
@@ -109,7 +109,7 @@ sequenceDiagram
                     HS-->>EL: Stories and Tasks written to beads, or the cause it stopped
                 and build lane - up to --build-concurrency Tasks
                     S->>BL: starts the lane thread
-                    BL->>BD: select_build - unblocked scored Tasks, one Story per repository
+                    BL->>BD: select_build - unblocked scored Tasks, one Task per Story worktree
                     BL->>HS: one dispatch per Task, for its build composite
                     HS-->>BL: Task built and tested, or the cause it stopped
                 and deploy lane - up to --deploy-concurrency Stories
@@ -178,7 +178,7 @@ something is wrong. It is not pipeline work" and "A person triages a Bug into an
 a closure." The owner: "keeper is what knows to deploy a story." and "Ever agent needs to have a
 reason to be used." `docs/sdlc/sdlc.md`: "User stories in the SkillSpoke SDLC are recorded ONLY as
 Beads issues". For the lanes that take each kind, the code: `ops/sdlc-automation/selection.py`
-and `storyorder.py`.
+and `storyscope.py`.
 
 ```mermaid
 flowchart TD
@@ -243,7 +243,7 @@ with out building anything." and "I need a working pipeline ... and dosn't take 
 through a single Epic". `docs/sdlc/sdlc.md`: one Spec and one Story per repository, all beneath
 the single Epic. The code: `ops/sdlc-automation/supervisor.py` (one lane per pipeline, each with
 `--elaboration-concurrency`, `--build-concurrency` or `--deploy-concurrency`, 0 turning it off),
-`lane.py` and `storyorder.py` (one active Story per repository, one active Task per Story).
+`lane.py` and `storyscope.py` (Stories of one repository build at the same time; one Task at a time uses a Story's worktree).
 
 ```mermaid
 flowchart TD
@@ -252,8 +252,8 @@ flowchart TD
     fork1 --> bu["Build - once per Task, on its Story's branch. Started by the build lane of supervisor.py"]
     fork1 --> de["Deploy - once per Story whose Tasks are all built. Started by the deploy lane of supervisor.py"]
     el --> elN["Epics at once: up to --elaboration-concurrency, set by the owner, 0 turns the lane off"]
-    bu --> buN["Tasks at once: up to --build-concurrency, one Story at a time per repository, one Task at a time per Story"]
-    de --> deN["Stories at once: up to --deploy-concurrency, one Story at a time per repository"]
+    bu --> buN["Tasks at once: up to --build-concurrency, Tasks chosen by their own dependencies, one Task at a time per Story worktree"]
+    de --> deN["Stories at once: up to --deploy-concurrency, one deploy of a repository at a time"]
     elN --> elOut["Stories and Tasks in beads. Needs no build: 20 Epics can be elaborated with nothing built"]
     buN --> buOut["Task built and tested on its Story's branch"]
     deN --> deOut["Story deployed to AWS dev and verified, one merged pull request, the Story closed"]

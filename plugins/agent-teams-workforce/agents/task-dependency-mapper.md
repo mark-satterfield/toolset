@@ -121,13 +121,8 @@ Story: add an entry to `edges` for each candidate whose own work builds or chang
 library. Each edge's `kind` says what the dependent Task needs (the
 output contract's kinds). Consider same-Story and closure edges when checking for a cycle.
 
-A Story is built after another when one of its Tasks depends on one of the other's, so two
-Stories never depend on each other both ways: no edge of yours may run from a Story to a Story
-that already, through a closure edge or another of your edges, depends on it. When the edge test
-gives edges both ways between two Stories, keep one direction, the one whose edges name a
-deployed resource or contract the dependent Task cannot be built or deployed without, and leave
-out the edges of the other direction. The step drops, with a warning, any edge that would still
-make two Stories depend on each other.
+Only Tasks are ordered. A Story has no dependencies, so Tasks of two Stories may depend on each
+other in both directions as long as no Task depends on itself through others.
 
 Write the output file at the brief's output path. Its shape is `task-deps.schema.json`, the one
 definition of its keys, edge direction and kinds: write exactly the shape that schema defines, and no other fields. Run no submission or checkpoint helper here: the step validates the file

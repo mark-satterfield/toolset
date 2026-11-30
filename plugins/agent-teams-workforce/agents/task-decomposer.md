@@ -92,19 +92,21 @@ task context holds no `openWork`, run `atw-matrix work --ids <stack id> ... --no
 once for all of those stacks together. Read the actual candidate Tasks: same-stack work can overlap this Story; upstream work is a prerequisite only
 when this Task consumes what that candidate provides. Record each such producer in
 `buildPrerequisites.producers`, the only field that makes a Task wait for another Epic's Task:
-real Task and parent Story ids, `requiredStage` (`built`, `published` or `deployed`), the consumed
+real Task and parent Story ids, `requiredStage` (`built` or `published`), the consumed
 output, and an absolute existing evidence artifact path; name the consumed output and evidence in
 the Task's description too. `built` is only for a producer in this Story's repository: another
 repository's built but unmerged code gives this Task nothing to build against, so a producer in
-another repository is `published` or `deployed`, and a contract this Task is only tested against
+another repository is `published`, and a contract this Task is only tested against
 is a runtime call, never a prerequisite.
-Use `published` for a package available in CodeArtifact and `deployed` for an actual layer or resource deployed in the target environment. A package receipt never satisfies a layer deployment. These structured prerequisites
-reach the scheduler before the consumer suite executes; prose alone is insufficient. A
-dependency is not new work for this Story. Never invent an issue id or infer that a producer is
-deployed because its Task is closed; a required deployed resource needs its producer Story's
-deployment evidence. The supplied `producerCandidates` includes closed Tasks and their parent
-Stories' separate publication and deployment evidence, so an unfinished producer deployment remains visible even
-when its Task no longer appears in the open-work query. A missing producer or missing relationship is an explicit finding for the
+Use `published` for a package this Task installs: it waits for the Task that releases the package,
+whichever Task of that Story builds what it consumes. A test that needs a deployed resource or layer is a
+`deployed` run, which the Story's deployment runs: it is never a prerequisite and never holds a
+Task. A Story has no dependencies and nothing waits for one; prose alone makes nothing wait. A
+dependency is not new work for this Story. Never invent an issue id. The supplied
+`producerCandidates` includes closed Tasks; `releaseTask` is the Task that releases its Story's
+package, and `released` says that package is published. When this Story's repository publishes a
+package, set `releasesPackage` on the one Task that comes after every other Task of the Story,
+and on no other Task. A missing producer or missing relationship is an explicit finding for the
 calling pipeline, never permission to create the resource as test setup. A Task cites each
 thing it builds by its item id in `requirementIds`, exactly as the repository context names it.
 An item whose `state` is `built` carries the verified flag, built and tested as the matrix

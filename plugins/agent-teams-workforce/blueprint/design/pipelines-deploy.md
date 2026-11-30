@@ -61,14 +61,14 @@ merged and the Story closed.
 detail in the sections that follow.
 **Sources:** the owner: "keeper is what knows to deploy a story."; the code, which is the source for
 `keeper.py` and `supervisor.py`: `keeper.py` runs `supervisor.py`, whose deploy lane
-(`selection.select_deploy`, `storyorder.gate`) takes a Story only when it has at least one Task
-and every Task of it is closed (`storyorder.deployable`), before any deploy step, `cdk` command or
+(`selection.select_deploy`, `storyscope.deploys`) takes a Story, whatever its status while it is open, only when it has at least one Task
+and every Task of it is closed (`storyscope.deployable`), before any deploy step, `cdk` command or
 agent runs; a Story with no Task is never deployed. Elaboration creates a Story bead only in the
 transaction that creates its Tasks (`beadwrite.write_story_tasks`), and its done rule closes, with
 reason "no Tasks", any open Story of the Epic left with no Task, blocked or not, after moving each
 bead that waits for it onto what it waits for. It takes one
 Story at a time per repository, and runs its deploy through `storydeploy.run`, whose
-`deploy:close` step closes the Story bead (`ops/sdlc-automation/keeper.py`, `supervisor.py`, `selection.py`, `storyorder.py` and `storydeploy.py`); the requirements row for Deploy:
+`deploy:close` step closes the Story bead (`ops/sdlc-automation/keeper.py`, `supervisor.py`, `selection.py`, `storyscope.py` and `storydeploy.py`); the requirements row for Deploy:
 "A Story whose Tasks are all built" producing "The Story's repository published and deployed to
 the development environment and verified, the record of what was built, and one merged pull
 request" ([requirements/pipelines.md](../requirements/pipelines.md)); custom Python libraries,
@@ -668,7 +668,7 @@ agent a reason to be used.
 pipeline that blindly sends everything to ever agent", "I do prefer to spin up agents in headless
 claude sessions to do work, and then get out." and "i'm a huge fan of the contracs being
 deterministic in files and code"; `git-conventions.md` on the shepherd; the owner: "keeper is what
-knows to deploy a story."; `ops/sdlc-automation/keeper.py`, `supervisor.py`, `selection.py`, `storyorder.py` and `storydeploy.py`, for who starts the deploy and closes the Story.
+knows to deploy a story."; `ops/sdlc-automation/keeper.py`, `supervisor.py`, `selection.py`, `storyscope.py` and `storydeploy.py`, for who starts the deploy and closes the Story.
 
 | Role | Who fills it | Reason it is used |
 |---|---|---|

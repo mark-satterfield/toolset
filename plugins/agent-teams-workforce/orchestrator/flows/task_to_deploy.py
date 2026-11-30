@@ -631,7 +631,7 @@ def _legacy_upstream_review(run: StepRun, review: dict[str, JsonValue], again: s
         OutputContract(CONTRACTS / "build-suite-review.schema.json", "suiteReview"),
         "Reclassify the exact accepted failing suite using current source and the accepted upstreamMissing facts. "
         "Those historical facts are evidence to check, not proof of current missing readiness. "
-        "Choose upstream only when another repository's output must be built, published or deployed; "
+        "Choose upstream only when another Task's output must be built or its package published; "
         "choose implementation for work this Task owns. Preserve the exact suiteEvidence; do not execute tests.",
         followups=(_new(again, "Act on the current failure ownership", {"upstreamClassified": True}),),
     )
