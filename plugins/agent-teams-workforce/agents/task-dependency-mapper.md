@@ -82,9 +82,9 @@ the exact suite runs again with a new assessment once what the Task waits for is
 
 ## In a correction: what exists for one missing output
 
-The `elaboration-correction` flow hands you one correction record and
-`correction-scope.schema.json` from pipeline-contracts. Its `need` names one output that a waiting
-Task needs, as code or in a published package. For a `release` record, the output is the release of
+The `elaboration-correction` flow hands you one correction problem and
+`correction-scope.schema.json` from pipeline-contracts, and names the record that holds the problem
+with its evidence. Its `need` names one output that a Task in `waiting` needs, as code or in a published package. For a `release` record, the output is the release of
 the finished code its `tasks` built. Read the Tasks, the design documents and the specifications
 that the record's matrix entries lead to, and state only what exists for exactly that output:
 
