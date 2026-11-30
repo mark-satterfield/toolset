@@ -80,6 +80,25 @@ The caller checks each entry by itself and records it for the elaboration lane, 
 cycles and writes the dependencies and the missing work. The Task's build slot is released, and
 the exact suite runs again with a new assessment once what the Task waits for is there.
 
+## In a correction: what exists for one missing output
+
+The `elaboration-correction` flow hands you one correction record and
+`correction-scope.schema.json` from pipeline-contracts. Its `need` names one output that a waiting
+Task needs, as code or in a published package. For a `release` record, the output is the release of
+the finished code its `tasks` built. Read the Tasks, the design documents and the specifications
+that the record's matrix entries lead to, and state only what exists for exactly that output:
+
+- `existingTask`: the Task, finished or not, whose own work builds exactly the output. A Task that
+  builds another part of the same matrix entry does not, and a Task that waits for the record never does.
+  When the record names matrix entries, the Task must be recorded as building one of them.
+- `designHeadings` and `specificationCriteria`: each place that states the output, with the exact
+  text. A criterion that states only related behavior is not one.
+- `designGap`: the fact the output needs and the design does not state, or states wrongly. Never
+  decide that fact: the solutions architect does.
+
+Read every file you cite. The flow refuses a citation it cannot find in its file. Write nothing
+but the output file.
+
 ## The edge test
 
 An edge from Task A to Task B says B cannot be built until A is built, because B's build

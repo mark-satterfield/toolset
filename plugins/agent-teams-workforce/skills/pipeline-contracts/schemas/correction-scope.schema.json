@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "agent-teams-workforce/skills/pipeline-contracts/schemas/correction-scope.schema.json",
+  "title": "Correction scope",
+  "description": "What already exists for one output a correction record needs. The task-dependency-mapper writes it for the elaboration-correction flow; orchestrator/flows/correction_resolve.py checks every file, heading, criterion and Task it cites.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "existingTask",
+    "designHeadings",
+    "designGap",
+    "specificationCriteria",
+    "repository",
+    "evidence"
+  ],
+  "properties": {
+    "existingTask": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "description": "The Task, finished or not, whose own work builds exactly the output; null when none does. Owning the same matrix entry is not enough."
+    },
+    "designHeadings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "file",
+          "heading",
+          "text"
+        ],
+        "description": "A heading of an approved design document, exactly as its line reads, whose text states the output's design.",
+        "properties": {
+          "file": {
+            "type": "string",
+            "pattern": "^/"
+          },
+          "heading": {
+            "type": "string",
+            "minLength": 1
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The exact text that states it."
+          }
+        }
+      }
+    },
+    "designGap": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "description": "The design fact the output needs and no document states, or states wrongly; null when the design is complete."
+    },
+    "specificationCriteria": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "file",
+          "criterion",
+          "text"
+        ],
+        "description": "An acceptance criterion, such as AC-3, that states exactly the output (for a release, its publication).",
+        "properties": {
+          "file": {
+            "type": "string",
+            "pattern": "^/"
+          },
+          "criterion": {
+            "type": "string",
+            "minLength": 1
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The exact text that states it."
+          }
+        }
+      }
+    },
+    "repository": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "description": "The name of the repository that builds the output; null when the documents name none."
+    },
+    "evidence": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "What was read, and what it shows."
+    }
+  }
+}

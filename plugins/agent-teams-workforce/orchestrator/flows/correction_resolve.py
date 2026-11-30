@@ -1,0 +1,331 @@
+"""``correction.resolve``: decide, from what exists now, what one correction record still needs.
+
+There are four plans. ``edge``: Tasks already provide the output, so only the dependencies are
+missing. ``text``: one wrong text is corrected with its copies. ``specified``: a specification
+already states the missing work. ``unspecified``: none does.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import TYPE_CHECKING, Final, Literal, TypedDict
+
+from orchestrator.core import portfolio_bootstrap  # ruff: ignore[unused-import] - Install shared contract paths.
+
+# isort: split
+import strictschema
+from driver_surface_types import ARCH_PATH_ENV
+from matrixsync import vault_root
+from regression import criteria_ids
+from typeguard import check_type
+
+from orchestrator.core import corrections
+from orchestrator.core.agents import strict_json
+from orchestrator.core.handback_contract import OTHER_CAUSE
+from orchestrator.core.io import JsonValue, json_object
+from orchestrator.core.journal_steps import (
+    AgentLaunch,
+    Completion,
+    NewStep,
+    StepGroup,
+    StepRun,
+    file_artifact,
+    value_artifact,
+)
+from orchestrator.core.models import StepError
+from orchestrator.core.tools import env_path
+from orchestrator.flows import producers
+from orchestrator.flows.correction_state import (
+    APPLY,
+    DESIGN,
+    PLAN,
+    REGISTRY,
+    RESOLVE,
+    SPECIFICATION,
+    TASKS,
+    attempt_artifact,
+    read_facts,
+    record_file,
+    runs_folder,
+    work_folder,
+)
+from orchestrator.flows.elaboration_files import MAPPER
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    import beadgraph
+    from step_journal_contract import StepPlan
+
+    from orchestrator.core.corrections import Correction, Facts
+    from orchestrator.core.models import OutputValidator
+
+SCOPE_SCHEMA: Final[Path] = (
+    Path(__file__).resolve().parents[2] / "skills" / "pipeline-contracts" / "schemas" / "correction-scope.schema.json"
+)
+SCOPE: Final = "correction scope"
+RECORD: Final = "correction record"
+JOURNALS: Final = "step-journals"
+
+type PlanName = Literal["edge", "text", "specified", "unspecified"]
+
+PURPOSES: Final[dict[str, tuple[str, str]]] = {
+    DESIGN: ("Correct the design fact", "The design states what the correction needs"),
+    SPECIFICATION: ("Write the specification text", "The specification states what the correction needs"),
+    TASKS: ("Write the missing Task", "A Task builds the output"),
+    APPLY: ("Apply the correction", "Everything the correction wrote is in place and the record is done"),
+}
+
+
+class Plan(TypedDict):
+    """What a correction does: its plan, the Tasks that already provide the output, and its scope file."""
+
+    plan: PlanName
+    producers: list[str]
+    builtBy: str | None
+    scope: str | None
+
+
+class Cited(TypedDict):
+    """The existing text and Task a scope names."""
+
+    existingTask: str | None
+    designGap: str | None
+    specificationCriteria: list[dict[str, str]]
+    designHeadings: list[dict[str, str]]
+    repository: str | None
+
+
+def _steps(plan: Plan, keys: Sequence[str]) -> Completion:
+    """Record a plan and plan its steps.
+
+    Returns:
+        The completion, without the artifacts of the step that decided the plan.
+
+    """
+    described: list[StepPlan] = [
+        {"description": PURPOSES[key][0], "purpose": PURPOSES[key][1], "script": key, "inputs": []} for key in keys
+    ]
+    handed: dict[str, JsonValue] = json_object(dict(plan))
+    return Completion(
+        artifacts=(value_artifact(PLAN, handed),),
+        add=(StepGroup(tuple(NewStep(step, handed) for step in described)),),
+    )
+
+
+def _stage(record: Correction) -> str:
+    return str(json_object(record["need"]).get("requiredStage", ""))
+
+
+def _provider(facts: Facts, record: Correction, task: str, journals: Path) -> str | None:
+    """Name the Task a consumer of a Task's output depends on.
+
+    Returns:
+        The Task itself, or for a published output the Task that releases it; None when none does.
+
+    """
+    found: beadgraph.Bead = facts.graph.beads[task]
+    return producers.releasing(facts.graph, found, journals) if _stage(record) == "published" else task
+
+
+def _known(record: Correction) -> list[str]:
+    """Name the Tasks already known to provide the output.
+
+    Returns:
+        The Tasks an earlier attempt wrote, else those the build lane had already written.
+
+    """
+    written: list[str] = record["result"]["tasks"] if record["result"] else []
+    return written or (record["carried"]["producers"] if record["carried"] else [])
+
+
+def _provided(facts: Facts, record: Correction, journals: Path) -> list[str]:
+    """Name the Tasks beads already shows to provide the output.
+
+    Returns:
+        Each Task to depend on, once; empty when that takes reading the owner's documents or new work.
+
+    Raises:
+        StepError: An ``edge`` record names a producer that is no Task.
+
+    """
+    named: dict[str, JsonValue] = json_object(record["key"])
+    if record["kind"] == "edge":
+        producer: str = str(named["producer"])
+        if not _is_task(facts, producer):
+            raise StepError(RESOLVE, OTHER_CAUSE, (f"the producer {producer} is no Task",))
+        return [producer]
+    tasks: list[str] = check_type(named["tasks"], list[str]) if record["kind"] == "release" else _known(record)
+    found: list[str | None] = [
+        _provider(facts, record, task, journals) if _is_task(facts, task) else None for task in tasks
+    ]
+    provided: list[str] = [task for task in found if task is not None]
+    return sorted(set(provided)) if len(provided) == len(found) else []
+
+
+def _is_task(facts: Facts, task: str) -> bool:
+    return task in facts.graph.beads and facts.graph.beads[task].kind == "task"
+
+
+@REGISTRY.script_step(RESOLVE)
+def resolve(run: StepRun) -> Completion:
+    """Read the record, beads and the matrix again, and plan what the record still needs.
+
+    Returns:
+        The attempt with a plan and its steps; or with one mapper session, when only the owner's
+        documents can say what exists.
+
+    """
+    path: Path = record_file(run)
+    record: Correction = corrections.read(path)
+    facts: Facts = read_facts(run.tools, RESOLVE)
+    attempt = attempt_artifact(run)
+    if record["kind"] == "wrong-spec":
+        design: bool = Path(str(json_object(record["need"])["file"])).is_relative_to(facts.architecture)
+        text: Plan = {"plan": "text", "producers": [], "builtBy": None, "scope": None}
+        planned: Completion = _steps(text, [*([DESIGN] if design else []), SPECIFICATION, APPLY])
+        return Completion(artifacts=(attempt, *planned.artifacts), add=planned.add)
+    found: list[str] = _provided(facts, record, runs_folder(run) / JOURNALS)
+    if found:
+        planned = _steps({"plan": "edge", "producers": found, "builtBy": None, "scope": None}, [APPLY])
+        return Completion(artifacts=(attempt, *planned.artifacts), add=planned.add)
+    mapper: StepPlan = {
+        "description": "Find what already exists for the missing output",
+        "purpose": "Only work and text that do not exist yet are written",
+        "agent": MAPPER,
+        "inputs": [],
+    }
+    return Completion(artifacts=(attempt,), add=(StepGroup((NewStep(mapper),)),))
+
+
+def _cited(stated: Sequence[dict[str, str]], name: str, roots: tuple[Path, ...]) -> list[str]:
+    """Check that each cited text and its heading or criterion is in its file.
+
+    Returns:
+        What is wrong with each citation that is refused.
+
+    """
+    problems: list[str] = []
+    for row in stated:
+        file: Path = Path(row["file"]).resolve()
+        inside: bool = file.is_file() and any(file.is_relative_to(root) for root in roots)
+        content: str = file.read_text(encoding="utf-8") if inside else ""
+        names: set[str] = criteria_ids(content) if name == "criterion" else set(content.splitlines())
+        if row[name] not in names or row["text"] not in content:
+            problems.append(f"{row['file']} is no document that holds {row[name]!r} and this exact text: {row['text']}")
+    return problems
+
+
+def _wrong_task(task: str | None, facts: Facts, record: Correction) -> list[str]:
+    """Check the Task a scope says builds the output.
+
+    Returns:
+        Why it cannot be that Task; empty when it can, or when the scope names none.
+
+    """
+    if task is None:
+        return []
+    if not _is_task(facts, task) or task in {row["task"] for row in record["waiting"]}:
+        return [f"existingTask {task} is no Task, or it waits for this record"]
+    entries: list[str] = record["need"]["matrixIds"]
+    building: set[str] = {found.task for entry in entries for found in facts.builders.get(entry, [])}
+    if entries and task not in building:
+        return [f"existingTask {task} builds none of {', '.join(entries)}"]
+    return []
+
+
+def scope_check(record: Correction, facts: Facts, roots: tuple[Path, ...]) -> OutputValidator:
+    """Build the check of the mapper's scope: its contract, then every file, text and Task it cites.
+
+    Args:
+        record: The record.
+        facts: The tracker and the matrix the cited Task is checked against.
+        roots: The real folders a cited document may be in.
+
+    Returns:
+        A check that raises ``ValueError``, or ``jsonschema.ValidationError``; both send the
+        session to its one correction.
+
+    """
+
+    def check(path: Path) -> dict[str, JsonValue]:
+        document: dict[str, JsonValue] = strict_json(path)
+        strictschema.validate(document, strict_json(SCOPE_SCHEMA), location=SCOPE_SCHEMA)
+        scope: Cited = _scope(document)
+        problems: list[str] = [
+            *_cited(scope["designHeadings"], "heading", roots),
+            *_cited(scope["specificationCriteria"], "criterion", roots),
+            *_wrong_task(scope["existingTask"], facts, record),
+        ]
+        if problems:
+            message: str = "; ".join(problems)
+            raise ValueError(message)
+        return document
+
+    return check
+
+
+def _scope(document: dict[str, JsonValue]) -> Cited:
+    return check_type({name: document[name] for name in Cited.__annotations__}, Cited)
+
+
+def planned_from(scope: Cited, provider: str | None, path: Path) -> tuple[Plan, list[str]]:
+    """Choose the plan and the steps that follow from a checked scope.
+
+    Args:
+        scope: The scope.
+        provider: The Task a consumer of the existing Task's output depends on, if there is one.
+        path: The scope's file.
+
+    Returns:
+        The plan, and the keys of its steps in order.
+
+    """
+    plan: Plan = {
+        "plan": "edge",
+        "producers": [provider] if provider else [],
+        "builtBy": scope["existingTask"],
+        "scope": str(path),
+    }
+    if provider:
+        return plan, [APPLY]
+    if scope["designGap"] is None and scope["specificationCriteria"]:
+        return {**plan, "plan": "specified"}, [TASKS, APPLY]
+    design: list[str] = [DESIGN] if scope["designGap"] else []
+    return {**plan, "plan": "unspecified"}, [*design, SPECIFICATION, TASKS, APPLY]
+
+
+@REGISTRY.agent_step(MAPPER)
+def mapper(run: StepRun) -> AgentLaunch:
+    """Build the session that finds what already exists for a record's output.
+
+    Returns:
+        The launch: the scope as output, checked against its contract, the documents, beads and
+        the matrix.
+
+    """
+    path: Path = record_file(run)
+    record: Correction = corrections.read(path)
+    facts: Facts = read_facts(run.tools, MAPPER)
+    roots: tuple[Path, ...] = (
+        vault_root(env_path(ARCH_PATH_ENV)).resolve(),
+        runs_folder(run).resolve(),
+    )
+
+    def accept(accepted: StepRun, output: Path) -> Completion:
+        scope: Cited = _scope(strict_json(output))
+        task: str | None = scope["existingTask"]
+        provider: str | None = (
+            None if task is None else _provider(facts, record, task, runs_folder(accepted) / JOURNALS)
+        )
+        planned: Completion = _steps(*planned_from(scope, provider, output))
+        return Completion(artifacts=(file_artifact(SCOPE, output), *planned.artifacts), add=planned.add)
+
+    return AgentLaunch(
+        output=work_folder(run) / "scope.json",
+        validate=scope_check(record, facts, roots),
+        outcome="What already exists for the output this correction record needs.",
+        accept=accept,
+        add_dirs=(run.journal_path.parent, *roots),
+        files=((RECORD, path),),
+    )

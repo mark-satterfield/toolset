@@ -362,6 +362,22 @@
       ]
     },
     {
+      "output": "correction scope",
+      "agents": [
+        "task-dependency-mapper"
+      ],
+      "schema": "skills/pipeline-contracts/schemas/correction-scope.schema.json",
+      "pointer": "file",
+      "code": "orchestrator/flows/correction_resolve.py",
+      "anchors": [
+        "SCOPE_SCHEMA",
+        "@REGISTRY.agent_step(MAPPER)"
+      ],
+      "launches": [
+        "mapper"
+      ]
+    },
+    {
       "output": "cross-Story Task dependencies",
       "agents": [
         "task-dependency-mapper"

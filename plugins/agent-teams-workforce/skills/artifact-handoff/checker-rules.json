@@ -596,6 +596,39 @@
       ]
     },
     {
+      "checker": "correction scope",
+      "output": "the mapper's correction scope",
+      "agents": [
+        "task-dependency-mapper"
+      ],
+      "functions": [
+        "orchestrator/flows/correction_resolve.py#scope_check",
+        "orchestrator/flows/correction_resolve.py#scope_check.check",
+        "orchestrator/flows/correction_resolve.py#_cited",
+        "orchestrator/flows/correction_resolve.py#_wrong_task"
+      ],
+      "rules": [
+        {
+          "id": "citations",
+          "enforced": "is no document that holds",
+          "home": "agents/task-dependency-mapper.md",
+          "stated": "The flow refuses a citation it cannot find in its file."
+        },
+        {
+          "id": "waiting-task",
+          "enforced": "is no Task, or it waits for this record",
+          "home": "agents/task-dependency-mapper.md",
+          "stated": "a Task that waits for the record never does"
+        },
+        {
+          "id": "building-task",
+          "enforced": "builds none of",
+          "home": "agents/task-dependency-mapper.md",
+          "stated": "the Task must be recorded as building one of them"
+        }
+      ]
+    },
+    {
       "checker": "cross-Story Task dependencies",
       "output": "the mapper's cross-Story dependency file",
       "agents": [

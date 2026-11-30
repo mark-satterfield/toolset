@@ -14,11 +14,12 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
 #: SHA-256 of the schema and composites.json this module was generated from.
-SOURCE_SHA256: Final[str] = "cf0b3ff28f33c91119bbc82ddaf00eace08705b1f05d16dda0e3c0b0b65fc5ee"
+SOURCE_SHA256: Final[str] = "da1e033c4310edb17541387d97741473c888d97f809035d4c451d880e8ada344"
 
 #: Every composite id, active then retired.
 type CompositeId = Literal[
     "prd-to-spec",
+    "elaboration-correction",
     "task-to-deploy",
     "story-deploy",
     "story-deploy-fix",
@@ -32,6 +33,7 @@ type CompositeId = Literal[
     "wsjf-scoring",
 ]
 PRD_TO_SPEC: Final[CompositeId] = "prd-to-spec"
+ELABORATION_CORRECTION: Final[CompositeId] = "elaboration-correction"
 TASK_TO_DEPLOY: Final[CompositeId] = "task-to-deploy"
 STORY_DEPLOY: Final[CompositeId] = "story-deploy"
 STORY_DEPLOY_FIX: Final[CompositeId] = "story-deploy-fix"
@@ -57,6 +59,11 @@ type PhaseId = Literal[
     "task-edges",
     "finish",
     "run-ledger",
+    "resolve",
+    "design",
+    "specification",
+    "tasks",
+    "apply",
     "workspace",
     "infra-intent",
     "regression-scope",
@@ -152,6 +159,18 @@ COMPOSITES: Final[Mapping[CompositeId, CompositeSpec]] = MappingProxyType({
         "sets": frozenset({"orchestrated", "elaboration"}),
         "openingKind": "epic",
     },
+    ELABORATION_CORRECTION: {
+        "runner": "orchestrator",
+        "phases": (
+            {"id": "resolve", "title": "Resolve"},
+            {"id": "design", "title": "Design"},
+            {"id": "specification", "title": "Specification"},
+            {"id": "tasks", "title": "Tasks"},
+            {"id": "apply", "title": "Apply"},
+        ),
+        "sets": frozenset({"orchestrated"}),
+        "openingKind": "epic",
+    },
     TASK_TO_DEPLOY: {
         "runner": "orchestrator",
         "phases": (
@@ -240,6 +259,7 @@ EVENT_PHASES: Final[Mapping[CompositeId, tuple[PhaseId, ...]]] = MappingProxyTyp
 #: The orchestrated set.
 ORCHESTRATED: Final[frozenset[CompositeId]] = frozenset({
     PRD_TO_SPEC,
+    ELABORATION_CORRECTION,
     TASK_TO_DEPLOY,
     STORY_DEPLOY_FIX,
     DEPLOY_MECHANISM,
@@ -276,6 +296,7 @@ KNOWN: Final[frozenset[CompositeId]] = frozenset(COMPOSITES) | RETIRED
 #: Composite -> the kind of bead it opens a run budget for.
 OPENING_KIND: Final[Mapping[CompositeId, OpeningKind]] = MappingProxyType({
     PRD_TO_SPEC: "epic",
+    ELABORATION_CORRECTION: "epic",
     TASK_TO_DEPLOY: "task",
 })
 

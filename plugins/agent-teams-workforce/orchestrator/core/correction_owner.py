@@ -20,6 +20,7 @@ from matrixquery import ATTR_PRD, ATTR_PRD_PATH
 from matrixshared import BASIS_OWNS
 from matrixstore import ATTR_BASIS, ID_SEPARATOR
 from matrixtraverse import RuleReach, rule_reach
+from step_journal_contract import JOURNAL_SUFFIX
 from typeguard import check_type
 
 from .corrections import EdgeKey, ReleaseNeed, WrongSpecNeed
@@ -35,6 +36,37 @@ ARTIFACTS_FOLDER: Final = "artifacts"
 SPECIFICATIONS_FOLDER: Final = "specs"
 TRD_SUFFIX: Final = "-trd"
 HEADING_SEPARATOR: Final = "#"
+JOURNALS_FOLDER: Final = "correction-journals"
+WORK_FOLDER: Final = "work"
+
+
+def journal_folder(runs: Path, record: str) -> Path:
+    """Name the folder of one record's correction.
+
+    Args:
+        runs: The folder that holds the step journals' folder.
+        record: The record's id.
+
+    Returns:
+        The folder of its journal and of what its steps write.
+
+    """
+    return runs / JOURNALS_FOLDER / record
+
+
+def started_epic(runs: Path, record: str) -> str | None:
+    """Name the Epic a record's correction already started under, which finishes it.
+
+    Args:
+        runs: The folder that holds the step journals' folder.
+        record: The record's id.
+
+    Returns:
+        The Epic its journal is named for; None when it has no journal.
+
+    """
+    held: list[Path] = sorted(journal_folder(runs, record).glob(f"*{JOURNAL_SUFFIX}"))
+    return held[0].name.removesuffix(JOURNAL_SUFFIX) if held else None
 
 
 def _under(file: Path, folder: str) -> str | None:
