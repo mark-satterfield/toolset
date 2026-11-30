@@ -22,6 +22,7 @@ from driver_surface_types import REGRESSION_TIMEOUT_DEFAULT, REGRESSION_TIMEOUT_
 from typeguard import check_type
 
 from orchestrator.core import step_journal
+from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.io import JsonValue, json_object, write_json
 from orchestrator.core.journal_registry import Registry
 from orchestrator.core.journal_steps import Completion, NewStep, StepGroup, StepRun, file_artifact, value_artifact
@@ -60,7 +61,10 @@ from orchestrator.flows.elaboration_files import project_root
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from contracts import JsonInput
     from step_journal_contract import Artifact, ValueArtifact
+
+    from orchestrator.core.tools import CommandResult
 
 REMAP: Final = ("build:regression-remap", "build:regression-map-review", "build:regression-verify")
 """The steps that map, review and verify the final regression evidence again."""
@@ -123,11 +127,31 @@ def _carried(run: StepRun, errors: list[str], evidence: Path | None) -> ValueArt
     return build_carried.carry("regressionEvidence", findings, CARRY_REASON)
 
 
+def regression_document(run: StepRun, output: Path, result: CommandResult) -> dict[str, JsonValue]:
+    """Read what regression.py reported, which exits 0 with ``ok`` false for the problems it finds.
+
+    A checker that itself stopped, or wrote no result file, fails the step with its whole output as evidence.
+
+    Args:
+        run: The step that ran it.
+        output: The result file it was told to write.
+        result: The finished command.
+
+    Returns:
+        Its reported result.
+
+    """
+    if result.exit or not output.is_file():
+        facts: dict[str, JsonInput] = {**result.to_json(), "output": str(output), "outputWritten": output.is_file()}
+        raise run.tools.failure(check_type(run.step["script"], str), OTHER_CAUSE, facts)
+    return json_object(json.loads(result.stdout))
+
+
 def _regression(run: StepRun, mode: str, plan: Path, extra: list[str]) -> tuple[Path, dict[str, JsonValue]]:
     """Call the existing regression contract checker without a model session.
 
     Returns:
-        Evidence file and its exact result, including failure facts.
+        Evidence file and its exact result; a checker that stopped fails the step (:func:`regression_document`).
 
     """
     tree: Path = _workspace(run).tree
@@ -150,8 +174,7 @@ def _regression(run: StepRun, mode: str, plan: Path, extra: list[str]) -> tuple[
         timeout=seconds(REGRESSION_TIMEOUT_ENV, float(REGRESSION_TIMEOUT_DEFAULT)),
         check=False,
     )
-    document: dict[str, JsonValue] = json_object(json.loads(result.stdout))
-    return output, document
+    return output, regression_document(run, output, result)
 
 
 def _scope(run: StepRun, final: bool) -> Completion:

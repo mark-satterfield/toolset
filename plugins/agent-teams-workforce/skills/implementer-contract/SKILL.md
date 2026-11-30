@@ -75,6 +75,14 @@ reference (`contractRef`), and carry on with the rest of the work:
 - `defect`: it is wrong on its own terms.
 - `missing-config`: its fixtures lack configuration the contract now requires.
 
+## Tooling files you never edit
+
+The build commits only product files. Never edit `AGENTS.md`, `CLAUDE.md`, `.claude/`, `.agents/`, `.beads/`,
+`.code-checks/`, `.pre-commit-config.yaml` or another checker configuration file the repository's checks
+sync writes, or the checker settings inside `pyproject.toml`, `setup.cfg`, `tsconfig.json` or the Taskfile's
+`lint` task. An uncommitted `.pre-commit-config.yaml` makes the commit hooks refuse the whole Task. When the
+work needs such a change, leave the file as it is and name the change in `toolingChanges`.
+
 ## Missing prerequisites
 
 The build develops unbuilt prerequisite packages, stacks, parameters, tables and services that
@@ -112,5 +120,7 @@ Return, to the output schema the caller gives:
 - `evidence`: actual suite and targeted execution evidence, including failures.
 - `testIssues`: tests that need their author's ruling against the full contract.
 - `prerequisites`: prerequisite work developed in its owning repository, with worktree and evidence.
+- `toolingChanges`: each tooling change the work needs, when there is one: the path, the exact change and
+  what fails without it.
 
 The exact Python result contract is `skills/pipeline-contracts/schemas/build-implementation.schema.json`.

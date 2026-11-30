@@ -99,19 +99,44 @@ FAILURE_SUMMARY_LINES: Final = 12
 FAILURE_SUMMARY_LINE_CHARS: Final = 300
 
 
+def _reported_error(stdout: JsonInput) -> str:
+    """Read the error a command reports in its JSON output.
+
+    Returns:
+        The ``error``, or the ``errors`` one a line, of a command whose whole output is one JSON object;
+        empty when it reports none.
+
+    """
+    if not isinstance(stdout, str):
+        return ""
+    try:
+        document: object = json.loads(stdout)
+    except json.JSONDecodeError:
+        return ""
+    if not isinstance(document, dict):
+        return ""
+    reported: object = document.get("error") or document.get("errors")
+    entries: list[object] = reported if isinstance(reported, list) else [reported]
+    return "\n".join(entry if isinstance(entry, str) else json.dumps(entry) for entry in entries if entry)
+
+
 def _failure_summary(facts: Mapping[str, JsonInput]) -> str:
-    """State a failure in its tool's own words: the first lines of its error output, else its output.
+    """State a failure in its tool's own words.
 
     Args:
         facts: The failure's recorded facts (a command result's ``stderr`` and ``stdout``, or an ``exception``).
 
     Returns:
-        At most FAILURE_SUMMARY_LINES non-blank lines, each cut to FAILURE_SUMMARY_LINE_CHARS; empty
-        when the facts hold no text.
+        The error a JSON output reports (:func:`_reported_error`), else the first lines of the error output,
+        else of the output: at most FAILURE_SUMMARY_LINES non-blank lines, each cut to
+        FAILURE_SUMMARY_LINE_CHARS; empty when the facts hold no text.
 
     """
-    for key in ("stderr", "stdout", "exception"):
-        text: JsonInput = facts.get(key)
+    texts: tuple[JsonInput, ...] = (
+        _reported_error(facts.get("stdout")),
+        *(facts.get(key) for key in ("stderr", "stdout", "exception")),
+    )
+    for text in texts:
         lines: list[str] = [line.strip() for line in text.splitlines() if line.strip()] if isinstance(text, str) else []
         if lines:
             return "\n".join(line[:FAILURE_SUMMARY_LINE_CHARS] for line in lines[:FAILURE_SUMMARY_LINES])

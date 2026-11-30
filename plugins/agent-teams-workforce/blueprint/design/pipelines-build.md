@@ -52,6 +52,20 @@ in the current tree, and each source's hash is keyed by that repository-relative
 outside the repository (a vault document, a spec in the control repository) stays absolute. A
 ledger written with absolute worktree paths therefore resolves without being edited.
 
+A Task may delete an in-repository source of its approved scope. The final mapping keeps it, because the
+scope may not change, and neither `check` of that mapping nor `verify` requires the file; the ledger
+leaves it out, and `prepare` leaves out a ledger source the repository no longer holds. `validate` requires
+every source, and reports an absent one as an error.
+
+The ledger keeps only the layers each requirement needs, which are all a later plan is held to; it has
+to stay under the repository's file size check. `prepare` hands the assessor each layer the ledger
+leaves out as not required, so no session assesses it again.
+
+`regression.py` exits 0 with `ok` false for the problems it finds. A non-zero exit means the checker
+stopped before it could judge: it writes its error to the output file where it can, and the step fails
+with the command's whole output as its evidence. `journal_changes.apply_completion` refuses a step
+result that records a file that does not exist.
+
 `build_workspace.py` calls the existing git utilities directly to create or reuse the Story's
 worktree and independently confirm its repository and branch. Every command pins its working
 directory. A Task cannot commit on the default branch or detached HEAD.
@@ -454,12 +468,17 @@ mapped test that passed in it, so what a Task builds binds every later Task. Rep
 `build:refactor-snapshot`), the fixes the hooks made to the paths the commit staged are staged again, the step
 records `commitHookRejection` (the failing hook ids and their trimmed output), `build:hook-fix` hands those
 findings to `lint-finding-fixer` (smallest change, suite kept green, no rule suppressed or reconfigured) and the
-step commits again. That is the step's one correction round in the Task's journal (`build_hooks.py`). When the
+step commits again. That is the step's one correction round in the Task's journal (`build_hooks.py`); a
+recorded rejection whose `build:hook-fix` step is not done is no round. When the
 hooks reject it again, nothing is committed: the step records a `commit-hook-rejected` finding naming the
 remaining hook findings and the Task hands back `stopped-until-changed`, no failure; the driver holds it until
-its Story worktree changes and the next dispatch commits again. Any other git failure of the commit, remaining
+its Story worktree changes and the next dispatch commits again. An uncommitted change to a tracked
+`.pre-commit-config.yaml` makes pre-commit refuse every commit, and no fixer may change that file, so the
+checkpoint stages and commits nothing and the Task is held the same way at once, its finding naming the file
+and the route its change takes. An implementer never edits a tooling file: it names the change it needs in
+`toolingChanges`, and the build records each as a `tooling-change-needed` finding. Any other git failure of the commit, remaining
 product changes, or modified preserved tooling after the hook is a recorded work failure. A failed command's
-message states the command's own error output first and its evidence file last. Hooks are never bypassed.
+message states the error its JSON output reports, else its own error output, first and its evidence file last. Hooks are never bypassed.
 
 Story checkpoints commit explicit product paths only. Instruction files, `.claude/`, and canonical
 code-check configuration are Tier 2, including checker-owned sections of mixed configuration

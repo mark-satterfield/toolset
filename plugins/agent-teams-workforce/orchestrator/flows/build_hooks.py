@@ -3,21 +3,25 @@
 When the hooks reject a checkpoint commit (``build:commit`` or ``build:refactor-snapshot``), the
 committing step records the rejection (``commitHookRejection``: the failing hook ids, their trimmed
 output and the command evidence), ``build:hook-fix`` hands those findings to ``lint-finding-fixer``,
-and the step commits again. That is the one correction round the step gets in the Task's journal.
+and the step commits again. That is the one correction round the step gets in the Task's journal; a
+rejection no fixer worked on is no round.
 
 When the hooks reject the step's commit again, nothing is committed: the step records a
 ``commit-hook-rejected`` finding naming the remaining hook findings and raises
-:class:`CommitHookHeldError`, which :func:`held_handback` turns into the Task's
-``stopped-until-changed`` handback. That handback is no failure; the driver holds the Task until
+:class:`CommitHeldError`, which :func:`held_handback` turns into the Task's
+``stopped-until-changed`` handback. An uncommitted hook configuration in the worktree, which makes
+pre-commit refuse every commit, holds the Task the same way at once (:func:`configuration_held`):
+no fixer may change it. That handback is no failure; the driver holds the Task until
 its Story worktree changes, and the next dispatch commits again.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, NoReturn
 
 from typeguard import check_type
 
+from orchestrator.core import step_journal
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.io import JsonValue, json_object
 from orchestrator.core.journal_steps import Completion, StepGroup, StepRun, value_artifact
@@ -31,14 +35,14 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from orchestrator.core.models import RunContext
-    from orchestrator.flows.build_workspace import HookRejectionError
+    from orchestrator.flows.build_workspace import HookConfigurationError, HookRejectionError
 
 HOOK_REJECTION: Final = "commitHookRejection"
 """The artifact a committing step records for its hooks' rejection: hook ids, trimmed output, evidence."""
 FIX_STAGE: Final = "build:hook-fix"
 FIXER: Final = "lint-finding-fixer"
 HELD_STAGE: Final = "stopped-until-changed"
-"""The handback stage of a Task whose commit its hooks still reject after its correction round."""
+"""The handback stage of a Task whose commit cannot be made until its Story worktree changes."""
 HEADLINE_REPORT_LINES: Final = 12
 
 
@@ -56,24 +60,54 @@ def _held_headline(bead: str, rejection: HookRejectionError) -> str:
     )
 
 
-class CommitHookHeldError(StepError):
-    """The hooks still reject a checkpoint commit after its one correction round; the Task is held."""
+class CommitHeldError(StepError):
+    """A checkpoint commit cannot be made until the Story worktree changes; the Task is held."""
 
-    def __init__(self, headline: str, rejection: HookRejectionError) -> None:
-        """Attach the held Task's headline and the rejected commit's evidence."""
+    def __init__(self, headline: str, cause: StepError) -> None:
+        """Attach the held Task's headline and the last evidence of what prevents the commit."""
         self.headline: str = headline
-        super().__init__(rejection.stage, OTHER_CAUSE, (headline, *rejection.evidence[-1:]))
+        super().__init__(cause.stage, OTHER_CAUSE, (headline, *cause.evidence[-1:]))
+
+
+def _hold(run: StepRun, headline: str, cause: StepError) -> NoReturn:
+    """Record why the Task's commit cannot be made as a finding, and hold the Task.
+
+    Raises:
+        CommitHeldError: Always.
+
+    """
+    record_for_run(
+        run,
+        str(run.bead),
+        kind="commit-hook-rejected",
+        detail=headline,
+        evidence=tuple(cause.evidence[-1:]),
+    )
+    raise CommitHeldError(headline, cause) from cause
+
+
+def configuration_held(run: StepRun, blocked: HookConfigurationError) -> NoReturn:
+    """Hold the Task whose worktree's uncommitted hook configuration prevents its commit (:func:`_hold`)."""
+    _hold(run, f"{run.bead} is stopped until its Story worktree changes: {blocked.reason}", blocked)
 
 
 def _corrected(run: StepRun, script: str) -> bool:
     """Tell whether this committing step already had its correction round, in any dispatch.
 
     Returns:
-        True when an accepted step of the same script recorded a hook rejection.
+        True when an accepted step of the same script recorded a hook rejection and the fixer's step
+        it planned is done.
 
     """
+    fixed: set[str] = {
+        step["id"]
+        for step in step_journal.steps_in_order(run.journal())
+        if step.get("script") == FIX_STAGE and step["status"] == "done"
+    }
     return any(
-        step.get("script") == script and any(artifact["name"] == HOOK_REJECTION for artifact in step["artifacts"])
+        step.get("script") == script
+        and any(artifact["name"] == HOOK_REJECTION for artifact in step["artifacts"])
+        and not fixed.isdisjoint(step_journal.planned_by(step))
         for step in view_of(run).steps()
     )
 
@@ -86,24 +120,14 @@ def correction(run: StepRun, rejection: HookRejectionError) -> Completion:
         rejection: The repository's hooks' rejection, naming the failing hooks and their output.
 
     Returns:
-        The recorded rejection, the fixer's step and this step again.
-
-    Raises:
-        CommitHookHeldError: This step's commit already had its correction round; the remaining
-            findings are recorded as a ``commit-hook-rejected`` finding and nothing is committed.
+        The recorded rejection, the fixer's step and this step again. When this step's commit already
+        had its correction round, nothing is committed and the Task is held with the remaining
+        findings (:func:`_hold`).
 
     """
     script: str = check_type(run.step["script"], str)
     if _corrected(run, script):
-        headline: str = _held_headline(str(run.bead), rejection)
-        record_for_run(
-            run,
-            str(run.bead),
-            kind="commit-hook-rejected",
-            detail=headline,
-            evidence=tuple(rejection.evidence[-1:]),
-        )
-        raise CommitHookHeldError(headline, rejection) from rejection
+        _hold(run, _held_headline(str(run.bead), rejection), rejection)
     recorded: dict[str, JsonValue] = {
         "hooks": list(rejection.hooks),
         "output": rejection.report,
@@ -139,7 +163,7 @@ def fix(run: StepRun) -> Completion:
     )
 
 
-def held_handback(context: RunContext, journal: Path, held: CommitHookHeldError) -> dict[str, JsonValue]:
+def held_handback(context: RunContext, journal: Path, held: CommitHeldError) -> dict[str, JsonValue]:
     """State that the Task is held until its Story worktree changes, with no failure.
 
     Returns:

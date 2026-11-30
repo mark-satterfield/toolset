@@ -44,7 +44,13 @@ from orchestrator.flows import (
     build_prerequisites,
     build_repository_setup,
 )
-from orchestrator.flows.build_reviews import attach_reviews, correct_documents, refresh_sources, task_sources
+from orchestrator.flows.build_reviews import (
+    attach_reviews,
+    correct_documents,
+    refresh_sources,
+    regression_document,
+    task_sources,
+)
 from orchestrator.flows.build_sessions import OutputContract, accepted_steps, attach, latest, reasoned, view_of
 from orchestrator.flows.build_state import (
     CONTRACTS,
@@ -72,6 +78,7 @@ from orchestrator.flows.build_state import (
 )
 from orchestrator.flows.build_suite import declared_command, run_suite
 from orchestrator.flows.build_workspace import (
+    HookConfigurationError,
     HookRejectionError,
     Workspace,
     checkpoint,
@@ -238,7 +245,8 @@ def _setup_suite(run: StepRun, approved: Path) -> Completion | None:
 
     A setup failure is diagnosed while this dispatch has diagnoses left; once it has none, the
     failure is recorded as a ``prerequisite-carried`` finding with the setup evidence, and the
-    baseline is measured all the same (a baseline is evidence, not the Task's test).
+    baseline is measured all the same (a baseline is evidence, not the Task's test). A checker that
+    itself stopped fails the step (:func:`regression_document`).
 
     Returns:
         A prerequisite diagnosis when setup fails and can still be diagnosed, otherwise None.
@@ -267,8 +275,8 @@ def _setup_suite(run: StepRun, approved: Path) -> Completion | None:
         timeout=seconds(REGRESSION_TIMEOUT_ENV, float(REGRESSION_TIMEOUT_DEFAULT)),
         check=False,
     )
-    document: dict[str, JsonValue] = json_object(json.loads(result.stdout))
-    if result.exit != 0 or document.get("ok") is not True:
+    document: dict[str, JsonValue] = regression_document(run, output, result)
+    if document.get("ok") is not True:
         observation: dict[str, JsonValue] = {
             "source": "regression-setup",
             "setupPath": str(output),
@@ -1375,6 +1383,8 @@ def _snapshot(run: StepRun) -> Completion:
     workspace: Workspace = _workspace(run)
     try:
         checkpoint(run.tools, workspace, f"feat(build): checkpoint {run.bead}")
+    except HookConfigurationError as blocked:
+        build_hooks.configuration_held(run, blocked)
     except HookRejectionError as rejection:
         return build_hooks.correction(run, rejection)
     snapshot: dict[str, JsonValue] = git_operation(
@@ -1630,6 +1640,8 @@ def _commit(run: StepRun) -> Completion:
     title: str = check_type(bead.get("title") or run.bead, str)
     try:
         commit: str = checkpoint(run.tools, _workspace(run), f"feat(build): {run.bead} {title}")
+    except HookConfigurationError as blocked:
+        build_hooks.configuration_held(run, blocked)
     except HookRejectionError as rejection:
         return build_hooks.correction(run, rejection)
     return Completion(
@@ -1772,7 +1784,7 @@ def run(context: RunContext) -> dict[str, JsonValue]:
 
 
 def _run_next(runner: JournalRunner, context: RunContext, path: Path) -> dict[str, JsonValue] | bool:
-    """Run the journal's next step, or hold the Task when its hooks still reject its commit.
+    """Run the journal's next step, or hold the Task when its commit cannot be made.
 
     Returns:
         The ``stopped-until-changed`` handback of a held Task, else whether a step ran.
@@ -1780,7 +1792,7 @@ def _run_next(runner: JournalRunner, context: RunContext, path: Path) -> dict[st
     """
     try:
         return runner.run_next()
-    except build_hooks.CommitHookHeldError as stopped:
+    except build_hooks.CommitHeldError as stopped:
         return build_hooks.held_handback(context, path, stopped)
 
 

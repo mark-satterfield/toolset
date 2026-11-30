@@ -23,6 +23,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
 KINDS: Final[frozenset[str]] = frozenset({"unit", "contract", "integration", "nonfunctional"})
+UNNEEDED_LAYER: Final = "The approved scope that wrote the regression ledger did not need this layer"
+"""The reason of a layer the ledger leaves out, as the assessor is handed it."""
 ORIGINS: Final[frozenset[str]] = frozenset({"task", "existing"})
 EXISTING: Final = "existing"
 TASK: Final = "task"
@@ -316,6 +318,17 @@ class Repository:
         placed: Path = Path(self.key(value))
         return placed if placed.is_absolute() else self.tree / placed
 
+    def deleted(self, value: str) -> bool:
+        """Tell whether a requirement source is an in-repository file the current tree no longer holds.
+
+        The Story's own work deletes such a file; a source outside the repository is never one.
+
+        Returns:
+            True for an in-repository source with nothing at its path in the current tree.
+
+        """
+        return not Path(self.key(value)).is_absolute() and not self.resolve(value).exists()
+
     def stored(self, sources: Sequence[str]) -> list[str]:
         """Name each source as the ledger records it, once each, in order.
 
@@ -389,6 +402,49 @@ def without_origin(plan: JsonObject) -> JsonObject:
         for requirement in _objs(plan, "requirements")
     ]
     return {**plan, "requirements": requirements}
+
+
+def required_layers_only(plan: JsonObject) -> JsonObject:
+    """Keep, in each requirement's applicability, only the layers it needs: the ones a later plan is held to.
+
+    Returns:
+        The plan with every requirement's non-required layers left out.
+
+    """
+    requirements: list[JsonValue] = [
+        {
+            **requirement,
+            "applicability": [layer for layer in _objs(requirement, "applicability") if _flag(layer, "required")],
+        }
+        for requirement in _objs(plan, "requirements")
+    ]
+    return {**plan, "requirements": requirements}
+
+
+def every_layer(ledger: JsonObject) -> JsonObject:
+    """Give each requirement of a ledger the disposition of every layer, as a plan states them.
+
+    A layer the ledger leaves out (:func:`required_layers_only`) is one the approved scope did not need.
+
+    Returns:
+        The ledger with each such layer stated as not required, citing the requirement's own source.
+
+    """
+    requirements: list[JsonValue] = []
+    for requirement in _objs(ledger, "requirements"):
+        layers: list[JsonValue] = [*_objs(requirement, "applicability")]
+        held: set[str] = {_str(layer, "kind") for layer in _objs(requirement, "applicability")}
+        layers.extend(
+            {
+                "kind": kind,
+                "required": False,
+                "reason": UNNEEDED_LAYER,
+                "sourceRefs": [_str(requirement, "sourceRef")],
+            }
+            for kind in sorted(KINDS - held)
+        )
+        requirements.append({**requirement, "applicability": layers})
+    return {**ledger, "requirements": requirements}
 
 
 def scope(plan: JsonObject) -> JsonObject:
@@ -1725,13 +1781,17 @@ def _check(plan: JsonObject, previous: JsonObject | None, args: CliArgs, repo: R
 
     The scope is checked as validate checks it; a final mapping (``--approved-plan`` given) also
     as verify checks it before it runs the mapped tests, with the requirements the plan marks task, or the
-    ``--citations`` given cite, as the Task's own.
+    ``--citations`` given cite, as the Task's own. A final mapping keeps the approved sources, so one the
+    Task deleted from the repository is no error there.
     """
     citations: JsonObject = read_citations(args.citations) if args.citations else NO_CITATIONS
     owned: frozenset[str] = frozenset(
         requirement for requirement, origin in origins(plan, citations).items() if origin == TASK
     )
-    errors: list[str] = source_errors(_strs(plan, SOURCE_FILES), repo)
+    sources: list[str] = _strs(plan, SOURCE_FILES)
+    if args.approved_plan:
+        sources = [value for value in sources if not repo.deleted(value)]
+    errors: list[str] = source_errors(sources, repo)
     errors.extend(
         validate(
             plan,
@@ -1854,13 +1914,15 @@ def _readable_sources(previous: JsonObject, repo: Repository) -> JsonObject:
     """Point the previous ledger's sources at their files in the current tree, for the assessor to read.
 
     Returns:
-        The ledger without origins, each of its ``sourceFiles`` the absolute path :meth:`Repository.resolve` finds.
+        The ledger without origins and with every layer (:func:`every_layer`), each of its ``sourceFiles`` the
+        absolute path :meth:`Repository.resolve` finds, less each the repository has deleted.
 
     """
-    ledger: JsonObject = without_origin(previous)
+    ledger: JsonObject = every_layer(without_origin(previous))
     if SOURCE_FILES not in ledger:
         return ledger
-    return {**ledger, SOURCE_FILES: [str(repo.resolve(value)) for value in repo.stored(_strs(ledger, SOURCE_FILES))]}
+    kept: list[str] = [value for value in repo.stored(_strs(ledger, SOURCE_FILES)) if not repo.deleted(value)]
+    return {**ledger, SOURCE_FILES: [str(repo.resolve(value)) for value in kept]}
 
 
 def _prepare(previous: JsonObject | None, args: CliArgs, repo: Repository) -> None:
@@ -1868,21 +1930,22 @@ def _prepare(previous: JsonObject | None, args: CliArgs, repo: Repository) -> No
 
     A requirement an earlier Task built is existing for this one unless this Task's contract cites it, so the
     previous origins are not carried forward. Every ``--source`` is a source of the Task the scope must list in
-    ``sourceFiles``; they are written to ``REQUIRED_SOURCES_FILE`` beside the output for validation.
+    ``sourceFiles``; they are written to ``REQUIRED_SOURCES_FILE`` beside the output for validation. A previous
+    source the repository has deleted is left out; any other source that is no readable file fails the
+    preparation, and the output states each one.
     """
     required: Path = Path(args.output).parent / REQUIRED_SOURCES_FILE
     write(required, {REQUIRED_SOURCES: [*sorted(set(args.source))]})
     approved: JsonObject | None = read(args.approved_plan) if args.approved_plan else None
-    hashes: dict[str, str] = source_hashes(
-        sorted(
-            set(
-                repo.stored(
-                    args.source + _optional_strs(approved, SOURCE_FILES) + _optional_strs(previous, SOURCE_FILES),
-                ),
-            ),
-        ),
-        repo,
-    )
+    carried: list[str] = [value for value in _optional_strs(previous, SOURCE_FILES) if not repo.deleted(value)]
+    sources: list[str] = sorted(set(repo.stored(args.source + _optional_strs(approved, SOURCE_FILES) + carried)))
+    errors: list[JsonValue] = [*source_errors(sources, repo)]
+    if errors:
+        failure: JsonObject = {"ok": False, "errors": errors}
+        write(args.output, failure)
+        _emit({**failure, "path": args.output})
+        return
+    hashes: dict[str, str] = source_hashes(sources, repo)
     write(
         args.output,
         _readable_sources(previous, repo) if previous else {"requirements": [], "mappings": [], "runs": []},
@@ -1945,7 +2008,8 @@ def _verify(
     """Run the mapped runs, and on success write the ledger with the pairs now proven.
 
     The ledger records each in-repository source relative to the repository root (:meth:`Repository.key`), so
-    the ledger a merged Story leaves holds for every later tree of the repository.
+    the ledger a merged Story leaves holds for every later tree of the repository. It leaves out a source the
+    Task deleted, and each layer a requirement does not need.
 
     Returns:
         The execution errors and the per-run evidence records.
@@ -1955,9 +2019,11 @@ def _verify(
     effective: dict[str, str] = binding.effective
     errors, evidence = execute(plan, Path(args.output).parent, effective, held)
     if not errors:
-        sources: list[JsonValue] = [*repo.stored(_strs(plan, SOURCE_FILES))]
+        sources: list[JsonValue] = [
+            value for value in repo.stored(_strs(plan, SOURCE_FILES)) if not repo.deleted(value)
+        ]
         ledger: JsonObject = {
-            **without_origin(plan),
+            **required_layers_only(without_origin(plan)),
             SOURCE_FILES: sources,
             "execution": evidence,
             "proven": proven_record(held, plan, evidence),
@@ -1985,16 +2051,14 @@ def _what_binds(plan: JsonObject, previous: JsonObject | None, args: CliArgs) ->
     return Binding(effective=effective, held=obligations.held, absent=absent), corrections
 
 
-def _source_seal(plan: JsonObject, args: CliArgs, repo: Repository) -> tuple[Path, JsonObject]:
-    """Name the source seal file and take the seal of the plan's sources as they are now.
+def _bindings(args: CliArgs) -> Path:
+    """Name the source seal file, which validate writes and verify reads.
 
     Returns:
-        The seal file (``--bindings``, or ``source-bindings.json`` beside the output) and the hash of each source,
-        keyed by its :meth:`Repository.key`.
+        The ``--bindings`` file, or ``source-bindings.json`` beside the output.
 
     """
-    bindings: Path = Path(args.bindings) if args.bindings else Path(args.output).parent / "source-bindings.json"
-    return bindings, {**source_hashes(_strs(plan, SOURCE_FILES), repo)}
+    return Path(args.bindings) if args.bindings else Path(args.output).parent / "source-bindings.json"
 
 
 def sources_changed(bindings: Path) -> bool:
@@ -2022,9 +2086,8 @@ def sources_changed(bindings: Path) -> bool:
     return False
 
 
-def main() -> None:
-    """Prepare, validate or verify a cumulative regression plan and report the result as JSON."""
-    args: CliArgs = _parse_args()
+def _run_mode(args: CliArgs) -> None:
+    """Run the requested mode on the plan and the ledger it names, and report the result as JSON."""
     previous: JsonObject | None = read(args.ledger) if Path(args.ledger).is_file() else None
     if args.mode == "deployed":
         _deployed(previous, args)
@@ -2040,6 +2103,11 @@ def main() -> None:
     if args.mode == "check":
         _check(plan, previous, args, repo)
         return
+    _judge_plan(plan, previous, args, repo)
+
+
+def _judge_plan(plan: JsonObject, previous: JsonObject | None, args: CliArgs, repo: Repository) -> None:
+    """Validate a reviewed scope, or verify a reviewed final mapping, and report the result as JSON."""
     binding, corrections = _what_binds(plan, previous, args)
     errors: list[str] = validate(
         plan,
@@ -2056,12 +2124,14 @@ def main() -> None:
         errors.append("Independent source/coverage/supersession review is not approved")
     if args.approved_plan and scope(plan) != scope(read(args.approved_plan)):
         errors.append("Final mapping changed the approved impact scope")
-    bindings, bound = _source_seal(plan, args, repo)
+    bindings: Path = _bindings(args)
+    if args.mode == "validate":
+        errors.extend(source_errors(_strs(plan, SOURCE_FILES), repo))
     changed: bool = args.mode == "verify" and sources_changed(bindings)
     if changed:
         errors.append("Requirement source bytes changed since scope approval; reassess scope before building")
     if args.mode == "validate" and not errors:
-        write(bindings, bound)
+        write(bindings, {**source_hashes(_strs(plan, SOURCE_FILES), repo)})
     evidence: list[JsonValue] = []
     if not errors and args.mode == "verify":
         errors, evidence = _verify(plan, previous, args, binding, repo)
@@ -2093,9 +2163,19 @@ def main() -> None:
     )
 
 
-if __name__ == "__main__":
+def main() -> None:
+    """Run the requested mode; an error that stops it is written to the output file and exits 1.
+
+    A check that finds problems exits 0 with ``ok`` false, so a non-zero exit always means the checker itself
+    stopped before it could judge.
+
+    Raises:
+        SystemExit: An error stopped the mode.
+
+    """
+    args: CliArgs = _parse_args()
     try:
-        main()
+        _run_mode(args)
     except (
         ValueError,
         TypeError,
@@ -2104,5 +2184,11 @@ if __name__ == "__main__":
         ET.ParseError,
         GitError,
     ) as error:
-        _emit({"ok": False, "errors": [str(error)]})
+        failure: JsonObject = {"ok": False, "errors": [f"{type(error).__name__}: {error}"]}
+        write(args.output, failure)
+        _emit(failure)
         raise SystemExit(1) from error
+
+
+if __name__ == "__main__":
+    main()

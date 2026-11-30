@@ -344,7 +344,7 @@
             {"name": "commitHookRejection", "kind": "value", "holds": "When the repository's commit hooks rejected the step's commit: hooks (the failing hook ids), output (their trimmed output) and evidence (the command evidence file)"}
           ],
           "adds": [
-            {"kinds": ["build:hook-fix", "build:refactor-snapshot"], "when": "the repository's commit hooks rejected the checkpoint commit and no step of this kind in the Task's journal had its correction round; when the hooks reject it again, nothing is committed: the step records a commit-hook-rejected finding and the Task is handed back stopped-until-changed, no failure"}
+            {"kinds": ["build:hook-fix", "build:refactor-snapshot"], "when": "the repository's commit hooks rejected the checkpoint commit and no step of this kind in the Task's journal had its correction round (a recorded rejection whose build:hook-fix step is done); when an uncommitted .pre-commit-config.yaml prevents the commit, or when the hooks reject it again, nothing is committed: the step records a commit-hook-rejected finding and the Task is handed back stopped-until-changed, no failure"}
           ]
         },
         "build:refactor": {
@@ -526,7 +526,7 @@
           ],
           "adds": [
             {"kinds": ["build:matrix-follow"], "when": "after a successful commit, so the matrix follows the committed code"},
-            {"kinds": ["build:hook-fix", "build:commit"], "when": "the repository's commit hooks rejected the commit and no step of this kind in the Task's journal had its correction round; when the hooks reject it again, nothing is committed: the step records a commit-hook-rejected finding and the Task is handed back stopped-until-changed, no failure"}
+            {"kinds": ["build:hook-fix", "build:commit"], "when": "the repository's commit hooks rejected the commit and no step of this kind in the Task's journal had its correction round (a recorded rejection whose build:hook-fix step is done); when an uncommitted .pre-commit-config.yaml prevents the commit, or when the hooks reject it again, nothing is committed: the step records a commit-hook-rejected finding and the Task is handed back stopped-until-changed, no failure"}
           ]
         },
         "build:matrix-follow": {

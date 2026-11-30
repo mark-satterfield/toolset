@@ -27,6 +27,7 @@ from orchestrator.core.journal_steps import (
 )
 from orchestrator.core.journal_views import AcceptedArtifact, AcceptedView, accepted_view
 from orchestrator.core.models import StepError
+from orchestrator.core.step_findings import record_for_run
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -354,6 +355,19 @@ def attach(registry: Registry, plugin: Path) -> None:
     registry.any_agent_step(names)(_launch)
 
 
+def _report_tooling_changes(run: StepRun, document: dict[str, JsonValue], result: Path) -> None:
+    """Record each tooling change an implementer needs and may not make as a finding for the Task."""
+    for entry in check_type(document.get("toolingChanges", []), list[JsonValue]):
+        needed: dict[str, JsonValue] = json_object(entry)
+        record_for_run(
+            run,
+            str(run.bead),
+            kind="tooling-change-needed",
+            detail=f"{needed['path']}: {needed['change']} ({needed['reason']})",
+            evidence=(str(result),),
+        )
+
+
 def _launch(run: StepRun) -> AgentLaunch:
     """Build a session from its validated journal parameters.
 
@@ -367,8 +381,9 @@ def _launch(run: StepRun) -> AgentLaunch:
     handed: Path = Path(check_type(params["facts"], str))
     output: Path = run.context.work / "build" / str(run.step["id"]) / "result.json"
 
-    def accept(_accepted_run: StepRun, path: Path) -> Completion:
+    def accept(accepted_run: StepRun, path: Path) -> Completion:
         document: dict[str, JsonValue] = json_object(json.loads(path.read_text(encoding="utf-8")))
+        _report_tooling_changes(accepted_run, document, path)
         return Completion(
             artifacts=(file_artifact(name, path), *starmap(value_artifact, document.items())),
         )

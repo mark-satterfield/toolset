@@ -34,6 +34,8 @@ GIT_OPERATION_MARGIN_SECONDS: Final = 20.0
 RUN_OUTPUT: Final = Path(".agent-workforce") / "reports"
 """Transient test reports; the regression runner archives and deletes its own, and none is committed."""
 CHECKPOINT_STAGE: Final = "build:commit"
+HOOK_CONFIGURATION: Final = ".pre-commit-config.yaml"
+"""The repository's hook configuration: tooling the checkpoint preserves, at the repository root."""
 HOOK_ID: Final = re.compile(r"^- hook id: (\S+)\s*$", re.MULTILINE)
 HOOK_STATUS: Final = re.compile(r"\.{3,}(?:\(no files to check\))?(Passed|Failed|Skipped)\s*$")
 HOOK_REPORT_LINES: Final = 40
@@ -53,6 +55,20 @@ class HookRejectionError(StepError):
         super().__init__(CHECKPOINT_STAGE, OTHER_CAUSE, (summary, report, evidence))
         self.hooks = hooks
         self.report = report
+
+
+class HookConfigurationError(StepError):
+    """The Story worktree's uncommitted hook configuration makes pre-commit refuse every product commit."""
+
+    def __init__(self, tree: Path) -> None:
+        """Name the uncommitted file, why no commit can be made beside it and where its change belongs."""
+        self.reason: str = (
+            f"{HOOK_CONFIGURATION} in {tree} has an uncommitted change. It is tooling, which the checkpoint "
+            "preserves and never commits, and pre-commit refuses to run any hook while it differs from HEAD, so "
+            "no product commit can be made. Deliver the change through main, integrate it into develop and bring "
+            "develop into this Story branch, or reverse the edit in this worktree"
+        )
+        super().__init__(CHECKPOINT_STAGE, OTHER_CAUSE, (self.reason,))
 
 
 def _hook_report(output: str) -> str:
@@ -221,7 +237,8 @@ def integrate(tools: Tools, workspace: Workspace, stage: str) -> None:
         stage: The journal step for attribution.
 
     Raises:
-        StepError: The merge conflicts; it is aborted and the Story branch is left as it was.
+        StepError: The merge failed. It is aborted and the Story branch is left as it was, or the failure
+            states that the abort failed too and what git said.
 
     """
     tools.git(workspace.tree, ["fetch", "origin"], stage=stage)
@@ -234,9 +251,14 @@ def integrate(tools: Tools, workspace: Workspace, stage: str) -> None:
     )
     if not merged.exit:
         return
-    tools.command(["git", "merge", "--abort"], stage=stage, cwd=workspace.tree, check=False)
+    aborted = tools.command(["git", "merge", "--abort"], stage=stage, cwd=workspace.tree, check=False)
+    outcome: str = (
+        f"and `git merge --abort` failed too ({(aborted.stdout + aborted.stderr).strip()[-500:]})"
+        if aborted.exit
+        else "and the merge was aborted"
+    )
     message: str = (
-        f"merging {integration} into {workspace.branch} conflicts; the merge was aborted: "
+        f"merging {integration} into {workspace.branch} failed, {outcome}: "
         f"{(merged.stdout + merged.stderr).strip()[-2000:]}"
     )
     raise StepError(stage, OTHER_CAUSE, (message,))
@@ -560,6 +582,25 @@ def _preserved_state(tools: Tools, tree: Path, paths: tuple[str, ...]) -> str:
     return digest.hexdigest()
 
 
+def _require_committed_hooks(tools: Tools, tree: Path) -> None:
+    """Refuse a product commit that pre-commit would refuse because of its own uncommitted configuration.
+
+    The commit takes only the product paths from HEAD, so staging the configuration makes no difference. A
+    configuration HEAD does not hold is untracked to that commit, which pre-commit accepts.
+
+    Raises:
+        HookConfigurationError: The tracked hook configuration differs from HEAD.
+
+    """
+    changed: str = tools.git(
+        tree,
+        ["diff", "--name-only", "--no-ext-diff", "--diff-filter=MDT", "HEAD", "--", f":(literal){HOOK_CONFIGURATION}"],
+        stage=CHECKPOINT_STAGE,
+    ).stdout
+    if changed.strip():
+        raise HookConfigurationError(tree)
+
+
 def _commit_product(tools: Tools, tree: Path, message: str, product: Sequence[str], staged: Sequence[str]) -> None:
     """Commit exactly the product paths through the repository's hooks.
 
@@ -602,7 +643,8 @@ def checkpoint(tools: Tools, workspace: Workspace, message: str) -> str:
     Raises:
         TypeError: Arguments have invalid types.
         StepError: Git or the repository's hooks reject the commit; a hook rejection is a
-            HookRejectionError naming the failing hooks and their output.
+            HookRejectionError naming the failing hooks and their output. Product paths beside an
+            uncommitted hook configuration are a HookConfigurationError, and nothing is staged.
         PipelineDefectError: Mixed ownership needs a separate tooling delivery operation.
 
     """
@@ -627,6 +669,8 @@ def checkpoint(tools: Tools, workspace: Workspace, message: str) -> str:
         raise PipelineDefectError(stage, ValueError("; ".join(classified.refused)))
     product: tuple[str, ...] = classified.product
     preserved: tuple[str, ...] = classified.preserved
+    if product:
+        _require_committed_hooks(tools, workspace.tree)
     additions: list[str] = [f":(literal){path}" for path in product if path not in deleted]
     if additions:
         tools.git(workspace.tree, ["add", "--", *additions], stage="build:commit")
