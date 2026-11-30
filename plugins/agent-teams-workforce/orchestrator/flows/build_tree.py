@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import fcntl
 import json
+import tempfile
 import uuid
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Final, Self
@@ -33,7 +34,6 @@ if TYPE_CHECKING:
 STAGE: Final = "build:worktree"
 LOCK_FILE: Final = "atw-worktree.lock"
 OWNER_FILE: Final = "atw-owner.json"
-INDEX_FILE: Final = "atw-park-index"
 PARKED: Final = "refs/atw/parked/"
 SET_ASIDE: Final = "refs/atw/set-aside/"
 """Keeps work a build took out of its worktree and does not put back: a resolution it cannot use, or a refactor."""
@@ -151,25 +151,24 @@ def product_paths(tools: Tools, tree: Path) -> tuple[str, ...]:
     return changed.product
 
 
-def _saved_tree(tools: Tools, tree: Path, paths: Sequence[str]) -> str:
+def saved_tree(tools: Tools, tree: Path, paths: Sequence[str]) -> str:
     """Write HEAD with the given paths as they are in the worktree, through an index of its own.
+
+    Each call's index is its own file, so a reader without the worktree's lock never disturbs a save.
 
     Returns:
         The tree id.
 
     """
-    index: Path = git_directory(tools, tree) / INDEX_FILE
-    index.unlink(missing_ok=True)
+    with tempfile.TemporaryDirectory() as folder:
+        index: Path = Path(folder) / "index"
 
-    def git(*arguments: str) -> CommandResult:
-        return tools.command(["env", f"GIT_INDEX_FILE={index}", "git", *arguments], stage=STAGE, cwd=tree)
+        def git(*arguments: str) -> CommandResult:
+            return tools.command(["env", f"GIT_INDEX_FILE={index}", "git", *arguments], stage=STAGE, cwd=tree)
 
-    try:
         git("read-tree", "HEAD")
         git("update-index", "--add", "--remove", "--replace", "--", *paths)
         return git("write-tree").stdout.strip()
-    finally:
-        index.unlink(missing_ok=True)
 
 
 def _existing(tools: Tools, tree: Path, ref: str) -> str:
@@ -222,7 +221,7 @@ def _save_and_take_out(tools: Tools, tree: Path, ref: str, message: str, paths: 
         StepError: The ref does not hold what the tree holds; nothing in the tree was changed.
 
     """
-    saved: str = _saved_tree(tools, tree, paths)
+    saved: str = saved_tree(tools, tree, paths)
     commit: str = tools.git(tree, ["commit-tree", saved, "-p", "HEAD", "-m", message], stage=STAGE).stdout.strip()
     tools.git(tree, ["update-ref", ref, commit, ""], stage=STAGE)
     if not _holds(tools, tree, ref, paths):
@@ -263,7 +262,7 @@ def _holds(tools: Tools, tree: Path, ref: str, paths: Sequence[str]) -> bool:
         return False
     literal: list[str] = [f":(literal){path}" for path in paths]
     differs: CommandResult = tools.command(
-        ["git", "diff", "--quiet", "--no-ext-diff", _saved_tree(tools, tree, paths), ref, "--", *literal],
+        ["git", "diff", "--quiet", "--no-ext-diff", saved_tree(tools, tree, paths), ref, "--", *literal],
         stage=STAGE,
         cwd=tree,
         check=False,

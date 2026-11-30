@@ -12,7 +12,7 @@ Task's inputs changed.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, NoReturn
+from typing import TYPE_CHECKING, Final
 
 from orchestrator.core import portfolio_bootstrap  # ruff: ignore[unused-import] - Install shared contract paths.
 
@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from finding_contract import FindingKind
     from step_journal_contract import Journal
 
+    from orchestrator.core.handback_contract import HoldInputs
     from orchestrator.core.journal_steps import NewStep
     from orchestrator.core.models import RunContext
     from orchestrator.core.tools import Tools
@@ -105,7 +106,9 @@ def waiting(context: RunContext, path: Path, journal: Journal, tools: Tools) -> 
         return None
     wait: dict[str, JsonValue] = json_object(_recorded(journal, WAIT))
     records: list[Path] = [Path(name) for name in check_type(wait["records"], list[str])]
-    graph: beadgraph.Graph = tools.portfolio_read(GATE, beadgraph.load, control_repo())
+    tree: Path = Path(check_type(_recorded(journal, "worktree"), str))
+    graph: beadgraph.Graph = tools.portfolio_read(GATE, beadgraph.load, control_repo(), with_description=True)
+    inputs: HoldInputs = build_waits.hold_inputs(graph, context.bead, tree, records)
     unsettled: list[Path] = _unsettled(records, context.bead)
     blockers: list[str] = [
         task for task in graph.beads[context.bead].blockers if task in graph.beads and not graph.beads[task].closed
@@ -119,8 +122,8 @@ def waiting(context: RunContext, path: Path, journal: Journal, tools: Tools) -> 
     held: build_hooks.TaskHeldError = build_hooks.TaskHeldError(
         headline,
         cause,
-        {"worktree": str(_recorded(journal, "worktree")), "refs": []},
-        build_waits.hold_inputs(graph, context.bead, records),
+        {"worktree": str(tree), "refs": []},
+        inputs,
     )
     return build_hooks.held_handback(context, path, held)
 
@@ -206,8 +209,8 @@ def before_suite(run: StepRun, again: str) -> Completion | None:
         in_dispatch(run, step) and any(artifact["name"] in SUITES for artifact in step["artifacts"])
         for step in accepted_steps(run)
     )
-    if measured and _same_inputs(run, again):
-        _hold(run)
+    if measured:
+        _hold_if_same_inputs(run, again)
     return None
 
 
@@ -222,30 +225,37 @@ def hold_if_unchanged(run: StepRun, again: str, suite: dict[str, JsonValue], pre
 
     """
     same: bool = all(suite.get(name) == previous.get(name) for name in ("exitCode", "failing"))
-    if HELD_PARAM in run.params() and suite.get("exitCode") != 0 and same and _same_inputs(run, again):
-        _hold(run)
+    if HELD_PARAM in run.params() and suite.get("exitCode") != 0 and same:
+        _hold_if_same_inputs(run, again)
 
 
-def _same_inputs(run: StepRun, again: str) -> bool:
-    return build_prerequisite_round.problem_fingerprint(run, again)[0] == run.params()[HELD_PARAM]
+def _hold_if_same_inputs(run: StepRun, again: str) -> None:
+    """Hold the Task until something its failing tests depend on changes, if nothing has.
 
-
-def _hold(run: StepRun) -> NoReturn:
-    """Hold the Task until something its failing tests depend on changes.
+    What ends the hold is read before the inputs are compared, so no change falls between the two.
 
     Raises:
-        TaskHeldError: Always.
+        TaskHeldError: The failure's inputs are unchanged.
 
     """
-    graph: beadgraph.Graph = run.tools.portfolio_read(run.step["script"], beadgraph.load, control_repo())
+    tree: Path = workspace_of(run).tree
+    graph: beadgraph.Graph = run.tools.portfolio_read(
+        run.step["script"],
+        beadgraph.load,
+        control_repo(),
+        with_description=True,
+    )
     records = corrections.blocking_records(run.journal_path.parent.parent, str(run.bead))
+    inputs: HoldInputs = build_waits.hold_inputs(graph, str(run.bead), tree, records)
+    if build_prerequisite_round.problem_fingerprint(run, again)[0] != run.params()[HELD_PARAM]:
+        return
     headline: str = f"{run.bead} waits: its suite fails for a cause this Task cannot change, and nothing changed"
     cause: StepError = StepError(run.step["script"], OTHER_CAUSE, (headline, str(latest(run, "prerequisiteDiagnosis"))))
     raise build_hooks.TaskHeldError(
         headline,
         cause,
-        {"worktree": str(workspace_of(run).tree), "refs": []},
-        build_waits.hold_inputs(graph, str(run.bead), records),
+        {"worktree": str(tree), "refs": []},
+        inputs,
     )
 
 

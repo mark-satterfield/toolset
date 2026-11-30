@@ -38,14 +38,16 @@ WAIT_STAGE: Final = "waiting-for-prerequisites"
 def hold_inputs(
     graph: beadgraph.Graph,
     task: str,
+    tree: Path,
     records: Iterable[Path] = (),
     tasks: Iterable[str] = (),
 ) -> HoldInputs:
     """Name what, besides its worktree, ends a Task's hold.
 
     Args:
-        graph: The tracker.
+        graph: The tracker with descriptions, read before the decision to hold the Task.
         task: The held Task.
+        tree: Its worktree. A file in it is left out: only the Task's own work there counts.
         records: The correction records it waits for.
         tasks: Other Tasks it waits for that need not block it.
 
@@ -54,12 +56,16 @@ def hold_inputs(
 
     """
     held: dict[str, JsonValue] = next((record for record in graph.records if record.get("id") == task), {})
-    files: set[Path] = corrections.specification_files(held, env_path(PROJECT_ROOT_ENV))
+    specified: set[Path] = corrections.specification_files(held, env_path(PROJECT_ROOT_ENV))
+    files: list[str] = sorted(str(path) for path in specified if not path.is_relative_to(tree))
+    named: list[str] = sorted({str(path) for path in records})
+    waited: list[str] = sorted(set(tasks))
     return {
         "task": task,
-        "tasks": sorted(set(tasks)),
-        "files": sorted({str(path) for path in files}),
-        "records": sorted({str(path) for path in records}),
+        "tasks": waited,
+        "files": files,
+        "records": named,
+        "fingerprint": corrections.held_state(graph, task, waited, files, named),
     }
 
 
@@ -68,7 +74,7 @@ def wait_for(run: StepRun, graph: beadgraph.Graph, reasons: Mapping[str, str]) -
 
     Args:
         run: The step that cannot go on.
-        graph: The tracker graph the reasons were found in.
+        graph: The tracker graph the reasons were found in, with descriptions.
         reasons: Each open Task, and why this one needs it.
 
     Raises:
@@ -77,11 +83,12 @@ def wait_for(run: StepRun, graph: beadgraph.Graph, reasons: Mapping[str, str]) -
     """
     headline: str = f"{run.bead} waits for " + "; ".join(f"{task}: {reasons[task]}" for task in sorted(reasons))
     records = corrections.blocking_records(run.journal_path.parent.parent, str(run.bead))
+    tree: Path = workspace_of(run).tree
     raise build_hooks.TaskHeldError(
         headline,
         StepError(run.step["script"], OTHER_CAUSE, (headline,)),
-        {"worktree": str(workspace_of(run).tree), "refs": []},
-        hold_inputs(graph, str(run.bead), records, reasons),
+        {"worktree": str(tree), "refs": []},
+        hold_inputs(graph, str(run.bead), tree, records, reasons),
     )
 
 

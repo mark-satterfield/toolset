@@ -1097,6 +1097,48 @@ def task_inputs(graph: beadgraph.Graph, task: str, runs: Path, project: Path) ->
     )
 
 
+def held_state(
+    graph: beadgraph.Graph,
+    task: str,
+    tasks: Sequence[str],
+    files: Sequence[str],
+    records: Sequence[str],
+) -> str:
+    """Fingerprint what a held Task waits to change, its own work left out.
+
+    A failed record lets the Task go on no more than an open one, so one becoming the other is no
+    change. A record that cannot be read counts by its content, and a missing file by its absence.
+
+    Args:
+        graph: The tracker, with descriptions; the Task, its blockers and ``tasks`` are enough.
+        task: The held Task.
+        tasks: Other Tasks it waits for.
+        files: Its specification files.
+        records: The correction records it waits for.
+
+    Returns:
+        The SHA-256 hex digest. ``OSError`` propagates when a file cannot be read.
+
+    """
+    held: dict[str, JsonValue] | None = next((record for record in graph.records if record.get("id") == task), None)
+    return _hashed(
+        [
+            _task_facts(graph, held),
+            _closed(graph, tasks),
+            {path: _content(Path(path)) for path in files},
+            {path: _held_record(Path(path), task) for path in records},
+        ],
+    )
+
+
+def _held_record(path: Path, task: str) -> object:
+    try:
+        record: Correction = read(path)
+    except CorrectionError:
+        return _content(path)
+    return [settled(record, task), state_for(record, task)["result"]]
+
+
 def needed(runs: Path, consumer: str) -> list[str]:
     """List the Tasks whose work a Task needs, from its ``edge`` records that are not settled.
 

@@ -315,7 +315,13 @@ class HoldInputs(TypedDict):
     files: list[str]
     """Each counts by its content, or by its absence."""
     records: list[str]
-    """Correction records, each by what it means for the Task (``corrections.state_for``)."""
+    """Correction records, each by whether the Task is settled and its own part of the result."""
+    fingerprint: str
+    """``corrections.held_state`` of all of it, read before the build decided to hold the Task.
+
+    The driver compares with this, so a change made between that decision and its record of the
+    hold ends the hold.
+    """
 
 
 class PackageRegistry(TypedDict):

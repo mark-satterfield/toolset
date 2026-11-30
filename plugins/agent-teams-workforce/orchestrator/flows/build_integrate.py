@@ -296,7 +296,12 @@ def bring_in(run: StepRun, workspace: Workspace, *, released: bool = False) -> l
     ``HookRejectionError`` propagate with the operation in progress.
 
     """
-    graph: beadgraph.Graph = run.tools.portfolio_read(STAGE, beadgraph.load, control_repo())
+    graph: beadgraph.Graph = run.tools.portfolio_read(
+        STAGE,
+        beadgraph.load,
+        control_repo(),
+        with_description=True,
+    )
     run.tools.git(workspace.tree, ["fetch", "origin"], stage=STAGE)
     consumer: build_integration.Consumer = _consumer(run, workspace, graph)
     found, none = _producers(run, graph, consumer, released=released)
@@ -425,7 +430,12 @@ def _left_out(run: StepRun, tree: Path, base: str) -> tuple[beadgraph.Graph, lis
         The tracker graph and the commits.
 
     """
-    graph: beadgraph.Graph = run.tools.portfolio_read(STAGE, beadgraph.load, control_repo())
+    graph: beadgraph.Graph = run.tools.portfolio_read(
+        STAGE,
+        beadgraph.load,
+        control_repo(),
+        with_description=True,
+    )
     return graph, left_out(run.tools, graph, tree, base, _closed(run, graph))
 
 
