@@ -48,7 +48,7 @@ from beadcontracts import PlannedWrite
 from contracts import JsonObject, JsonValue
 from orchestrator.core import handback_contract
 from orchestrator.core import tool_locks as locks
-from story_dependencies import STORIES_QUERY, story_refusal
+from story_dependencies import STORIES_QUERY, refusal, story_refusal
 from typeguard import CollectionCheckStrategy, TypeCheckError, check_type, typechecked
 
 _ARGUMENT_ERROR: str = "Arguments violate the beadgraph input contract"
@@ -326,6 +326,44 @@ def blocking_edges(repo: Path | None) -> dict[str, set[str]]:
     return waits
 
 
+def _stories_among(named: set[str], repo: Path | None) -> set[str]:
+    """Read which of the given beads are Stories.
+
+    Args:
+        named: The bead ids; at least one.
+        repo: The central repository, or None for the `CONTROL_REPO_ENV` repository.
+
+    Returns:
+        The ones that are Stories.
+
+    Raises:
+        GraphError: The tracker's Stories could not be read.
+
+    """
+    rows: JsonValue = _bd_json(["--readonly", "sql", "--json", STORIES_QUERY], repo)
+    if not isinstance(rows, list):
+        message: str = f"{STORIES_QUERY} returned {type(rows).__name__}, not rows"
+        raise GraphError(message, OTHER_CAUSE)
+    return named & {str(row["id"]) for row in rows if isinstance(row, dict)}
+
+
+def _refuse_story_command(args: list[str], stdin: str | None, repo: Path | None) -> None:
+    """Refuse a `bd` command that would give a Story a dependency, whatever type of edge it adds.
+
+    Args:
+        args: The `bd` arguments.
+        stdin: The text the command reads on its standard input, or None.
+        repo: The central repository, or None for the `CONTROL_REPO_ENV` repository.
+
+    Raises:
+        GraphError: The command would add such an edge, or the tracker's Stories could not be read.
+
+    """
+    refused: str = refusal(args, stdin or "", lambda named: _stories_among(named, repo))
+    if refused:
+        raise GraphError(refused, OTHER_CAUSE)
+
+
 def _refuse_story_edges(added: Mapping[str, list[str]], repo: Path | None) -> None:
     """Refuse edges either end of which is a Story; only Epics and Tasks have dependencies.
 
@@ -334,17 +372,13 @@ def _refuse_story_edges(added: Mapping[str, list[str]], repo: Path | None) -> No
         repo: The central repository, or None for the `CONTROL_REPO_ENV` repository.
 
     Raises:
-        GraphError: An edge names a Story, or the tracker's Stories could not be read.
+        GraphError: An edge names a Story.
 
     """
     named: set[str] = {*added, *(blocker for blockers in added.values() for blocker in blockers)}
     if not named:
         return
-    rows: JsonValue = _bd_json(["--readonly", "sql", "--json", STORIES_QUERY], repo)
-    if not isinstance(rows, list):
-        message: str = f"{STORIES_QUERY} returned {type(rows).__name__}, not rows"
-        raise GraphError(message, OTHER_CAUSE)
-    refused: str = story_refusal(named & {str(row["id"]) for row in rows if isinstance(row, dict)})
+    refused: str = story_refusal(_stories_among(named, repo))
     if refused:
         raise GraphError(refused, OTHER_CAUSE)
 
@@ -794,6 +828,8 @@ class Writer:
     def bd(self, args: list[str], stdin: str | None = None) -> None:
         """Run a `bd` command that changes the tracker, or record it in a dry run.
 
+        A command that would give a Story a dependency is refused with `GraphError`, unrun.
+
         Args:
             args: The `bd` arguments.
             stdin: The text the command reads on its standard input, or None.
@@ -807,6 +843,7 @@ class Writer:
         if self.dry_run:
             self.planned.append({"op": "bd", "args": list(args), "stdin": stdin})
             return
+        _refuse_story_command(args, stdin, self.repo)
         run_bd(args, self.repo, stdin)
 
     def create(self, args: list[str], key: str) -> str:
@@ -828,6 +865,7 @@ class Writer:
         if self.dry_run:
             self.planned.append({"op": "bd", "args": list(args)})
             return f"(new:{key})"
+        _refuse_story_command(args, None, self.repo)
         return run_bd(args, self.repo).strip().splitlines()[-1].strip()
 
     def add_blocks(self, bead_id: str, blockers: list[str]) -> None:

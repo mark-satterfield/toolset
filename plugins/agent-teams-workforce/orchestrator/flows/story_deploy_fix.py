@@ -81,6 +81,20 @@ def _author(run: StepRun) -> Completion:
     )
 
 
+def _workspace(run: StepRun, tree: Path) -> Workspace:
+    """Read the Story worktree's branch and its repository's integration branch.
+
+    Returns:
+        The workspace; an argument that names a branch counts first.
+
+    """
+    facts = git_operation(run.tools, run.step["script"], ["facts", "--path", str(tree), "--repo", str(tree)])
+    branch, default = (
+        check_type(run.context.args.get(name) or facts[name], str) for name in ("branch", "defaultBranch")
+    )
+    return Workspace(tree, branch, default)
+
+
 def _changed_paths(status: str) -> list[str]:
     """Read both paths of renames from git's NUL-delimited porcelain output.
 
@@ -116,7 +130,7 @@ def _verify(run: StepRun) -> Completion:
     if unresolved:
         raise StepError(msg, OTHER_CAUSE, ("the conflict is still unresolved in", *unresolved))
     if build_integration.picking(run.tools, tree) is not None:
-        base: str = check_type(git_operation(run.tools, VERIFY, ["facts", "--path", str(tree)])["defaultBranch"], str)
+        base: str = _workspace(run, tree).default_branch
         found: list[str] = [
             f"{line.path}: {line.text} ({', '.join(line.tasks) or 'names no Task'})"
             for line in deploy_integration.unfinished_lines(run.tools, tree, base)
@@ -152,12 +166,9 @@ def _commit(run: StepRun) -> Completion:
     tree = Path(check_type(run.context.args["repoPath"], str))
     if build_integration.in_progress(run.tools, tree):
         build_integration.resolve(run.tools, tree)
-    facts = git_operation(run.tools, COMMIT, ["facts", "--path", str(tree)])
-    branch = check_type(run.context.args.get("branch") or facts["branch"], str)
-    default = check_type(run.context.args.get("defaultBranch") or facts["defaultBranch"], str)
     cause = check_type(latest(run, "fixCause") or "deployment failure", str)
     message = f"fix the deploy of Story {run.context.bead}: {cause[:160]}"
-    commit = checkpoint(run.tools, Workspace(tree, branch, default), message)
+    commit = checkpoint(run.tools, _workspace(run, tree), message)
     return Completion(artifacts=(value_artifact("fixCommit", commit),))
 
 

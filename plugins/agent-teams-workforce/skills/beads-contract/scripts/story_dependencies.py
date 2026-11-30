@@ -2,8 +2,9 @@
 
 Only Epics and Tasks have dependencies. A Story is the parent of its Tasks (`parent-child`) and
 may carry links that order nothing (ASSOCIATIONS); it is never either end of any other edge.
-`beadgraph.Writer` checks the edges it writes, and `beads-contract.py bd` (`atw-bd`) checks every
-form of a `bd` command that can add an edge: `dep add` (operands, flags and `--file`),
+`beadgraph.Writer` checks the edges and every `bd` command it writes, the `tracks` edges between
+Epics included, and `beads-contract.py bd` (`atw-bd`) checks every command. Both check each form
+that can add an edge: `dep add` (operands, flags and `--file`),
 `dep <blocker> --blocks <blocked>`, `link`, `create`/`new` (`--deps`, `--waits-for`, `--graph`
 and `--file`), `gate create --blocks`, `batch`, and `update --type story`. The forms whose edges
 cannot be read from the command are refused (UNREADABLE).
