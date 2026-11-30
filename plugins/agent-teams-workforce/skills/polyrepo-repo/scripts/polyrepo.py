@@ -4094,6 +4094,14 @@ FINISHED_COMMITS = 2
 """The fewest commits a repo `create` finished holds: the scaffold and its beads setup."""
 
 
+def _note_unfinished(dest: Path, res: dict[str, object]) -> None:
+    """Record in a `create` result whether the creation is unfinished and, as its error, what kept it from finishing."""
+    res["create_unfinished"] = create_unfinished(dest)
+    if res["create_unfinished"]:
+        causes = [f"{key}: {res[key]}" for key in ("matrix_error", "beads_error", "gitnexus_error") if res.get(key)]
+        res["error"] = "; ".join(["its creation is unfinished, run create again to finish it", *causes])
+
+
 def _refuse_unfinished(repos: Iterable[LocalRepo]) -> None:
     """Refuse to work on a repo whose creation is unfinished.
 
@@ -4456,8 +4464,8 @@ def cmd_create(args: argparse.Namespace, cfg: Config) -> int:
                 emit(args, resumed, lambda: f"{name}: resume product branch initialization")
                 return 0
             code = _finish_product_creation(args, cfg, local[name].path, resumed, product_policy)
-            resumed["create_unfinished"] = create_unfinished(local[name].path)
-            emit(args, resumed, lambda: f"{name}: product branch initialization resumed")
+            _note_unfinished(local[name].path, resumed)
+            emit(args, resumed, lambda: f"{name}: {resumed.get('error') or 'product branch initialization finished'}")
             return code
     tdir, dest, resume = _create_checks(args, cfg)
     data = _template_data(cfg, name, tdir)
@@ -4559,7 +4567,7 @@ def cmd_create(args: argparse.Namespace, cfg: Config) -> int:
             json.dumps({"name": name, "policy": dataclasses.asdict(product_policy)}),
         )
         code = _finish_product_creation(args, cfg, dest, res, product_policy)
-    res["create_unfinished"] = create_unfinished(dest)
+    _note_unfinished(dest, res)
     emit(
         args,
         res,
@@ -4571,7 +4579,7 @@ def cmd_create(args: argparse.Namespace, cfg: Config) -> int:
                 + (f"; matrix update failed: {res['matrix_error']}" if res.get("matrix_error") else "")
                 + (f"; beads setup failed: {res['beads_error']}" if res.get("beads_error") else "")
                 + (f"; GitNexus index failed: {res['gitnexus_error']}" if res.get("gitnexus_error") else "")
-                + ("; its creation is unfinished: run create again" if res["create_unfinished"] else ""),
+                + (f"; {res['error']}" if res.get("error") else ""),
                 *_placement_lines(res),
                 *_records_line(res),
             ],
