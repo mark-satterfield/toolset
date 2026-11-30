@@ -61,8 +61,9 @@ a copy, a local equivalent or a direct call to the AWS service or provider the c
 no work: the build records in the matrix what the code uses. When a capability you use lacks
 something required, develop that prerequisite in its owning repository and normal worktree instead
 of duplicating it locally.
-SkillSpoke libraries still require publication before a consumer can resolve their changed code;
-do not edit version pins or lockfiles ahead of CodeArtifact.
+A changed library must be published before a consumer can resolve its changed code. Only the
+release Task's version step sets a library's version. Never move a pin or lock file to a version
+whose release is not proved.
 
 ## Tests you never change
 

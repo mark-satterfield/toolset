@@ -78,7 +78,7 @@
       "minLength": 1
     },
     "policyDependencies": {
-      "description": "The prerequisites the Task consumes and the delivery receipts available for them (built, published or deployed), each with its evidence path; empty when it consumes none.",
+      "description": "The prerequisites the Task consumes, each with the stage it is available at (built: a finished Task's code of the same repository; published: a proved package release) and its evidence path; empty when it consumes none. A deployed resource is none: tests that need one run at the Story's deployment.",
       "type": "array",
       "items": {
         "type": "object",
@@ -86,7 +86,7 @@
         "required": ["id", "stage", "evidence"],
         "properties": {
           "id": {"type": "string", "minLength": 1},
-          "stage": {"enum": ["built", "published", "deployed"]},
+          "stage": {"enum": ["built", "published"]},
           "evidence": {"type": "string", "minLength": 1}
         }
       }

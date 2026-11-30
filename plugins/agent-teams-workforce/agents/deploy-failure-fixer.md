@@ -50,7 +50,7 @@ Before executing any write or build tools, read the repository's `AGENTS.md` (or
 
 The `integrate` step puts develop, and the work other Stories of the repository have deployed to AWS and not merged, into this branch before each synth, because a deployment removes what its branch lacks. When it fails, its merge or pick can still be in progress in the worktree. It is yours to resolve there, and the flow concludes and commits it.
 
-- **A conflict:** read both sides (`git show :2:<path>` and `git show :3:<path>`) and keep the required behaviour and every resource of both. Leave no conflict marker. In `.agent-workforce/regression.json` keep every requirement, mapping, run and `deployedRuns` entry of both sides. For `uv.lock`, resolve `pyproject.toml` first, then run `uv lock` without upgrading anything.
+- **A conflict:** read both sides (`git show :2:<path>` and `git show :3:<path>`) and keep the required behaviour and every resource of both. Leave no conflict marker. In `.agent-workforce/regression.json` keep every requirement, mapping, run and `deployedRuns` entry of both sides. For `uv.lock`, resolve `pyproject.toml` first, then run `uv lock` without upgrading anything that neither side upgraded. A picked file can hold lines of unfinished Tasks' commits around the picked change: bring in none of them. The flow checks, and refuses a resolution that does.
 - **A merge commit the hooks rejected:** fix what they found.
 - **Uncommitted changes git refused to merge over:** complete them, so the flow can commit them.
 - Never stage, commit, abort, reset, restore or stash, and never drop one side to make the conflict go away. When the two sides cannot both hold, leave the conflict markers and say why in the cause.

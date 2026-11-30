@@ -10,6 +10,25 @@
     "authoringStory": {"type": ["string", "null"], "description": "Only an actual existing open Story whose completed saved scope/spec authorizes missing producer work; null when none can be established."},
     "producers": {
       "type": "array",
+      "description": "The producer Tasks this Task waits for. built: code of the same repository. published: a package, whose producer is the Task that releases it. A test of deployed resources runs at the Story's deployment and is never a prerequisite.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["task", "story", "requiredStage", "output", "evidence"],
+        "properties": {
+          "task": {"type": "string", "minLength": 1},
+          "story": {"type": "string", "minLength": 1},
+          "requiredStage": {"enum": ["built", "published"]},
+          "output": {"type": "string", "minLength": 1},
+          "evidence": {"type": "string", "minLength": 1}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "recordedProducers": {
+      "type": "array",
+      "description": "Producer rows as Tasks files hold them. A new row is built or published; only earlier files hold deployed, which never holds a Task.",
       "items": {
         "type": "object",
         "additionalProperties": false,

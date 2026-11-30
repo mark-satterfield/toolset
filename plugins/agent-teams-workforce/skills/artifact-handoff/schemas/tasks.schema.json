@@ -84,7 +84,7 @@
           "buildPrerequisites": {
             "description": "Structured real external producer stages required before this Task can execute its suite; each producer Task becomes a blocker of this Task. `built` only for a producer in the same repository; a producer in another repository is `published`, and the Task waits for the Task that releases its package. Evidence is an absolute existing artifact path. A test of deployed resources runs at the Story's deployment and is never a prerequisite.",
             "type": "object", "additionalProperties": false, "required": ["producers"],
-            "properties": {"producers": {"$ref": "../../pipeline-contracts/schemas/build-prerequisites.schema.json#/properties/producers"}}
+            "properties": {"producers": {"$ref": "../../pipeline-contracts/schemas/build-prerequisites.schema.json#/$defs/recordedProducers"}}
           },
           "surfaces": {
             "type": [

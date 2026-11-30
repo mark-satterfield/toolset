@@ -53,10 +53,11 @@ missing now. Use the matrix's actual stack relationships and the supplied resour
 identify candidate producers; read their real Tasks and their actual parent Stories.
 
 For each prerequisite, name the real producer Task, parent Story, consumed output, evidence,
-and the stage the consumer requires: `built` for code or a contract, `published` for a package
-available in CodeArtifact, and `deployed` for an actual layer or resource that must exist
-in the target environment. Package publication never proves layer deployment. Each producer's `evidence`
-is an absolute existing captured evidence artifact path. A closed Task alone never proves delivery. Do not
+and the stage the consumer requires: `built` for code or a contract of the same repository, whose
+producer is the Task that builds it, or `published` for a package, whose producer is the Task that
+releases it. A test that needs a deployed layer or resource runs at the Story's deployment: it is
+never a prerequisite. Each producer's `evidence`
+is an absolute existing captured evidence artifact path. Do not
 invent an issue id, choose a parent for nonexistent work, write an edge, modify source, deploy,
 or create a parameter. When an actual Task builds a consumed output, return `prerequisites`
 and name it even when waiting for it would close a cycle through standing edges; do not

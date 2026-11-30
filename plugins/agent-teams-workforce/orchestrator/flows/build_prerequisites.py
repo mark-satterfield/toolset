@@ -51,7 +51,7 @@ if TYPE_CHECKING:
     from orchestrator.core.journal_steps import NewStep
 
 DEPLOYED = "deployed"
-"""The stage of a producer row that a test of deployed resources needs; no new row names it."""
+"""A stage only earlier producer rows name; it never holds a Task."""
 
 
 def prerequisites_for_record(record: object) -> list[dict[str, JsonValue]]:
@@ -302,8 +302,9 @@ def diagnose(run: StepRun, again: str, observation: dict[str, JsonValue] | None 
         "task-dependency-mapper",
         OutputContract(CONTRACTS / "build-prerequisites.schema.json", "prerequisiteDiagnosis"),
         f"Diagnose this current Task's failure read-only from fresh context {path}. Verify actual producer Task ids, "
-        "their parent Stories, the consumed outputs and whether built code, a Published package or a recorded deployed "
-        "resource is required. "
+        "their parent Stories, the consumed outputs and whether built code of this repository or a Published package "
+        "is required; for a package, the producer is the Task that releases it. A test that needs a deployed "
+        "resource runs at the Story's deployment: it is never a prerequisite. "
         "For regression-setup evidence, read setupPath and each failed command's output JSON, including stderrTail; "
         "retain the recorded successful setup commands as facts, not proof that the whole setup succeeded. "
         "Check current readiness rather than inferring missing SSM from an old synth or cached test. "
@@ -406,9 +407,7 @@ def _producer_wait(run: StepRun, diagnosis: dict[str, JsonValue], again: str) ->
         return _unchanged(run, "prerequisite-carried", str(error), evidence_path)
     foreign: list[str] = _foreign_built(graph, str(run.bead), producers)
     if foreign:
-        refusal: str = (
-            f"Producers {', '.join(foreign)} are in another repository: required published or deployed, never built"
-        )
+        refusal: str = f"Producers {', '.join(foreign)} are in another repository: required published, never built"
         return _unchanged(run, "prerequisite-carried", refusal, evidence_path)
     writer: beadgraph.Writer = beadgraph.Writer(control_repo())
     standing: tuple[str, ...] = graph.beads[str(run.bead)].blockers

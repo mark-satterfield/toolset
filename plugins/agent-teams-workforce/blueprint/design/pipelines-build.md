@@ -277,12 +277,12 @@ written tests can be poor. A failing suite therefore receives a quality judgment
 failure is treated as missing product behavior. The accepted route distinguishes test repair,
 product implementation within the Task, missing upstream producer output and environment failure.
 An upstream judgment cites the actual failed execution and missing producer output, names its
-owning component or repository, and distinguishes build, publication and deployment readiness.
+owning component or repository, and says whether it must be built or its package published.
 It does not invent producer Task IDs or send the consumer implementers work owned by a producer.
 
 An upstream or environment judgment appends one targeted `task-dependency-mapper` diagnosis using current
 tracker, repository and readiness evidence. The result names real producer Tasks, their actual
-parent Stories and whether their output must be built, published or deployed. A real producer is
+parent Stories and whether their output must be built or its package published. A real producer is
 named even when waiting for it would close a cycle, so the cycle check below decides that case.
 The build validates those identities and adds only missing consumer blockers through the normal
 cycle-checked writer; normal elaboration protections for already started Tasks remain intact. A
@@ -352,9 +352,9 @@ journal steps.
 Structured `buildPrerequisites.producers` from decomposition is stored as the canonical
 `build_prerequisites` metadata object and gates selection before the first consumer suite.
 Older Tasks without that field are not retroactively assigned guessed dependencies; the bounded
-current-Task diagnosis repairs their actual prerequisites when discovered. Effective Task,
-producer Story completion and actual host repository-holder dependencies are checked together
-for cycles; unschedulable waits are explicit workflow gaps rather than indefinite holds.
+current-Task diagnosis repairs their actual prerequisites when discovered. Task dependencies and
+waits for Tasks are checked together for cycles; unschedulable waits are explicit workflow gaps
+rather than indefinite holds.
 A cycle that the diagnosed Task's proposed wait closes is a `completion-cycle` finding, and a
 proposed producer row without an absolute existing evidence artifact a `prerequisite-carried`
 finding, each for the Task's Story: the wait is not added and the failure is handed to the
@@ -493,6 +493,48 @@ pipeline-contracts skill, "The build's tooling-path rule").
 The Task's build sets no matrix approval or verified gate. The Story's deployment follows only
 when its Tasks are built, as described in [deploy](pipelines-deploy.md).
 
+## Finished work from other Tasks
+
+`build:integrate` (`build_integrate.py`, `build_integration.py`) brings the finished Tasks of the
+repository that a Task depends on, directly or through others, into its worktree. No Story has to close,
+merge or deploy first. A worktree is used by one process at a time: a build, the deploy integration, the
+deploy fix and the built-version comparison all take its lock (`build_tree.WorktreeLock`).
+
+- **The commit.** A producer's commit is the one its ref `refs/atw/tasks/<task>` keeps, else the one its
+  journal records, else the newest commit on its Story's branch that names the Task. With none, the
+  integration branch is merged and a `prerequisite-carried` finding is recorded once.
+- **When.** Before the first baseline, where a wait ends, and at every safe point (`build_integrate.before`):
+  a failing suite before it is judged, a failure before it is diagnosed, the final suite, and
+  `build:commit`. After each of them the suite, and any review of the changed tree, runs again. A
+  dependency added to a started Task takes effect at its next safe point, and no Task commits without the
+  work of every Task it depends on.
+- **Waiting.** Nothing is brought in while a Task it depends on is open, or while a producer's work shares
+  a commit with an open Task's work (a commit names every owner in `Atw-Task` trailers). The Task hands
+  back `waiting-for-prerequisites` naming those Tasks (`build_waits.py`), with no failure and no build
+  slot, and the driver holds it while one of them is open.
+- **Only finished work.** A commit is merged when everything it brings is finished Tasks' work. Otherwise
+  only the finished commits are picked. A finished merge commit that holds more than git's own merge of its
+  parents is picked whole, so the resolution its Task tested arrives with it. The result is read back.
+- **Conflicts a rule decides** (`conflict_rules.py`). The regression ledger is merged by entry and field
+  against the version both sides came from (`regression.py merge-ledger`), so a pick never takes in an
+  unfinished Task's entries. A version-line conflict keeps the higher numeric version; only a release sets
+  the version that is published. A `uv.lock` is ours, locked again with exactly the versions that only the
+  other side moved or added.
+- **Any other conflict** goes to one `code-refactoring-specialist` session
+  (`build-integration.schema.json`). Before its resolution of a pick is committed, every line it adds is
+  compared with the lines of the unfinished commits the pick leaves out. A resolution that holds one is
+  corrected once. When it still does, or the specialist names the unfinished Task the change cannot work
+  without, a missing dependency is recorded for the elaboration lane (`core/corrections.py`, one file in
+  `.claude/workflow-runs/corrections/`). The attempt is kept under `refs/atw/set-aside/`, the worktree is
+  free again, and the Task waits for that Task. The build writes no dependency. A conflict left unresolved
+  for any other reason holds the Task until its worktree changes. The comparison is by line, so it cannot
+  find unfinished work that was rewritten, or lines shorter than twelve characters.
+- **Hooks.** When the hooks reject a merge or pick, the operation stays in progress, and the fixer's edits
+  are part of its commit.
+
+A failed refactoring is taken out the same way: its uncommitted product changes are kept under
+`refs/atw/set-aside/`, and a commit another Task of the Story made in the meantime stays.
+
 ## Releasing a package
 
 A Task whose `releases_package` names a package publishes it inside its own build, after `build:commit`
@@ -503,8 +545,8 @@ never a deployment, and nothing here waits for a Story.
 1. **A branch of its own.** `build:release-branch` opens `release/<task>` from the integration branch in
    its own worktree, and every later step and session uses that worktree. `build:release-integrate` brings
    in the release Task's commit and its finished producers' commits with the rules of `build:integrate`,
-   and nothing unfinished. Work that shares a commit with an open Task holds the release until that Task's
-   commit is kept.
+   and nothing unfinished. While that work shares a commit with an open Task's, the release Task waits
+   for that Task.
 2. **The version.** One session applies the project's version rules. The script reads the registry and
    the remote's tags again. It accepts a version only when it is above every version the registry holds,
    keeps a pending version the rules keep, has no tag yet, and the session changed only the version and
@@ -541,5 +583,5 @@ made before this rule is proved the same way, and its proof is kept in
 
 A consumer Task builds with the proved version of each release it depends on directly. `build:integrate`
 plans `build:package-upgrade` when a `uv.lock` resolves such a package to an earlier version, or takes it
-from anywhere but a package index. `build:commit` checks again before it commits, and upgrades, tests and
-commits in that order when one is behind.
+from anywhere but a package index. Every safe point checks again ("Finished work from other Tasks"); the
+last one is `build:commit`.
