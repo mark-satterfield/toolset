@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 
     from finding_contract import FindingKind
 
-    from orchestrator.core.handback_contract import Hold
+    from orchestrator.core.handback_contract import Hold, HoldInputs
     from orchestrator.core.models import RunContext
     from orchestrator.flows.build_workspace import HookConfigurationError, HookRejectionError
 
@@ -63,12 +63,13 @@ def _held_headline(bead: str, rejection: HookRejectionError) -> str:
 
 
 class TaskHeldError(StepError):
-    """The Task cannot go on until its worktree, or a ref its hold names, changes."""
+    """The Task cannot go on until its worktree, a ref its hold names, or one of its hold inputs changes."""
 
-    def __init__(self, headline: str, cause: StepError, hold: Hold) -> None:
+    def __init__(self, headline: str, cause: StepError, hold: Hold, inputs: HoldInputs | None = None) -> None:
         """Attach the held Task's headline, what must change, and the last evidence of what prevents the step."""
         self.headline: str = headline
         self.hold: Hold = hold
+        self.inputs: HoldInputs | None = inputs
         super().__init__(cause.stage, OTHER_CAUSE, (headline, *cause.evidence[-1:]))
 
 
@@ -185,4 +186,5 @@ def held_handback(context: RunContext, journal: Path, held: TaskHeldError) -> di
         "sessions": json_object({"sessions": context.sessions})["sessions"],
         "lifecycleDone": False,
         "hold": json_object(held.hold),
+        **({} if held.inputs is None else {"holdInputs": json_object(held.inputs)}),
     }

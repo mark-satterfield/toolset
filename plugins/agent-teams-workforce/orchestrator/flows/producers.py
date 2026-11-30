@@ -75,14 +75,58 @@ def _releases(graph: beadgraph.Graph, journals: Path) -> dict[str, beadgraph.Bea
         Story -> the Task that releases its package.
 
     """
-    found: list[beadgraph.Bead] = [
+    ordered: list[beadgraph.Bead] = sorted(_release_tasks(graph, journals), key=lambda bead: (not bead.closed, bead.id))
+    return {str(bead.parent): bead for bead in ordered}
+
+
+def _release_tasks(graph: beadgraph.Graph, journals: Path) -> list[beadgraph.Bead]:
+    return [
         bead
         for bead in graph.of_kind("task")
         if bead.parent
         and (bead.metadata.get(KEY_RELEASES_PACKAGE) or release_proof.earlier_file(journals, bead.id).is_file())
     ]
-    ordered: list[beadgraph.Bead] = sorted(found, key=lambda bead: (not bead.closed, bead.id))
-    return {str(bead.parent): bead for bead in ordered}
+
+
+def _follows(graph: beadgraph.Graph, task: str, earlier: str) -> bool:
+    """Tell whether a Task is, or depends on, directly or through others, an earlier one.
+
+    Returns:
+        True when it does.
+
+    """
+    seen: set[str] = set()
+    ahead: list[str] = [task]
+    while ahead:
+        found: str = ahead.pop()
+        if found == earlier:
+            return True
+        if found not in seen and found in graph.beads:
+            seen.add(found)
+            ahead.extend(graph.beads[found].blockers)
+    return False
+
+
+def releasing(graph: beadgraph.Graph, task: beadgraph.Bead, journals: Path) -> str | None:
+    """Find the Task that releases a Task's code.
+
+    Args:
+        graph: A current tracker snapshot.
+        task: The Task whose code is needed.
+        journals: The step journals' folder, where the proofs of releases are found.
+
+    Returns:
+        A release Task of its Story that follows it and whose release is proved, else an open one;
+        None when neither exists. A release that does not follow the Task need not hold its code.
+
+    """
+    found: list[beadgraph.Bead] = [bead for bead in _release_tasks(graph, journals) if bead.parent == task.parent]
+    proved: list[str] = [
+        bead.id
+        for bead in found
+        if bead.closed and _follows(graph, bead.id, task.id) and release_proof.recorded(journals, bead.id) is not None
+    ]
+    return next(iter([*proved, *(bead.id for bead in found if not bead.closed)]), None)
 
 
 def _in_stacks(matrix: Matrix, element: str, stacks: set[str]) -> bool:

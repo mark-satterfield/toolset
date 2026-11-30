@@ -3,24 +3,213 @@
   "title": "Current Task prerequisite diagnosis",
   "type": "object",
   "additionalProperties": false,
-  "required": ["route", "evidence", "producers"],
+  "required": [
+    "route",
+    "evidence",
+    "producers"
+  ],
   "properties": {
-    "route": {"description": "prerequisites: an actual Task builds a consumed output this Task waits for. missing-work: no actual Task builds a consumed output. repository: the failure comes from the Task repository's own declarations or configuration (a dependency manifest, lock file, overrides, a peer-dependency conflict, a test or build configuration naming a package no manifest declares), which the build corrects in its worktree. environment: a cause outside the repository (a missing tool or runtime, credentials, network or service availability).", "enum": ["prerequisites", "environment", "missing-work", "repository"]},
-    "evidence": {"type": "string", "minLength": 1},
-    "authoringStory": {"type": ["string", "null"], "description": "Only an actual existing open Story whose completed saved scope/spec authorizes missing producer work; null when none can be established."},
+    "route": {
+      "description": "prerequisites: only actual producer Tasks hold the suite. missing-work: no actual Task builds a consumed output, or wrong specification text affects the suite; producers can be named as well. repository: the failure comes from the Task repository's own declarations or configuration (a dependency manifest, lock file, overrides, a peer-dependency conflict, a test or build configuration naming a package no manifest declares), which the build corrects in its worktree. environment: a cause outside the repository (a missing tool or runtime, credentials, network or service availability).",
+      "enum": [
+        "prerequisites",
+        "environment",
+        "missing-work",
+        "repository"
+      ]
+    },
+    "evidence": {
+      "type": "string",
+      "minLength": 1
+    },
+    "authoringStory": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Only an earlier diagnosis names one; nothing reads it. Leave it out."
+    },
     "producers": {
       "type": "array",
-      "description": "The producer Tasks this Task waits for. built: code of the same repository. published: a package, whose producer is the Task that releases it. A test of deployed resources runs at the Story's deployment and is never a prerequisite.",
+      "description": "The producer Tasks this Task waits for. built: code of the same repository. published: a package, whose producer is the Task that releases it. A test of deployed resources runs at the Story's deployment and is never a prerequisite. Each row stands by itself, on any route.",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["task", "story", "requiredStage", "output", "evidence"],
+        "required": [
+          "task",
+          "story",
+          "requiredStage",
+          "output",
+          "evidence"
+        ],
         "properties": {
-          "task": {"type": "string", "minLength": 1},
-          "story": {"type": "string", "minLength": 1},
-          "requiredStage": {"enum": ["built", "published"]},
-          "output": {"type": "string", "minLength": 1},
-          "evidence": {"type": "string", "minLength": 1}
+          "task": {
+            "type": "string",
+            "minLength": 1
+          },
+          "story": {
+            "type": "string",
+            "minLength": 1
+          },
+          "requiredStage": {
+            "enum": [
+              "built",
+              "published"
+            ]
+          },
+          "output": {
+            "type": "string",
+            "minLength": 1
+          },
+          "evidence": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "missing": {
+      "type": "array",
+      "description": "Each consumed output that no actual Task builds.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "outputKey",
+          "output",
+          "requiredStage",
+          "matrixIds",
+          "repository",
+          "statement",
+          "evidence"
+        ],
+        "properties": {
+          "outputKey": {
+            "type": "string",
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+            "description": "A short name of the output. Reuse the one the context's missingWork gives the same output, with its repository and matrixIds."
+          },
+          "output": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "requiredStage": {
+            "enum": [
+              "built",
+              "published"
+            ],
+            "description": "built: code of this Task's repository. published: a package of another repository."
+          },
+          "matrixIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "uniqueItems": true,
+            "description": "The matrix entries the output is part of; empty when the matrix has none."
+          },
+          "repository": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "\\S",
+            "description": "The name of the repository that holds the output; null when none is known."
+          },
+          "statement": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "What is missing, what consumes it and how it must behave, with its sources."
+          },
+          "evidence": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "pattern": "^/"
+            },
+            "description": "Absolute existing evidence files."
+          }
+        }
+      }
+    },
+    "wrongSpecs": {
+      "type": "array",
+      "description": "Each exact specification text that is wrong, on any route.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "file",
+          "wrongText",
+          "reason",
+          "authority",
+          "affectsSuite",
+          "matrixIds",
+          "evidence"
+        ],
+        "properties": {
+          "file": {
+            "type": "string",
+            "pattern": "^/",
+            "description": "The absolute path of the specification or design document, in the vault or among the pipeline's run files. Never a requirements document (a BRD or PRD) or arc42 section 2; either can be the authority."
+          },
+          "wrongText": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "The wrong text, copied exactly from the file."
+          },
+          "reason": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "authority": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path",
+              "heading",
+              "text"
+            ],
+            "properties": {
+              "path": {
+                "type": "string",
+                "pattern": "^/"
+              },
+              "heading": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "text": {
+                "type": "string",
+                "pattern": "\\S",
+                "description": "The exact text that proves it wrong."
+              }
+            }
+          },
+          "affectsSuite": {
+            "type": "boolean",
+            "description": "Whether a failing test depends on this text. The Task waits for its correction only when one does."
+          },
+          "matrixIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "uniqueItems": true,
+            "description": "The matrix entries the output is part of; empty when the matrix has none."
+          },
+          "evidence": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "pattern": "^/"
+            },
+            "description": "Absolute existing evidence files."
+          }
         }
       }
     }
@@ -32,16 +221,99 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["task", "story", "requiredStage", "output", "evidence"],
+        "required": [
+          "task",
+          "story",
+          "requiredStage",
+          "output",
+          "evidence"
+        ],
         "properties": {
-          "task": {"type": "string", "minLength": 1},
-          "story": {"type": "string", "minLength": 1},
-          "requiredStage": {"enum": ["built", "published", "deployed"]},
-          "output": {"type": "string", "minLength": 1},
-          "evidence": {"type": "string", "minLength": 1}
+          "task": {
+            "type": "string",
+            "minLength": 1
+          },
+          "story": {
+            "type": "string",
+            "minLength": 1
+          },
+          "requiredStage": {
+            "enum": [
+              "built",
+              "published",
+              "deployed"
+            ]
+          },
+          "output": {
+            "type": "string",
+            "minLength": 1
+          },
+          "evidence": {
+            "type": "string",
+            "minLength": 1
+          }
         }
       }
     }
   },
-  "allOf": [{"if": {"properties": {"route": {"const": "prerequisites"}}}, "then": {"properties": {"producers": {"minItems": 1}}}}]
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "route": {
+            "const": "prerequisites"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "producers": {
+            "minItems": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "route": {
+            "const": "missing-work"
+          }
+        }
+      },
+      "then": {
+        "anyOf": [
+          {
+            "required": [
+              "missing"
+            ],
+            "properties": {
+              "missing": {
+                "minItems": 1
+              }
+            }
+          },
+          {
+            "required": [
+              "wrongSpecs"
+            ],
+            "properties": {
+              "wrongSpecs": {
+                "contains": {
+                  "properties": {
+                    "affectsSuite": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "affectsSuite"
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
 }

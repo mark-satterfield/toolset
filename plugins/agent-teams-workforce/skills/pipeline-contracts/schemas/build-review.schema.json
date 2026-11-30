@@ -49,6 +49,57 @@
               "contract"
             ],
             "description": "Owner of the corrective work. Required for every non-note code review finding; absent only in legacy artifacts. Documentation means the correction is to a document (a README, a CHANGELOG or developer documentation), made by a documentation writer. Contract means an unresolved governing or derived requirements inconsistency, not an implementation choice."
+          },
+          "specification": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "file",
+              "wrongText",
+              "reason",
+              "authority"
+            ],
+            "properties": {
+              "file": {
+                "type": "string",
+                "pattern": "^/",
+                "description": "The absolute path of the specification or design document, in the vault or among the pipeline's run files. Never a requirements document (a BRD or PRD) or arc42 section 2; either can be the authority."
+              },
+              "wrongText": {
+                "type": "string",
+                "pattern": "\\S",
+                "description": "The wrong text, copied exactly from the file."
+              },
+              "reason": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "authority": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "path",
+                  "heading",
+                  "text"
+                ],
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "pattern": "^/"
+                  },
+                  "heading": {
+                    "type": "string",
+                    "pattern": "\\S"
+                  },
+                  "text": {
+                    "type": "string",
+                    "pattern": "\\S",
+                    "description": "The exact text that proves it wrong."
+                  }
+                }
+              }
+            },
+            "description": "Only for a contract finding, when exact specification text is wrong and other exact text proves it. The elaboration lane corrects that text; the build goes on."
           }
         }
       }

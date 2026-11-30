@@ -1,12 +1,12 @@
 """Decide what follows a prerequisite diagnosis: a fresh suite run only when something changed.
 
-A diagnosis identifies the failing suite's inputs by a fingerprint of the Task's work tree and
-the tracker's Task and Story state (:func:`inputs_fingerprint`), recorded once per diagnosis as
-``prerequisiteFingerprint``. The suite runs again only after a diagnosis changed something the
-failing tests depend on (:func:`continuation`): the repository's declarations corrected, a
-prerequisite Task or Story finished, producer work authored, or the environment observed ready.
-A diagnosis that changed nothing hands the failure, once, to the implementers with the diagnosis
-as feedback (:func:`hand_off`); the same failure on unchanged inputs is never diagnosed again.
+A diagnosis identifies the failure by a fingerprint of the Task's work tree and its own inputs
+(:func:`problem_fingerprint`), recorded once per diagnosis as ``prerequisiteFingerprint``. The suite
+runs again only after something the failing tests depend on changed (:func:`continuation`): the
+repository's declarations or specification text corrected, a prerequisite Task finished, or the
+environment observed ready. A diagnosis that leaves something this Task can change hands the
+failure, once, to the implementers with the diagnosis as feedback (:func:`hand_off`). The same
+failure on unchanged inputs is never diagnosed again.
 A new round is placed beside the round that started it, never inside it (:func:`round_group`).
 """
 
@@ -20,12 +20,14 @@ from orchestrator.core import portfolio_bootstrap  # ruff: ignore[unused-import]
 
 # isort: split
 import beadgraph
+from driver_surface_types import PROJECT_ROOT_ENV
 from typeguard import check_type
 
-from orchestrator.core import step_journal
+from orchestrator.core import corrections, step_journal
 from orchestrator.core.journal_steps import UNDER_CONTAINER, Completion, NewStep, StepGroup, StepRun, value_artifact
 from orchestrator.core.step_findings import record_for_run
 from orchestrator.core.tool_locks import control_repo
+from orchestrator.core.tools import env_path
 from orchestrator.flows.build_sessions import OutputContract, accepted_steps, latest, reasoned
 from orchestrator.flows.build_state import CONTRACTS, new_step, workspace_of
 from orchestrator.flows.build_workspace import git_operation
@@ -38,21 +40,28 @@ if TYPE_CHECKING:
 
 BASELINE: Final = "build:baseline"
 """The continuation that resumes the baseline setup."""
+SUITE: Final = "build:prerequisites-suite"
+"""The step that runs the original suite again."""
 SUITE_REVIEWED: Final = "build:suite-reviewed"
 """The red-phase suite judgment a diagnosis can resume."""
 FINGERPRINT: Final = "prerequisiteFingerprint"
 """The inputs fingerprint each accepted diagnosis records, once, on its ``build:prerequisites-diagnosed`` step."""
 HANDOFF: Final = "prerequisiteHandoff"
 """The inputs fingerprint whose failure was handed to the implementers because its diagnosis changed nothing."""
-ROUND_SCRIPTS: Final = ("build:prerequisite", "build:repository-setup", "build:environment-observe")
+ROUND_SCRIPTS: Final = (
+    "build:prerequisite",
+    "build:correction-ready",
+    "build:repository-setup",
+    "build:environment-observe",
+)
 """The script prefixes of the steps a prerequisite round plans; a new round goes beside them, not inside."""
 
 
-def inputs_fingerprint(run: StepRun, again: str) -> tuple[str, dict[str, JsonValue], beadgraph.Graph]:
-    """Identify the failing suite's inputs: the phase, the work tree and the tracker's Task and Story state.
+def problem_fingerprint(run: StepRun, again: str) -> tuple[str, dict[str, JsonValue], beadgraph.Graph]:
+    """Identify a failure by what can change it: the phase, the work tree and the Task's own inputs.
 
-    The suite judgment's wording is left out, so the same failure on unchanged inputs always
-    yields the same fingerprint.
+    The suite judgment's wording is left out, so the same failure on unchanged inputs always yields
+    the same fingerprint, and so is every other bead, so none of their changes is a new input.
 
     Args:
         run: The current build step.
@@ -73,37 +82,26 @@ def inputs_fingerprint(run: StepRun, again: str) -> tuple[str, dict[str, JsonVal
         control_repo(),
         with_description=True,
     )
-    state: list[JsonValue] = [
-        {"id": bead.id, "status": bead.status, "parent": bead.parent, "blockers": list(bead.blockers)}
-        for bead in graph.of_kind("task", "story")
-    ]
-    fingerprint: str = hashlib.sha256(
-        json.dumps([again, tree["treeDigest"], state], sort_keys=True).encode(),
-    ).hexdigest()
+    inputs: str = corrections.task_inputs(
+        graph,
+        str(run.bead),
+        run.journal_path.parent.parent,
+        env_path(PROJECT_ROOT_ENV),
+    )
+    fingerprint: str = hashlib.sha256(json.dumps([again, tree["treeDigest"], inputs]).encode()).hexdigest()
     return fingerprint, tree, graph
 
 
-def _this_dispatch(run: StepRun, step: Step) -> bool:
-    """Tell whether an accepted step finished, or a running ancestor started, during this dispatch.
-
-    Returns:
-        True when the step's finish time, or start time while it runs, is not before the dispatch began.
-
-    """
-    return (step.get("finished") or step.get("started") or "") >= run.context.started
-
-
 def recorded(run: StepRun, name: str, fingerprint: str) -> bool:
-    """Tell whether this dispatch already recorded a fingerprint under one name.
+    """Tell whether the build already recorded a fingerprint under one name, in any dispatch.
 
     Returns:
-        True when an accepted step of this dispatch holds the value artifact ``name`` with ``fingerprint``.
+        True when an accepted step holds the value artifact ``name`` with ``fingerprint``.
 
     """
     return any(
         artifact["kind"] == "value" and artifact["name"] == name and artifact["value"] == fingerprint
         for step in accepted_steps(run)
-        if _this_dispatch(run, step)
         for artifact in step["artifacts"]
     )
 
@@ -176,7 +174,7 @@ def continuation(run: StepRun, again: str, *first: NewStep) -> Completion:
 
     """
     step: NewStep = new_step(
-        BASELINE if again == BASELINE else "build:prerequisites-suite",
+        BASELINE if again == BASELINE else SUITE,
         "Resume the baseline setup" if again == BASELINE else "Run and reassess the original suite",
         {"again": again},
     )

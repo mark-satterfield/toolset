@@ -292,7 +292,7 @@ def bring_in(run: StepRun, workspace: Workspace, *, released: bool = False) -> l
     Returns:
         One row per producer.
 
-    ``TaskWaitsError`` propagates with nothing changed. ``IntegrationConflictError`` and
+    ``TaskHeldError`` propagates with nothing changed. ``IntegrationConflictError`` and
     ``HookRejectionError`` propagate with the operation in progress.
 
     """

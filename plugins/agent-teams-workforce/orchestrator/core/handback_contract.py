@@ -33,6 +33,7 @@ import traceback
 import types
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import (
     Final,
     Literal,
@@ -301,6 +302,22 @@ class Hold(TypedDict):
     """Ref patterns, as ``git for-each-ref`` takes them; empty when only the worktree matters."""
 
 
+class HoldInputs(TypedDict):
+    """What else ends a Task's hold: a change of one of these.
+
+    The Task itself counts by its content, its direct blockers and whether each is closed. Every
+    list is sorted, without repeats, and every path is absolute.
+    """
+
+    task: str
+    tasks: list[str]
+    """Other Tasks it waits for that need not block it: each counts by whether it is closed."""
+    files: list[str]
+    """Each counts by its content, or by its absence."""
+    records: list[str]
+    """Correction records, each by what it means for the Task (``corrections.state_for``)."""
+
+
 class PackageRegistry(TypedDict):
     """The CodeArtifact repository a package is published to."""
 
@@ -349,6 +366,7 @@ class HandbackDocument(TypedDict):
     refusal: NotRequired[Refusal]
     waitingForPrerequisites: NotRequired[WaitingForPrerequisites]
     hold: NotRequired[Hold]
+    holdInputs: NotRequired[HoldInputs]
     prUrl: NotRequired[str]
     packageRelease: NotRequired[PackageRelease]
     mechanism: NotRequired[DeployMechanism]
@@ -783,6 +801,23 @@ def _check_wait(value: Mapping[str, object], stage: str, key: str) -> None:
         _reject("handback.ok", f"false, with no failure, at stage {stage!r}", value.get("ok"), value)
 
 
+def _check_hold_inputs(value: Mapping[str, object]) -> None:
+    """Require what else ends a hold only with that hold, for this Task, in its one form."""
+    inputs: object = value.get("holdInputs")
+    if not isinstance(inputs, dict):
+        return
+    if value.get("stage") != HELD_STAGE:
+        _reject("handback.holdInputs", f"present only at stage {HELD_STAGE!r}", inputs, value)
+    if inputs["task"] != value.get("beadId"):
+        _reject("handback.holdInputs.task", "the handback's beadId", inputs["task"], value)
+    for key in ("tasks", "files", "records"):
+        if inputs[key] != sorted(set(inputs[key])):
+            _reject(f"handback.holdInputs.{key}", "sorted, without repeats", inputs[key], value)
+    for key in ("files", "records"):
+        if not all(Path(path).is_absolute() for path in inputs[key]):
+            _reject(f"handback.holdInputs.{key}", "absolute paths", inputs[key], value)
+
+
 def validate_package_release(value: object) -> PackageRelease:
     """Validate the proof of one published release.
 
@@ -819,6 +854,7 @@ def _check_release(value: Mapping[str, object]) -> None:
 def _check_document_rules(value: Mapping[str, object]) -> None:
     message: str
     _check_wait(value, HELD_STAGE, "hold")
+    _check_hold_inputs(value)
     _check_wait(value, PULL_REQUEST_STAGE, "prUrl")
     _check_release(value)
     emitted: object = value.get("beadsEmitted")

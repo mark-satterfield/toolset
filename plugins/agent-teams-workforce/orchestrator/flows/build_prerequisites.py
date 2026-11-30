@@ -1,19 +1,18 @@
 """Diagnose real producer work and release a consumer while its prerequisites progress.
 
-The suite runs again only after a diagnosis changed something its failing tests depend on
-(``build_prerequisite_round``). A diagnosis the tracker contradicts, a wait that would close a
-completion cycle, and an environment that stays unready change nothing: each is recorded as a
-finding (``core.findings``: ``prerequisite-carried`` or ``completion-cycle``, for the consumer
-Task's Story) and the failure goes, once, to the implementers with the diagnosis
-(``build_prerequisite_round.hand_off``). The same failure on unchanged inputs is never diagnosed
-again in a dispatch; after the implementers had it, it fails the Task for this dispatch only.
+The suite runs again only after something its failing tests depend on changed
+(``build_prerequisite_round``). Missing dependencies, missing work and wrong text are recorded for
+the elaboration lane (``build_corrections``), and the Task waits for them at
+``build:correction-ready`` (``build_correction_wait``). A failure goes to the implementers, once,
+only when its diagnosis leaves something this Task can change. Otherwise the Task is held, with no
+failure. The same failure on unchanged inputs is never diagnosed again.
 """
 
 from __future__ import annotations
 
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from orchestrator.core import portfolio_bootstrap  # ruff: ignore[unused-import] - Install shared contract paths.
 
@@ -24,16 +23,17 @@ from bead_metadata import KEY_REPO_PATH
 from step_journal_contract import BeadId
 from typeguard import check_type
 
-from orchestrator.core import step_journal
+from orchestrator.core import corrections, step_journal
 from orchestrator.core.handback_contract import OTHER_CAUSE, WaitingProducer
-from orchestrator.core.io import JsonValue, write_json
+from orchestrator.core.io import JsonValue, json_object, write_json
 from orchestrator.core.journal_steps import Completion, StepGroup, StepRun, value_artifact
 from orchestrator.core.models import StepError
 from orchestrator.core.tool_locks import control_repo
 from orchestrator.flows import (
+    build_correction_wait,
+    build_corrections,
     build_integrate,
     build_prerequisite_round,
-    build_prerequisite_work,
     build_repository_setup,
 )
 from orchestrator.flows.build_reviews import refresh_sources
@@ -52,6 +52,8 @@ if TYPE_CHECKING:
 
 DEPLOYED = "deployed"
 """A stage only earlier producer rows name; it never holds a Task."""
+OWNED_ROUTES: Final = frozenset({"prerequisites", "repository"})
+"""The routes that can leave a failure this Task can change, once nothing it waits for is left."""
 
 
 def prerequisites_for_record(record: object) -> list[dict[str, JsonValue]]:
@@ -228,20 +230,20 @@ def _failure_observation(run: StepRun, again: str) -> dict[str, JsonValue]:
 
 
 def exhausted(run: StepRun, again: str) -> bool:
-    """Tell whether this dispatch already diagnosed a failure on the current inputs.
+    """Tell whether the build already diagnosed a failure on the current inputs.
 
     Args:
         run: The current build step.
         again: The phase the diagnosis would resume.
 
     Returns:
-        True when a diagnosis of this dispatch recorded the current inputs fingerprint.
+        True when a diagnosis recorded the current inputs fingerprint.
 
     """
     return build_prerequisite_round.recorded(
         run,
         build_prerequisite_round.FINGERPRINT,
-        build_prerequisite_round.inputs_fingerprint(run, again)[0],
+        build_prerequisite_round.problem_fingerprint(run, again)[0],
     )
 
 
@@ -261,8 +263,24 @@ def _unchanged(run: StepRun, kind: FindingKind, detail: str, *evidence: str) -> 
     )
 
 
+def _stopped(run: StepRun, detail: str, *evidence: str) -> Completion:
+    """Stop at a failure this Task cannot change.
+
+    Returns:
+        The held suite (``build_correction_wait.stop``).
+
+    """
+    return build_correction_wait.stop(
+        run,
+        check_type(run.params()["again"], str),
+        (build_prerequisite_round.story_of(run), "prerequisite-carried", detail),
+        evidence,
+        build_prerequisite_round.diagnosis_fingerprint(run),
+    )
+
+
 def diagnose(run: StepRun, again: str, observation: dict[str, JsonValue] | None = None) -> Completion:
-    """Append one evidence-based diagnosis of a failure on inputs no diagnosis of this dispatch saw.
+    """Append one evidence-based diagnosis of a failure on inputs no diagnosis saw.
 
     Args:
         run: Current environment judgment consumer.
@@ -272,10 +290,8 @@ def diagnose(run: StepRun, again: str, observation: dict[str, JsonValue] | None 
     Returns:
         A genuine mapper session with fresh tracker and repository facts; or, when the Task lacks
         finished work it depends on, its integration and a fresh verification; or, for a failure
-        on inputs already diagnosed, the failure handed to the implementers once.
-
-    Raises:
-        StepError: The failure persists on inputs whose failure the implementers already had.
+        on inputs already diagnosed, the failure handed to the implementers once when the
+        diagnosis left them something to change, else the held suite.
 
     """
     integration: Completion | None = build_integrate.before(run)
@@ -286,17 +302,19 @@ def diagnose(run: StepRun, again: str, observation: dict[str, JsonValue] | None 
     fingerprint: str
     tree: dict[str, JsonValue]
     graph: beadgraph.Graph
-    fingerprint, tree, graph = build_prerequisite_round.inputs_fingerprint(run, again)
+    fingerprint, tree, graph = build_prerequisite_round.problem_fingerprint(run, again)
     evidence: str = str(review.get("evidence", review))
-    if build_prerequisite_round.recorded(run, build_prerequisite_round.HANDOFF, fingerprint):
-        detail: str = "the failure persists on unchanged inputs after its diagnosis went to the implementers"
-        raise StepError(run.step["script"], OTHER_CAUSE, (detail, evidence))
     if build_prerequisite_round.recorded(run, build_prerequisite_round.FINGERPRINT, fingerprint):
-        owner: str = build_prerequisite_round.story_of(run)
-        finding: tuple[str, FindingKind, str] = (owner, "prerequisite-carried", "already diagnosed on these inputs")
-        return build_prerequisite_round.hand_off(run, again, finding, (evidence,), fingerprint)
+        return _already_diagnosed(run, again, evidence, fingerprint)
     path: Path = run.context.work / "build" / str(run.step["id"]) / "prerequisite-context.json"
-    write_json(path, {"consumer": str(run.bead), "records": graph.records, "tree": tree, "review": review})
+    context: dict[str, JsonValue] = {
+        "consumer": str(run.bead),
+        "records": [*graph.records],
+        "tree": tree,
+        "review": review,
+        "missingWork": _recorded_outputs(run.journal_path.parent.parent),
+    }
+    write_json(path, context)
     planned: Completion = reasoned(
         run,
         "task-dependency-mapper",
@@ -310,10 +328,12 @@ def diagnose(run: StepRun, again: str, observation: dict[str, JsonValue] | None 
         "Check current readiness rather than inferring missing SSM from an old synth or cached test. "
         "Never create parameters, invent issues, change edges or modify any source. "
         "Each producer evidence value must be an absolute existing captured evidence artifact path. "
-        "When an actual Task builds the consumed output, route prerequisites and name it, even when waiting for it "
-        "would close a cycle with standing edges: the caller checks cycles and fails only this Task with the cycle. "
-        "Use missing-work only when no actual Task builds a consumed output; name authoringStory only if an actual "
-        "open Story with completed saved scope/spec authorizes the missing work. "
+        "Name every cause: list each actual Task that builds a consumed output in producers, even when waiting for "
+        "it would close a cycle with standing edges, each output no Task builds in missing, and each exact "
+        "specification text that is wrong in wrongSpecs with the exact text that proves it. Reuse the outputKey, "
+        "repository and matrixIds of an entry of the context's missingWork for the same output. Route missing-work "
+        "when work is missing or wrong text affects the suite, also when you name producers; "
+        "route prerequisites when only named producers hold the suite. "
         "Route repository when the fresh evidence shows the cause is in the Task's own repository: a dependency "
         "declaration, lock file, override, peer-dependency conflict, or a test or build configuration that names a "
         "package no manifest declares; name in evidence the files and the correction, which the build makes in its "
@@ -336,8 +356,40 @@ def diagnose(run: StepRun, again: str, observation: dict[str, JsonValue] | None 
     )
 
 
+def _recorded_outputs(runs: Path) -> list[JsonValue]:
+    """List the missing outputs already recorded, so a diagnosis names the same output the same way.
+
+    Returns:
+        The key, the output and the statement of each ``missing-work`` record that is not done.
+
+    """
+    return [
+        {**json_object(record["key"]), "output": need["output"], "statement": need["statement"]}
+        for record in corrections.load(runs).records
+        if record["kind"] == "missing-work" and record["status"] != "done"
+        for need in (json_object(record["need"]),)
+    ]
+
+
+def _already_diagnosed(run: StepRun, again: str, evidence: str, fingerprint: str) -> Completion:
+    """Follow a failure that persists on inputs already diagnosed.
+
+    Returns:
+        The failure handed to the implementers, when they never had it and its diagnosis left them
+        something to change; else the held suite.
+
+    """
+    owner: str = build_prerequisite_round.story_of(run)
+    handed: bool = build_prerequisite_round.recorded(run, build_prerequisite_round.HANDOFF, fingerprint)
+    detail: str = "the failure persists on inputs already diagnosed"
+    if not handed and artifact_document(run, "prerequisiteDiagnosis")["route"] in OWNED_ROUTES:
+        finding: tuple[str, FindingKind, str] = (owner, "prerequisite-carried", detail)
+        return build_prerequisite_round.hand_off(run, again, finding, (evidence,), fingerprint)
+    return build_correction_wait.stop(run, again, (owner, "prerequisite-carried", detail), (evidence,), fingerprint)
+
+
 def diagnosed(run: StepRun) -> Completion:
-    """Add only validated real prerequisite edges for the active consumer.
+    """Record what a diagnosis names for the elaboration lane, and wait only for what holds the suite.
 
     A diagnosis judges a suite run whose regression scope came from the Task's governing sources.
     When the Task now cites a source that scope did not cover, the diagnosis is stale: it is not
@@ -348,13 +400,9 @@ def diagnosed(run: StepRun) -> Completion:
     so the same failure on unchanged inputs is never diagnosed again.
 
     Returns:
-        Fresh evidence for changed governing sources, a slot-releasing readiness gate, a correction
-        of the repository's own declarations, a scoped environment observation, producer work to
-        author, or, when the diagnosis changes nothing, the failure handed to the implementers.
-
-    A diagnosis that names a producer without evidence or contradicts the tracker, and a wait
-    that would close a completion cycle, add no wait: each is recorded as a finding and the
-    failure goes to the implementers (:func:`_unchanged`).
+        Fresh evidence for changed governing sources, the slot-releasing correction gate, a
+        correction of the repository's own declarations, a scoped environment observation, or, when
+        nothing is left to wait for, what :func:`_apply` says.
 
     """
     refreshed: Completion | None = refresh_sources(run)
@@ -375,17 +423,32 @@ def _apply(run: StepRun, diagnosis: dict[str, JsonValue], again: str) -> Complet
     """Follow the diagnosis's route.
 
     Returns:
-        What the route plans (:func:`diagnosed`).
+        What the route plans (:func:`diagnosed`). A ``missing-work`` diagnosis that names no exact
+        work or text is an earlier one, and is made once more. With nothing left to wait for, a
+        ``prerequisites`` failure goes once to the implementers and a ``missing-work`` one is held.
 
     """
+    missing: bool = diagnosis["route"] == "missing-work"
+    if missing and not diagnosis.get("missing") and not diagnosis.get("wrongSpecs"):
+        rediagnose = new_step("build:prerequisites-rediagnose", "Name the exact missing work", {"again": again})
+        return Completion(add=(StepGroup((rediagnose,)),))
+    wait: build_corrections.Wait = build_corrections.record_diagnosis(run, diagnosis)
+    if wait.records or wait.producers:
+        gate = new_step(build_correction_wait.GATE, "Wait for what the elaboration lane corrects", {"again": again})
+        return Completion(
+            artifacts=(value_artifact(build_correction_wait.WAIT, wait.artifact()),),
+            add=(StepGroup((gate,)),),
+        )
     if diagnosis["route"] == "repository":
         return build_repository_setup.start(again)
     if diagnosis["route"] == "environment":
         observation = new_step("build:environment-observe", "Observe the current environment", {"again": again})
         return Completion(add=(StepGroup((observation,)),))
-    if diagnosis["route"] == "missing-work":
-        return build_prerequisite_work.prepare(run, diagnosis)
-    return _producer_wait(run, diagnosis, again)
+    evidence: str = str(artifact_file(run, "prerequisiteDiagnosis"))
+    if missing:
+        detail: str = "the diagnosis names nothing left to wait for, and nothing this Task can change"
+        return _stopped(run, detail, evidence)
+    return _unchanged(run, "prerequisite-carried", "every producer it names is there or was refused", evidence)
 
 
 def _producer_wait(run: StepRun, diagnosis: dict[str, JsonValue], again: str) -> Completion:
@@ -551,20 +614,15 @@ def observed(run: StepRun) -> Completion:
     """Resume factual verification only after independently recorded current readiness.
 
     An environment fresh evidence shows ready has cleared the diagnosed cause, so the suite runs
-    again. One it shows unready changed nothing: it is recorded as a ``prerequisite-carried``
-    finding and the failure goes to the implementers (:func:`_unchanged`).
+    again. No implementer can change one it shows unready: it is recorded as a
+    ``prerequisite-carried`` finding and the Task is held (:func:`_stopped`).
 
     Returns:
-        The original suite's fresh execution and assessment step, or the failure handed to the
-        implementers.
+        The original suite's fresh execution and assessment step, or the held suite.
 
     """
     readiness: dict[str, JsonValue] = artifact_document(run, "prerequisiteReadiness")
     if readiness["ready"] is not True:
-        return _unchanged(
-            run,
-            "prerequisite-carried",
-            f"the environment is not ready: {check_type(readiness['evidence'], str)}",
-            str(artifact_file(run, "prerequisiteReadiness")),
-        )
+        detail: str = f"the environment is not ready: {check_type(readiness['evidence'], str)}"
+        return _stopped(run, detail, str(artifact_file(run, "prerequisiteReadiness")))
     return build_prerequisite_round.continuation(run, check_type(run.params()["again"], str))

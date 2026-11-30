@@ -37,6 +37,8 @@ from orchestrator.core.tools import Tools
 from orchestrator.flows import (
     build_carried,
     build_checks,
+    build_correction_wait,
+    build_corrections,
     build_follow,
     build_gate,
     build_hooks,
@@ -803,6 +805,7 @@ def _code_reviewed(run: StepRun) -> Completion:
     ownership: Completion | None = _review_ownership(run, required)
     if ownership is not None:
         return ownership
+    build_corrections.record_findings(run, "codeReview", required)
     required = build_carried.contract_unless_owned(required)
     tree: str = build_policy.content_tree(run)
     reviewed: ValueArtifact = value_artifact(CODE_REVIEW_TREE, tree)
@@ -1351,7 +1354,11 @@ def _prerequisites_suite(run: StepRun) -> Completion:
     previous: JsonValue = latest(run, "testPrint")
     if again == "build:green-reviewed" and isinstance(previous, dict) and previous.get("files") != fingerprint["files"]:
         return _rule_changed_tests(run, previous, fingerprint)
+    held: Completion | None = build_correction_wait.before_suite(run, again)
+    if held is not None:
+        return held
     suite: dict[str, JsonValue] = _suite(run, "prerequisites", fresh=True)
+    build_correction_wait.hold_if_unchanged(run, again, suite, _latest_suite(run))
     return Completion(
         artifacts=(
             *_suite_artifacts("greenRun" if again == "build:green-reviewed" else "redRun", suite, "prerequisites"),
@@ -1383,7 +1390,9 @@ def _prerequisites_assess(run: StepRun) -> Completion:
         OutputContract(CONTRACTS / "build-suite-review.schema.json", "suiteReview"),
         "Assess this freshly rerun whole suite and current readiness evidence; choose pass when sound tests pass, "
         "naming the exact suite JSON evidence path as suiteEvidence; otherwise distinguish test defects, product work "
-        "upstream readiness and environment failures. Never reuse the old judgment.",
+        "upstream readiness and environment failures. Never reuse the old judgment. When correctedText names "
+        "corrected specification text, judge the tests by the corrected text: one that holds the old text is a "
+        "test defect.",
         followups=(_new(again, "Act on the fresh suite assessment", {"upstreamClassified": True}),),
     )
 
@@ -1653,6 +1662,7 @@ def _final_review_checked(run: StepRun) -> Completion:
     review: dict[str, JsonValue] = _document(run, "finalCodeReview")
     required: list[JsonValue] = build_carried.required(check_type(review["findings"], list[JsonValue]))
     work: list[JsonValue] = build_carried.owned_here(required)
+    build_corrections.record_findings(run, "finalCodeReview", required)
     covered: ValueArtifact = value_artifact(FINAL_REVIEW_TREE, build_policy.content_tree(run))
     if not work and (review["approved"] is True or required):
         recorded: tuple[ValueArtifact, ...] = (
@@ -1763,6 +1773,7 @@ def _registry() -> Registry:
         "build:implementation-recheck": _implementation_recheck,
         "build:prerequisites-diagnosed": build_prerequisites.diagnosed,
         "build:prerequisites-ready": _prerequisites_ready,
+        **build_correction_wait.HANDLERS,
         "build:environment-observe": _environment_observe,
         build_prerequisite_work.ELABORATION_STAGE: build_prerequisite_work.elaborated,
         "build:prerequisite-author": build_prerequisite_work.author,
@@ -1845,8 +1856,8 @@ def _waiting(
     """Give the build slot back while the journal's next step waits.
 
     Returns:
-        The handback of a wait for producer Tasks, for an Epic's elaboration or for a release pull
-        request; None when the next step can run.
+        The handback of a wait for a correction, for producer Tasks, for an Epic's elaboration or
+        for a release pull request; None when the next step can run.
 
     """
     next_step: Step | None = step_journal.next_step(journal)
@@ -1859,11 +1870,10 @@ def _waiting(
                 f"{context.bead} waits for its verified producer work",
                 wait,
             )
-    return _elaboration_handback(context, path, journal, next_step, tools) or build_release.waiting(
-        context,
-        path,
-        journal,
-        tools,
+    return (
+        build_correction_wait.waiting(context, path, journal, tools)
+        or _elaboration_handback(context, path, journal, next_step, tools)
+        or build_release.waiting(context, path, journal, tools)
     )
 
 
@@ -1990,8 +2000,6 @@ def _run_next(runner: JournalRunner, context: RunContext, path: Path) -> dict[st
     """
     try:
         return runner.run_next()
-    except build_waits.TaskWaitsError as waiting:
-        return build_waits.handback(context, path, waiting.headline, waiting.wait)
     except build_hooks.TaskHeldError as stopped:
         return build_hooks.held_handback(context, path, stopped)
 

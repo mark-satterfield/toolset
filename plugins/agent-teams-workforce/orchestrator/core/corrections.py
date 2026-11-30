@@ -678,18 +678,17 @@ def _named(record: Correction) -> _Named:
     return check_type({name: values[name] for name in _Named.__optional_keys__ if name in values}, _Named)
 
 
-def _closed(facts: Facts, tasks: Sequence[str]) -> dict[str, bool | None]:
-    """Tell whether each Task is closed.
+def _closed(graph: beadgraph.Graph, tasks: Sequence[str]) -> dict[str, bool | None]:
+    """Read whether each Task is closed.
 
     Returns:
-        Each Task's answer; None for one the tracker does not hold.
+        Each Task, and None for one the tracker does not hold.
 
     """
-    beads: dict[str, beadgraph.Bead] = facts.graph.beads
-    return {task: beads[task].closed if task in beads else None for task in tasks}
+    return {task: graph.beads[task].closed if task in graph.beads else None for task in tasks}
 
 
-def _task_facts(facts: Facts, task: str) -> dict[str, object] | None:
+def _task_facts(graph: beadgraph.Graph, held: dict[str, JsonValue] | None) -> dict[str, object] | None:
     """Read what a Task asks for and what it waits on, and nothing its ranking or its build changes.
 
     Returns:
@@ -698,7 +697,6 @@ def _task_facts(facts: Facts, task: str) -> dict[str, object] | None:
         blockers, so it is left out.
 
     """
-    held: dict[str, JsonValue] | None = facts.records.get(task)
     if held is None:
         return None
     contract: dict[str, JsonValue] = {
@@ -708,22 +706,26 @@ def _task_facts(facts: Facts, task: str) -> dict[str, object] | None:
     }
     return {
         "content": [held.get("title"), held.get("description"), held.get("acceptance_criteria"), contract],
-        "blockers": _closed(facts, sorted(facts.graph.beads[task].blockers)),
+        "blockers": _closed(graph, sorted(graph.beads[str(held["id"])].blockers)),
     }
 
 
-def _specifications(facts: Facts, task: str) -> set[Path]:
+def specification_files(held: dict[str, JsonValue], project: Path) -> set[Path]:
     """Name a Task's specification files.
+
+    Args:
+        held: The Task's tracker record.
+        project: The folder its specification paths are relative to.
 
     Returns:
         The files of its ``spec_path`` and ``spec_paths`` and the source of its test strategy.
 
     """
-    contract: BuildContract = beads_contract.read_contract(facts.records.get(task, {}))
+    contract: BuildContract = beads_contract.read_contract(held)
     strategy: JsonValue = (contract.get("testStrategy") or {}).get("source")
     sources: list[str] = [strategy] if isinstance(strategy, str) else []
     stated: list[str] = [*contract.get("specPaths", []), contract.get("specPath", ""), *sources]
-    return {facts.project / path.partition("#")[0] for path in stated if path}
+    return {project / path.partition("#")[0] for path in stated if path}
 
 
 def _entry_facts(facts: Facts, name: str) -> dict[str, object] | None:
@@ -740,7 +742,7 @@ def _entry_facts(facts: Facts, name: str) -> dict[str, object] | None:
     owner: buildowner.Builder | None = buildowner.owner(facts.builders.get(name, []))
     stack: EntryId | None = holder(facts.matrix, found.id)
     return {
-        "owner": None if owner is None else _closed(facts, [owner.task]),
+        "owner": None if owner is None else _closed(facts.graph, [owner.task]),
         "repository": None if stack is None else facts.matrix.entry(stack).attributes.get(ATTR_REPOSITORY),
         "approved": found.approved,
     }
@@ -796,14 +798,14 @@ def relevant_inputs(record: Correction, facts: Facts, tasks: Sequence[str] | Non
     stated: set[Path] = {Path(named["file"])} if "file" in named else set()
     authority: set[Path] = {Path(named["authority"]["path"])} if "authority" in named else set()
     files: set[Path] = stated | authority
-    files.update(*(_specifications(facts, task) for task in covered))
+    files.update(*(specification_files(facts.records.get(task, {}), facts.project) for task in covered))
     files.update(*(_design_documents(facts, name) for name in matrix_ids))
     producers: list[str] = [*named.get("tasks", []), *([named["producer"]] if "producer" in named else [])]
     return _hashed(
         [
             need,
-            {task: _task_facts(facts, task) for task in covered},
-            _closed(facts, producers),
+            {task: _task_facts(facts.graph, facts.records.get(task)) for task in covered},
+            _closed(facts.graph, producers),
             {str(path): _content(path) for path in files},
             {name: _entry_facts(facts, name) for name in matrix_ids},
         ],
@@ -1046,6 +1048,53 @@ def states(runs: Path, task: str) -> list[TaskState]:
         record for record in load(runs).records if any(row["task"] == task for row in record["waiting"])
     ]
     return sorted((state_for(record, task) for record in listing), key=itemgetter("id"))
+
+
+def blocking_records(runs: Path, task: str) -> dict[Path, Correction]:
+    """Read the records a Task waits for, settled ones included.
+
+    Args:
+        runs: The folder that holds the step journals' folder.
+        task: The Task.
+
+    Returns:
+        Each readable record with a blocking row of the Task, by its file, in id order.
+
+    """
+    found: list[Correction] = [
+        record
+        for record in load(runs).records
+        if any(row["task"] == task and row["blocking"] for row in record["waiting"])
+    ]
+    return {path_of(runs, record): record for record in sorted(found, key=itemgetter("id"))}
+
+
+def task_inputs(graph: beadgraph.Graph, task: str, runs: Path, project: Path) -> str:
+    """Fingerprint what, outside its worktree, can change the outcome of a Task's suite.
+
+    It covers the Task's content and blockers, the content of its specification files, and each
+    settled record the Task waited for. A record that is open or failed changed nothing yet, so
+    recording a problem is no new input.
+
+    Args:
+        graph: The tracker, with descriptions.
+        task: The Task.
+        runs: The folder that holds the step journals' folder.
+        project: The folder its specification paths are relative to.
+
+    Returns:
+        The SHA-256 hex digest.
+
+    """
+    held: dict[str, JsonValue] = next((record for record in graph.records if record.get("id") == task), {})
+    records: list[Correction] = list(blocking_records(runs, task).values())
+    return _hashed(
+        [
+            _task_facts(graph, held or None),
+            {str(path): _content(path) for path in specification_files(held, project)},
+            [state_for(record, task) for record in records if settled(record, task)],
+        ],
+    )
 
 
 def needed(runs: Path, consumer: str) -> list[str]:

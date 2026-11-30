@@ -61,11 +61,13 @@ is an absolute existing captured evidence artifact path. Do not
 invent an issue id, choose a parent for nonexistent work, write an edge, modify source, deploy,
 or create a parameter. When an actual Task builds a consumed output, return `prerequisites`
 and name it even when waiting for it would close a cycle through standing edges; do not
-pre-empt that cycle. Return `missing-work` only when no actual Task builds a consumed output, with the
-precise work-authoring gap. Name `authoringStory`
-only when an actual open Story has completed saved scope/spec context authorizing that work.
-The caller uses the existing decomposer and normal append-only writer/scorer in that case;
-otherwise the gap is finite. It is pipeline work,
+pre-empt that cycle. Return `missing-work` when no actual Task builds a consumed output, or when
+wrong specification text affects the suite. Name every cause, not only the first: list each
+missing output in `missing`, each exact wrong text in `wrongSpecs` with the exact text that proves
+it wrong, and each actual producer in `producers`, all in one result. Reuse the `outputKey`, repository
+and matrix ids of the context's `missingWork` for the same output. Set `affectsSuite` only when a
+failing test depends on the wrong text. A requirements document or arc42 section 2 can be the
+authority, never the file to correct. Missing work is pipeline work,
 never an instruction for the owner to create SSM manually. Return `repository` when the fresh
 evidence shows the cause is in the Task's own repository: a dependency declaration, lock file,
 override, peer-dependency conflict, or a test or build configuration that names a package no
@@ -74,8 +76,9 @@ packages the configuration names as devDependencies; add an overrides entry that
 conflict); the build makes that correction in its worktree and reassesses the setup. Use
 `environment` only for a cause outside the repository: a missing tool or runtime, credentials,
 network or service availability, never unfinished producer work.
-The caller validates real identities, refuses a wait that closes a cycle, writes additive edges, releases the build slot while
-producers progress normally, and reruns the exact suite with a new assessment.
+The caller checks each entry by itself and records it for the elaboration lane, which checks
+cycles and writes the dependencies and the missing work. The Task's build slot is released, and
+the exact suite runs again with a new assessment once what the Task waits for is there.
 
 ## The edge test
 

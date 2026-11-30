@@ -145,7 +145,7 @@ def _done(run: StepRun) -> Completion:
     if again in resumed:
         return Completion(add=(StepGroup(tuple(new_step(key, purpose) for key in resumed[again])),))
     diagnosed: str = build_prerequisite_round.diagnosis_fingerprint(run)
-    if build_prerequisite_round.inputs_fingerprint(run, again)[0] == diagnosed:
+    if build_prerequisite_round.problem_fingerprint(run, again)[0] == diagnosed:
         finding: tuple[str, FindingKind, str] = (
             build_prerequisite_round.story_of(run),
             "prerequisite-carried",

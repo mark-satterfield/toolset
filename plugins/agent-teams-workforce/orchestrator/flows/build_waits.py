@@ -1,41 +1,66 @@
 """Hold a Task until other Tasks close, through the state of those Tasks, with no build slot and no failure.
 
-A step that finds the Task needs an open Task raises :class:`TaskWaitsError`. The build hands back
-``waiting-for-prerequisites`` naming those Tasks; the driver does not select the Task while one of
-them is open, and the next dispatch runs the step again. No Story, branch or worktree plays a part,
-and the build writes no dependency.
+A step that finds the Task needs an open Task holds it (:func:`wait_for`). The build hands back
+``stopped-until-changed`` with hold inputs that name those Tasks, and the next dispatch runs the
+step again. No Story or branch plays a part, and the build writes no dependency.
 """
 
 from __future__ import annotations
 
-import hashlib
-import json
 from typing import TYPE_CHECKING, Final, NoReturn
 
-from orchestrator.core.handback_contract import CONTENTION_CAUSE, OTHER_CAUSE
-from orchestrator.core.io import JsonValue, json_object, write_json
+from orchestrator.core import portfolio_bootstrap  # ruff: ignore[unused-import] - Install shared contract paths.
+
+# isort: split
+from driver_surface_types import PROJECT_ROOT_ENV
+
+from orchestrator.core import corrections
+from orchestrator.core.handback_contract import OTHER_CAUSE
+from orchestrator.core.io import JsonValue, json_object
 from orchestrator.core.models import StepError
+from orchestrator.core.tools import env_path
+from orchestrator.flows import build_hooks
+from orchestrator.flows.build_state import workspace_of
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Mapping
     from pathlib import Path
 
     import beadgraph
 
+    from orchestrator.core.handback_contract import HoldInputs
     from orchestrator.core.journal_steps import StepRun
     from orchestrator.core.models import RunContext
 
 WAIT_STAGE: Final = "waiting-for-prerequisites"
 
 
-class TaskWaitsError(StepError):
-    """The Task cannot go on until the Tasks its wait names are closed."""
+def hold_inputs(
+    graph: beadgraph.Graph,
+    task: str,
+    records: Iterable[Path] = (),
+    tasks: Iterable[str] = (),
+) -> HoldInputs:
+    """Name what, besides its worktree, ends a Task's hold.
 
-    def __init__(self, stage: str, headline: str, wait: dict[str, JsonValue]) -> None:
-        """Attach the headline and the wait the handback carries."""
-        super().__init__(stage, OTHER_CAUSE, (headline,))
-        self.headline: str = headline
-        self.wait: dict[str, JsonValue] = wait
+    Args:
+        graph: The tracker.
+        task: The held Task.
+        records: The correction records it waits for.
+        tasks: Other Tasks it waits for that need not block it.
+
+    Returns:
+        The hold inputs, with the Task's specification files.
+
+    """
+    held: dict[str, JsonValue] = next((record for record in graph.records if record.get("id") == task), {})
+    files: set[Path] = corrections.specification_files(held, env_path(PROJECT_ROOT_ENV))
+    return {
+        "task": task,
+        "tasks": sorted(set(tasks)),
+        "files": sorted({str(path) for path in files}),
+        "records": sorted({str(path) for path in records}),
+    }
 
 
 def wait_for(run: StepRun, graph: beadgraph.Graph, reasons: Mapping[str, str]) -> NoReturn:
@@ -47,36 +72,17 @@ def wait_for(run: StepRun, graph: beadgraph.Graph, reasons: Mapping[str, str]) -
         reasons: Each open Task, and why this one needs it.
 
     Raises:
-        StepError: None of them has a Story, which a wait must name. The cause is transient, so it
-            is no failure of the Task, which is not selected while its blocker is open.
-        TaskWaitsError: In every other case.
+        TaskHeldError: Always.
 
     """
-    stage: str = run.step["script"]
-    waited: dict[str, str] = {task: graph.beads[task].parent or "" for task in sorted(reasons)}
-    headline: str = f"{run.bead} waits for " + "; ".join(f"{task}: {reasons[task]}" for task in waited)
-    named: dict[str, str] = {task: story for task, story in waited.items() if story}
-    if not named:
-        raise StepError(stage, CONTENTION_CAUSE, (headline,))
-    evidence: Path = run.context.work / "build" / str(run.step["id"]) / "task-wait.json"
-    write_json(evidence, {"task": str(run.bead), "waitsFor": dict(reasons)})
-    producers: list[JsonValue] = [
-        {
-            "task": task,
-            "story": story,
-            "requiredStage": "built",
-            "output": reasons[task],
-            "evidence": str(evidence),
-        }
-        for task, story in named.items()
-    ]
-    wait: dict[str, JsonValue] = {
-        "task": str(run.bead),
-        "evidencePath": str(evidence),
-        "fingerprint": hashlib.sha256(json.dumps(waited).encode()).hexdigest(),
-        "producers": producers,
-    }
-    raise TaskWaitsError(stage, headline, wait)
+    headline: str = f"{run.bead} waits for " + "; ".join(f"{task}: {reasons[task]}" for task in sorted(reasons))
+    records = corrections.blocking_records(run.journal_path.parent.parent, str(run.bead))
+    raise build_hooks.TaskHeldError(
+        headline,
+        StepError(run.step["script"], OTHER_CAUSE, (headline,)),
+        {"worktree": str(workspace_of(run).tree), "refs": []},
+        hold_inputs(graph, str(run.bead), records, reasons),
+    )
 
 
 def handback(context: RunContext, journal: Path, headline: str, wait: dict[str, JsonValue]) -> dict[str, JsonValue]:

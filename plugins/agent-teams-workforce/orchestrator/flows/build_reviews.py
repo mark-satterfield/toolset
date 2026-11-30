@@ -28,7 +28,7 @@ from orchestrator.core.journal_registry import Registry
 from orchestrator.core.journal_steps import Completion, NewStep, StepGroup, StepRun, file_artifact, value_artifact
 from orchestrator.core.step_findings import record_for_run
 from orchestrator.core.tool_locks import seconds
-from orchestrator.flows import build_carried, build_policy, build_repository_setup, build_reuse
+from orchestrator.flows import build_carried, build_corrections, build_policy, build_repository_setup, build_reuse
 from orchestrator.flows.build_repository_setup import REPOSITORY_SETUP_WORK, RESCOPE
 from orchestrator.flows.build_sessions import OutputContract, accepted_steps, latest, reasoned, view_of
 from orchestrator.flows.build_state import (
@@ -970,6 +970,7 @@ def _audit_reviewed(run: StepRun) -> Completion:
         return Completion()
     review: dict[str, JsonValue] = _document(run, name)
     required: list[JsonValue] = build_carried.required(check_type(review["findings"], list[JsonValue]))
+    build_corrections.record_findings(run, name, required)
     work: list[JsonValue] = build_carried.owned_here(required)
     reason: str = "its correction belongs to the contract or the tooling, or its correction allowance is spent"
     carried: tuple[ValueArtifact, ...] = (build_carried.carry(name, required, reason),) if required else ()

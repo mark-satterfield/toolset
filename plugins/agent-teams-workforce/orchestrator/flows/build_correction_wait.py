@@ -1,0 +1,253 @@
+"""Hold a Task with no build slot and no failure while the elaboration lane corrects what it needs.
+
+``build:correction-ready`` stands where the failing step's diagnosis recorded what the Task waits
+for (``correctionWait``). Its check starts no agent. While a record is not settled for the Task, or
+an open Task blocks it, the Task is handed back ``stopped-until-changed`` and the gate stays
+planned. Then the same gate brings the finished work in and the build continues at the step that
+failed. A failure this Task cannot change is held the same way, at ``build:prerequisites-suite``:
+each later dispatch runs the suite again, and an agent judges it only when its result or the
+Task's inputs changed.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import TYPE_CHECKING, Final, NoReturn
+
+from orchestrator.core import portfolio_bootstrap  # ruff: ignore[unused-import] - Install shared contract paths.
+
+# isort: split
+import beadgraph
+from typeguard import check_type
+
+from orchestrator.core import corrections, step_journal
+from orchestrator.core.handback_contract import OTHER_CAUSE
+from orchestrator.core.io import JsonValue, json_object
+from orchestrator.core.journal_steps import Completion, StepRun, value_artifact
+from orchestrator.core.models import StepError
+from orchestrator.core.step_findings import record_for_run
+from orchestrator.core.tool_locks import control_repo
+from orchestrator.flows import build_hooks, build_integrate, build_prerequisite_round, build_waits
+from orchestrator.flows.build_sessions import accepted_steps, latest
+from orchestrator.flows.build_state import in_dispatch, new_step, workspace_of
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Sequence
+
+    from finding_contract import FindingKind
+    from step_journal_contract import Journal
+
+    from orchestrator.core.journal_steps import NewStep
+    from orchestrator.core.models import RunContext
+    from orchestrator.core.tools import Tools
+
+GATE: Final = "build:correction-ready"
+WAIT: Final = "correctionWait"
+CORRECTED: Final = "correctedText"
+HELD_PARAM: Final = "held"
+"""The parameter of ``build:prerequisites-suite`` that names the held failure's inputs fingerprint."""
+SUITES: Final = frozenset({"redRun", "greenRun"})
+
+
+def _recorded(journal: Journal, name: str) -> JsonValue:
+    """Read the latest value a journal's steps recorded under one name.
+
+    Returns:
+        The value.
+
+    """
+    return [
+        artifact["value"] if artifact["kind"] == "value" else artifact["path"]
+        for step in step_journal.steps_in_order(journal)
+        if step["status"] in {"done", "running"}
+        for artifact in step["artifacts"]
+        if artifact["name"] == name
+    ][-1]
+
+
+def _unsettled(records: Iterable[Path], task: str) -> list[Path]:
+    """List the records a Task still waits for; one that cannot be read is not settled.
+
+    A record that no longer exists holds nothing: the suite runs again and shows what is needed.
+
+    Returns:
+        Their files.
+
+    """
+    waited: list[Path] = []
+    for path in records:
+        if not path.is_file():
+            continue
+        try:
+            done: bool = corrections.settled(corrections.read(path), task)
+        except corrections.CorrectionError:
+            done = False
+        if not done:
+            waited.append(path)
+    return waited
+
+
+def waiting(context: RunContext, path: Path, journal: Journal, tools: Tools) -> dict[str, JsonValue] | None:
+    """Hand the Task back while its journal stands at the gate and what it waits for is not there.
+
+    Args:
+        context: The dispatch context.
+        path: The Task's journal file.
+        journal: The journal.
+        tools: The command boundary.
+
+    Returns:
+        The ``stopped-until-changed`` handback; None when the next step can run.
+
+    """
+    next_step = step_journal.next_step(journal)
+    if next_step is None or next_step.get("script") != GATE:
+        return None
+    wait: dict[str, JsonValue] = json_object(_recorded(journal, WAIT))
+    records: list[Path] = [Path(name) for name in check_type(wait["records"], list[str])]
+    graph: beadgraph.Graph = tools.portfolio_read(GATE, beadgraph.load, control_repo())
+    unsettled: list[Path] = _unsettled(records, context.bead)
+    blockers: list[str] = [
+        task for task in graph.beads[context.bead].blockers if task in graph.beads and not graph.beads[task].closed
+    ]
+    if not unsettled and not blockers:
+        return None
+    headline: str = f"{context.bead} waits for " + ", ".join(
+        [*(f"correction {name.stem}" for name in unsettled), *sorted(blockers)],
+    )
+    cause: StepError = StepError(GATE, OTHER_CAUSE, (headline,))
+    held: build_hooks.TaskHeldError = build_hooks.TaskHeldError(
+        headline,
+        cause,
+        {"worktree": str(_recorded(journal, "worktree")), "refs": []},
+        build_waits.hold_inputs(graph, context.bead, records),
+    )
+    return build_hooks.held_handback(context, path, held)
+
+
+def ready(run: StepRun) -> Completion:
+    """Bring the finished work in and continue at the step that failed.
+
+    The integration also plans the upgrade to a package its producers released. Corrected text is
+    recorded, so the next judgment of the suite sends a test that holds the old text to its author.
+
+    Returns:
+        The integration, then the suite or the baseline again.
+
+    """
+    again: str = check_type(run.params()["again"], str)
+    wait: dict[str, JsonValue] = json_object(latest(run, WAIT))
+    paths: list[Path] = [Path(name) for name in check_type(wait["records"], list[str])]
+    found: list[corrections.Correction] = [corrections.read(path) for path in paths if path.is_file()]
+    corrected: list[JsonValue] = [
+        {"record": record["id"], **json_object(record["need"])} for record in found if record["kind"] == "wrong-spec"
+    ]
+    integration: NewStep = new_step(
+        build_integrate.STAGE,
+        "Bring in the work this Task waited for",
+        {"again": again},
+    )
+    planned: Completion = build_prerequisite_round.continuation(run, again, integration)
+    return Completion(artifacts=(value_artifact(CORRECTED, corrected),) if corrected else (), add=planned.add)
+
+
+def stop(
+    run: StepRun,
+    again: str,
+    finding: tuple[str, FindingKind, str],
+    evidence: Sequence[str],
+    fingerprint: str,
+) -> Completion:
+    """Stop at a failure no correction of this Task can change, with no implementer and no failure.
+
+    Args:
+        run: The current build step.
+        again: The phase the diagnosis resumes.
+        finding: The finding's owner bead, kind and detail.
+        evidence: The finding's evidence.
+        fingerprint: The inputs fingerprint of the failure.
+
+    Returns:
+        The suite step that holds the Task; for a failing setup, the baseline, which measures without it.
+
+    """
+    owner, kind, detail = finding
+    record_for_run(run, owner, kind=kind, detail=detail, evidence=tuple(evidence))
+    if again == build_prerequisite_round.BASELINE:
+        return build_prerequisite_round.continuation(run, again)
+    held: NewStep = new_step(
+        build_prerequisite_round.SUITE,
+        "Run the suite again when something the failing tests depend on changes",
+        {"again": again, HELD_PARAM: fingerprint},
+    )
+    return Completion(add=(build_prerequisite_round.round_group(run, (held,), again),))
+
+
+def before_suite(run: StepRun, again: str) -> Completion | None:
+    """Prepare a held suite run: bring in work that arrived, or hold a failure this dispatch already measured.
+
+    Args:
+        run: The ``build:prerequisites-suite`` step.
+        again: The phase it resumes.
+
+    Returns:
+        The integration and this step again; None when the suite runs now.
+
+    """
+    if HELD_PARAM not in run.params():
+        return None
+    integration: Completion | None = build_integrate.before(
+        run,
+        new_step(build_prerequisite_round.SUITE, "Run the suite with that work", dict(run.params())),
+    )
+    if integration is not None:
+        return integration
+    measured: bool = any(
+        in_dispatch(run, step) and any(artifact["name"] in SUITES for artifact in step["artifacts"])
+        for step in accepted_steps(run)
+    )
+    if measured and _same_inputs(run, again):
+        _hold(run)
+    return None
+
+
+def hold_if_unchanged(run: StepRun, again: str, suite: dict[str, JsonValue], previous: dict[str, JsonValue]) -> None:
+    """Hold a held Task whose suite fails as before on unchanged inputs, before any agent judges it.
+
+    Args:
+        run: The ``build:prerequisites-suite`` step.
+        again: The phase it resumes.
+        suite: The result it just measured.
+        previous: The latest accepted result.
+
+    """
+    same: bool = all(suite.get(name) == previous.get(name) for name in ("exitCode", "failing"))
+    if HELD_PARAM in run.params() and suite.get("exitCode") != 0 and same and _same_inputs(run, again):
+        _hold(run)
+
+
+def _same_inputs(run: StepRun, again: str) -> bool:
+    return build_prerequisite_round.problem_fingerprint(run, again)[0] == run.params()[HELD_PARAM]
+
+
+def _hold(run: StepRun) -> NoReturn:
+    """Hold the Task until something its failing tests depend on changes.
+
+    Raises:
+        TaskHeldError: Always.
+
+    """
+    graph: beadgraph.Graph = run.tools.portfolio_read(run.step["script"], beadgraph.load, control_repo())
+    records = corrections.blocking_records(run.journal_path.parent.parent, str(run.bead))
+    headline: str = f"{run.bead} waits: its suite fails for a cause this Task cannot change, and nothing changed"
+    cause: StepError = StepError(run.step["script"], OTHER_CAUSE, (headline, str(latest(run, "prerequisiteDiagnosis"))))
+    raise build_hooks.TaskHeldError(
+        headline,
+        cause,
+        {"worktree": str(workspace_of(run).tree), "refs": []},
+        build_waits.hold_inputs(graph, str(run.bead), records),
+    )
+
+
+HANDLERS: Final = {GATE: ready}
+"""The build script keys this module handles."""
