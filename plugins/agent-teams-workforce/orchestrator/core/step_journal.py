@@ -893,6 +893,39 @@ def add_steps(
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
+def add_steps_before(journal: Journal, plans: Sequence[StepPlan], moment: str, step_id: StepId) -> list[Step]:
+    """Add planned steps, each with a new id, immediately before a step, beside it, as one change.
+
+    The plans are validated as :func:`add_steps` validates them. No step changes state.
+
+    Args:
+        journal: The journal; changed in place.
+        plans: The steps to add, in the order they run; at least one.
+        moment: The present date-time, as :func:`timestamp` gives it.
+        step_id: The step they come before; it is not done.
+
+    Returns:
+        The added steps in order.
+
+    Raises:
+        StepRefusedError: ``step_id`` names no step or a done one.
+
+    """
+    target: Step = find_step(journal, step_id)
+    if target["status"] == STATUS_DONE:
+        message: str = f"step {step_id} is done; no step is added before a step that ran"
+        raise StepRefusedError(message)
+    checked: list[StepPlan] = validate_step_plans(list(plans), "the steps to add")
+    parent: Step | None = parent_step(journal, step_id)
+    siblings: list[Step] = journal["steps"] if parent is None else parent["steps"]
+    position: int = [step["id"] for step in siblings].index(step_id)
+    added: list[Step] = _build_steps(checked, {}, {step["id"] for step in _walk(journal["steps"])})
+    siblings[position:position] = added
+    _settle(journal, moment)
+    return added
+
+
+@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
 def add_step(
     journal: Journal,
     plan: StepPlan,

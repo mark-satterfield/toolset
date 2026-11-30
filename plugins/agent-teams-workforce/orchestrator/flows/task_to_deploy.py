@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Final
 from driver_surface_types import REGRESSION_TIMEOUT_DEFAULT, REGRESSION_TIMEOUT_ENV
 
 # step_journal installs the canonical generated contract's import path.
-from step_journal_contract import BEAD_TYPE_TASK, BeadId, Journal, Step, ValueArtifact
+from step_journal_contract import BEAD_TYPE_TASK, PIPELINE_BUILD, BeadId, Journal, Step, ValueArtifact
 from typeguard import check_type
 
 from orchestrator.core import pipeline_steps, step_journal
@@ -39,10 +39,13 @@ from orchestrator.flows import (
     build_follow,
     build_gate,
     build_hooks,
+    build_integrate,
+    build_integration,
     build_policy,
     build_prerequisite_work,
     build_prerequisites,
     build_repository_setup,
+    build_tree,
 )
 from orchestrator.flows.build_reviews import (
     attach_reviews,
@@ -83,7 +86,6 @@ from orchestrator.flows.build_workspace import (
     Workspace,
     checkpoint,
     git_operation,
-    integrate,
     provision,
 )
 
@@ -1272,13 +1274,30 @@ def _check_selection(run: StepRun, failed: dict[str, JsonValue]) -> Completion:
 
 
 def _prerequisites_ready(run: StepRun) -> Completion:
-    """Bring the producers' merged work into the Story branch, then observe current readiness.
+    """Bring the finished producers' work into the Task's worktree, then observe current readiness.
+
+    Returns:
+        The integration, then a fresh read-only observation.
+
+    """
+    params: dict[str, JsonValue] = {"again": check_type(run.params()["again"], str)}
+    return Completion(
+        add=(
+            StepGroup((
+                _new(build_integrate.STAGE, "Bring in the finished producers' work", params),
+                _new("build:environment-observe", "Observe the current environment", params),
+            )),
+        ),
+    )
+
+
+def _environment_observe(run: StepRun) -> Completion:
+    """Observe the current environment before the suite runs again.
 
     Returns:
         A fresh read-only observation, followed by the original suite and its assessment.
 
     """
-    integrate(run.tools, _workspace(run), run.step["script"])
     return build_prerequisites.observe(run, check_type(run.params()["again"], str))
 
 
@@ -1382,7 +1401,7 @@ def _snapshot(run: StepRun) -> Completion:
         return Completion(artifacts=(decision.artifact(),))
     workspace: Workspace = _workspace(run)
     try:
-        checkpoint(run.tools, workspace, f"feat(build): checkpoint {run.bead}")
+        checkpoint(run.tools, workspace, _message(run, f"feat(build): checkpoint {run.bead}"))
     except HookConfigurationError as blocked:
         build_hooks.configuration_held(run, blocked)
     except HookRejectionError as rejection:
@@ -1629,6 +1648,19 @@ def _final_review_checked(run: StepRun) -> Completion:
     )
 
 
+def _message(run: StepRun, subject: str) -> str:
+    """Write a checkpoint's message, naming every owner when the worktree holds the inseparable work of several Tasks.
+
+    Returns:
+        The subject alone, or with one ``Atw-Task`` trailer per owner.
+
+    """
+    holders: tuple[str, ...] = build_tree.owners(run.tools, _workspace(run).tree)
+    if set(holders) <= {str(run.bead)}:
+        return subject
+    return "\n".join((subject, "", *(f"{build_tree.TASK_TRAILER}: {task}" for task in holders)))
+
+
 def _commit(run: StepRun) -> Completion:
     """Use normal repository hooks when committing the completed Task, then correct the matrix from its code.
 
@@ -1639,11 +1671,14 @@ def _commit(run: StepRun) -> Completion:
     bead: dict[str, JsonValue] = _object(run, "bead")
     title: str = check_type(bead.get("title") or run.bead, str)
     try:
-        commit: str = checkpoint(run.tools, _workspace(run), f"feat(build): {run.bead} {title}")
+        commit: str = checkpoint(run.tools, _workspace(run), _message(run, f"feat(build): {run.bead} {title}"))
     except HookConfigurationError as blocked:
         build_hooks.configuration_held(run, blocked)
     except HookRejectionError as rejection:
         return build_hooks.correction(run, rejection)
+    tree: Path = _workspace(run).tree
+    build_integration.keep(run.tools, tree, str(run.bead), commit)
+    build_tree.record_owners(run.tools, tree, [])
     return Completion(
         artifacts=(value_artifact("commit", commit), value_artifact("executionSummary", build_policy.summary(run))),
         add=(StepGroup((_new(build_follow.STAGE, "Record in the matrix what the Task's code uses"),)),),
@@ -1678,7 +1713,7 @@ def _registry() -> Registry:
         "build:implementation-recheck": _implementation_recheck,
         "build:prerequisites-diagnosed": build_prerequisites.diagnosed,
         "build:prerequisites-ready": _prerequisites_ready,
-        "build:environment-observe": _prerequisites_ready,
+        "build:environment-observe": _environment_observe,
         build_prerequisite_work.ELABORATION_STAGE: build_prerequisite_work.elaborated,
         "build:prerequisite-author": build_prerequisite_work.author,
         "build:prerequisite-authored": build_prerequisite_work.authored,
@@ -1700,6 +1735,7 @@ def _registry() -> Registry:
         "build:commit": _commit,
         build_hooks.FIX_STAGE: build_hooks.fix,
         build_follow.STAGE: build_follow.follow,
+        **build_integrate.HANDLERS,
         **build_repository_setup.HANDLERS,
     }
     for key, handler in handlers.items():
@@ -1730,13 +1766,13 @@ def run(context: RunContext) -> dict[str, JsonValue]:
     pipeline_steps.open_journal(path.parent, BeadId(context.bead), BEAD_TYPE_TASK)
     runner: JournalRunner = JournalRunner(path, agents, tools, _registry())
     require_handled(step_journal.read_journal(path), runner.registry)
+    lock: build_tree.WorktreeLock = build_tree.WorktreeLock()
     while True:
         journal = step_journal.read_journal(path)
         next_step: Step | None = step_journal.next_step(journal)
         if next_step is not None and next_step.get("script") == "build:prerequisites-ready":
             wait: dict[str, JsonValue] = _prerequisite_wait(journal)
-            control: Path = control_repo()
-            if tools.portfolio("build:prerequisites-ready", build_prerequisites.pending, wait, control):
+            if tools.portfolio("build:prerequisites-ready", build_prerequisites.pending, wait, control_repo()):
                 return {
                     "ok": False,
                     "stage": "waiting-for-prerequisites",
@@ -1750,6 +1786,8 @@ def run(context: RunContext) -> dict[str, JsonValue]:
         held: dict[str, JsonValue] | None = _elaboration_handback(context, path, journal, next_step, tools)
         if held is not None:
             return held
+        if next_step is not None and not lock.held:
+            _use_worktree(tools, path, next_step, lock)
         ran: dict[str, JsonValue] | bool = _run_next(runner, context, path)
         if isinstance(ran, dict):
             return ran
@@ -1781,6 +1819,47 @@ def run(context: RunContext) -> dict[str, JsonValue]:
         "commit": artifacts.get("commit"),
         "suite": artifacts.get("finalRun"),
     }
+
+
+def _use_worktree(tools: Tools, path: Path, next_step: Step, lock: build_tree.WorktreeLock) -> None:
+    """Take the Story worktree for this dispatch, and plan ``build:integrate`` first when its work must be settled.
+
+    Nothing happens before the journal records a worktree. ``StepError`` propagates when another
+    process uses the worktree; its cause is transient, so it is never the Task's failure.
+
+    Args:
+        tools: The command boundary.
+        path: The Task's journal.
+        next_step: The journal's next step.
+        lock: This dispatch's hold on its worktree, taken here.
+
+    """
+    journal: Journal = step_journal.read_journal(path)
+    recorded: list[str] = [
+        artifact["path"]
+        for step in step_journal.steps_in_order(journal)
+        if step["status"] == "done"
+        for artifact in step["artifacts"]
+        if artifact["kind"] == "directory" and artifact["name"] == "worktree"
+    ]
+    if not recorded:
+        return
+    tree: Path = Path(recorded[-1])
+    lock.take(tools, tree)
+    planned: bool = next_step.get("script") in build_integrate.HANDLERS
+    if not build_integrate.needed(tools, tree, str(journal["bead"])) or planned:
+        return
+    plan = pipeline_steps.step_plan(
+        PIPELINE_BUILD,
+        build_integrate.STAGE,
+        None,
+        purpose="Settle the worktree's uncommitted work before this Task's next step uses it",
+    )
+
+    step_journal.update_journal(
+        path,
+        lambda held: step_journal.add_steps_before(held, [plan], step_journal.timestamp(), next_step["id"]),
+    )
 
 
 def _run_next(runner: JournalRunner, context: RunContext, path: Path) -> dict[str, JsonValue] | bool:

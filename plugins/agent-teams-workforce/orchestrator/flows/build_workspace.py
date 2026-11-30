@@ -223,47 +223,6 @@ def provision(tools: Tools, repository: Path, story_id: str) -> Workspace:
     return Workspace(tree, actual_branch, default)
 
 
-def integrate(tools: Tools, workspace: Workspace, stage: str) -> None:
-    """Merge the fetched integration branch into the Story branch, so work it waited on is present.
-
-    A Task that waited on a producer Task of another Story in its repository resumes on its own
-    Story branch; the producer's commits reach that branch only through ``origin/<default branch>``
-    after the producer Story's pull request merged. Uncommitted changes are stashed for the merge and
-    restored after it.
-
-    Args:
-        tools: The dispatch's command boundary.
-        workspace: The verified Story worktree.
-        stage: The journal step for attribution.
-
-    Raises:
-        StepError: The merge failed. It is aborted and the Story branch is left as it was, or the failure
-            states that the abort failed too and what git said.
-
-    """
-    tools.git(workspace.tree, ["fetch", "origin"], stage=stage)
-    integration: str = f"origin/{workspace.default_branch}"
-    merged = tools.command(
-        ["git", "merge", "--no-edit", "--autostash", integration],
-        stage=stage,
-        cwd=workspace.tree,
-        check=False,
-    )
-    if not merged.exit:
-        return
-    aborted = tools.command(["git", "merge", "--abort"], stage=stage, cwd=workspace.tree, check=False)
-    outcome: str = (
-        f"and `git merge --abort` failed too ({(aborted.stdout + aborted.stderr).strip()[-500:]})"
-        if aborted.exit
-        else "and the merge was aborted"
-    )
-    message: str = (
-        f"merging {integration} into {workspace.branch} failed, {outcome}: "
-        f"{(merged.stdout + merged.stderr).strip()[-2000:]}"
-    )
-    raise StepError(stage, OTHER_CAUSE, (message,))
-
-
 @dataclass(frozen=True, slots=True)
 class ToolingOwnership:
     """Canonical paths and mixed-file sections owned by the tooling flow."""
@@ -601,6 +560,28 @@ def _require_committed_hooks(tools: Tools, tree: Path) -> None:
         raise HookConfigurationError(tree)
 
 
+def hook_commit(tools: Tools, tree: Path, arguments: list[str]) -> None:
+    """Run one ``git commit`` through the repository's hooks.
+
+    Args:
+        tools: The dispatch's command boundary.
+        tree: The Story worktree.
+        arguments: The git arguments, starting with ``commit``.
+
+    Raises:
+        HookRejectionError: The repository's hooks rejected the commit; nothing was committed.
+        StepError: Git failed the commit for another reason.
+
+    """
+    try:
+        tools.git(tree, arguments, stage=CHECKPOINT_STAGE)
+    except StepError as error:
+        rejection: tuple[tuple[str, ...], str, str] | None = hook_rejection(error)
+        if rejection is None:
+            raise
+        raise HookRejectionError(*rejection) from error
+
+
 def _commit_product(tools: Tools, tree: Path, message: str, product: Sequence[str], staged: Sequence[str]) -> None:
     """Commit exactly the product paths through the repository's hooks.
 
@@ -614,19 +595,15 @@ def _commit_product(tools: Tools, tree: Path, message: str, product: Sequence[st
 
     Raises:
         HookRejectionError: The repository's hooks rejected the commit.
-        StepError: Git failed the commit for another reason.
 
     """
     pathspecs: list[str] = [f":(literal){path}" for path in product]
     try:
-        tools.git(tree, ["commit", "--only", "-m", message, "--", *pathspecs], stage=CHECKPOINT_STAGE)
-    except StepError as error:
-        rejection: tuple[tuple[str, ...], str, str] | None = hook_rejection(error)
-        if rejection is None:
-            raise
+        hook_commit(tools, tree, ["commit", "--only", "-m", message, "--", *pathspecs])
+    except HookRejectionError:
         if staged:
             tools.git(tree, ["add", "--", *staged], stage=CHECKPOINT_STAGE)
-        raise HookRejectionError(*rejection) from error
+        raise
 
 
 def checkpoint(tools: Tools, workspace: Workspace, message: str) -> str:
