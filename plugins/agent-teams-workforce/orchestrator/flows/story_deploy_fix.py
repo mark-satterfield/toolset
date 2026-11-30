@@ -19,16 +19,17 @@ from orchestrator.core.io import json_object
 from orchestrator.core.journal_registry import Registry
 from orchestrator.core.journal_steps import Completion, StepRun, value_artifact
 from orchestrator.core.models import RunContext, StepError
-from orchestrator.flows import build_integration
+from orchestrator.flows import build_integration, deploy_integration
 from orchestrator.flows.build_sessions import OutputContract, latest, reasoned
 from orchestrator.flows.build_suite import run_suite
 from orchestrator.flows.build_workspace import Workspace, checkpoint, git_operation
-from orchestrator.flows.deploy_support import SCHEMAS, arguments, execute, handback, recorded
+from orchestrator.flows.deploy_support import SCHEMAS, arguments, execute, handback, recorded, use_worktree
 
 if TYPE_CHECKING:
     from step_journal_contract import Journal
 
     from orchestrator.core.io import JsonValue
+    from orchestrator.flows.build_tree import WorktreeLock
 
 AUTHOR: Final = "deploy:fix-author"
 VERIFY: Final = "deploy:fix-verify"
@@ -39,7 +40,8 @@ RESOLVE: Final = (
     "The failed step merges the integration branch, or work another Story already deployed to AWS, into this "
     "branch, because a deployment without it would remove it. For a conflict, read both sides "
     "(`git show :2:<path>` and `git show :3:<path>`), keep the required behaviour and every resource of both, and "
-    "leave no conflict marker; in .agent-workforce/regression.json keep every requirement, mapping, run and "
+    "leave no conflict marker; bring in no line of an unfinished Task's commits; "
+    "in .agent-workforce/regression.json keep every requirement, mapping, run and "
     "deployedRuns entry of both. For uv.lock, resolve pyproject.toml first and then run `uv lock` without "
     "upgrading anything. Where hooks rejected the merge commit, fix what they found. Where git refused because of "
     "uncommitted changes, complete them so they can be committed. Do not stage, commit, abort, reset or stash. "
@@ -105,7 +107,7 @@ def _verify(run: StepRun) -> Completion:
         The actual changed paths, cause, test command and test exit verdict.
 
     Raises:
-        StepError: The fixer changed no file, or left a conflict unresolved.
+        StepError: The fixer changed no file, left a conflict unresolved, or brought unfinished work in.
 
     """
     tree = Path(check_type(run.context.args["repoPath"], str))
@@ -113,6 +115,14 @@ def _verify(run: StepRun) -> Completion:
     unresolved: list[str] = build_integration.unresolved(run.tools, tree)
     if unresolved:
         raise StepError(msg, OTHER_CAUSE, ("the conflict is still unresolved in", *unresolved))
+    if build_integration.picking(run.tools, tree) is not None:
+        base: str = check_type(git_operation(run.tools, VERIFY, ["facts", "--path", str(tree)])["defaultBranch"], str)
+        found: list[str] = [
+            f"{line.path}: {line.text} ({', '.join(line.tasks) or 'names no Task'})"
+            for line in deploy_integration.unfinished_lines(run.tools, tree, base)
+        ]
+        if found:
+            raise StepError(VERIFY, OTHER_CAUSE, ("the resolution brings in unfinished work; take it out", *found))
     status = run.tools.git(tree, ["status", "--porcelain=v1", "-z", "--untracked-files=all"], stage=VERIFY)
     changed: list[JsonValue] = list(_changed_paths(status.stdout))
     if not changed:
@@ -202,12 +212,14 @@ def run(context: RunContext) -> dict[str, JsonValue]:
 
     """
     args = arguments(context, "StoryDeployFixArgs")
+    lock: WorktreeLock = use_worktree(context, args)
     _attempt_again(args)
     registry = Registry()
     registry.script_step(AUTHOR)(_author)
     registry.script_step(VERIFY)(_verify)
     registry.script_step(COMMIT)(_commit)
     runner = execute(context, args, "deploy:fix", registry)
+    lock.release()
     results = recorded(runner, ("fixCause", "fixChangedFiles", "fixTestsPassed", "fixCommit"))
     return handback(
         context,

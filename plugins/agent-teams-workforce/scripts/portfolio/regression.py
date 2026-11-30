@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Final, Literal
 from contracts import JsonObject, JsonValue, json_object
 from gitutils import GitError, cmd_hash_files, deadline_scope, out, separate_group, stop_process
 from jsonartifact import read_artifact
+from ledgermerge import merge
 from setuprules import SetupCommand, SetupFindings, setup_findings
 
 if TYPE_CHECKING:
@@ -75,7 +76,7 @@ WORKTREE_DEPTH: Final[int] = 2
 SOURCE_FILES: Final = "sourceFiles"
 """The member of a plan and of the ledger that lists every source file read to establish the scope."""
 
-type Mode = Literal["prepare", "check", "validate", "verify", "setup", "deployed"]
+type Mode = Literal["prepare", "check", "validate", "verify", "setup", "deployed", "merge-ledger"]
 MODES: Final[dict[str, Mode]] = {
     "prepare": "prepare",
     "check": "check",
@@ -83,6 +84,7 @@ MODES: Final[dict[str, Mode]] = {
     "verify": "verify",
     "setup": "setup",
     "deployed": "deployed",
+    "merge-ledger": "merge-ledger",
 }
 
 
@@ -103,6 +105,9 @@ class CliArgs:
     citations: str | None = None
     required_sources: str | None = None
     own_outputs: tuple[str, ...] = ()
+    base: str | None = None
+    ours: str = ""
+    theirs: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -1745,8 +1750,11 @@ def _parse_args() -> CliArgs:
     """
     parser: argparse.ArgumentParser = argparse.ArgumentParser(__doc__)
     parser.add_argument("mode", choices=list(MODES))
-    parser.add_argument("--plan", required=True)
-    parser.add_argument("--ledger", required=True)
+    parser.add_argument("--plan", help="every mode but merge-ledger")
+    parser.add_argument("--ledger", help="every mode but merge-ledger")
+    parser.add_argument("--base", help="merge-ledger: the version both sides came from; left out when there is none")
+    parser.add_argument("--ours", help="merge-ledger: our version")
+    parser.add_argument("--theirs", help="merge-ledger: their version")
     parser.add_argument("--review")
     parser.add_argument("--source", action="append", default=[])
     parser.add_argument("--approved-plan")
@@ -1774,15 +1782,21 @@ def _parse_args() -> CliArgs:
     plan: str | None = _optional_arg(args.plan, "plan")
     ledger: str | None = _optional_arg(args.ledger, "ledger")
     output: str | None = _optional_arg(args.output, "output")
-    if plan is None or ledger is None or output is None:
-        message: str = "--plan, --ledger and --output are required"
-        raise TypeError(message)
     resolved: Mode | None = MODES.get(mode) if isinstance(mode, str) else None
+    ours: str | None = _optional_arg(args.ours, "ours")
+    theirs: str | None = _optional_arg(args.theirs, "theirs")
+    named: tuple[str | None, str | None] = (ours, theirs) if resolved == "merge-ledger" else (plan, ledger)
+    if output is None or None in named:
+        message: str = "--output is required, with --ours and --theirs for merge-ledger, else --plan and --ledger"
+        raise TypeError(message)
     if resolved is not None:
         return CliArgs(
             mode=resolved,
-            plan=plan,
-            ledger=ledger,
+            plan=plan or "",
+            ledger=ledger or "",
+            base=_optional_arg(args.base, "base"),
+            ours=ours or "",
+            theirs=theirs or "",
             review=_optional_arg(args.review, "review"),
             source=[*_strings_arg(args.source, "source")],
             approved_plan=_optional_arg(args.approved_plan, "approved-plan"),
@@ -2117,8 +2131,42 @@ def sources_changed(bindings: Path) -> bool:
     return False
 
 
+def _placed_ledger(path: str, repo: Repository) -> JsonObject:
+    """Read a ledger with its sources as the ledger records them and its other paths in the current tree.
+
+    Returns:
+        The ledger.
+
+    """
+    ledger: JsonObject = read(path)
+    placed: JsonObject = json_object(repo.placed(ledger))
+    sources: list[JsonValue] = [*repo.stored(_optional_strs(ledger, SOURCE_FILES))]
+    return {**placed, SOURCE_FILES: sources}
+
+
+def _merge_ledger(args: CliArgs) -> None:
+    """Merge two versions of a ledger (:mod:`ledgermerge`), write the result and report what was kept.
+
+    Raises:
+        ValueError: No ``--tree`` was given.
+
+    """
+    if args.tree is None:
+        message: str = "merge-ledger requires --tree"
+        raise ValueError(message)
+    repo: Repository = repository(Path(args.tree))
+    base: JsonObject = _placed_ledger(args.base, repo) if args.base else {}
+    merged, kept = merge(base, _placed_ledger(args.ours, repo), _placed_ledger(args.theirs, repo))
+    write(args.output, merged)
+    kept_values: list[JsonValue] = [*kept]
+    _emit({"ok": True, "path": args.output, "kept": kept_values})
+
+
 def _run_mode(args: CliArgs) -> None:
     """Run the requested mode on the plan and the ledger it names, and report the result as JSON."""
+    if args.mode == "merge-ledger":
+        _merge_ledger(args)
+        return
     previous: JsonObject | None = read(args.ledger) if Path(args.ledger).is_file() else None
     if args.mode == "deployed":
         _deployed(previous, args)

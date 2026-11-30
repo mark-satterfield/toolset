@@ -256,7 +256,7 @@ def integrate(run: StepRun) -> Completion:
 
     Returns:
         What each Task's work brought in and the version step, or a conflict and the work that
-        resolves it. Work that shares a commit with unfinished work holds the Task.
+        resolves it. The Task waits while its work shares a commit with an open Task's.
 
     """
     workspace: Workspace = workspace_of(run)
@@ -265,9 +265,10 @@ def integrate(run: StepRun) -> Completion:
     if pending:
         return build_integrate.conflict(run, "an operation already in progress", pending)
     try:
-        if build_integration.in_progress(run.tools, tree):
-            build_integration.conclude(run.tools, tree)
-        rows: list[JsonValue] = build_integrate.bring_in(run, workspace, released=str(run.bead))
+        corrected: Completion | None = build_integrate.conclude(run, workspace)
+        if corrected is not None:
+            return corrected
+        rows: list[JsonValue] = build_integrate.bring_in(run, workspace, released=True)
     except build_integration.IntegrationConflictError as stopped:
         return build_integrate.conflict(run, str(stopped), list(stopped.paths))
     except HookRejectionError as rejection:
@@ -780,7 +781,7 @@ def merge_wait(run: StepRun) -> Completion:
         ["fetch", "--quiet", "origin", f"refs/pull/{pull['number']}/head"],
         stage=MERGE_WAIT_STAGE,
     )
-    whole: bool = build_integration.is_ancestor(
+    whole: bool = build_tree.is_ancestor(
         run.tools,
         repository,
         check_type(latest(run, HEAD), str),

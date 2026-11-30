@@ -1,0 +1,12 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Build conflict resolution",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["changedFiles", "evidence", "needs"],
+  "properties": {
+    "changedFiles": {"type": "array", "items": {"type": "string"}, "description": "Every file you changed, relative to the tree."},
+    "evidence": {"type": "string", "minLength": 1, "description": "How the result keeps the required behaviour of both sides."},
+    "needs": {"type": "array", "description": "The unfinished Tasks, of those the request names, without whose code the finished change cannot work. Name one only when no resolution without its code is possible, and leave that conflict as it is. Otherwise empty.", "items": {"type": "object", "additionalProperties": false, "required": ["task", "reason"], "properties": {"task": {"type": "string", "minLength": 1}, "reason": {"type": "string", "minLength": 1, "description": "What the finished change uses from it."}}}}
+  }
+}

@@ -3,8 +3,9 @@
 A Task that depends on a closed release Task builds against a version that is proved to hold the
 released code (``release_proof``). ``build:integrate`` records those versions as ``packagesAvailable``
 and plans ``build:package-upgrade`` when a lock file resolves an earlier version, so the upgrade
-comes before the Task's first baseline and where a wait ends. ``build:commit`` checks again: a Task
-never commits a lock file that resolves such a package below its proved version or from anywhere
+comes before the Task's first baseline, where a wait ends and at every safe point
+(``build_integrate.before``). The last one is ``build:commit``: a Task never
+commits a lock file that resolves such a package below its proved version or from anywhere
 but a package index, which serves published versions only.
 """
 
@@ -137,15 +138,14 @@ def behind(tools: Tools, tree: Path, proofs: list[PackageRelease]) -> list[str]:
     ]
 
 
-def planned(run: StepRun, *after: NewStep) -> Completion:
+def planned(run: StepRun) -> Completion:
     """Record the proved releases a Task depends on, and plan the upgrade when a lock file is behind one.
 
     Args:
         run: The step.
-        after: The steps that follow the upgrade; they are planned only with it.
 
     Returns:
-        The releases and the planned steps; empty when there are none.
+        The releases and the planned upgrade; empty when there are none.
 
     """
     proofs: list[PackageRelease] = releases(run)
@@ -155,7 +155,7 @@ def planned(run: StepRun, *after: NewStep) -> Completion:
     if not behind(run.tools, workspace_of(run).tree, proofs):
         return Completion(artifacts=(recorded,))
     upgrade: NewStep = new_step(STAGE, "Use the proved versions of the packages this Task's producers released")
-    return Completion(artifacts=(recorded,), add=(StepGroup((upgrade, *after)),))
+    return Completion(artifacts=(recorded,), add=(StepGroup((upgrade,)),))
 
 
 def upgrade(run: StepRun) -> Completion:

@@ -163,8 +163,13 @@ def round_group(run: StepRun, steps: tuple[NewStep, ...], again: str) -> StepGro
     return StepGroup(steps, where=UNDER_CONTAINER, container=container)
 
 
-def continuation(run: StepRun, again: str) -> Completion:
-    """Resume the consumer's verification after a diagnosis changed something its failing tests depend on.
+def continuation(run: StepRun, again: str, *first: NewStep) -> Completion:
+    """Resume the consumer's verification after something its failing tests depend on changed.
+
+    Args:
+        run: The current build step.
+        again: The phase to resume.
+        first: Steps that run before it.
 
     Returns:
         The baseline setup again, or the original suite run and its assessment, beside the round.
@@ -175,7 +180,7 @@ def continuation(run: StepRun, again: str) -> Completion:
         "Resume the baseline setup" if again == BASELINE else "Run and reassess the original suite",
         {"again": again},
     )
-    return Completion(add=(round_group(run, (step,), again),))
+    return Completion(add=(round_group(run, (*first, step), again),))
 
 
 def hand_off(

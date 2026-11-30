@@ -31,7 +31,7 @@ from orchestrator.core import step_journal
 from orchestrator.core.handback_contract import OTHER_CAUSE, PackageRegistry, PackageRelease, validate_package_release
 from orchestrator.core.io import json_object, write_json
 from orchestrator.core.models import StepError
-from orchestrator.flows.build_integration import is_ancestor
+from orchestrator.flows.build_tree import is_ancestor
 
 if TYPE_CHECKING:
     from pathlib import Path

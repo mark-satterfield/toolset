@@ -30,7 +30,12 @@ from orchestrator.core.io import JsonValue, write_json
 from orchestrator.core.journal_steps import Completion, StepGroup, StepRun, value_artifact
 from orchestrator.core.models import StepError
 from orchestrator.core.tool_locks import control_repo
-from orchestrator.flows import build_prerequisite_round, build_prerequisite_work, build_repository_setup
+from orchestrator.flows import (
+    build_integrate,
+    build_prerequisite_round,
+    build_prerequisite_work,
+    build_repository_setup,
+)
 from orchestrator.flows.build_reviews import refresh_sources
 from orchestrator.flows.build_sessions import OutputContract, latest, reasoned
 from orchestrator.flows.build_state import (
@@ -42,6 +47,8 @@ from orchestrator.flows.build_state import (
 
 if TYPE_CHECKING:
     from finding_contract import FindingKind
+
+    from orchestrator.core.journal_steps import NewStep
 
 DEPLOYED = "deployed"
 """The stage of a producer row that a test of deployed resources needs; no new row names it."""
@@ -263,13 +270,18 @@ def diagnose(run: StepRun, again: str, observation: dict[str, JsonValue] | None 
         observation: Actual setup failure evidence when no suite review exists yet.
 
     Returns:
-        A genuine mapper session with fresh tracker and repository facts; or, for a failure on
-        inputs already diagnosed, the failure handed to the implementers once.
+        A genuine mapper session with fresh tracker and repository facts; or, when the Task lacks
+        finished work it depends on, its integration and a fresh verification; or, for a failure
+        on inputs already diagnosed, the failure handed to the implementers once.
 
     Raises:
         StepError: The failure persists on inputs whose failure the implementers already had.
 
     """
+    integration: Completion | None = build_integrate.before(run)
+    if integration is not None:
+        steps: tuple[NewStep, ...] = tuple(step for group in integration.add for step in group.steps)
+        return build_prerequisite_round.continuation(run, again, *steps)
     review: dict[str, JsonValue] = observation if observation is not None else _failure_observation(run, again)
     fingerprint: str
     tree: dict[str, JsonValue]

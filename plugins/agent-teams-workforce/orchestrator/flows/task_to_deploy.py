@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from driver_surface_types import REGRESSION_TIMEOUT_DEFAULT, REGRESSION_TIMEOUT_ENV
+from gitutils import is_doc
 
 # step_journal installs the canonical generated contract's import path.
 from step_journal_contract import BEAD_TYPE_TASK, PIPELINE_BUILD, BeadId, Journal, Step, StepPlan, ValueArtifact
@@ -48,6 +49,7 @@ from orchestrator.flows import (
     build_release,
     build_repository_setup,
     build_tree,
+    build_waits,
     release_proof,
     release_publish,
 )
@@ -112,6 +114,16 @@ EMPTY_SELECTION: Final = "emptySelectionReselected"
 SUITE_JUDGMENT: Final = (
     "Judge whether the failing suite needs test repair, product correction, upstream readiness or environment recovery"
 )
+
+
+def _again(run: StepRun) -> NewStep:
+    """Plan this step again, with its parameters, after the integration a safe point needs.
+
+    Returns:
+        The step.
+
+    """
+    return _new(run.step["script"], "Continue with the work this Task depends on", dict(run.params()))
 
 
 def _suite(run: StepRun, name: str, *, fresh: bool = False) -> dict[str, JsonValue]:
@@ -229,6 +241,10 @@ def _baseline(run: StepRun) -> Completion:
         Baseline evidence and real reasoning steps.
 
     """
+    if latest(run, "baseline") is None:
+        integration: Completion | None = build_integrate.before(run, _again(run))
+        if integration is not None:
+            return integration
     approved: JsonValue = latest(run, "regressionPlan")
     if isinstance(approved, str):
         setup: Completion | None = _setup_suite(run, Path(approved))
@@ -538,6 +554,9 @@ def _red_check(run: StepRun) -> Completion:
     recorded: tuple[ValueArtifact, ...] = (*_suite_artifacts("redRun", suite, "red-check"),)
     if suite["exitCode"] == 0:
         return Completion(artifacts=(*recorded, value_artifact("testPrint", fingerprint)))
+    integration: Completion | None = build_integrate.before(run, _again(run))
+    if integration is not None:
+        return Completion(artifacts=(value_artifact("testPrint", fingerprint),), add=integration.add)
     judgment: Completion = reasoned(
         run,
         "acceptance-criteria-coverage-assessor",
@@ -1130,6 +1149,9 @@ def _green_check(run: StepRun) -> Completion:
     )
     if suite["exitCode"] == 0:
         return Completion(artifacts=artifacts)
+    integration: Completion | None = build_integrate.before(run, _again(run))
+    if integration is not None:
+        return Completion(artifacts=(value_artifact("testPrint", fingerprint),), add=integration.add)
     _require_progress(run, suite)
     judgment: Completion = reasoned(
         run,
@@ -1472,7 +1494,11 @@ def _refactor_check(run: StepRun) -> Completion:
 
 
 def _restore(run: StepRun) -> Completion:
-    """Restore using the utility's snapshot tree id, then verify Green again.
+    """Take the failed refactoring out of the worktree, then verify Green again.
+
+    Everything else was committed before the refactoring, so its changes are the uncommitted
+    product work. They are kept under a ref, its documentation edits stay, and a commit another
+    Task of the Story made since stays as it is.
 
     Returns:
         The restoration evidence.
@@ -1481,12 +1507,9 @@ def _restore(run: StepRun) -> Completion:
     (:func:`_judged`); the build goes on to the final suite after that correction.
 
     """
-    snapshot: str = check_type(latest(run, "refactorSnapshot"), str)
-    restored: dict[str, JsonValue] = git_operation(
-        run.tools,
-        "build:refactor-restore",
-        ["restore", "--tree", str(_workspace(run).tree), "--to", snapshot],
-    )
+    reason: str = "its suite failed after this refactoring"
+    ref: str = build_tree.set_aside(run.tools, _workspace(run).tree, str(run.bead), reason, is_doc)
+    restored: dict[str, JsonValue] = {"restored": True, "ref": ref}
     suite, checks = _verified(run, _suite(run, "restored"), "refactor-restore")
     if suite["exitCode"] != 0:
         judged: Completion = _judged(run, suite, "restoreFailure", ())
@@ -1536,6 +1559,9 @@ def _final_suite(run: StepRun) -> Completion:
         specialist that owns the failure and the final suite again (:func:`_judged`).
 
     """
+    integration: Completion | None = build_integrate.before(run, _again(run))
+    if integration is not None:
+        return integration
     if not _final_review_covers(run):
         unreviewed: Completion | None = _final_suite_unreviewed(run)
         if unreviewed is not None:
@@ -1671,17 +1697,18 @@ def _commit(run: StepRun) -> Completion:
 
     Returns:
         The actual resulting HEAD, the step that makes the matrix follow the committed code and, for
-        a release Task, the first step of its release; or the package upgrade, final suite and commit
-        of a Task whose lock file is behind a package its producers released.
+        a release Task, the first step of its release; or the integration, final suite and commit of
+        a Task that still needs work it depends on.
 
     """
-    packages: Completion = build_packages.planned(
+    integration: Completion | None = build_integrate.before(
         run,
-        _new("build:final-suite", "Test the Task with the proved package versions"),
-        _new("build:commit", "Commit the Task with the proved package versions"),
+        _new("build:final-suite", "Test the Task with the work it depends on"),
+        _new("build:commit", "Commit the Task with the work it depends on"),
     )
-    if packages.add:
-        return packages
+    if integration is not None:
+        return integration
+    packages: Completion = build_packages.planned(run)
     bead: dict[str, JsonValue] = _object(run, "bead")
     title: str = check_type(bead.get("title") or run.bead, str)
     try:
@@ -1826,16 +1853,12 @@ def _waiting(
     if next_step is not None and next_step.get("script") == "build:prerequisites-ready":
         wait: dict[str, JsonValue] = _prerequisite_wait(journal)
         if tools.portfolio("build:prerequisites-ready", build_prerequisites.pending, wait, control_repo()):
-            return {
-                "ok": False,
-                "stage": "waiting-for-prerequisites",
-                "beadId": context.bead,
-                "headline": f"{context.bead} waits for its verified producer work",
-                "detailPath": str(path),
-                "sessions": json_object({"sessions": context.sessions})["sessions"],
-                "lifecycleDone": False,
-                "waitingForPrerequisites": wait,
-            }
+            return build_waits.handback(
+                context,
+                path,
+                f"{context.bead} waits for its verified producer work",
+                wait,
+            )
     return _elaboration_handback(context, path, journal, next_step, tools) or build_release.waiting(
         context,
         path,
@@ -1958,14 +1981,17 @@ def _releasing(journal: Journal, next_step: Step) -> bool:
 
 
 def _run_next(runner: JournalRunner, context: RunContext, path: Path) -> dict[str, JsonValue] | bool:
-    """Run the journal's next step, or hold the Task when the step cannot go on until something changes.
+    """Run the journal's next step, or hand the Task back when the step cannot go on yet.
 
     Returns:
-        The ``stopped-until-changed`` handback of a held Task, else whether a step ran.
+        The handback of a Task that waits for other Tasks or is held until something changes, else
+        whether a step ran.
 
     """
     try:
         return runner.run_next()
+    except build_waits.TaskWaitsError as waiting:
+        return build_waits.handback(context, path, waiting.headline, waiting.wait)
     except build_hooks.TaskHeldError as stopped:
         return build_hooks.held_handback(context, path, stopped)
 
@@ -1989,19 +2015,11 @@ def _elaboration_handback(
     if waiting is None:
         return None
     elaboration: dict[str, JsonValue] = json_object(waiting["elaboration"])
-    return {
-        "ok": False,
-        "stage": "waiting-for-prerequisites",
-        "beadId": context.bead,
-        "headline": (
-            f"{context.bead} waits for Epic {elaboration['epic']} to finish elaboration, "
-            f"which writes producer Story {elaboration['story']}'s specs and Tasks"
-        ),
-        "detailPath": str(path),
-        "sessions": json_object({"sessions": context.sessions})["sessions"],
-        "lifecycleDone": False,
-        "waitingForPrerequisites": waiting,
-    }
+    headline: str = (
+        f"{context.bead} waits for Epic {elaboration['epic']} to finish elaboration, "
+        f"which writes producer Story {elaboration['story']}'s specs and Tasks"
+    )
+    return build_waits.handback(context, path, headline, waiting)
 
 
 def _elaboration_wait(journal: Journal, tools: Tools) -> dict[str, JsonValue] | None:

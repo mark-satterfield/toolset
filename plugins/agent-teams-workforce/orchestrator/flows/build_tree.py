@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import fcntl
 import json
+import uuid
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Final, Self
 
@@ -25,7 +26,7 @@ from orchestrator.core.models import StepError
 from orchestrator.flows.build_workspace import ToolingPaths, Workspace, classify_tooling_paths
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
     from orchestrator.core.tools import CommandResult, Tools
 
@@ -34,6 +35,8 @@ LOCK_FILE: Final = "atw-worktree.lock"
 OWNER_FILE: Final = "atw-owner.json"
 INDEX_FILE: Final = "atw-park-index"
 PARKED: Final = "refs/atw/parked/"
+SET_ASIDE: Final = "refs/atw/set-aside/"
+"""Keeps work a build took out of its worktree and does not put back: a resolution it cannot use, or a refactor."""
 OWNER_SEPARATOR: Final = "+"
 """Joins the owners in a parked ref's name, when one tree holds the inseparable work of several Tasks."""
 TASK_TRAILER: Final = "Atw-Task"
@@ -47,6 +50,27 @@ def git_directory(tools: Tools, tree: Path) -> Path:
 
     """
     return Path(tools.git(tree, ["rev-parse", "--absolute-git-dir"], stage=STAGE).stdout.strip())
+
+
+def is_ancestor(tools: Tools, tree: Path, commit: str, of: str) -> bool:
+    """Tell whether one commit is another or an ancestor of it.
+
+    Returns:
+        True when it is.
+
+    Raises:
+        StepError: Git could not compare them.
+
+    """
+    compared: CommandResult = tools.command(
+        ["git", "merge-base", "--is-ancestor", commit, of],
+        stage=STAGE,
+        cwd=tree,
+        check=False,
+    )
+    if compared.exit not in {0, 1}:
+        raise StepError(STAGE, OTHER_CAUSE, (f"cannot compare {commit} with {of}: {compared.stderr.strip()}",))
+    return compared.exit == 0
 
 
 class WorktreeLock:
@@ -80,6 +104,12 @@ class WorktreeLock:
             raise StepError(STAGE, CONTENTION_CAUSE, (f"another process is using the worktree {tree}",)) from error
         self._handle = handle
         return self
+
+    def release(self) -> None:
+        """Give the worktree back before the process ends."""
+        if self._handle is not None:
+            self._handle.close()
+            self._handle = None
 
 
 def owners(tools: Tools, tree: Path) -> tuple[str, ...]:
@@ -180,14 +210,45 @@ def park(tools: Tools, tree: Path, tasks: Sequence[str]) -> str | None:
             raise StepError(STAGE, OTHER_CAUSE, (f"{ref} already holds other work; nothing was changed in {tree}",))
         _take_out(tools, tree, paths)
         return ref
-    saved: str = _saved_tree(tools, tree, paths)
     trailers: str = "\n".join(f"{TASK_TRAILER}: {task}" for task in tasks)
-    message: str = f"Uncommitted work of {', '.join(tasks)}\n\n{trailers}"
+    _save_and_take_out(tools, tree, ref, f"Uncommitted work of {', '.join(tasks)}\n\n{trailers}", paths)
+    return ref
+
+
+def _save_and_take_out(tools: Tools, tree: Path, ref: str, message: str, paths: Sequence[str]) -> None:
+    """Save paths under a new ref, read it back, and only then take them out of the tree.
+
+    Raises:
+        StepError: The ref does not hold what the tree holds; nothing in the tree was changed.
+
+    """
+    saved: str = _saved_tree(tools, tree, paths)
     commit: str = tools.git(tree, ["commit-tree", saved, "-p", "HEAD", "-m", message], stage=STAGE).stdout.strip()
     tools.git(tree, ["update-ref", ref, commit, ""], stage=STAGE)
     if not _holds(tools, tree, ref, paths):
         raise StepError(STAGE, OTHER_CAUSE, (f"{ref} does not hold what {tree} holds; nothing was changed in it",))
     _take_out(tools, tree, paths)
+
+
+def set_aside(tools: Tools, tree: Path, task: str, reason: str, keep: Callable[[str], bool] = lambda _: False) -> str:
+    """Take the uncommitted product work out of a worktree and keep it under a ref of its own.
+
+    Args:
+        tools: The command boundary.
+        tree: The worktree, whose lock the caller holds, with no unmerged path.
+        task: The Task whose build set it aside.
+        reason: Why, for the saved commit's message.
+        keep: Whether a path stays in the worktree.
+
+    Returns:
+        The ref, or an empty string when there was nothing to take out.
+
+    """
+    paths: list[str] = [path for path in product_paths(tools, tree) if not keep(path)]
+    if not paths:
+        return ""
+    ref: str = f"{SET_ASIDE}{task}/{uuid.uuid4().hex}"
+    _save_and_take_out(tools, tree, ref, f"Set aside by {task}: {reason}", paths)
     return ref
 
 

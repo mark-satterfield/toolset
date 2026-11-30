@@ -134,6 +134,31 @@ def include(
     ]
 
 
+def unfinished_lines(tools: Tools, tree: Path, base: str) -> list[build_integration.UnfinishedLine]:
+    """Find lines of unfinished work in the resolution of the pick in progress.
+
+    Args:
+        tools: The command boundary.
+        tree: The Story's worktree.
+        base: The integration branch's name.
+
+    Returns:
+        The lines; empty when no pick is in progress.
+
+    """
+    if build_integration.picking(tools, tree) is None:
+        return []
+    graph: beadgraph.Graph = tools.portfolio_read(STAGE, beadgraph.load, control_repo())
+    unfinished: list[build_integration.Commit] = build_integrate.left_out(
+        tools,
+        graph,
+        tree,
+        base,
+        lambda task: task in graph.beads and graph.beads[task].closed,
+    )
+    return build_integration.unfinished_lines(tools, tree, unfinished)
+
+
 def _result(tools: Tools, deployment: Deployment, deployed: Sequence[Deployed]) -> dict[str, JsonValue]:
     """Run :func:`include`, and state a problem the deploy fix resolves in the worktree.
 
