@@ -596,13 +596,14 @@
           "reads": ["worktree"],
           "records": [
             {"name": "assembly", "kind": "directory", "holds": "the CDK cloud assembly"},
-            {"name": "deployFailure", "kind": "value", "holds": "{ step, output, stacks }, recorded only when the synth failed"}
+            {"name": "deployFailure", "kind": "value", "holds": "{ step, output, stacks }, recorded only when the synth failed"},
+            {"name": "failedHead", "kind": "value", "holds": "the worktree's head commit that failed, recorded with deployFailure"}
           ],
           "adds": [
             {"kinds": ["deploy:ssm-check"], "when": "the synth succeeded"},
             {"kinds": ["deploy:fix", "deploy:synth"], "when": "the synth failed: after the fix the non-publishing app is synthesized again"}
           ],
-          "limit": "It fails when three fixes of this Story's deploy have already run"
+          "limit": "Once this dispatch has run three fixes, the step records the failure and its steps, and the Story is handed back stopped-until-changed, no failure, with a deploy-stopped finding; the next dispatch starts at the added fix step with its own three fixes"
         },
         "deploy:ssm-check": {
           "description": "Check that the SSM parameters the stacks read exist",
@@ -636,21 +637,22 @@
           "reads": ["worktree", "assembly", "deployOutput"],
           "records": [
             {"name": "stacks", "kind": "value", "holds": "the status of each stack, a list of { name, status, reason }"},
-            {"name": "deployFailure", "kind": "value", "holds": "{ step, output, stacks }, recorded only when the deploy or its verification failed"}
+            {"name": "deployFailure", "kind": "value", "holds": "{ step, output, stacks }, recorded only when the deploy or its verification failed"},
+            {"name": "failedHead", "kind": "value", "holds": "the worktree's head commit that failed, recorded with deployFailure"}
           ],
           "adds": [
             {"kinds": ["deploy:fix", "deploy:synth"], "when": "the deploy or its verification failed: after the fix the non-publishing app is synthesized again"}
           ],
-          "limit": "It fails when three fixes of this Story's deploy have already run"
+          "limit": "Once this dispatch has run three fixes, the step records the failure and its steps, and the Story is handed back stopped-until-changed, no failure, with a deploy-stopped finding; the next dispatch starts at the added fix step with its own three fixes"
         },
         "deploy:fix": {
           "description": "Fix the failed deploy on the Story's branch",
-          "purpose": "A publish, synth, deploy or verification of the Story failed",
+          "purpose": "A synth, deploy or verification of the Story failed",
           "runBy": "driver",
           "params": ["failure"],
-          "reads": ["worktree", "branch", "deployFailure"],
+          "reads": ["worktree", "branch", "deployFailure", "failedHead", "fix"],
           "records": [
-            {"name": "fix", "kind": "value", "holds": "{ cause, changedFiles, testsPassed, commit }: what the story-deploy-fix workflow returned"}
+            {"name": "fix", "kind": "value", "holds": "{ cause, changedFiles, testsPassed, commit }: what the story-deploy-fix workflow returned; for a fix settled in code, its cause (changed, upstream, recovered or stale), with the missing names for upstream, and deletedStacks and deletedOrphans for recovered and stale"}
           ],
           "adds": []
         },

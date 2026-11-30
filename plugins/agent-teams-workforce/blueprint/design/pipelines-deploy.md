@@ -93,7 +93,7 @@ flowchart TD
     works -->|"no"| fix["story-deploy-fix: deploy-failure-fixer - section 4"]
     fix --> fixed{"Fixed and committed on the Story's branch?"}
     fixed -->|"yes"| what
-    fixed -->|"no: three attempts spent"| released(["Story released, cause recorded"])
+    fixed -->|"no: this dispatch's three fixes spent, or no file changed"| heldS(["Story held with a deploy-stopped finding until its code or stacks change, or the supervisor starts"])
     fixed -->|"the fix would change the design"| back(["Finding sent to the architecture stage - section 5"])
     none --> merge2
     merge2 --> built["What was built that differs from arc42 is recorded and sent to the architecture stage - section 5"]
@@ -119,7 +119,7 @@ Notes on the diagram:
 - A repository that neither publishes a package nor deploys a stack records "nothing to deploy"
   and goes on to its pull request, because not every repository has a stack and the Story still
   needs its one merged pull request.
-- After three fix-and-redeploy attempts the Story is released with its cause recorded, so one
+- After three fixes in one dispatch the Story is held until its inputs change, so one
   failing Story's work is bounded and does not hold up the rest.
 - When the shepherd cannot finish, the pull request and the Story stay open and the cause is
   reported to the owner, because merge is automatic and never forced.
@@ -276,11 +276,15 @@ report." and "`git commit --no-verify` / `git push --no-verify` / `git commit -n
 
 ```mermaid
 flowchart TD
-    in(["A failed synth, deploy or deployment check, with its output"]) --> up{"Output names an SSM parameter or export missing upstream?"}
-    up -->|"yes"| ssm["SSM check again: deploy the producer repositories, the Story waits for them - section 2"]
+    in(["A failed synth, deploy or deployment check, with its output"]) --> new{"A commit on the branch that neither failed nor is the fixer's own?"}
+    new -->|"yes"| redeploy
+    new -->|"no"| up{"Output names an SSM parameter or export missing upstream?"}
+    up -->|"yes"| ssm["Synth and SSM check again: deploy the producer repositories, the Story waits for them - section 2"]
     up -->|"no"| synthfail{"The synth failed?"}
     synthfail -->|"yes: no assembly and no stack to recover"| who
-    synthfail -->|"no"| stuck{"A stack in a state CloudFormation must delete first (ROLLBACK_COMPLETE and the like)?"}
+    synthfail -->|"no"| vain{"The fix before this one only deleted stacks?"}
+    vain -->|"yes: the same deploy failed again"| who
+    vain -->|"no"| stuck{"A stack in a state CloudFormation must delete first (ROLLBACK_COMPLETE and the like)?"}
     stuck -->|"yes, AWS dev account confirmed"| orphan["Clear each orphan of the stack's own literal name no stack owns, then delete the stack"]
     orphan --> redeploy
     stuck -->|"an orphan another stack owns, or one cleared once already"| held
@@ -299,13 +303,13 @@ flowchart TD
     commit --> gate{"Commit made?"}
     gate -->|"yes"| redeploy["Redeploy - sections 2 and 3"]
     gate -->|"no: findings cannot be fixed"| abort(["Abort with no commit, report"])
-    cause -->|"nothing in the repository: no file changed"| held(["Story stopped with a deploy-stopped finding until its code, stacks or the plugin change"])
+    cause -->|"nothing in the repository: no file changed"| held(["Story stopped with a deploy-stopped finding until its code or stacks change, or the supervisor starts"])
     dt --> redeploy
     redeploy --> rd{"Deployment working?"}
     rd -->|"yes"| okEnd(["Deployment working - on to section 5"])
-    rd -->|"no"| att{"Three fix-and-redeploy attempts spent?"}
+    rd -->|"no"| att{"This dispatch's three fixes spent?"}
     att -->|"no"| in
-    att -->|"yes"| released(["Story released, cause recorded"])
+    att -->|"yes: this failure recorded, with its own fix step"| held
 ```
 
 Notes on the diagram:
@@ -320,20 +324,26 @@ Notes on the diagram:
   stack owns it, and it was not cleared once already in this Story's deploy. Every deletion first
   shows that the deploy commands reach the account of the `dev` AWS profile; nothing is deleted
   in any other account. A producer repository's deploy recovers its stacks the same way.
-- When the fixer changes no file, or an orphan cannot be cleared, the Story is not dispatched
-  again and is not backed off: its fix step stays open, a `deploy-stopped` finding names the
-  cause, and the Story waits until the fingerprint of the fix step's inputs (the worktree's head
-  and uncommitted files, the failure, the current status of its stacks and the plugin version)
-  changes.
+- Before any other cause is looked for, a commit on the Story's branch that neither failed nor is the
+  fixer's own counts as the fix, so it is synthesized and deployed.
+- A fix that only deleted stacks runs the same deploy again. When that fails too, the fixer works on
+  the failure, before the stack is deleted again.
+- The failed step plans the synth, SSM check and deploy that follow its fix. A fix settled in code
+  adds none, so each failure is followed by one deploy.
+- When the dispatch's three fixes are spent, the fixer changes no file, or an orphan cannot be
+  cleared, the Story is not dispatched again and is not backed off: its fix step stays open, a
+  `deploy-stopped` finding names the cause, and the Story waits until the fingerprint of the fix
+  step's inputs (the worktree's head and uncommitted files, the failure and the current status of
+  its stacks) changes or the supervisor starts.
 - The fixer is `deploy-failure-fixer`, which diagnoses and fixes in the Story's worktree with the
   CDK and CloudFormation skills, because deploy failures are CDK and infrastructure work.
 - A fix that would change the design is not made in the deploy; the finding goes to the
   architecture stage, because architecture owns design.
 - The inner loop from "Tests passing?" back to the change ends when the tests pass, or when the
   fixer gives up and the fix ends with no commit.
-- The outer loop from the redeploy back to the start ends when the deployment works, or after
-  three fix-and-redeploy attempts, when the Story is released with its cause recorded, so the work
-  is bounded.
+- The outer loop from the redeploy back to the start ends when the deployment works, or when the
+  dispatch has run three fixes, whatever earlier dispatches ran, so the work is bounded. The next
+  dispatch, once the hold ends, starts at the open fix step with its own three fixes.
 - A fix commits on the Story's branch in the Story's worktree. It opens no pull request; the one
   pull request of the Story is section 6.
 
@@ -556,7 +566,7 @@ stateDiagram-v2
     state "tested - what it built set verified" as verifiedS
     state "merged" as merged
     state "closed" as closed
-    state "released - cause recorded" as released
+    state "held - until its inputs change" as held
     state "open - cause reported to the owner" as stuck
     state "finding sent to the architecture stage" as design
 
@@ -574,7 +584,8 @@ stateDiagram-v2
     checking --> fixing : a smoke test fails
     publishing --> stuck : immutable publication failed
     fixing --> deploying : fix committed or deploy-time value supplied [stacks only]
-    fixing --> released : three attempts spent, or no commit possible
+    fixing --> held : this dispatch's three fixes spent, or no file changed
+    held --> fixing : code or stacks changed, or the supervisor started
     fixing --> design : the fix would change the design
     record --> shepherding : branch pushed, pull request opened with skillspoke-pr
     shepherding --> shepherding : the shepherd pushes a fix / checks re-run
