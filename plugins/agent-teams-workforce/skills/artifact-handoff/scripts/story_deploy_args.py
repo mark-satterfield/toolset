@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Final, Literal, NotRequired, TypedDict
 
 SCHEMA_PATH: Final[Path] = Path(__file__).resolve().parents[1] / "schemas" / "story-deploy-args.schema.json"
-SCHEMA_SHA256: Final = "22e77e9d3e5b93b597bc1ba5fedf1082ef891830a37bba1ca17b32462b26ebb9"
+SCHEMA_SHA256: Final = "c64a40433f5b49fc6049bf3fd1ac9e1230f146ad36db70b2326d753b81b0352f"
 
 type Composite = Literal["task-to-deploy", "story-deploy", "built-version", "story-deploy-fix", "deploy-mechanism"]
 COMPOSITE_TASK_TO_DEPLOY: Final[Composite] = "task-to-deploy"
@@ -25,12 +25,12 @@ _COMPOSITES_ORDER: Final[tuple[Composite, ...]] = (
 )
 COMPOSITES: Final[frozenset[Composite]] = frozenset(_COMPOSITES_ORDER)
 
-type FailureStep = Literal["publish", "synth", "deploy", "verify"]
-STEP_PUBLISH: Final[FailureStep] = "publish"
+type FailureStep = Literal["integrate", "synth", "deploy", "verify"]
+STEP_INTEGRATE: Final[FailureStep] = "integrate"
 STEP_SYNTH: Final[FailureStep] = "synth"
 STEP_DEPLOY: Final[FailureStep] = "deploy"
 STEP_VERIFY: Final[FailureStep] = "verify"
-_FAILURE_STEPS_ORDER: Final[tuple[FailureStep, ...]] = ("publish", "synth", "deploy", "verify")
+_FAILURE_STEPS_ORDER: Final[tuple[FailureStep, ...]] = ("integrate", "synth", "deploy", "verify")
 FAILURE_STEPS: Final[frozenset[FailureStep]] = frozenset(_FAILURE_STEPS_ORDER)
 
 type VerifiedStackStatus = Literal["CREATE_COMPLETE", "UPDATE_COMPLETE"]

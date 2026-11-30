@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
 #: SHA-256 of the schema and composites.json this module was generated from.
-SOURCE_SHA256: Final[str] = "33ea7f4a8eeec7ec9ac46b2b25e9d6276a16935bb36241a4651ca62981b45849"
+SOURCE_SHA256: Final[str] = "cf0b3ff28f33c91119bbc82ddaf00eace08705b1f05d16dda0e3c0b0b65fc5ee"
 
 #: Every composite id, active then retired.
 type CompositeId = Literal[
@@ -69,7 +69,6 @@ type PhaseId = Literal[
     "documentation",
     "commit",
     "mechanism",
-    "publish",
     "ssm-check",
     "deploy",
     "verify",
@@ -176,7 +175,6 @@ COMPOSITES: Final[Mapping[CompositeId, CompositeSpec]] = MappingProxyType({
         "phases": (
             {"id": "mechanism", "title": "Mechanism"},
             {"id": "workspace", "title": "Workspace"},
-            {"id": "publish", "title": "Publish"},
             {"id": "ssm-check", "title": "SSM Check"},
             {"id": "deploy", "title": "Deploy"},
             {"id": "verify", "title": "Verify"},

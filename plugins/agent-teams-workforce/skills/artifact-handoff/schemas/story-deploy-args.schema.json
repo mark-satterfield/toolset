@@ -19,7 +19,7 @@
       "description": "The deploy step that failed.",
       "type": "string",
       "enum": [
-        "publish",
+        "integrate",
         "synth",
         "deploy",
         "verify"

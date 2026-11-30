@@ -14,7 +14,6 @@ changes, with everything kept.
 
 from __future__ import annotations
 
-import re
 from typing import TYPE_CHECKING, Final, NoReturn
 
 from orchestrator.core import portfolio_bootstrap  # ruff: ignore[unused-import] - Install shared contract paths.
@@ -53,7 +52,6 @@ RESUME: Final = "resume"
 CONFLICT: Final = "integrationConflict"
 INTEGRATED: Final = "producersIntegrated"
 RESOLVER: Final = "code-refactoring-specialist"
-MARKER: Final = re.compile(rb"^(<{7} |>{7} |\|{7} )", re.MULTILINE)
 
 
 def _journal_commit(directory: Path, task: str) -> str | None:
@@ -118,7 +116,18 @@ def closed_producers(graph: beadgraph.Graph, task: str) -> list[beadgraph.Bead]:
     return [bead for bead in ordered.values() if home and build_packages.repository_of(graph, bead) == home]
 
 
-def _story_done(graph: beadgraph.Graph, story: str, is_closed: Callable[[str], bool]) -> bool:
+def story_done(graph: beadgraph.Graph, story: str, is_closed: Callable[[str], bool]) -> bool:
+    """Tell whether every Task of a Story is closed.
+
+    Args:
+        graph: The tracker graph.
+        story: The Story.
+        is_closed: Whether a Task counts as closed.
+
+    Returns:
+        True when it is.
+
+    """
     return all(is_closed(bead.id) for bead in graph.of_kind("task") if bead.parent == story)
 
 
@@ -152,7 +161,7 @@ def _producers(
             )
             continue
         story: str = bead.parent or ""
-        found.append(build_integration.Producer(bead.id, story, commit, _story_done(graph, story, is_closed)))
+        found.append(build_integration.Producer(bead.id, story, commit, story_done(graph, story, is_closed)))
     return found
 
 
@@ -187,7 +196,13 @@ def bring_in(run: StepRun, workspace: Workspace, released: str = "") -> list[Jso
         return task == released or (task in graph.beads and graph.beads[task].closed)
 
     run.tools.git(tree, ["fetch", "origin"], stage=STAGE)
-    consumer = build_integration.Consumer(str(run.bead), tree, workspace.default_branch, is_closed)
+    consumer = build_integration.Consumer(
+        str(run.bead),
+        f"feat(build): {run.bead} integrates",
+        tree,
+        workspace.default_branch,
+        is_closed,
+    )
     found: list[Producer] = _producers(run, graph, tree, is_closed)
     if released:
         _require_whole(run, consumer, found)
@@ -297,17 +312,6 @@ def integrate(run: StepRun) -> Completion:
     return Completion(artifacts=(value_artifact(INTEGRATED, rows), *planned.artifacts), add=planned.add)
 
 
-def _unresolved(run: StepRun, tree: Path, paths: list[str]) -> list[str]:
-    """Name the conflicting paths that still hold a conflict marker.
-
-    Returns:
-        The paths.
-
-    """
-    del run
-    return [path for path in paths if (tree / path).is_file() and MARKER.search((tree / path).read_bytes())]
-
-
 def _hold(run: StepRun, paths: list[str]) -> NoReturn:
     """Hold the Task whose conflict is still unresolved; the operation and every file stay as they are."""
     headline: str = (
@@ -328,7 +332,7 @@ def finish(run: StepRun) -> Completion:
     """
     tree: Path = workspace_of(run).tree
     paths: list[str] = check_type(json_object(latest(run, CONFLICT))["paths"], list[str])
-    marked: list[str] = _unresolved(run, tree, paths)
+    marked: list[str] = [path for path in paths if build_integration.marked(tree / path)]
     if marked:
         _hold(run, marked)
     still: list[str] = build_tree.unmerged(run.tools, tree)

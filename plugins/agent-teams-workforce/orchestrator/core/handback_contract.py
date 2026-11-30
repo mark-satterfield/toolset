@@ -243,11 +243,9 @@ class Refusal(TypedDict):
 
 
 class DeployMechanism(TypedDict):
-    """What a Story's repository publishes and deploys, read from its stacks' declared commands."""
+    """Whether a Story's repository has anything to deploy to AWS, read from its stacks and its code."""
 
     repository: str
-    publishes: bool
-    publishCommand: list[str]
     deploys: bool
     reason: str
 

@@ -570,12 +570,12 @@
       },
       "kinds": {
         "deploy:mechanism": {
-          "description": "Ask what the Story's repository publishes and deploys",
-          "purpose": "A repository publishes a package, deploys with CDK, both or neither, and the deploy runs only what applies",
+          "description": "Read whether the Story's repository has anything to deploy to AWS",
+          "purpose": "A repository with AWS stacks deploys them and any other finishes once its code has merged, whether or not it publishes a package",
           "runBy": "driver",
           "reads": [],
           "records": [
-            {"name": "mechanism", "kind": "value", "holds": "{ repository, publishes, publishCommand, deploys, reason }"}
+            {"name": "mechanism", "kind": "value", "holds": "{ repository, deploys, reason }"}
           ],
           "adds": []
         },
@@ -589,35 +589,23 @@
             {"name": "branch", "kind": "value", "holds": "the Story's branch, a string"}
           ],
           "adds": [
-            {"kinds": ["deploy:synth"], "when": "the repository deploys with CDK and publishes no package"}
+            {"kinds": ["deploy:synth"], "when": "the repository deploys to AWS"}
           ]
         },
-        "deploy:publish": {
-          "description": "Publish the repository's package",
-          "purpose": "The repository publishes a package other repositories install",
-          "runBy": "driver",
-          "reads": ["mechanism", "pullRequest", "pullRequestState"],
-          "records": [
-            {"name": "publishedHead", "kind": "value", "holds": "the merged commit whose publication eligibility completed, including a version skip"},
-            {"name": "packagePublication", "kind": "value", "holds": "{ checkedCommit, package, version, domain, domainOwner, repository, available }: exact source-version availability checked against CodeArtifact"},
-            {"name": "deployFailure", "kind": "value", "holds": "{ step, output, stacks }, recorded only when the publish failed"}
-          ],
-          "adds": [],
-          "limit": "Publish the exact merged develop commit; failure preserves the immutable source and stops for correction through a new PR"
-        },
         "deploy:synth": {
-          "description": "Synthesize the CDK app",
-          "purpose": "The cloud assembly names the stacks and the SSM parameters the deploy needs",
+          "description": "Bring in develop and what other Stories deployed, then synthesize the CDK app",
+          "purpose": "A deployment removes what its branch lacks, so the branch first holds develop and every other open Story's deployed, unmerged work; the cloud assembly names the stacks and the SSM parameters the deploy needs",
           "runBy": "driver",
           "reads": ["worktree"],
           "records": [
+            {"name": "includedStories", "kind": "value", "holds": "a list of { story, commit, method, tasks }: each other open Story's deployed commit and how it reached the branch"},
             {"name": "assembly", "kind": "directory", "holds": "the CDK cloud assembly"},
-            {"name": "deployFailure", "kind": "value", "holds": "{ step, output, stacks }, recorded only when the synth failed"},
+            {"name": "deployFailure", "kind": "value", "holds": "{ step, output, stacks }, recorded only when the integration (step integrate) or the synth failed"},
             {"name": "failedHead", "kind": "value", "holds": "the worktree's head commit that failed, recorded with deployFailure"}
           ],
           "adds": [
             {"kinds": ["deploy:ssm-check"], "when": "the synth succeeded"},
-            {"kinds": ["deploy:fix", "deploy:synth"], "when": "the synth failed: after the fix the non-publishing app is synthesized again"}
+            {"kinds": ["deploy:fix", "deploy:synth"], "when": "the integration or the synth failed: after the fix the step runs again"}
           ],
           "limit": "Once this dispatch has run three fixes, the step records the failure and its steps, and the Story is handed back stopped-until-changed, no failure, with a deploy-stopped finding; the next dispatch starts at the added fix step with its own three fixes"
         },
@@ -630,7 +618,8 @@
             {"name": "ssmParameters", "kind": "value", "holds": "the parameter names the stacks read, all present, a list of strings"}
           ],
           "adds": [
-            {"kinds": ["deploy:deploy"], "when": "every parameter exists"}
+            {"kinds": ["deploy:deploy"], "when": "every parameter exists and the deploy lock was held since the synth"},
+            {"kinds": ["deploy:synth"], "when": "every parameter exists, but the deploy lock was released since the synth, so another Story may have deployed"}
           ],
           "waits": "a parameter the stacks read does not exist yet"
         },
@@ -640,10 +629,11 @@
           "runBy": "driver",
           "reads": ["worktree", "assembly"],
           "records": [
-            {"name": "deployOutput", "kind": "value", "holds": "{ exitCode, tail }: the exit status of the deploy and the last part of its output"}
+            {"name": "deployOutput", "kind": "value", "holds": "{ exitCode, tail }: the exit status of the deploy and the last part of its output; absent when nothing was deployed because the app is synthesized again first"}
           ],
           "adds": [
-            {"kinds": ["deploy:verify"], "when": "always"}
+            {"kinds": ["deploy:verify"], "when": "the stacks were deployed"},
+            {"kinds": ["deploy:synth"], "when": "the deploy lock was released since the synth, so another Story may have deployed; nothing is deployed"}
           ]
         },
         "deploy:verify": {
@@ -657,7 +647,7 @@
             {"name": "failedHead", "kind": "value", "holds": "the worktree's head commit that failed, recorded with deployFailure"}
           ],
           "adds": [
-            {"kinds": ["deploy:fix", "deploy:synth"], "when": "the deploy or its verification failed: after the fix the non-publishing app is synthesized again"}
+            {"kinds": ["deploy:fix", "deploy:synth"], "when": "the deploy or its verification failed: after the fix the app is synthesized again"}
           ],
           "limit": "Once this dispatch has run three fixes, the step records the failure and its steps, and the Story is handed back stopped-until-changed, no failure, with a deploy-stopped finding; the next dispatch starts at the added fix step with its own three fixes"
         },
@@ -710,11 +700,11 @@
         },
         "deploy:commits-ahead": {
           "description": "Count the commits the Story's branch has that the default branch lacks",
-          "purpose": "A Story whose branch holds no commit has nothing to compare, review or merge",
+          "purpose": "A Story whose branch adds no content has nothing to compare, review or merge; another Story's pull request may already have merged it",
           "runBy": "driver",
           "reads": ["worktree", "stacks"],
           "records": [
-            {"name": "commitsAhead", "kind": "value", "holds": "the number of commits ahead of the default branch, an integer"}
+            {"name": "commitsAhead", "kind": "value", "holds": "the number of commits ahead of the default branch, an integer; 0 when merging them would change no file, because the default branch already holds their content"}
           ],
           "adds": [
             {"kinds": ["deploy:built-version", "deploy:pull-request", "deploy:mark-verified", "deploy:merge-wait"], "when": "the branch holds commits"}
@@ -814,7 +804,7 @@
           "description": "Push the Story's branch and open its pull request",
           "purpose": "The Story's deploy is verified and its branch holds commits",
           "runBy": "driver",
-          "reads": ["worktree", "branch", "stacks", "publishedHead"],
+          "reads": ["worktree", "branch", "stacks"],
           "records": [
             {"name": "pullRequest", "kind": "value", "holds": "the pull request URL, a string"}
           ],
@@ -839,9 +829,7 @@
           "records": [
             {"name": "pullRequestState", "kind": "value", "holds": "the state GitHub reports for the pull request, the string MERGED"}
           ],
-          "adds": [
-            {"kinds": ["deploy:publish"], "when": "the repository publishes a package and its PR merged into develop"}
-          ],
+          "adds": [],
           "waits": "the pull request is open and not merged"
         },
         "deploy:close": {

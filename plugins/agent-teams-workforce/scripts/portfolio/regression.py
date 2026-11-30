@@ -329,6 +329,28 @@ class Repository:
         """
         return not Path(self.key(value)).is_absolute() and not self.resolve(value).exists()
 
+    def placed(self, value: JsonValue) -> JsonValue:
+        """Put every path of the repository that a run names into the current tree.
+
+        A ledger reaches a tree with the paths of the tree it was written in. The main clone and any
+        of its ``.worktrees/<name>/`` worktrees become the current tree, inside a command too; a path
+        of another repository stays as written.
+
+        Args:
+            value: A run as the ledger holds it, or a value inside it.
+
+        Returns:
+            The value with those paths placed.
+
+        """
+        if isinstance(value, str):
+            worktree: str = rf"/{re.escape(WORKTREES_FOLDER)}/[^/\s'\";:]+"
+            pattern: str = rf"{re.escape(str(self.main))}(?:{worktree})?(?=[/\s'\";:)]|$)"
+            return re.sub(pattern, lambda _: str(self.tree), value)
+        if isinstance(value, list):
+            return [self.placed(item) for item in value]
+        return {name: self.placed(item) for name, item in value.items()} if isinstance(value, dict) else value
+
     def stored(self, sources: Sequence[str]) -> list[str]:
         """Name each source as the ledger records it, once each, in order.
 
@@ -1429,11 +1451,16 @@ def _bound_tests(
     return set(owned | proven_tests)
 
 
-def execute_deployed(ledger: JsonObject, folder: Path) -> tuple[list[str], list[JsonValue]]:
-    """Run each deployed run the ledger owes, after its setup, against what is now deployed.
+def execute_deployed(ledger: JsonObject, repo: Repository, folder: Path) -> tuple[list[str], list[JsonValue]]:
+    """Run each deployed run the ledger owes, after its setup, in the current tree against what is now deployed.
 
     Each owed run's binding tests must pass; an exitStatus run must exit zero. A mapped test that binds
     nothing and does not pass is recorded as unmet, as the build records it.
+
+    Args:
+        ledger: The Story's ledger.
+        repo: The tree the ledger is in, where its runs of that repository execute (:meth:`Repository.placed`).
+        folder: Where the evidence is written.
 
     Returns:
         The execution errors and the per-run evidence records.
@@ -1457,7 +1484,7 @@ def execute_deployed(ledger: JsonObject, folder: Path) -> tuple[list[str], list[
             (requirement, test) for test in _strs(entry, "testIds") for requirement in linked.get(test, set())
         )
         verification: Verification = Verification(state=state, mappings=mappings, origins={}, proven=proven_pairs)
-        run_errors, record = _execute_run(found[1], found[0], verification)
+        run_errors, record = _execute_run(json_object(repo.placed(found[1])), found[0], verification)
         errors.extend(run_errors)
         evidence.append(record)
     return errors, evidence
@@ -1829,7 +1856,11 @@ def _deployed(ledger: JsonObject | None, args: CliArgs) -> None:
 
     A tree with no ledger owes none.
     """
-    errors, evidence = execute_deployed(ledger, Path(args.output).parent) if ledger is not None else ([], [])
+    errors, evidence = (
+        execute_deployed(ledger, repository(Path(args.ledger)), Path(args.output).parent)
+        if ledger is not None
+        else ([], [])
+    )
     error_values: list[JsonValue] = [*errors]
     result: JsonObject = {"ok": not errors, "errors": error_values, "evidence": evidence, **_found(evidence, [])}
     write(args.output, result)

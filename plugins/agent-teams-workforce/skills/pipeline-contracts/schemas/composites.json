@@ -52,7 +52,6 @@
       "phases": [
         {"id": "mechanism", "title": "Mechanism"},
         {"id": "workspace", "title": "Workspace"},
-        {"id": "publish", "title": "Publish"},
         {"id": "ssm-check", "title": "SSM Check"},
         {"id": "deploy", "title": "Deploy"},
         {"id": "verify", "title": "Verify"},

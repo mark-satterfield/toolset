@@ -15,6 +15,10 @@ A commit names its Tasks in ``Atw-Task`` trailers, else in its ``feat(build)`` s
 that names none is finished only when every Task of the producer's Story is closed. After each
 producer the result is read back: a newly reachable commit that is not finished fails the step.
 A conflict leaves the merge or pick in progress; nothing is aborted or discarded.
+:func:`resolve` concludes it once its files are resolved.
+
+A Story's deployment brings another Story's deployed commit in by the same rules
+(``deploy_integration``).
 """
 
 from __future__ import annotations
@@ -29,7 +33,7 @@ from typeguard import check_type
 from orchestrator.core.handback_contract import NETWORK_CAUSE, OTHER_CAUSE
 from orchestrator.core.models import StepError
 from orchestrator.flows.build_tree import TASK_TRAILER, git_directory, unmerged
-from orchestrator.flows.build_workspace import hook_commit
+from orchestrator.flows.build_workspace import classify_tooling_paths, hook_commit
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -44,6 +48,7 @@ RELEASE_PREFIX: Final = "release/"
 SUBJECT: Final = re.compile(r"^feat\(build\): (?:checkpoint )?(\S+)")
 PICKED: Final = re.compile(r"^\(cherry picked from commit ([0-9a-f]{40})\)$", re.MULTILINE)
 RECORD: Final = "%H%x1f%P%x1f%s%x1f%B%x1e"
+MARKER: Final = re.compile(rb"^(<{7} |>{7} |\|{7} )", re.MULTILINE)
 
 type Method = Literal["none", "ancestor", "develop", "merge", "finished-only"]
 
@@ -61,9 +66,12 @@ class Producer:
 
 @dataclass(frozen=True, slots=True)
 class Consumer:
-    """The dependent Task, where it builds, and how its producers' Tasks are judged finished."""
+    """The work that needs its producers, where it is, and how its producers' Tasks are judged finished."""
 
     task: str
+    """The dependent Task, or the Story being deployed."""
+    subject: str
+    """Begins the message of each merge into its branch; the producer's name follows."""
     tree: Path
     base: str
     """The integration branch's name."""
@@ -94,13 +102,16 @@ class Integrated:
 
 
 class IntegrationConflictError(Exception):
-    """A producer's work conflicts with the consumer's branch; the operation is left in progress."""
+    """Work brought in conflicts with the branch; the operation is left in progress."""
 
-    def __init__(self, producer: Producer, paths: Sequence[str]) -> None:
-        """Name the producer and the unmerged paths."""
-        super().__init__(f"{producer.task} ({producer.commit}) conflicts in {', '.join(paths)}")
-        self.producer: Producer = producer
+    def __init__(self, what: str, paths: Sequence[str]) -> None:
+        """Name the work and the unmerged paths."""
+        super().__init__(f"{what} conflicts in {', '.join(paths)}")
         self.paths: tuple[str, ...] = tuple(paths)
+
+
+class IntegrationRefusedError(StepError):
+    """Git refused a merge or a pick before starting it, for example because uncommitted changes are in its way."""
 
 
 def _git(tools: Tools, tree: Path, *arguments: str) -> str:
@@ -285,22 +296,81 @@ def conclude(tools: Tools, tree: Path) -> None:
     hook_commit(tools, tree, ["commit", "--no-edit", "--cleanup=strip"])
 
 
-def _merge(tools: Tools, tree: Path, producer: Producer, target: str, message: str) -> None:
-    """Merge one commit, left in progress on a conflict.
+def unresolved(tools: Tools, tree: Path) -> list[str]:
+    """Name the unmerged paths of a worktree that still hold a conflict marker.
+
+    Returns:
+        The paths.
+
+    """
+    return [path for path in unmerged(tools, tree) if marked(tree / path)]
+
+
+def marked(path: Path) -> bool:
+    """Tell whether a file holds a conflict marker.
+
+    Returns:
+        True when it does.
+
+    """
+    return path.is_file() and MARKER.search(path.read_bytes()) is not None
+
+
+def resolve(tools: Tools, tree: Path) -> None:
+    """Conclude the merge or pick in progress with its conflicts resolved and the product edits made for it.
+
+    Args:
+        tools: The command boundary.
+        tree: The worktree; nothing but this operation and the work to resolve it changed its product files.
+
+    Raises:
+        StepError: A path still holds a conflict marker; nothing was staged or committed.
+
+    ``HookRejectionError`` propagates with the operation still in progress.
+
+    """
+    left: list[str] = unresolved(tools, tree)
+    if left:
+        raise StepError(STAGE, OTHER_CAUSE, ("these paths still hold conflict markers", *left))
+    _stage(tools, tree, unmerged(tools, tree))
+    edited: str = tools.git(tree, ["diff", "--name-only", "--no-ext-diff", "-z"], stage=STAGE).stdout
+    added: str = tools.git(tree, ["ls-files", "--others", "--exclude-standard", "-z"], stage=STAGE).stdout
+    changed: list[str] = sorted({path for path in f"{edited}\0{added}".split("\0") if path})
+    _stage(tools, tree, classify_tooling_paths(tools, tree, changed).product)
+    conclude(tools, tree)
+
+
+def _stage(tools: Tools, tree: Path, paths: Sequence[str]) -> None:
+    if paths:
+        _git(tools, tree, "add", "--all", "--", *[f":(literal){path}" for path in paths])
+
+
+def merge(tools: Tools, tree: Path, target: str, message: str) -> None:
+    """Merge one commit through the repository's hooks, left in progress on a conflict.
+
+    Args:
+        tools: The command boundary.
+        tree: The worktree, with no merge or pick in progress.
+        target: The commit or branch to merge; nothing is done when the branch already holds it.
+        message: The merge commit's message.
 
     Raises:
         IntegrationConflictError: The merge conflicts.
-        StepError: Git refused the merge for another reason.
+        IntegrationRefusedError: Git refused the merge for another reason.
+
+    ``HookRejectionError`` propagates with the merge in progress.
 
     """
     merged: CommandResult = _attempt(tools, tree, "merge", "--no-ff", "--no-commit", "-m", message, target)
     if not in_progress(tools, tree):
         if merged.exit:
-            raise StepError(STAGE, OTHER_CAUSE, (f"merging {target}: {(merged.stdout + merged.stderr)[-2000:]}",))
+            reason: str = f"merging {target}: {(merged.stdout + merged.stderr)[-2000:]}"
+            raise IntegrationRefusedError(STAGE, OTHER_CAUSE, (reason,))
         return
     paths: list[str] = unmerged(tools, tree)
     if paths:
-        raise IntegrationConflictError(producer, paths)
+        what: str = f"{message} ({target})"
+        raise IntegrationConflictError(what, paths)
     hook_commit(tools, tree, ["commit", "-m", message])
 
 
@@ -309,16 +379,18 @@ def _pick(tools: Tools, tree: Path, producer: Producer, commit: Commit) -> None:
 
     Raises:
         IntegrationConflictError: The change conflicts, or needs work that is not finished.
-        StepError: Git refused the pick for another reason.
+        IntegrationRefusedError: Git refused the pick for another reason.
 
     """
     picked: CommandResult = _attempt(tools, tree, "cherry-pick", "--no-commit", "-x", commit.sha)
     paths: list[str] = unmerged(tools, tree)
     if paths:
         _git(tools, tree, "update-ref", "CHERRY_PICK_HEAD", commit.sha)
-        raise IntegrationConflictError(producer, paths)
+        what: str = f"{producer.task} ({commit.sha})"
+        raise IntegrationConflictError(what, paths)
     if picked.exit:
-        raise StepError(STAGE, OTHER_CAUSE, (f"picking {commit.sha}: {(picked.stdout + picked.stderr)[-2000:]}",))
+        reason: str = f"picking {commit.sha}: {(picked.stdout + picked.stderr)[-2000:]}"
+        raise IntegrationRefusedError(STAGE, OTHER_CAUSE, (reason,))
     if not _attempt(tools, tree, "diff", "--cached", "--quiet").exit:
         return
     message: str = f"{commit.message.strip()}\n\n(cherry picked from commit {commit.sha})"
@@ -356,8 +428,8 @@ def bring_in(tools: Tools, consumer: Consumer, producer: Producer) -> Integrated
 
     Args:
         tools: The command boundary.
-        consumer: The dependent Task; its worktree is freshly fetched, with no merge or pick in progress.
-        producer: The closed producer.
+        consumer: The consumer; its worktree is freshly fetched, with no merge or pick in progress.
+        producer: The closed producer, or the Story whose deployed commit is brought in.
 
     Returns:
         What was brought in and how.
@@ -374,22 +446,24 @@ def bring_in(tools: Tools, consumer: Consumer, producer: Producer) -> Integrated
     wanted: list[Commit] = commits(tools, tree, producer.commit, "HEAD", f"origin/{base}")
     method: Method = "ancestor"
     brought: tuple[str, ...] = ()
-    message: str = f"feat(build): {consumer.task} integrates {producer.task}"
+    message: str = f"{consumer.subject} {producer.task}"
     if is_ancestor(tools, tree, producer.commit, "HEAD"):
         return Integrated(producer.task, producer.commit, method, brought, start)
     if landed(tools, tree, producer, base):
         method = "develop"
-        _merge(tools, tree, producer, f"origin/{base}", message)
+        merge(tools, tree, f"origin/{base}", message)
     elif all(_finished(commit, producer, consumer.is_closed) for commit in wanted):
         method, brought = "merge", tuple(dict.fromkeys(task for commit in wanted for task in commit.tasks))
-        _merge(tools, tree, producer, producer.commit, message)
+        merge(tools, tree, producer.commit, message)
     else:
         method = "finished-only"
         brought = _pick_finished(tools, tree, producer, wanted, consumer.is_closed)
     unfinished: list[str] = [
         commit.sha
         for commit in commits(tools, tree, "HEAD", start, f"origin/{base}")
-        if commit.tasks != (consumer.task,) and not _finished(commit, producer, consumer.is_closed)
+        if commit.tasks != (consumer.task,)
+        and commit.message.strip() != message
+        and not _finished(commit, producer, consumer.is_closed)
     ]
     if unfinished:
         raise StepError(STAGE, OTHER_CAUSE, (f"{producer.task} brought in unfinished work", *unfinished))

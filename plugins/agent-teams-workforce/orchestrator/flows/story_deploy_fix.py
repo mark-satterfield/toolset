@@ -1,4 +1,8 @@
-"""Diagnose deployment failures, then measure and commit the resulting Story changes."""
+"""Diagnose deployment failures, then measure and commit the resulting Story changes.
+
+A failed ``integrate`` step leaves a merge or pick in progress in the Story's worktree: the fixer
+resolves it in place, and the commit step concludes it with the fix.
+"""
 
 from __future__ import annotations
 
@@ -15,6 +19,7 @@ from orchestrator.core.io import json_object
 from orchestrator.core.journal_registry import Registry
 from orchestrator.core.journal_steps import Completion, StepRun, value_artifact
 from orchestrator.core.models import RunContext, StepError
+from orchestrator.flows import build_integration
 from orchestrator.flows.build_sessions import OutputContract, latest, reasoned
 from orchestrator.flows.build_suite import run_suite
 from orchestrator.flows.build_workspace import Workspace, checkpoint, git_operation
@@ -26,6 +31,19 @@ if TYPE_CHECKING:
     from orchestrator.core.io import JsonValue
 
 AUTHOR: Final = "deploy:fix-author"
+VERIFY: Final = "deploy:fix-verify"
+COMMIT: Final = "deploy:fix-commit"
+INTEGRATE: Final = "integrate"
+"""The failed step that puts the integration branch and other Stories' deployed work into the branch."""
+RESOLVE: Final = (
+    "The failed step merges the integration branch, or work another Story already deployed to AWS, into this "
+    "branch, because a deployment without it would remove it. For a conflict, read both sides "
+    "(`git show :2:<path>` and `git show :3:<path>`), keep the required behaviour and every resource of both, and "
+    "leave no conflict marker; in .agent-workforce/regression.json keep every requirement, mapping, run and "
+    "deployedRuns entry of both. For uv.lock, resolve pyproject.toml first and then run `uv lock` without "
+    "upgrading anything. Where hooks rejected the merge commit, fix what they found. Where git refused because of "
+    "uncommitted changes, complete them so they can be committed. Do not stage, commit, abort, reset or stash. "
+)
 FEEDBACK_SUFFIX: Final = ".fix-feedback.json"
 
 
@@ -48,6 +66,7 @@ def _author(run: StepRun) -> Completion:
         f"Fix the deployment failure of Story {run.context.bead} in {args['repoPath']}. "
         f"Use only that absolute worktree; branch {args.get('branch', '')}. "
         "Diagnose the supplied output and correct the source. Do not deploy or publish. "
+        f"{RESOLVE if json_object(args['failure'])['step'] == INTEGRATE else ''}"
         "Report cause, changedFiles, testCommand and evidence; the host measures changes and runs tests.\n"
         + json.dumps(args["failure"], ensure_ascii=False)
         + earlier
@@ -86,19 +105,22 @@ def _verify(run: StepRun) -> Completion:
         The actual changed paths, cause, test command and test exit verdict.
 
     Raises:
-        StepError: The fixer changed no file.
+        StepError: The fixer changed no file, or left a conflict unresolved.
 
     """
     tree = Path(check_type(run.context.args["repoPath"], str))
-    status = run.tools.git(tree, ["status", "--porcelain=v1", "-z", "--untracked-files=all"], stage="deploy:fix-verify")
+    msg: str = "no-change"
+    unresolved: list[str] = build_integration.unresolved(run.tools, tree)
+    if unresolved:
+        raise StepError(msg, OTHER_CAUSE, ("the conflict is still unresolved in", *unresolved))
+    status = run.tools.git(tree, ["status", "--porcelain=v1", "-z", "--untracked-files=all"], stage=VERIFY)
     changed: list[JsonValue] = list(_changed_paths(status.stdout))
     if not changed:
-        msg = "no-change"
         raise StepError(msg, OTHER_CAUSE, ("deployment fixer changed no file",))
     test = check_type(latest(run, "testCommand") or latest(run, "fixTestCommand") or "", str).strip()
     passed = False
     if test:
-        result = run_suite(run.tools, tree, test, run.context.work / "deploy-fix-tests.json", "deploy:fix-verify")
+        result = run_suite(run.tools, tree, test, run.context.work / "deploy-fix-tests.json", VERIFY)
         passed = result.exit_code == 0
     return Completion(
         artifacts=(
@@ -111,14 +133,16 @@ def _verify(run: StepRun) -> Completion:
 
 
 def _commit(run: StepRun) -> Completion:
-    """Commit the measured fix through the repository's normal hooks.
+    """Conclude an operation in progress with the fix, or commit the fix, through the repository's normal hooks.
 
     Returns:
         The independently read commit id.
 
     """
     tree = Path(check_type(run.context.args["repoPath"], str))
-    facts = git_operation(run.tools, "deploy:fix-commit", ["facts", "--path", str(tree)])
+    if build_integration.in_progress(run.tools, tree):
+        build_integration.resolve(run.tools, tree)
+    facts = git_operation(run.tools, COMMIT, ["facts", "--path", str(tree)])
     branch = check_type(run.context.args.get("branch") or facts["branch"], str)
     default = check_type(run.context.args.get("defaultBranch") or facts["defaultBranch"], str)
     cause = check_type(latest(run, "fixCause") or "deployment failure", str)
@@ -181,8 +205,8 @@ def run(context: RunContext) -> dict[str, JsonValue]:
     _attempt_again(args)
     registry = Registry()
     registry.script_step(AUTHOR)(_author)
-    registry.script_step("deploy:fix-verify")(_verify)
-    registry.script_step("deploy:fix-commit")(_commit)
+    registry.script_step(VERIFY)(_verify)
+    registry.script_step(COMMIT)(_commit)
     runner = execute(context, args, "deploy:fix", registry)
     results = recorded(runner, ("fixCause", "fixChangedFiles", "fixTestsPassed", "fixCommit"))
     return handback(
