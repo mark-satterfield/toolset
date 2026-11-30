@@ -471,6 +471,14 @@ Notes on the diagram:
   forgets none. An interrupted attempt is the same attempt when it goes on. A failed record runs
   again only on inputs no attempt worked from or left behind, or once after a supervisor start. A
   Task that starts waiting after a result exists gets only its dependency.
+- `orchestrator/core/correction_owner.py` chooses the Epic that owns a record. A missing dependency
+  belongs to its consumer's Epic, and a missing release Task to the first producing Task's. Wrong text
+  belongs to the Epic whose working folder, filed specification folder or TRD holds the file.
+  Otherwise the record's matrix entries decide: the Epic of their owner Tasks (the most entries,
+  then the earliest owner Task, then the lowest id), else, of the Epics that reach one, the one a
+  `drives` relationship with basis `owns` names, then the highest WSJF, then the lowest id. An Epic
+  that is closed or not yet ready to elaborate owns nothing, and neither does no Epic: the first
+  waiting Task's Epic that can own the record then does. An Epic being elaborated stays the owner.
 
 ## 6. Where beads and the matrix are read
 
