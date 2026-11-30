@@ -89,6 +89,10 @@ INTERRUPTED_STAGE: Final[StopStage] = "interrupted"
 SHUTDOWN_STAGE: Final[StopStage] = "shutdown"
 """Stage of a supervisor shutdown or drain."""
 STOP_STAGES: Final[frozenset[StopStage]] = frozenset(get_args(StopStage.__value__))
+HELD_STAGE: Final = "stopped-until-changed"
+"""Stage of a Task held, with no failure, until what its ``hold`` names changes."""
+PULL_REQUEST_STAGE: Final = "waiting-for-pull-request"
+"""Stage of a release Task whose pull request (``prUrl``) is open; it holds no build slot and is no failure."""
 VALIDATION_STAGE: Final = "handback-validation"
 """Stage of a replacement document when the rejected document named no usable stage."""
 
@@ -117,6 +121,7 @@ PHASE_STATUSES: Final[frozenset[PhaseStatus]] = frozenset(get_args(PhaseStatus._
 PASSED_PHASE: Final[PhaseStatus] = "passed"
 TRD_PHASE: Final = "trd"
 SPEC_PHASE_PREFIX: Final = "spec:"
+COMMIT: Final = re.compile(r"[0-9a-f]{40}")
 PHASE_KEY: Final = re.compile(rf"^({TRD_PHASE}|{SPEC_PHASE_PREFIX}[a-zA-Z0-9._-]+)$")
 
 type EventName = Literal["phase", "verdict", "session", "heartbeat", "note", "fable-wall", "step"]
@@ -290,6 +295,43 @@ class WaitingForPrerequisites(TypedDict):
     elaboration: NotRequired[WaitingElaboration]
 
 
+class Hold(TypedDict):
+    """What a held Task waits to change: a worktree, and refs of its repository."""
+
+    worktree: str
+    refs: list[str]
+    """Ref patterns, as ``git for-each-ref`` takes them; empty when only the worktree matters."""
+
+
+class PackageRegistry(TypedDict):
+    """The CodeArtifact repository a package is published to."""
+
+    domain: str
+    domainOwner: str
+    repository: str
+    format: str
+    region: str
+
+
+class PackageRelease(TypedDict):
+    """The proof that a published package version holds a release's merged code.
+
+    ``tagCommit`` is ``releaseMerge`` or a descendant of it on the integration branch, and
+    CodeArtifact reported the version Published at ``availableAt``.
+    """
+
+    package: str
+    """The matrix id of the package."""
+    distribution: str
+    """The name the package is installed by."""
+    version: str
+    releaseMerge: str
+    tag: str
+    tagCommit: str
+    registry: PackageRegistry
+    availableAt: str
+
+
 class HandbackDocument(TypedDict):
     """The version one orchestrator-to-driver result."""
 
@@ -308,6 +350,9 @@ class HandbackDocument(TypedDict):
     toolingRecommendations: NotRequired[list[ToolingRecommendation]]
     refusal: NotRequired[Refusal]
     waitingForPrerequisites: NotRequired[WaitingForPrerequisites]
+    hold: NotRequired[Hold]
+    prUrl: NotRequired[str]
+    packageRelease: NotRequired[PackageRelease]
     mechanism: NotRequired[DeployMechanism]
 
 
@@ -732,8 +777,52 @@ def _is_failure(value: object, path: str, payload: object) -> TypeIs[Failure]:
     return True
 
 
+def _check_wait(value: Mapping[str, object], stage: str, key: str) -> None:
+    """Require a wait's stage and its field together, as unfinished work without a failure."""
+    if (value.get("stage") == stage) != (key in value):
+        _reject(f"handback.{key}", f"present exactly at stage {stage!r}", value.get(key), value)
+    if key in value and (value.get("ok") is not False or value.get("failure") is not None):
+        _reject("handback.ok", f"false, with no failure, at stage {stage!r}", value.get("ok"), value)
+
+
+def validate_package_release(value: object) -> PackageRelease:
+    """Validate the proof of one published release.
+
+    Args:
+        value: The proof as recorded.
+
+    Returns:
+        The same proof, typed. A violation raises ``HandbackValidationError``.
+
+    """
+    if not _is_package_release(value):
+        _reject("packageRelease", "object", value, value)
+    return value
+
+
+def _is_package_release(value: object) -> TypeIs[PackageRelease]:
+    _conforms(value, PackageRelease, "packageRelease", value)
+    if isinstance(value, dict):
+        for key in ("releaseMerge", "tagCommit"):
+            if COMMIT.fullmatch(str(value[key])) is None:
+                _reject(f"packageRelease.{key}", "a full commit id", value[key], value)
+    return True
+
+
+def _check_release(value: Mapping[str, object]) -> None:
+    released: object = value.get("packageRelease")
+    if released is None:
+        return
+    validate_package_release(released)
+    if value.get("ok") is not True:
+        _reject("handback.ok", "true with packageRelease", value.get("ok"), value)
+
+
 def _check_document_rules(value: Mapping[str, object]) -> None:
     message: str
+    _check_wait(value, HELD_STAGE, "hold")
+    _check_wait(value, PULL_REQUEST_STAGE, "prUrl")
+    _check_release(value)
     emitted: object = value.get("beadsEmitted")
     if isinstance(emitted, int) and emitted < 0:
         message = f"handback.beadsEmitted: expected a count of at least 0, actual {emitted}"

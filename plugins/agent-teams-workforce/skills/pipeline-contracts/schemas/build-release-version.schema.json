@@ -1,0 +1,37 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Release version",
+  "description": "The version a release Task's package is released at. The build reads the same registry again and checks every fact here that it can.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["distribution", "version", "registry", "versions", "problem", "evidence"],
+  "properties": {
+    "distribution": {"type": "string", "minLength": 1, "description": "The name the package is installed by, as the repository declares it."},
+    "version": {"type": "string", "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$", "description": "The version the release declares. With a problem, the version declared now."},
+    "registry": {
+      "type": "object",
+      "description": "The CodeArtifact repository the repository's publish command uploads to.",
+      "additionalProperties": false,
+      "required": ["domain", "domainOwner", "repository", "format", "region"],
+      "properties": {
+        "domain": {"type": "string", "minLength": 1},
+        "domainOwner": {"type": "string", "pattern": "^[0-9]{12}$"},
+        "repository": {"type": "string", "minLength": 1},
+        "format": {"type": "string", "minLength": 1},
+        "region": {"type": "string", "minLength": 1}
+      }
+    },
+    "versions": {
+      "type": "array",
+      "description": "Every version the registry holds of this package, whatever its status; empty when it holds none.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["version", "status"],
+        "properties": {"version": {"type": "string", "minLength": 1}, "status": {"type": "string", "minLength": 1}}
+      }
+    },
+    "problem": {"type": ["string", "null"], "description": "What the project's version rules say must be reported before a version is chosen (for example an unexpected status, an unsupported version or conflicting version lines), or null. With a problem, change no file."},
+    "evidence": {"type": "string", "minLength": 1, "description": "The rule applied and the commands that read the versions."}
+  }
+}

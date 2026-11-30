@@ -12,22 +12,32 @@ import beads_contract
 from bead_metadata import KEY_RELEASES_PACKAGE
 from matrixstore import Matrix, as_entry_id
 
+from orchestrator.flows import release_proof
+
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from orchestrator.core.io import JsonValue
 
 
-def producer_candidates(graph: beadgraph.Graph, matrix: Matrix, stacks: set[str]) -> list[JsonValue]:
+def producer_candidates(
+    graph: beadgraph.Graph,
+    matrix: Matrix,
+    stacks: set[str],
+    journals: Path,
+) -> list[JsonValue]:
     """Keep the real Tasks of the given stacks, each with the Task that releases its Story's package.
 
     Args:
         graph: A current tracker snapshot.
         matrix: Current matrix relationships.
         stacks: The supplied own and upstream stack ids.
+        journals: The step journals' folder, where the proofs of releases are found.
 
     Returns:
         The matching Tasks, closed ones included. ``releaseTask`` is the Task of its Story that
-        releases its package, or None; ``released`` is whether that Task is closed, which it is
-        only when its publication is proved.
+        releases its package, or None; ``released`` is whether that Task is closed and its release
+        is proved (``release_proof.recorded``). A closed Task without a proof released nothing.
 
     """
     releases: dict[str, beadgraph.Bead] = _releases(graph)
@@ -48,7 +58,9 @@ def producer_candidates(graph: beadgraph.Graph, matrix: Matrix, stacks: set[str]
             "elements": list(elements),
             "story": story,
             "releaseTask": None if release is None else release.id,
-            "released": release is not None and release.closed,
+            "released": release is not None
+            and release.closed
+            and release_proof.recorded(journals, release.id) is not None,
         })
     return candidates
 

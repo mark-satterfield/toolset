@@ -21,7 +21,6 @@ from orchestrator.core import portfolio_bootstrap  # ruff: ignore[unused-import]
 
 # isort: split
 import beadgraph
-from bead_metadata import KEY_REPO_PATH
 from step_journal_contract import BeadId
 from typeguard import check_type
 
@@ -32,21 +31,25 @@ from orchestrator.core.journal_steps import Completion, StepGroup, StepRun, valu
 from orchestrator.core.models import StepError
 from orchestrator.core.step_findings import record_for_run
 from orchestrator.core.tool_locks import control_repo
-from orchestrator.flows import build_hooks, build_integration, build_tree
+from orchestrator.flows import build_hooks, build_integration, build_packages, build_tree
 from orchestrator.flows.build_sessions import OutputContract, latest, reasoned
 from orchestrator.flows.build_state import CONTRACTS, new_step, workspace_of
 from orchestrator.flows.build_workspace import HookRejectionError, Workspace
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
     from pathlib import Path
 
     from step_journal_contract import ValueArtifact
 
+    from orchestrator.core.handback_contract import Hold
     from orchestrator.core.tools import Tools
     from orchestrator.flows.build_integration import Integrated, Producer
 
 STAGE: Final = build_integration.STAGE
 FINISH_STAGE: Final = "build:integrate-finish"
+RESUME: Final = "resume"
+"""The parameter that names the step to run again once its conflict is concluded."""
 CONFLICT: Final = "integrationConflict"
 INTEGRATED: Final = "producersIntegrated"
 RESOLVER: Final = "code-refactoring-specialist"
@@ -111,31 +114,33 @@ def closed_producers(graph: beadgraph.Graph, task: str) -> list[beadgraph.Bead]:
             ordered[blocker.id] = blocker
 
     visit(graph.beads[task], frozenset({task}))
-    home: str = _repository(graph, graph.beads[task])
-    return [bead for bead in ordered.values() if home and _repository(graph, bead) == home]
+    home: str = build_packages.repository_of(graph, graph.beads[task])
+    return [bead for bead in ordered.values() if home and build_packages.repository_of(graph, bead) == home]
 
 
-def _repository(graph: beadgraph.Graph, bead: beadgraph.Bead) -> str:
-    story: beadgraph.Bead | None = graph.beads.get(bead.parent or "")
-    return "" if story is None else story.metadata.get(KEY_REPO_PATH, "")
+def _story_done(graph: beadgraph.Graph, story: str, is_closed: Callable[[str], bool]) -> bool:
+    return all(is_closed(bead.id) for bead in graph.of_kind("task") if bead.parent == story)
 
 
-def _story_done(graph: beadgraph.Graph, story: str) -> bool:
-    return all(bead.closed for bead in graph.of_kind("task") if bead.parent == story)
-
-
-def _producers(run: StepRun, graph: beadgraph.Graph, tree: Path) -> list[Producer]:
+def _producers(
+    run: StepRun,
+    graph: beadgraph.Graph,
+    tree: Path,
+    is_closed: Callable[[str], bool],
+) -> list[Producer]:
     """Find the commit of each finished producer, and record the ones that have none.
 
     A producer with no commit (closed without a build) has nothing to bring in and holds nothing;
     it is a ``prerequisite-carried`` finding, and the integration branch may still hold its work.
 
     Returns:
-        The producers with a commit, in dependency order.
+        The producers with a commit, in dependency order; the Task itself is the last one when it
+        counts as closed, because it is being released.
 
     """
     found: list[Producer] = []
-    for bead in closed_producers(graph, str(run.bead)):
+    own: list[beadgraph.Bead] = [graph.beads[str(run.bead)]] if is_closed(str(run.bead)) else []
+    for bead in [*closed_producers(graph, str(run.bead)), *own]:
         commit: str | None = commit_of(run.tools, tree, run.journal_path.parent, bead.id)
         if commit is None:
             record_for_run(
@@ -147,7 +152,7 @@ def _producers(run: StepRun, graph: beadgraph.Graph, tree: Path) -> list[Produce
             )
             continue
         story: str = bead.parent or ""
-        found.append(build_integration.Producer(bead.id, story, commit, _story_done(graph, story)))
+        found.append(build_integration.Producer(bead.id, story, commit, _story_done(graph, story, is_closed)))
     return found
 
 
@@ -161,24 +166,58 @@ def _row(done: Integrated) -> JsonValue:
     }
 
 
-def _bring_in(run: StepRun, workspace: Workspace) -> list[JsonValue]:
+def bring_in(run: StepRun, workspace: Workspace, released: str = "") -> list[JsonValue]:
     """Bring in every finished producer.
+
+    Args:
+        run: The step.
+        workspace: The worktree, with no uncommitted product work and no merge or pick in progress.
+        released: The Task being released, whose own commit is brought in as finished work.
 
     Returns:
         One row per producer.
+
+    ``IntegrationConflictError`` and ``HookRejectionError`` propagate with the operation in progress.
 
     """
     tree: Path = workspace.tree
     graph: beadgraph.Graph = run.tools.portfolio_read(STAGE, beadgraph.load, control_repo())
 
     def is_closed(task: str) -> bool:
-        return task in graph.beads and graph.beads[task].closed
+        return task == released or (task in graph.beads and graph.beads[task].closed)
 
     run.tools.git(tree, ["fetch", "origin"], stage=STAGE)
     consumer = build_integration.Consumer(str(run.bead), tree, workspace.default_branch, is_closed)
-    return [
-        _row(build_integration.bring_in(run.tools, consumer, producer)) for producer in _producers(run, graph, tree)
-    ]
+    found: list[Producer] = _producers(run, graph, tree, is_closed)
+    if released:
+        _require_whole(run, consumer, found)
+    return [_row(build_integration.bring_in(run.tools, consumer, producer)) for producer in found]
+
+
+def _require_whole(run: StepRun, consumer: build_integration.Consumer, found: Sequence[Producer]) -> None:
+    """Hold a release that would leave out a finished Task's work because the same commit is also an open Task's."""
+    for producer in found:
+        wanted = build_integration.commits(run.tools, consumer.tree, producer.commit, f"origin/{consumer.base}")
+        shared = [commit for commit in wanted if producer.task in commit.tasks]
+        waiting: list[str] = sorted({
+            task for commit in shared for task in commit.tasks if not consumer.is_closed(task)
+        })
+        if waiting:
+            reason: str = f"the work of {producer.task} shares a commit with unfinished work of {', '.join(waiting)}"
+            refs: list[str] = [f"{build_integration.TASK_REFS}{task}" for task in waiting]
+            cause: StepError = StepError(run.step["script"], OTHER_CAUSE, (reason, producer.commit))
+            changes: Hold = {"worktree": str(consumer.tree), "refs": refs}
+            build_hooks.hold(run, "release-held", cause, f"{run.bead} cannot be released yet: {reason}", changes)
+
+
+def _brings_producers(run: StepRun) -> bool:
+    """Tell whether ``build:integrate`` brings producers in, or only puts the Task's own work back.
+
+    Returns:
+        True before the first baseline and where a wait ended.
+
+    """
+    return latest(run, "baseline") is None or "again" in run.params()
 
 
 def _settled(run: StepRun, workspace: Workspace) -> list[JsonValue]:
@@ -191,20 +230,26 @@ def _settled(run: StepRun, workspace: Workspace) -> list[JsonValue]:
     tree: Path = workspace.tree
     if build_integration.in_progress(run.tools, tree):
         build_integration.conclude(run.tools, tree)
-    if latest(run, "baseline") is not None and "again" not in run.params():
+    if not _brings_producers(run):
         return []
     build_tree.park(run.tools, tree, build_tree.owners(run.tools, tree) or (str(run.bead),))
     build_tree.record_owners(run.tools, tree, [])
-    return _bring_in(run, workspace)
+    return bring_in(run, workspace)
 
 
-def _conflict(run: StepRun, what: str, paths: list[str]) -> Completion:
+def conflict(run: StepRun, what: str, paths: list[str]) -> Completion:
     """Hand one conflict to the resolving specialist.
+
+    Args:
+        run: The step whose operation conflicts; it runs again, with its parameters, once the conflict is concluded.
+        what: The operation.
+        paths: The conflicting paths.
 
     Returns:
         The conflict, the specialist's session and the step that checks and concludes it.
 
     """
+    again: dict[str, JsonValue] = {**run.params(), RESUME: run.step["script"]}
     recorded: ValueArtifact = value_artifact(CONFLICT, {"operation": what, "paths": [*paths]})
     planned: Completion = reasoned(
         run,
@@ -214,7 +259,7 @@ def _conflict(run: StepRun, what: str, paths: list[str]) -> Completion:
         "(`git show :2:<path>` and `git show :3:<path>`) and keep the required behaviour of both. Edit only the "
         "conflicting files and leave no conflict marker. For uv.lock, resolve pyproject.toml first and then run "
         "`uv lock` without upgrading anything. Do not stage, commit, abort, reset or stash",
-        followups=(new_step(FINISH_STAGE, "Check the resolved conflict and continue", dict(run.params())),),
+        followups=(new_step(FINISH_STAGE, "Check the resolved conflict and continue", again),),
     )
     return Completion(artifacts=(recorded, *planned.artifacts), add=planned.add)
 
@@ -234,21 +279,22 @@ def integrate(run: StepRun) -> Completion:
     task: str = str(run.bead)
     pending: list[str] = build_tree.unmerged(run.tools, tree)
     if pending:
-        return _conflict(run, "an operation already in progress", pending)
+        return conflict(run, "an operation already in progress", pending)
     restoring: bool = task in build_tree.owners(run.tools, tree)
     unfinished: list[str] = build_tree.enter(run.tools, workspace, task) if restoring else []
     if unfinished:
-        return _conflict(run, f"the uncommitted work of {task} over the commits made since", unfinished)
+        return conflict(run, f"the uncommitted work of {task} over the commits made since", unfinished)
     try:
         rows: list[JsonValue] = _settled(run, workspace)
-    except build_integration.IntegrationConflictError as conflict:
-        return _conflict(run, str(conflict), list(conflict.paths))
+    except build_integration.IntegrationConflictError as stopped:
+        return conflict(run, str(stopped), list(stopped.paths))
     except HookRejectionError as rejection:
         return build_hooks.correction(run, rejection)
     conflicts: list[str] = build_tree.enter(run.tools, workspace, task)
     if conflicts:
-        return _conflict(run, f"the uncommitted work of {task} over the commits made since", conflicts)
-    return Completion(artifacts=(value_artifact(INTEGRATED, rows),))
+        return conflict(run, f"the uncommitted work of {task} over the commits made since", conflicts)
+    planned: Completion = build_packages.planned(run) if _brings_producers(run) else Completion()
+    return Completion(artifacts=(value_artifact(INTEGRATED, rows), *planned.artifacts), add=planned.add)
 
 
 def _unresolved(run: StepRun, tree: Path, paths: list[str]) -> list[str]:
@@ -263,17 +309,11 @@ def _unresolved(run: StepRun, tree: Path, paths: list[str]) -> list[str]:
 
 
 def _hold(run: StepRun, paths: list[str]) -> NoReturn:
-    """Hold the Task whose conflict is still unresolved; the operation and every file stay as they are.
-
-    Raises:
-        CommitHeldError: Always.
-
-    """
+    """Hold the Task whose conflict is still unresolved; the operation and every file stay as they are."""
     headline: str = (
-        f"{run.bead} is stopped until its Story worktree changes: the conflict in {', '.join(paths)} is unresolved"
+        f"{run.bead} is stopped until its worktree changes: the conflict in {', '.join(paths)} is unresolved"
     )
-    record_for_run(run, str(run.bead), kind="prerequisite-carried", detail=headline, evidence=tuple(paths))
-    raise build_hooks.CommitHeldError(headline, StepError(FINISH_STAGE, OTHER_CAUSE, (headline,)))
+    build_hooks.hold(run, "prerequisite-carried", StepError(FINISH_STAGE, OTHER_CAUSE, tuple(paths)), headline)
 
 
 def finish(run: StepRun) -> Completion:
@@ -283,7 +323,7 @@ def finish(run: StepRun) -> Completion:
         run: The ``build:integrate-finish`` step.
 
     Returns:
-        The ``build:integrate`` step that continues.
+        The step whose operation conflicted, which continues.
 
     """
     tree: Path = workspace_of(run).tree
@@ -299,7 +339,9 @@ def finish(run: StepRun) -> Completion:
             build_integration.conclude(run.tools, tree)
         except HookRejectionError as rejection:
             return build_hooks.correction(run, rejection)
-    again = new_step(STAGE, "Continue with what is left to integrate", dict(run.params()))
+    params: dict[str, JsonValue] = dict(run.params())
+    resumed: str = check_type(params.pop(RESUME, STAGE), str)
+    again = new_step(resumed, "Continue with what is left to integrate", params)
     return Completion(add=(StepGroup((again,)),))
 
 

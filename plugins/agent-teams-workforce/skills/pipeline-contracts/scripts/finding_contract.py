@@ -33,6 +33,7 @@ type FindingKind = Literal[
     "producer-epic-unordered",
     "deploy-stopped",
     "commit-hook-rejected",
+    "release-held",
     "tooling-change-needed",
     "dependency-cycle",
     "spend-without-progress",

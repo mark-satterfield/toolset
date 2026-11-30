@@ -1,0 +1,284 @@
+"""Publish a release's exact merged revision, and prove what the published version holds.
+
+``build:release-publish`` tests the merged commit in a detached worktree of its own, runs the
+stack's publish command there, checks the receipt it writes and then proves the release
+(``release_proof``). The publish command keeps its own lock, version and hash checks, and running
+it again on the same commit uploads nothing new, so a stopped step runs again safely. Only a proof
+completes the release. Without one, a further round starts from the integration branch as it is
+now; the same outcome on the same version, commit and tag holds the Task instead.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import TYPE_CHECKING, Final
+
+from typeguard import TypeCheckError, check_type
+
+from orchestrator.core.handback_contract import OTHER_CAUSE, PackageRegistry, PackageRelease
+from orchestrator.core.io import JsonValue, json_object, write_json
+from orchestrator.core.journal_steps import Completion, StepGroup, StepRun, value_artifact
+from orchestrator.core.models import StepError
+from orchestrator.flows import build_hooks, build_integration, build_release, release_proof
+from orchestrator.flows.build_sessions import latest
+from orchestrator.flows.build_workspace import git_operation
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from step_journal_contract import ValueArtifact
+
+    from orchestrator.core.handback_contract import Hold
+    from orchestrator.core.tools import CommandResult
+
+STAGE: Final = build_release.PUBLISH_STAGE
+COMMIT_VARIABLE: Final = "SKILLSPOKE_PUBLISH_COMMIT"
+RECEIPT_VARIABLE: Final = "SKILLSPOKE_PUBLICATION_RECEIPT"
+"""The interface of a repository's publish command: the commit it publishes and the receipt it writes."""
+UNPROVED: Final = "releaseUnproved"
+"""Why the last round's publication proved nothing: its reason, version, commit and tag."""
+CLEANUP: Final = "releaseCleanup"
+"""What of the release's worktrees and branches was left, one line each; nothing depends on it."""
+PUBLISH_SECONDS: Final = 1800.0
+TREE_PREFIX: Final = "publish"
+WORKTREES: Final = ".worktrees"
+RECEIPT_TEXT: Final = ("checkedCommit", "package", "version", "domain", "domainOwner", "repository")
+OUTPUT_TAIL: Final = 4000
+
+
+def _publication_tree(run: StepRun, commit: str) -> Path:
+    """Check the exact merged commit out, detached, in a worktree of its own.
+
+    Returns:
+        The worktree.
+
+    Raises:
+        StepError: The commit is not on the integration branch's first-parent history, or the
+            worktree does not hold exactly it.
+
+    """
+    repository: Path = build_release.repository_of(run)
+    base: str = check_type(latest(run, "defaultBranch"), str)
+    run.tools.git(repository, ["fetch", "origin"], stage=STAGE)
+    if commit not in release_proof.first_parents(run.tools, repository, base, STAGE):
+        raise StepError(STAGE, OTHER_CAUSE, (f"{commit} is not on the first-parent history of origin/{base}",))
+    tree: Path = repository / WORKTREES / f"{TREE_PREFIX}-{run.bead}-{commit}"
+    if not tree.exists():
+        run.tools.git(repository, ["worktree", "add", "--detach", str(tree), commit], stage=STAGE)
+    held: str = run.tools.git(tree, ["rev-parse", "HEAD"], stage=STAGE).stdout.strip()
+    named: str = run.tools.git(tree, ["rev-parse", "--abbrev-ref", "HEAD"], stage=STAGE).stdout.strip()
+    if held != commit or named != "HEAD":
+        raise StepError(STAGE, OTHER_CAUSE, (f"{tree} does not hold exactly the merged commit {commit}",))
+    return tree
+
+
+def read_receipt(path: Path, commit: str, expected: dict[str, JsonValue]) -> dict[str, JsonValue]:
+    """Check the receipt a publish command wrote for one commit.
+
+    Args:
+        path: The receipt.
+        commit: The commit it was asked to publish.
+        expected: The release's accepted version: its distribution and registry.
+
+    Returns:
+        The receipt. ``available`` says only that its version is published, never what it holds.
+
+    Raises:
+        StepError: The receipt is missing, malformed, or for another commit, package or registry.
+
+    """
+    try:
+        receipt: dict[str, JsonValue] = json_object(json.loads(path.read_text(encoding="utf-8")))
+    except (OSError, ValueError, TypeError, TypeCheckError) as error:
+        raise StepError(STAGE, OTHER_CAUSE, (f"the publication receipt cannot be read: {error}",)) from error
+    registry: dict[str, JsonValue] = json_object(expected["registry"])
+    texts: dict[str, JsonValue] = {name: receipt.get(name) for name in RECEIPT_TEXT}
+    matches: tuple[bool, ...] = (
+        all(isinstance(text, str) and bool(text.strip()) for text in texts.values()),
+        texts["checkedCommit"] == commit,
+        release_proof.normalized(str(texts["package"])) == expected["distribution"],
+        all(texts[name] == registry[name] for name in ("domain", "domainOwner", "repository")),
+        release_proof.version_key(str(texts["version"])) is not None,
+        isinstance(receipt.get("available"), bool),
+    )
+    if not all(matches):
+        reason: str = f"the publication receipt is not for {commit} of {expected}: {receipt}"
+        raise StepError(STAGE, OTHER_CAUSE, (reason,))
+    return receipt
+
+
+def _published(run: StepRun, tree: Path, commit: str, command: str) -> dict[str, JsonValue]:
+    """Run the publish command on exactly one commit and read its receipt.
+
+    Returns:
+        The receipt.
+
+    Raises:
+        StepError: The command failed; the next dispatch runs it again on the same commit.
+
+    """
+    path: Path = run.context.work / "build" / str(run.step["id"]) / "receipt.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.unlink(missing_ok=True)
+    done: CommandResult = run.tools.command(
+        [
+            "env",
+            f"{COMMIT_VARIABLE}={commit}",
+            f"{RECEIPT_VARIABLE}={path.resolve()}",
+            *("/bin/sh", "-c", command),
+        ],
+        stage=STAGE,
+        cwd=tree,
+        timeout=PUBLISH_SECONDS,
+        check=False,
+    )
+    if done.exit:
+        printed: str = (done.stdout + done.stderr).strip()[-OUTPUT_TAIL:]
+        raise StepError(STAGE, OTHER_CAUSE, (f"`{command}` exited {done.exit} on {commit}: {printed}",))
+    return read_receipt(path, commit, json_object(latest(run, build_release.VERSION)))
+
+
+def _failed_before(run: StepRun, commit: str, failed: dict[str, JsonValue]) -> bool:
+    """Record that the merged commit's tests failed, and tell whether they already had in an earlier run of this step.
+
+    Returns:
+        True when they had, so running them again on the same commit has no reason to pass.
+
+    """
+    record: Path = run.context.work / "build" / str(run.step["id"]) / f"tests-failed-{commit}.json"
+    again: bool = record.is_file()
+    write_json(record, failed)
+    return again
+
+
+def _another_round(run: StepRun, tree: Path, facts: dict[str, JsonValue]) -> Completion:
+    """Start a further round from the integration branch as it is now, unless the last round ended the same way.
+
+    Returns:
+        Why this round proved nothing, and the next round's first step. The same outcome on the
+        same version, commit and tag holds the Task until the integration branch or a tag changes.
+
+    """
+    if latest(run, UNPROVED) == facts:
+        base: str = check_type(latest(run, "defaultBranch"), str)
+        reason: str = f"{run.bead} published nothing that holds its code, twice on the same inputs: {facts}"
+        until: Hold = {"worktree": str(tree), "refs": [f"refs/remotes/origin/{base}", "refs/tags"]}
+        build_hooks.hold(run, "release-held", StepError(STAGE, OTHER_CAUSE, (reason,)), reason, until)
+    number: int = check_type(latest(run, build_release.ROUND), int)
+    return Completion(
+        artifacts=(value_artifact(UNPROVED, facts), *_cleaned(run, tree, number)),
+        add=(StepGroup((build_release.first_step(number + 1),)),),
+    )
+
+
+def publish(run: StepRun) -> Completion:
+    """Test and publish exactly the merged commit, and complete the release only on proof.
+
+    Args:
+        run: The ``build:release-publish`` step.
+
+    Returns:
+        ``packageRelease``; or the further round that a publication without proof starts.
+
+    Raises:
+        StepError: The commit's tests failed for the first time, its publish command failed, or
+            git, GitHub or CodeArtifact could not be read.
+
+    """
+    commit: str = check_type(latest(run, build_release.MERGE), str)
+    command, test = build_release.commands_of(run)
+    tree: Path = _publication_tree(run, commit)
+    failed: dict[str, JsonValue] | None = build_release.tested(
+        run,
+        tree,
+        test,
+        run.context.work / "build" / str(run.step["id"]),
+    )
+    released: dict[str, JsonValue] = json_object(latest(run, build_release.VERSION))
+    if failed is not None and not _failed_before(run, commit, failed):
+        reason: str = f"`{failed['command']}` failed on the merged commit {commit}; nothing was published"
+        raise StepError(STAGE, OTHER_CAUSE, (reason, str(failed["evidence"])))
+    if failed is not None:
+        facts: dict[str, JsonValue] = {"reason": "tests", "version": released["version"], "commit": commit}
+        return _another_round(run, tree, facts)
+    receipt: dict[str, JsonValue] = _published(run, tree, commit, command)
+    wanted: release_proof.Wanted = release_proof.Wanted(
+        package=build_release.package_of(run.context),
+        distribution=check_type(released["distribution"], str),
+        registry=check_type(released["registry"], PackageRegistry),
+        commit=commit,
+        base=check_type(latest(run, "defaultBranch"), str),
+    )
+    proof: PackageRelease | None = release_proof.prove(run.tools, build_release.repository_of(run), wanted, STAGE)
+    if proof is None:
+        taken: str = check_type(receipt["version"], str)
+        tags: dict[str, str] = release_proof.remote_tags(run.tools, build_release.repository_of(run), STAGE)
+        unproved: dict[str, JsonValue] = {
+            "reason": "another release's version",
+            "version": taken,
+            "commit": commit,
+            "tag": tags.get(taken),
+        }
+        return _another_round(run, tree, unproved)
+    number: int = check_type(latest(run, build_release.ROUND), int)
+    return Completion(
+        artifacts=(
+            value_artifact(release_proof.RELEASE, json_object(proof)),
+            value_artifact("publicationReceipt", receipt),
+            *_cleaned(run, tree, number),
+        ),
+    )
+
+
+def _cleaned(run: StepRun, tree: Path, number: int) -> tuple[ValueArtifact, ...]:
+    """Remove the publication worktree, and this round's release worktree and branches once they hold nothing unmerged.
+
+    The shepherd of a merged pull request removes them too, so what is already gone is no problem,
+    and nothing here fails the step.
+
+    Returns:
+        What could not be removed, when anything could not.
+
+    """
+    repository: Path = build_release.repository_of(run)
+    removed: CommandResult = run.tools.command(
+        ["git", "worktree", "remove", str(tree)],
+        stage=STAGE,
+        cwd=repository,
+        check=False,
+    )
+    left: list[JsonValue] = [f"{tree}: {removed.stderr.strip()}"] if removed.exit else []
+    name: str = str(run.bead) if number == 1 else f"{run.bead}-{number}"
+    release: Path = repository / WORKTREES / f"{build_release.TREE_PREFIX}-{name}-{repository.name}"
+    if release.is_dir():
+        left.extend(_release_removed(run, repository, release, f"{build_integration.RELEASE_PREFIX}{name}"))
+    return (value_artifact(CLEANUP, left),) if left else ()
+
+
+def _release_removed(run: StepRun, repository: Path, release: Path, branch: str) -> list[JsonValue]:
+    """Remove one release worktree and its branches.
+
+    ``gitutils`` removes them when their pull request merged and holds all of them. A release that
+    needed no pull request has none, and its branch adds nothing to the integration branch.
+
+    Returns:
+        What could not be removed.
+
+    """
+    arguments: list[str] = ["cleanup-merged-pr", "--worktree", str(release), "--wait", "0"]
+    try:
+        result: dict[str, JsonValue] = git_operation(run.tools, STAGE, arguments)
+    except StepError as error:
+        return [f"{release}: {error}"]
+    if not release.is_dir():
+        return check_type(result["failures"], list[JsonValue])
+    if result["pr"] is not None:
+        return [f"{release}: {result['notes']} {result['failures']}"]
+    commands: list[list[str]] = [["worktree", "remove", str(release)], ["branch", "-D", branch]]
+    results = (run.tools.command(["git", *removal], stage=STAGE, cwd=repository, check=False) for removal in commands)
+    failed = next((done for done in results if done.exit), None)
+    return [] if failed is None else [f"{release}: {failed.stderr.strip()}"]
+
+
+HANDLERS: Final = {STAGE: publish}
+"""The build script keys this module handles."""

@@ -39,6 +39,8 @@ if TYPE_CHECKING:
 
 STAGE: Final = "build:integrate"
 TASK_REFS: Final = "refs/atw/tasks/"
+RELEASE_PREFIX: Final = "release/"
+"""Begins the name of every branch a release Task merges its release from."""
 SUBJECT: Final = re.compile(r"^feat\(build\): (?:checkpoint )?(\S+)")
 PICKED: Final = re.compile(r"^\(cherry picked from commit ([0-9a-f]{40})\)$", re.MULTILINE)
 RECORD: Final = "%H%x1f%P%x1f%s%x1f%B%x1e"
@@ -189,7 +191,7 @@ def landed(tools: Tools, tree: Path, producer: Producer, base: str) -> bool:
 
     A closed Story or a missing branch proves nothing. A squashed pull request proves it when
     GitHub reports it merged into the integration branch, its merge commit is on that branch, and
-    its head holds the producer's commit.
+    its head holds the producer's commit. The pull request is the producer's Story's, or a release's.
 
     Args:
         tools: The command boundary.
@@ -211,11 +213,10 @@ def landed(tools: Tools, tree: Path, producer: Producer, base: str) -> bool:
             "gh",
             "pr",
             "list",
-            *("--head", f"story/{producer.story}"),
             *("--base", base),
             *("--state", "merged"),
-            *("--limit", "100"),
-            *("--json", "number,mergeCommit"),
+            *("--limit", "1000"),
+            *("--json", "number,mergeCommit,headRefName"),
         ],
         stage=STAGE,
         cwd=tree,
@@ -225,7 +226,12 @@ def landed(tools: Tools, tree: Path, producer: Producer, base: str) -> bool:
         reason: str = f"GitHub could not say whether {producer.commit} landed: {read.stderr.strip()}"
         raise StepError(STAGE, NETWORK_CAUSE, (reason,))
     merged: list[dict[str, object]] = check_type(json.loads(read.stdout), list[dict[str, object]])
-    return any(_carried(tools, tree, producer, base, pull) for pull in merged)
+    wanted: list[dict[str, object]] = [
+        pull
+        for pull in merged
+        if (head := str(pull["headRefName"])) == f"story/{producer.story}" or head.startswith(RELEASE_PREFIX)
+    ]
+    return any(_carried(tools, tree, producer, base, pull) for pull in wanted)
 
 
 def _carried(tools: Tools, tree: Path, producer: Producer, base: str, pull: dict[str, object]) -> bool:

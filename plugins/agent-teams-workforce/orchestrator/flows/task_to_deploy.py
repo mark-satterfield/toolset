@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Final
 from driver_surface_types import REGRESSION_TIMEOUT_DEFAULT, REGRESSION_TIMEOUT_ENV
 
 # step_journal installs the canonical generated contract's import path.
-from step_journal_contract import BEAD_TYPE_TASK, PIPELINE_BUILD, BeadId, Journal, Step, ValueArtifact
+from step_journal_contract import BEAD_TYPE_TASK, PIPELINE_BUILD, BeadId, Journal, Step, StepPlan, ValueArtifact
 from typeguard import check_type
 
 from orchestrator.core import pipeline_steps, step_journal
@@ -41,11 +41,15 @@ from orchestrator.flows import (
     build_hooks,
     build_integrate,
     build_integration,
+    build_packages,
     build_policy,
     build_prerequisite_work,
     build_prerequisites,
+    build_release,
     build_repository_setup,
     build_tree,
+    release_proof,
+    release_publish,
 )
 from orchestrator.flows.build_reviews import (
     attach_reviews,
@@ -90,6 +94,7 @@ from orchestrator.flows.build_workspace import (
 )
 
 if TYPE_CHECKING:
+    from orchestrator.core.handback_contract import PackageRelease
     from orchestrator.core.journal_views import AcceptedArtifact, AcceptedView
 
 TEST_STRATEGY: Final = "testStrategy"
@@ -1665,9 +1670,18 @@ def _commit(run: StepRun) -> Completion:
     """Use normal repository hooks when committing the completed Task, then correct the matrix from its code.
 
     Returns:
-        The actual resulting HEAD, and the step that makes the matrix follow the committed code.
+        The actual resulting HEAD, the step that makes the matrix follow the committed code and, for
+        a release Task, the first step of its release; or the package upgrade, final suite and commit
+        of a Task whose lock file is behind a package its producers released.
 
     """
+    packages: Completion = build_packages.planned(
+        run,
+        _new("build:final-suite", "Test the Task with the proved package versions"),
+        _new("build:commit", "Commit the Task with the proved package versions"),
+    )
+    if packages.add:
+        return packages
     bead: dict[str, JsonValue] = _object(run, "bead")
     title: str = check_type(bead.get("title") or run.bead, str)
     try:
@@ -1680,8 +1694,17 @@ def _commit(run: StepRun) -> Completion:
     build_integration.keep(run.tools, tree, str(run.bead), commit)
     build_tree.record_owners(run.tools, tree, [])
     return Completion(
-        artifacts=(value_artifact("commit", commit), value_artifact("executionSummary", build_policy.summary(run))),
-        add=(StepGroup((_new(build_follow.STAGE, "Record in the matrix what the Task's code uses"),)),),
+        artifacts=(
+            value_artifact("commit", commit),
+            value_artifact("executionSummary", build_policy.summary(run)),
+            *packages.artifacts,
+        ),
+        add=(
+            StepGroup((
+                _new(build_follow.STAGE, "Record in the matrix what the Task's code uses"),
+                *([build_release.first_step()] if build_release.package_of(run.context) else []),
+            )),
+        ),
     )
 
 
@@ -1736,6 +1759,9 @@ def _registry() -> Registry:
         build_hooks.FIX_STAGE: build_hooks.fix,
         build_follow.STAGE: build_follow.follow,
         **build_integrate.HANDLERS,
+        **build_packages.HANDLERS,
+        **build_release.HANDLERS,
+        **release_publish.HANDLERS,
         **build_repository_setup.HANDLERS,
     }
     for key, handler in handlers.items():
@@ -1770,20 +1796,7 @@ def run(context: RunContext) -> dict[str, JsonValue]:
     while True:
         journal = step_journal.read_journal(path)
         next_step: Step | None = step_journal.next_step(journal)
-        if next_step is not None and next_step.get("script") == "build:prerequisites-ready":
-            wait: dict[str, JsonValue] = _prerequisite_wait(journal)
-            if tools.portfolio("build:prerequisites-ready", build_prerequisites.pending, wait, control_repo()):
-                return {
-                    "ok": False,
-                    "stage": "waiting-for-prerequisites",
-                    "beadId": context.bead,
-                    "headline": f"{context.bead} waits for its verified producer work",
-                    "detailPath": str(path),
-                    "sessions": json_object({"sessions": context.sessions})["sessions"],
-                    "lifecycleDone": False,
-                    "waitingForPrerequisites": wait,
-                }
-        held: dict[str, JsonValue] | None = _elaboration_handback(context, path, journal, next_step, tools)
+        held: dict[str, JsonValue] | None = _waiting(context, path, journal, tools)
         if held is not None:
             return held
         if next_step is not None and not lock.held:
@@ -1791,9 +1804,55 @@ def run(context: RunContext) -> dict[str, JsonValue]:
         ran: dict[str, JsonValue] | bool = _run_next(runner, context, path)
         if isinstance(ran, dict):
             return ran
-        if not ran:
+        if not ran and not _release_planned(context, path):
             break
+    return _built(context, path)
+
+
+def _waiting(
+    context: RunContext,
+    path: Path,
+    journal: Journal,
+    tools: Tools,
+) -> dict[str, JsonValue] | None:
+    """Give the build slot back while the journal's next step waits.
+
+    Returns:
+        The handback of a wait for producer Tasks, for an Epic's elaboration or for a release pull
+        request; None when the next step can run.
+
+    """
+    next_step: Step | None = step_journal.next_step(journal)
+    if next_step is not None and next_step.get("script") == "build:prerequisites-ready":
+        wait: dict[str, JsonValue] = _prerequisite_wait(journal)
+        if tools.portfolio("build:prerequisites-ready", build_prerequisites.pending, wait, control_repo()):
+            return {
+                "ok": False,
+                "stage": "waiting-for-prerequisites",
+                "beadId": context.bead,
+                "headline": f"{context.bead} waits for its verified producer work",
+                "detailPath": str(path),
+                "sessions": json_object({"sessions": context.sessions})["sessions"],
+                "lifecycleDone": False,
+                "waitingForPrerequisites": wait,
+            }
+    return _elaboration_handback(context, path, journal, next_step, tools) or build_release.waiting(
+        context,
+        path,
+        journal,
+        tools,
+    )
+
+
+def _built(context: RunContext, path: Path) -> dict[str, JsonValue]:
+    """Assemble the handback of a Task whose every step is done.
+
+    Returns:
+        The success; a release Task's carries the proof of its release.
+
+    """
     journal = step_journal.read_journal(path)
+    release: PackageRelease | None = release_proof.recorded(path.parent, context.bead)
     artifacts: dict[str, JsonValue] = {
         artifact["name"]: artifact["value"] if artifact["kind"] == "value" else artifact["path"]
         for step in step_journal.steps_in_order(journal)
@@ -1804,6 +1863,8 @@ def run(context: RunContext) -> dict[str, JsonValue]:
         [step for step in step_journal.steps_in_order(journal) if step["status"] == "done"],
     )
     headline: str = f"{context.bead} built with its whole suite passing"
+    if release is not None:
+        headline += f"; {release['distribution']} {release['version']} is published and holds its code"
     if carried:
         headline += f"; {len(carried)} review finding(s) carried for their owners"
     return {
@@ -1818,14 +1879,35 @@ def run(context: RunContext) -> dict[str, JsonValue]:
         "branch": artifacts.get("branch"),
         "commit": artifacts.get("commit"),
         "suite": artifacts.get("finalRun"),
+        **({} if release is None else {"packageRelease": json_object(release)}),
     }
+
+
+def _release_planned(context: RunContext, path: Path) -> bool:
+    """Plan the release of a release Task whose steps are all done without one.
+
+    Its build was committed before it was named the release Task, or before releases were part of the build.
+
+    Returns:
+        True when the release was planned; False when the Task releases nothing or its release is proved.
+
+    """
+    if not build_release.package_of(context) or release_proof.recorded(path.parent, context.bead) is not None:
+        return False
+    plan: StepPlan = pipeline_steps.step_plan(PIPELINE_BUILD, build_release.BRANCH_STAGE)
+    step_journal.update_journal(
+        path,
+        lambda held: step_journal.add_steps(held, [plan], step_journal.timestamp()),
+    )
+    return True
 
 
 def _use_worktree(tools: Tools, path: Path, next_step: Step, lock: build_tree.WorktreeLock) -> None:
     """Take the Story worktree for this dispatch, and plan ``build:integrate`` first when its work must be settled.
 
-    Nothing happens before the journal records a worktree. ``StepError`` propagates when another
-    process uses the worktree; its cause is transient, so it is never the Task's failure.
+    Nothing happens before the journal records a worktree, and nothing once the Task is released: a
+    release uses a worktree of its own. ``StepError`` propagates when another process uses the
+    worktree; its cause is transient, so it is never the Task's failure.
 
     Args:
         tools: The command boundary.
@@ -1842,7 +1924,7 @@ def _use_worktree(tools: Tools, path: Path, next_step: Step, lock: build_tree.Wo
         for artifact in step["artifacts"]
         if artifact["kind"] == "directory" and artifact["name"] == "worktree"
     ]
-    if not recorded:
+    if not recorded or _releasing(journal, next_step):
         return
     tree: Path = Path(recorded[-1])
     lock.take(tools, tree)
@@ -1862,8 +1944,21 @@ def _use_worktree(tools: Tools, path: Path, next_step: Step, lock: build_tree.Wo
     )
 
 
+def _releasing(journal: Journal, next_step: Step) -> bool:
+    """Tell whether a journal's next step belongs to the release that follows its commit.
+
+    Returns:
+        True from the first release step on.
+
+    """
+    return next_step.get("script") == build_release.BRANCH_STAGE or any(
+        step.get("script") == build_release.BRANCH_STAGE and step["status"] == "done"
+        for step in step_journal.steps_in_order(journal)
+    )
+
+
 def _run_next(runner: JournalRunner, context: RunContext, path: Path) -> dict[str, JsonValue] | bool:
-    """Run the journal's next step, or hold the Task when its commit cannot be made.
+    """Run the journal's next step, or hold the Task when the step cannot go on until something changes.
 
     Returns:
         The ``stopped-until-changed`` handback of a held Task, else whether a step ran.
@@ -1871,7 +1966,7 @@ def _run_next(runner: JournalRunner, context: RunContext, path: Path) -> dict[st
     """
     try:
         return runner.run_next()
-    except build_hooks.CommitHeldError as stopped:
+    except build_hooks.TaskHeldError as stopped:
         return build_hooks.held_handback(context, path, stopped)
 
 

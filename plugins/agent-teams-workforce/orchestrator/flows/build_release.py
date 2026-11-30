@@ -1,0 +1,845 @@
+"""The build steps that release a package, inside the build of the release Task.
+
+A Task whose ``releases_package`` names a package publishes it after its code is committed, and the
+Task closes only on proof (``release_proof``). Its steps:
+
+- ``build:release-branch`` and ``build:release-integrate``: a worktree of its own on
+  ``release/<task>``, cut from the integration branch, with the release Task's work and its finished
+  producers' work and nothing unfinished. The Story's worktree and branch are never used, so
+  nothing a sibling Task does is touched.
+- ``build:release-version`` and ``build:release-version-checked``: one session applies the
+  project's version rules; the script checks its result against the live registry and commits it.
+- ``build:release-checks``: the package's test suite and the deterministic checks on that tree.
+- ``build:release-pull-request`` and ``build:release-merge-wait``: the pull request through the
+  project's command. An open one gives the build slot back (:func:`waiting`).
+- ``build:release-publish``: the merged revision is tested and published (``release_publish``).
+
+When the published version lacks this release's code, because another release took the version
+first, the steps run again as a further round on a branch of its own.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import tomllib
+from pathlib import Path
+from typing import TYPE_CHECKING, Final, NoReturn
+
+from typeguard import check_type
+
+from orchestrator.core import step_journal
+from orchestrator.core.handback_contract import (
+    COMMIT,
+    NETWORK_CAUSE,
+    OTHER_CAUSE,
+    PULL_REQUEST_STAGE,
+    PackageRegistry,
+)
+from orchestrator.core.io import JsonValue, json_object
+from orchestrator.core.journal_steps import Completion, StepGroup, StepRun, value_artifact
+from orchestrator.core.models import StepError
+from orchestrator.flows import build_checks, build_hooks, build_integrate, build_integration, build_tree, release_proof
+from orchestrator.flows.build_sessions import OutputContract, latest, reasoned
+from orchestrator.flows.build_state import (
+    CONTRACTS,
+    PLUGIN,
+    argument_object,
+    artifact_document,
+    count_in_dispatch,
+    in_dispatch,
+    new_step,
+    workspace_of,
+)
+from orchestrator.flows.build_suite import declared_task, run_suite
+from orchestrator.flows.build_workspace import (
+    HookConfigurationError,
+    HookRejectionError,
+    Workspace,
+    checkpoint,
+    git_operation,
+)
+
+if TYPE_CHECKING:
+    from step_journal_contract import Journal, ValueArtifact
+
+    from orchestrator.core.journal_steps import NewStep
+    from orchestrator.core.models import RunContext
+    from orchestrator.core.tools import CommandResult, Tools
+
+BRANCH_STAGE: Final = "build:release-branch"
+INTEGRATE_STAGE: Final = "build:release-integrate"
+VERSION_STAGE: Final = "build:release-version"
+VERSION_CHECKED_STAGE: Final = "build:release-version-checked"
+CHECKS_STAGE: Final = "build:release-checks"
+CORRECT_STAGE: Final = "build:release-correct"
+CORRECT_WORK_STAGE: Final = "build:release-correct-work"
+PULL_REQUEST_STEP: Final = "build:release-pull-request"
+MERGE_WAIT_STAGE: Final = "build:release-merge-wait"
+PUBLISH_STAGE: Final = "build:release-publish"
+
+ROUND: Final = "releaseRound"
+BASIS: Final = "releaseBasis"
+"""The release branch's head before its version was set."""
+VERSION_WORK: Final = "releaseVersionWork"
+VERSION_PROBLEM: Final = "releaseVersionProblem"
+VERSION: Final = "releaseVersion"
+FAILURE: Final = "releaseCheckFailure"
+SELECTION: Final = "releaseSelection"
+CORRECTION: Final = "releaseCorrection"
+HEAD: Final = "releaseHead"
+PULL_REQUEST: Final = "releasePullRequest"
+CLOSED: Final = "releasePullRequestClosed"
+MERGE: Final = "releaseMerge"
+
+TREE_PREFIX: Final = "release"
+VERSIONER: Final = "python-library-implementer"
+LOCK: Final = "uv.lock"
+INSTALL_TASK: Final = "install"
+PULL_REQUEST_SECONDS: Final = 600.0
+URL: Final = re.compile(r"https://github\.com/\S+/pull/\d+")
+OPEN: Final = "OPEN"
+MERGED: Final = "MERGED"
+
+
+def package_of(context: RunContext) -> str:
+    """Read the package a Task releases.
+
+    Args:
+        context: The dispatch context.
+
+    Returns:
+        The matrix id of the package, or an empty string when the Task releases none.
+
+    """
+    return check_type(json_object(context.args["bead"]).get("releasesPackage") or "", str)
+
+
+def first_step(number: int = 1) -> NewStep:
+    """Plan one round of a release.
+
+    Args:
+        number: The round, from 1.
+
+    Returns:
+        Its first step; each step plans the next.
+
+    """
+    purpose: str = "Release the package this Task's finished work belongs to"
+    return new_step(BRANCH_STAGE, purpose, {"round": number})
+
+
+def repository_of(run: StepRun) -> Path:
+    """Read the library's repository, where git and GitHub are asked about a release.
+
+    Returns:
+        The primary clone's folder; a release's own worktree can be gone once its pull request merged.
+
+    """
+    return Path(check_type(argument_object(run, "bead")["repoPath"], str))
+
+
+def commands_of(run: StepRun) -> tuple[str, str]:
+    """Read the publish command and the test command of the package's stack from the matrix.
+
+    Returns:
+        The publish command, and the stack's test command, else the suite command the build resolved.
+
+    Raises:
+        StepError: The matrix names no publish command or several, or no test command is known.
+
+    """
+    stage: str = run.step["script"]
+    repository: Path = repository_of(run)
+    remote: str = run.tools.git(repository, ["remote", "get-url", "origin"], stage=stage).stdout.strip()
+    name: str = remote.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
+    read: CommandResult = run.tools.command(
+        [str(PLUGIN / "bin" / "atw-matrix"), "stacks", "--repository", name],
+        stage=stage,
+    )
+    rows: list[dict[str, object]] = check_type(json.loads(read.stdout)["stacks"], list[dict[str, object]])
+    found = [json_object(json_object(row["stack"]).get("commands") or {}) for row in rows]
+    publishing = [commands for commands in found if commands.get("publish")]
+    publish: set[str] = {check_type(commands["publish"], str).strip() for commands in publishing}
+    tests: list[str] = [str(commands["test"]).strip() for commands in publishing if commands.get("test")]
+    resolved: JsonValue = latest(run, "suiteCommand")
+    test: str = tests[0] if tests else str(resolved or "")
+    if len(publish) != 1 or not test:
+        reason: str = f"{name} needs one publish command in the matrix and a test command: {sorted(publish)}, {test!r}"
+        raise StepError(stage, OTHER_CAUSE, (reason,))
+    return publish.pop(), test
+
+
+def tested(run: StepRun, tree: Path, test: str, folder: Path) -> dict[str, JsonValue] | None:
+    """Install what a tree declares and run the package's test suite in it.
+
+    Args:
+        run: The step.
+        tree: The tree.
+        test: The suite command.
+        folder: Where the evidence goes.
+
+    Returns:
+        The first command that failed, as a suite result, or None when both passed.
+
+    """
+    install: str | None = declared_task(tree, INSTALL_TASK)
+    commands: list[str] = [*([install] if install is not None else []), test]
+    results = (
+        run_suite(run.tools, tree, command, folder / f"command-{index}.json", run.step["script"])
+        for index, command in enumerate(commands)
+    )
+    return next((result.document() for result in results if result.exit_code), None)
+
+
+def _provision(run: StepRun, number: int) -> Workspace:
+    """Create or reuse one round's worktree and branch, cut from the integration branch.
+
+    Returns:
+        The worktree.
+
+    Raises:
+        StepError: The worktree is not on its release branch, or the integration branch is not the default one.
+
+    """
+    repository: Path = repository_of(run)
+    stage: str = run.step["script"]
+    name: str = str(run.bead) if number == 1 else f"{run.bead}-{number}"
+    branch: str = f"{build_integration.RELEASE_PREFIX}{name}"
+    run.tools.git(repository, ["fetch", "origin"], stage=stage)
+    planned: dict[str, JsonValue] = git_operation(
+        run.tools,
+        stage,
+        [
+            "provision",
+            *("--repo", str(repository)),
+            *("--branch", branch),
+            *("--name", f"{TREE_PREFIX}-{name}-{repository.name}"),
+        ],
+    )
+    base: str = check_type(latest(run, "defaultBranch"), str)
+    if planned.get("ok") is not True or planned.get("branch") != branch or planned.get("defaultBranch") != base:
+        raise StepError(stage, OTHER_CAUSE, (f"the release worktree is not on {branch} from {base}: {planned}",))
+    return Workspace(Path(check_type(planned["worktree"], str)), branch, base)
+
+
+def branch(run: StepRun) -> Completion:
+    """Open one round's release worktree, and make it the one every later step and session uses.
+
+    It is recorded as a value, never as a directory: it is removed once its pull request merges.
+
+    Args:
+        run: The ``build:release-branch`` step; its ``round`` names the branch.
+
+    Returns:
+        The release worktree and the step that fills its branch.
+
+    """
+    number: int = check_type(run.params().get("round", 1), int)
+    workspace: Workspace = _provision(run, number)
+    return Completion(
+        artifacts=(
+            value_artifact("worktree", str(workspace.tree)),
+            value_artifact("branch", workspace.branch),
+            value_artifact("defaultBranch", workspace.default_branch),
+            value_artifact(ROUND, number),
+        ),
+        add=(StepGroup((new_step(INTEGRATE_STAGE, "Put the finished work this release holds on its branch"),)),),
+    )
+
+
+def integrate(run: StepRun) -> Completion:
+    """Put the release Task's finished work on its release branch, and nothing unfinished.
+
+    Args:
+        run: The ``build:release-integrate`` step.
+
+    Returns:
+        What each Task's work brought in and the version step, or a conflict and the work that
+        resolves it. Work that shares a commit with unfinished work holds the Task.
+
+    """
+    workspace: Workspace = workspace_of(run)
+    tree: Path = workspace.tree
+    pending: list[str] = build_tree.unmerged(run.tools, tree)
+    if pending:
+        return build_integrate.conflict(run, "an operation already in progress", pending)
+    try:
+        if build_integration.in_progress(run.tools, tree):
+            build_integration.conclude(run.tools, tree)
+        rows: list[JsonValue] = build_integrate.bring_in(run, workspace, released=str(run.bead))
+    except build_integration.IntegrationConflictError as stopped:
+        return build_integrate.conflict(run, str(stopped), list(stopped.paths))
+    except HookRejectionError as rejection:
+        return build_hooks.correction(run, rejection)
+    basis: str = run.tools.git(tree, ["rev-parse", "HEAD"], stage=INTEGRATE_STAGE).stdout.strip()
+    return Completion(
+        artifacts=(
+            value_artifact(BASIS, basis),
+            value_artifact(build_integrate.INTEGRATED, rows),
+        ),
+        add=(StepGroup((new_step(VERSION_STAGE, "Choose the version this release publishes"),)),),
+    )
+
+
+def version(run: StepRun) -> Completion:
+    """Have one session apply the project's version rules in the release worktree.
+
+    Args:
+        run: The ``build:release-version`` step; ``problem`` is what the last check found.
+
+    Returns:
+        The session and the step that checks and commits its result.
+
+    """
+    found: JsonValue = run.params().get("problem")
+    correction: str = "" if found is None else f" Your last result was refused: {found}. Correct it. "
+    return reasoned(
+        run,
+        VERSIONER,
+        OutputContract(CONTRACTS / "build-release-version.schema.json", VERSION_WORK),
+        "Set the version this package is released at, in the release worktree, by the project's library version "
+        "rules (the repository's AGENTS.md). Read every version the registry of the publish command holds, with "
+        f"its status, now; those reads are the only use of the registry.{correction} Keep a pending version the "
+        "integration branch already declares only as those rules allow. Change only the version in pyproject.toml "
+        f"and, when the repository commits one, regenerate {LOCK} with `uv lock` without upgrading anything. State "
+        "a problem and change nothing when the rules say to report instead of choosing. Publish, commit and tag "
+        "nothing",
+        followups=(new_step(VERSION_CHECKED_STAGE, "Check the version against the registry and commit it"),),
+    )
+
+
+def _toml(text: str) -> dict[str, object]:
+    return dict(tomllib.loads(text)) if text else {}
+
+
+def _without_version(text: str) -> dict[str, object]:
+    """Parse a ``pyproject.toml`` without its version.
+
+    Returns:
+        The document with ``project.version`` removed.
+
+    """
+    document: dict[str, object] = _toml(text)
+    project: object = document.get("project")
+    kept = {key: value for key, value in project.items() if key != "version"} if isinstance(project, dict) else {}
+    return {**document, "project": kept}
+
+
+def _resolved(text: str) -> dict[str, set[str]]:
+    """Read the versions a lock file resolves each package to.
+
+    Returns:
+        Package -> its versions.
+
+    """
+    rows: list[dict[str, object]] = check_type(_toml(text).get("package", []), list[dict[str, object]])
+    found: dict[str, set[str]] = {}
+    for row in rows:
+        found.setdefault(release_proof.normalized(str(row.get("name"))), set()).add(str(row.get("version")))
+    return found
+
+
+def _at(run: StepRun, commit: str, path: str) -> str:
+    shown: CommandResult = run.tools.command(
+        ["git", "show", f"{commit}:{path}"],
+        stage=run.step["script"],
+        cwd=workspace_of(run).tree,
+        check=False,
+    )
+    return "" if shown.exit else shown.stdout
+
+
+def _edit_problem(run: StepRun, distribution: str, chosen: str) -> str | None:
+    """Check that the session changed nothing but the version and its own entry in the lock file.
+
+    Returns:
+        What is wrong, or None.
+
+    """
+    tree: Path = workspace_of(run).tree
+    basis: str = check_type(latest(run, BASIS), str)
+    committed: str = run.tools.git(
+        tree,
+        ["diff", "--name-only", "-z", basis, "HEAD"],
+        stage=VERSION_CHECKED_STAGE,
+    ).stdout
+    changed: set[str] = {path for path in committed.split("\0") if path} | set(
+        build_tree.product_paths(run.tools, tree),
+    )
+    other: list[str] = sorted(changed - {release_proof.PYPROJECT, LOCK})
+    if other:
+        return f"only {release_proof.PYPROJECT} and {LOCK} may change, not {', '.join(other)}"
+    text: str = (tree / release_proof.PYPROJECT).read_text(encoding="utf-8")
+    if _without_version(text) != _without_version(_at(run, basis, release_proof.PYPROJECT)):
+        return f"{release_proof.PYPROJECT} may change only in its version"
+    if release_proof.declared(text) != release_proof.Declared(release_proof.normalized(distribution), chosen):
+        return f"{release_proof.PYPROJECT} does not declare {distribution} {chosen}"
+    before: dict[str, set[str]] = _resolved(_at(run, basis, LOCK))
+    after: dict[str, set[str]] = _resolved((tree / LOCK).read_text(encoding="utf-8")) if LOCK in changed else before
+    moved: list[str] = sorted(
+        name for name in before if name != release_proof.normalized(distribution) and after.get(name) != before[name]
+    )
+    return f"{LOCK} changed other packages: {', '.join(moved)}" if moved else None
+
+
+def _number_problem(run: StepRun, chosen: str, pending: str, held: dict[str, str]) -> str | None:
+    """Check a version's number against the versions the registry holds and the remote's tags.
+
+    Args:
+        run: The step.
+        chosen: The version the release declares.
+        pending: The version declared before the session.
+        held: Every version the registry holds and its status; all are numeric.
+
+    Returns:
+        What is wrong, or None.
+
+    """
+    key, earlier = release_proof.version_key(chosen), release_proof.version_key(pending)
+    if key is None:
+        return f"{chosen} is not major.minor.patch"
+    allocated: tuple[int, int, int] = max(
+        (found for name in held if (found := release_proof.version_key(name)) is not None),
+        default=(-1, -1, -1),
+    )
+    if key <= allocated:
+        return f"{chosen} is not above every version the registry holds: {held}"
+    tags: dict[str, str] = release_proof.remote_tags(run.tools, repository_of(run), VERSION_CHECKED_STAGE)
+    if held and earlier is not None and earlier > allocated and pending not in tags and key != earlier:
+        return f"{pending} is already pending above every version the registry holds and must be kept"
+    if chosen in tags:
+        return f"the remote already has the tag {release_proof.TAG.format(version=chosen)}"
+    return None
+
+
+def _message(run: StepRun, subject: str) -> str:
+    return f"{subject}\n\n{build_tree.TASK_TRAILER}: {run.bead}"
+
+
+def version_checked(run: StepRun) -> Completion:
+    """Check the chosen version against the live registry and the project's files, and commit it.
+
+    Args:
+        run: The ``build:release-version-checked`` step.
+
+    Returns:
+        The committed version and the checks; or the session again, for a result refused for the
+        first time in this dispatch and for a problem reported in an earlier one. A problem reported
+        in this dispatch, and a result refused again, hold the Task; no version is ever guessed.
+
+    """
+    work: dict[str, JsonValue] = artifact_document(run, VERSION_WORK)
+    stated: str = str(work["problem"] or "")
+    if stated and not count_in_dispatch(run, VERSION_STAGE, VERSION_WORK):
+        return _version_again(run, f"an earlier dispatch reported this, so read the registry again: {stated}")
+    if stated:
+        _held(run, stated)
+    distribution, chosen = check_type(work["distribution"], str), check_type(work["version"], str)
+    registry: PackageRegistry = check_type(work["registry"], PackageRegistry)
+    held: dict[str, str] = release_proof.version_statuses(run.tools, registry, distribution, VERSION_CHECKED_STAGE)
+    unsupported: list[str] = [found for found in held if release_proof.version_key(found) is None]
+    if unsupported:
+        _held(run, f"the registry holds unsupported versions: {unsupported}")
+    before: str = _at(run, check_type(latest(run, BASIS), str), release_proof.PYPROJECT)
+    pending: release_proof.Declared | None = release_proof.declared(before)
+    problem: str | None = _edit_problem(run, distribution, chosen) or _number_problem(
+        run,
+        chosen,
+        pending.version if pending is not None else "",
+        held,
+    )
+    if problem is not None:
+        return _version_again(run, problem)
+    subject: str = f"chore(release): {run.bead} {distribution} {chosen}"
+    try:
+        commit: str = checkpoint(run.tools, workspace_of(run), _message(run, subject))
+    except HookConfigurationError as blocked:
+        build_hooks.configuration_held(run, blocked)
+    except HookRejectionError as rejection:
+        return build_hooks.correction(run, rejection)
+    recorded: dict[str, JsonValue] = {
+        "distribution": release_proof.normalized(distribution),
+        "version": chosen,
+        "registry": json_object(registry),
+        "commit": commit,
+    }
+    checks: NewStep = new_step(CHECKS_STAGE, "Test exactly what this release merges")
+    return Completion(artifacts=(value_artifact(VERSION, recorded),), add=(StepGroup((checks,)),))
+
+
+def _held(run: StepRun, reason: str, *evidence: str) -> NoReturn:
+    """Hold the release until its worktree changes."""
+    cause: StepError = StepError(run.step["script"], OTHER_CAUSE, (reason, *evidence))
+    build_hooks.hold(run, "release-held", cause, f"{run.bead} cannot release its package: {reason}")
+
+
+def _version_again(run: StepRun, problem: str) -> Completion:
+    """Give a refused version back to its session once in a dispatch; refused again, it holds the Task.
+
+    Returns:
+        The refusal and the version step again.
+
+    """
+    if count_in_dispatch(run, VERSION_CHECKED_STAGE, VERSION_PROBLEM):
+        _held(run, problem)
+    again: NewStep = new_step(VERSION_STAGE, "Correct the refused release version", {"problem": problem})
+    return Completion(artifacts=(value_artifact(VERSION_PROBLEM, problem),), add=(StepGroup((again,)),))
+
+
+def checks(run: StepRun) -> Completion:
+    """Commit any correction, then run the package's suite and the deterministic checks on the release tree.
+
+    Args:
+        run: The ``build:release-checks`` step.
+
+    Returns:
+        The tested head and the pull-request step; or, for the first failure in this dispatch, the
+        implementation lead's selection. A further failure holds the Task.
+
+    """
+    workspace: Workspace = workspace_of(run)
+    try:
+        message: str = _message(run, f"fix(release): {run.bead} passes its checks on the release branch")
+        head: str = checkpoint(run.tools, workspace, message)
+    except HookConfigurationError as blocked:
+        build_hooks.configuration_held(run, blocked)
+    except HookRejectionError as rejection:
+        return build_hooks.correction(run, rejection)
+    folder: Path = run.context.work / "build" / str(run.step["id"])
+    failure: dict[str, JsonValue] | None = tested(run, workspace.tree, commands_of(run)[1], folder)
+    ran: build_checks.Checks | None = build_checks.run_checks(run, "release-checks") if failure is None else None
+    failed: dict[str, JsonValue] | None = failure if ran is None else ran.failure
+    if failed is not None:
+        return _correct_once(run, failed)
+    recorded = (value_artifact(HEAD, head), *(ran.artifacts() if ran is not None else ()))
+    following: NewStep = new_step(PULL_REQUEST_STEP, "Merge the tested release into the integration branch")
+    return Completion(artifacts=recorded, add=(StepGroup((following,)),))
+
+
+def _correct_once(run: StepRun, failed: dict[str, JsonValue]) -> Completion:
+    """Hand failing release checks to the implementers once in a dispatch; failing again, they hold the Task.
+
+    Returns:
+        The failure and the implementation lead's selection.
+
+    """
+    if count_in_dispatch(run, CHECKS_STAGE, SELECTION):
+        _held(run, f"`{failed['command']}` still fails after a correction", str(failed["evidence"]))
+    planned: Completion = reasoned(
+        run,
+        "implementation-lead",
+        OutputContract(CONTRACTS / "build-selection.schema.json", SELECTION),
+        f"`{failed['command']}` fails on the release branch, where this Task's finished work meets the integration "
+        f"branch (evidence {failed['evidence']}). Each part passed on its own branch. Select the specialists whose "
+        "specialty covers the failure, and at least one",
+        followups=(new_step(CORRECT_STAGE, "Plan the selected corrections and the release checks again"),),
+    )
+    return Completion(artifacts=(value_artifact(FAILURE, failed), *planned.artifacts), add=planned.add)
+
+
+def correct(run: StepRun) -> Completion:
+    """Plan one correction per selected specialist, then the release checks again.
+
+    Args:
+        run: The ``build:release-correct`` step.
+
+    Returns:
+        The corrections and the checks; the checks alone when an earlier dispatch selected no one.
+
+    """
+    agents: list[str] = check_type(artifact_document(run, SELECTION)["agents"], list[str])
+    if not agents and not count_in_dispatch(run, CHECKS_STAGE, SELECTION):
+        return Completion(add=(StepGroup((new_step(CHECKS_STAGE, "Run the release checks again"),)),))
+    if not agents:
+        _held(run, "no specialist was selected to correct its failing checks", str(latest(run, SELECTION)))
+    work = tuple(
+        new_step(CORRECT_WORK_STAGE, f"Correct the release checks with {agent}", {"implementer": agent})
+        for agent in agents
+    )
+    return Completion(add=(StepGroup((*work, new_step(CHECKS_STAGE, "Run the corrected release checks"))),))
+
+
+def correct_work(run: StepRun) -> Completion:
+    """Start one specialist's correction of the failing release checks.
+
+    Args:
+        run: The ``build:release-correct-work`` step.
+
+    Returns:
+        Its session.
+
+    """
+    return reasoned(
+        run,
+        check_type(run.params()["implementer"], str),
+        OutputContract(CONTRACTS / "build-implementation.schema.json", CORRECTION),
+        f"Make the latest {FAILURE} pass in the release worktree with the smallest change that keeps the required "
+        "behaviour of the released work and of the integration branch. Change no version, and commit nothing",
+    )
+
+
+def _pulls(run: StepRun, head: str) -> list[dict[str, JsonValue]]:
+    """Read every pull request of a release branch into the integration branch from GitHub.
+
+    Returns:
+        Its pull requests; one cannot be opened twice, because this is read first.
+
+    """
+    base: str = check_type(latest(run, "defaultBranch"), str)
+    return _github(
+        run.tools,
+        repository_of(run),
+        run.step["script"],
+        ["list", "--head", head, "--base", base, "--state", "all", "--json", "url,state"],
+    )
+
+
+def _github(tools: Tools, cwd: Path, stage: str, arguments: list[str]) -> list[dict[str, JsonValue]]:
+    """Read pull requests from GitHub.
+
+    Returns:
+        The objects GitHub reports.
+
+    Raises:
+        StepError: GitHub could not be read; it is transient, never an answer.
+
+    """
+    read: CommandResult = tools.command(["gh", "pr", *arguments], stage=stage, cwd=cwd, check=False)
+    if read.exit:
+        raise StepError(stage, NETWORK_CAUSE, (f"GitHub could not be read: {read.stderr.strip()[-2000:]}",))
+    found: object = json.loads(read.stdout)
+    return [json_object(row) for row in (found if isinstance(found, list) else [found])]
+
+
+def _standing(run: StepRun, head: str) -> str | None:
+    """Find the open or merged pull request of a release branch.
+
+    Returns:
+        Its URL, or None when there is none, or only closed ones.
+
+    """
+    found: dict[str, str] = {str(row["state"]): str(row["url"]) for row in _pulls(run, head)}
+    return found.get(OPEN) or found.get(MERGED)
+
+
+def _adds_nothing(run: StepRun, workspace: Workspace) -> bool:
+    """Tell whether the integration branch already holds everything the release branch would add.
+
+    Returns:
+        True when merging it changes no file.
+
+    """
+    onto: str = f"origin/{workspace.default_branch}"
+    merged: CommandResult = run.tools.command(
+        ["git", "merge-tree", "--write-tree", onto, "HEAD"],
+        stage=PULL_REQUEST_STEP,
+        cwd=workspace.tree,
+        check=False,
+    )
+    current: str = run.tools.git(
+        workspace.tree,
+        ["rev-parse", f"{onto}^{{tree}}"],
+        stage=PULL_REQUEST_STEP,
+    ).stdout.strip()
+    return merged.exit == 0 and merged.stdout.split("\n", 1)[0].strip() == current
+
+
+def _closed_in_dispatch(run: StepRun) -> bool:
+    return any(
+        artifact["name"] == CLOSED
+        for found in step_journal.steps_in_order(run.journal())
+        if found.get("script") == MERGE_WAIT_STAGE and found["status"] == "done" and in_dispatch(run, found)
+        for artifact in found["artifacts"]
+    )
+
+
+def pull_request(run: StepRun) -> Completion:
+    """Open the release's pull request, or continue with the one that already stands.
+
+    A pull request that was closed without merging in this dispatch fails the step; the next
+    dispatch opens a new one from the same branch.
+
+    Args:
+        run: The ``build:release-pull-request`` step.
+
+    Returns:
+        The pull request and the wait for its merge; or, when there is nothing left to merge, the
+        integration branch's present commit, which holds the release, and its publication.
+
+    Raises:
+        StepError: The pull request was closed, or could not be opened.
+
+    """
+    head: str = check_type(latest(run, "branch"), str)
+    standing: str | None = _standing(run, head)
+    if standing is not None:
+        return _wait_for(standing)
+    if _closed_in_dispatch(run):
+        reason: str = f"{latest(run, CLOSED)} was closed without merging; the next dispatch opens a new one"
+        raise StepError(PULL_REQUEST_STEP, OTHER_CAUSE, (reason,))
+    workspace: Workspace = _provision(run, check_type(latest(run, ROUND), int))
+    if _adds_nothing(run, workspace):
+        onto: str = f"origin/{workspace.default_branch}"
+        merge: str = run.tools.git(workspace.tree, ["rev-parse", onto], stage=PULL_REQUEST_STEP).stdout.strip()
+        return _publish(merge, value_artifact(PULL_REQUEST, {"noPullRequest": True}))
+    return _wait_for(_opened(run, workspace, head))
+
+
+def _wait_for(url: str) -> Completion:
+    waiting_step: NewStep = new_step(MERGE_WAIT_STAGE, "Continue once GitHub reports the release merged")
+    return Completion(artifacts=(value_artifact(PULL_REQUEST, {"url": url}),), add=(StepGroup((waiting_step,)),))
+
+
+def _publish(merge: str, *recorded: ValueArtifact) -> Completion:
+    publishing: NewStep = new_step(PUBLISH_STAGE, "Publish exactly the merged revision and prove what it holds")
+    return Completion(artifacts=(value_artifact(MERGE, merge), *recorded), add=(StepGroup((publishing,)),))
+
+
+def _opened(run: StepRun, workspace: Workspace, head: str) -> str:
+    """Open the pull request with the project's command.
+
+    Whatever the command's exit status, GitHub decides whether the pull request exists, so a
+    command that failed after opening it never leads to a second one.
+
+    Returns:
+        Its URL.
+
+    Raises:
+        StepError: GitHub has no open or merged pull request of the branch.
+
+    """
+    remote: str = f"origin/{head}"
+    known: CommandResult = run.tools.command(
+        ["git", "rev-parse", "--verify", "--quiet", f"refs/remotes/{remote}"],
+        stage=PULL_REQUEST_STEP,
+        cwd=workspace.tree,
+        check=False,
+    )
+    if known.exit == 0:
+        run.tools.git(workspace.tree, ["merge", "--ff-only", remote], stage=PULL_REQUEST_STEP)
+    released: dict[str, JsonValue] = json_object(latest(run, VERSION))
+    title: str = f"chore(release): {released['distribution']} {released['version']} ({run.bead})"
+    body: str = (
+        f"Releases {released['distribution']} {released['version']} for {run.bead}: its work and the finished work "
+        "it depends on. The merged commit is published by that Task's build."
+    )
+    opened: CommandResult = run.tools.command(
+        [
+            check_type(run.context.args["prCommand"], str),
+            *("--title", title, "--body", body, "--base", workspace.default_branch),
+        ],
+        stage=PULL_REQUEST_STEP,
+        cwd=workspace.tree,
+        timeout=PULL_REQUEST_SECONDS,
+        check=False,
+    )
+    standing: str | None = _standing(run, head)
+    if standing is None:
+        printed: str = (opened.stdout + opened.stderr).strip()[-2000:]
+        reason: str = f"the pull request command exited {opened.exit} and {head} has no pull request: {printed}"
+        raise StepError(PULL_REQUEST_STEP, OTHER_CAUSE, (reason,))
+    return standing
+
+
+def _viewed(tools: Tools, cwd: Path, url: str) -> dict[str, JsonValue]:
+    fields: str = "state,baseRefName,mergeCommit,number"
+    return _github(tools, cwd, MERGE_WAIT_STAGE, ["view", url, "--json", fields])[0]
+
+
+def merge_wait(run: StepRun) -> Completion:
+    """Read the merged pull request's commit, and check it is on the integration branch and holds the release.
+
+    Args:
+        run: The ``build:release-merge-wait`` step; :func:`waiting` runs before it, so GitHub no
+            longer reports the pull request open.
+
+    Returns:
+        The merge commit and its publication; a new pull request when this one was closed; or a
+        further round when the merged pull request lacked part of the release.
+
+    Raises:
+        StepError: GitHub reports no usable merge commit, or it is not on the integration branch.
+
+    """
+    url: str = check_type(json_object(latest(run, PULL_REQUEST))["url"], str)
+    repository: Path = repository_of(run)
+    pull: dict[str, JsonValue] = _viewed(run.tools, repository, url)
+    base: str = check_type(latest(run, "defaultBranch"), str)
+    if pull["state"] != MERGED:
+        again: NewStep = new_step(PULL_REQUEST_STEP, "Open the closed release pull request again")
+        return Completion(artifacts=(value_artifact(CLOSED, url),), add=(StepGroup((again,)),))
+    merge: str = str((json_object(pull.get("mergeCommit") or {})).get("oid") or "")
+    run.tools.git(repository, ["fetch", "origin"], stage=MERGE_WAIT_STAGE)
+    history: frozenset[str] = release_proof.first_parents(run.tools, repository, base, MERGE_WAIT_STAGE)
+    if pull["baseRefName"] != base or COMMIT.fullmatch(merge) is None or merge not in history:
+        reason: str = f"{url} merged as {merge!r} into {pull['baseRefName']}, which is not on {base}'s history"
+        raise StepError(MERGE_WAIT_STAGE, OTHER_CAUSE, (reason,))
+    run.tools.git(
+        repository,
+        ["fetch", "--quiet", "origin", f"refs/pull/{pull['number']}/head"],
+        stage=MERGE_WAIT_STAGE,
+    )
+    whole: bool = build_integration.is_ancestor(
+        run.tools,
+        repository,
+        check_type(latest(run, HEAD), str),
+        "FETCH_HEAD",
+    )
+    if whole:
+        return _publish(merge)
+    following: NewStep = first_step(check_type(latest(run, ROUND), int) + 1)
+    return Completion(artifacts=(value_artifact(MERGE, merge),), add=(StepGroup((following,)),))
+
+
+def waiting(context: RunContext, path: Path, journal: Journal, tools: Tools) -> dict[str, JsonValue] | None:
+    """Give the build slot back while the release's pull request is open.
+
+    Args:
+        context: The dispatch context.
+        path: The Task's journal file.
+        journal: The journal.
+        tools: The command boundary.
+
+    Returns:
+        The ``waiting-for-pull-request`` handback, with no failure, or None when the build goes on.
+
+    """
+    following = step_journal.next_step(journal)
+    if following is None or following.get("script") != MERGE_WAIT_STAGE:
+        return None
+    held: list[JsonValue] = [
+        artifact["value"]
+        for done in step_journal.steps_in_order(journal)
+        if done["status"] == "done"
+        for artifact in done["artifacts"]
+        if artifact["kind"] == "value" and artifact["name"] == PULL_REQUEST
+    ]
+    url: str = check_type(json_object(held[-1])["url"], str)
+    repository: Path = Path(check_type(json_object(context.args["bead"])["repoPath"], str))
+    if _viewed(tools, repository, url)["state"] != OPEN:
+        return None
+    return {
+        "ok": False,
+        "stage": PULL_REQUEST_STAGE,
+        "beadId": context.bead,
+        "headline": f"{context.bead} waits for its release pull request {url} to merge",
+        "detailPath": str(path),
+        "sessions": json_object({"sessions": context.sessions})["sessions"],
+        "lifecycleDone": False,
+        "prUrl": url,
+    }
+
+
+HANDLERS: Final = {
+    BRANCH_STAGE: branch,
+    INTEGRATE_STAGE: integrate,
+    VERSION_STAGE: version,
+    VERSION_CHECKED_STAGE: version_checked,
+    CHECKS_STAGE: checks,
+    CORRECT_STAGE: correct,
+    CORRECT_WORK_STAGE: correct_work,
+    PULL_REQUEST_STEP: pull_request,
+    MERGE_WAIT_STAGE: merge_wait,
+}
+"""The build script keys this module handles; ``release_publish`` handles the publication."""

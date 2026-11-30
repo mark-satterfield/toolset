@@ -205,7 +205,12 @@ def _write_context(run: StepRun, held: Repository, existing: list[JsonValue]) ->
         if isinstance(dependency.get("stack"), str)
     }
     graph: beadgraph.Graph = run.tools.portfolio_read(TASK_CONTEXT, beadgraph.load, control_repository())
-    candidates: list[JsonValue] = producer_candidates(graph, matrix, set(stacks) | upstream)
+    candidates: list[JsonValue] = producer_candidates(
+        graph,
+        matrix,
+        set(stacks) | upstream,
+        run.journal_path.parent,
+    )
     asked: list[str] = list(dict.fromkeys([*stacks, *sorted(upstream)]))
     open_work: WorkBatch | None = None
     if asked:

@@ -471,8 +471,9 @@ findings to `lint-finding-fixer` (smallest change, suite kept green, no rule sup
 step commits again. That is the step's one correction round in the Task's journal (`build_hooks.py`); a
 recorded rejection whose `build:hook-fix` step is not done is no round. When the
 hooks reject it again, nothing is committed: the step records a `commit-hook-rejected` finding naming the
-remaining hook findings and the Task hands back `stopped-until-changed`, no failure; the driver holds it until
-its Story worktree changes and the next dispatch commits again. An uncommitted change to a tracked
+remaining hook findings and the Task hands back `stopped-until-changed`, no failure, with its `hold`: the
+worktree the step uses and any refs that also matter. The driver holds it until one of them changes, and the
+next dispatch runs the step again. An uncommitted change to a tracked
 `.pre-commit-config.yaml` makes pre-commit refuse every commit, and no fixer may change that file, so the
 checkpoint stages and commits nothing and the Task is held the same way at once, its finding naming the file
 and the route its change takes. An implementer never edits a tooling file: it names the change it needs in
@@ -495,3 +496,53 @@ pipeline-contracts skill, "The build's tooling-path rule").
 
 The Task's build sets no matrix approval or verified gate. The Story's deployment follows only
 when its Tasks are built, as described in [deploy](pipelines-deploy.md).
+
+## Releasing a package
+
+A Task whose `releases_package` names a package publishes it inside its own build, after `build:commit`
+and `build:matrix-follow` (`build_release.py`, `release_publish.py`, `release_proof.py`). A release Task
+whose steps are all done without a recorded `packageRelease` gets the same steps. Publishing a package is
+never a deployment, and nothing here waits for a Story.
+
+1. **A branch of its own.** `build:release-branch` opens `release/<task>` from the integration branch in
+   its own worktree, and every later step and session uses that worktree. `build:release-integrate` brings
+   in the release Task's commit and its finished producers' commits with the rules of `build:integrate`,
+   and nothing unfinished. Work that shares a commit with an open Task holds the release until that Task's
+   commit is kept.
+2. **The version.** One session applies the project's version rules. The script reads the registry and
+   the remote's tags again. It accepts a version only when it is above every version the registry holds,
+   keeps a pending version the rules keep, has no tag yet, and the session changed only the version and
+   the package's own lock entry. A refused result is corrected once in a dispatch. What the rules say to
+   report holds the Task; no version is ever guessed.
+3. **The checks.** The stack's `test` command (else the suite command the build resolved) and the
+   deterministic checks run on exactly the tree to be merged. A failure is corrected once in a dispatch.
+4. **The pull request.** The project's command (`prCommand`) opens it. GitHub is asked for an open or
+   merged one first and again afterwards, so none is opened twice. While it is open the Task hands back
+   `waiting-for-pull-request` with `prUrl`, no failure, and holds no build slot. A closed one fails the
+   step, and the next dispatch opens a new one. When the integration branch already holds everything the
+   release would add, none is opened and that branch's commit is released.
+5. **Publication.** The merge commit must be on the integration branch's first-parent history, and the
+   merged pull request must have held the tested head. A detached worktree at exactly that commit runs the
+   suite and then the stack's one `publish` command, and its receipt is checked.
+6. **Proof.** A release is proved only when the remote's `v<version>` tag is on the integration branch's
+   first-parent history, declares that version of that package and contains the merge commit, and
+   CodeArtifact reports the version Published now. The newest such version is recorded as
+   `packageRelease`. A receipt, an upload that was skipped, a local tag or a closed Task proves nothing.
+   Proving a release only reads: no publish command runs at any commit but the release's own.
+
+When another release took the version and lacks this code, or the merged commit's tests fail a second
+time, a further round starts on `release/<task>-<round>` from the integration branch as it is then. The
+same outcome on the same version, commit and tag holds the Task until that branch or a tag changes.
+Parallel releases of one package need no lease: the publish command serializes uploads, and a commit that
+is not in the version another release published takes a further round. Every step reads its own result
+first, so a stopped release resumes where it stopped.
+
+The build's success carries `packageRelease`, and the driver closes a release Task only with it. A release
+made before this rule is proved the same way, and its proof is kept in
+`.claude/workflow-runs/package-releases/<task>.json` (`release_proof.record_earlier`).
+`release_proof.recorded` reads either one, and a closed release Task without one has released nothing.
+
+A consumer Task builds with the proved version of each release it depends on directly. `build:integrate`
+plans `build:package-upgrade` when a `uv.lock` resolves such a package to an earlier version, or takes it
+from anywhere but a package index. `build:commit` checks again before it commits, and upgrades, tests and
+commits in that order when one is behind.
