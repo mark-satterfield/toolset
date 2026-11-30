@@ -504,7 +504,12 @@ def _needs(run: StepRun, graph: beadgraph.Graph, source: str, reasons: Mapping[s
             "evidence": [evidence],
         }
         key: corrections.EdgeKey = {"consumer": bead.id, "producer": task}
-        record: Path = corrections.record_edge(run.journal_path.parent.parent, key, need, bead.parent or "")
+        row: corrections.Waiting = corrections.waiting(bead.id, bead.parent or "", evidence, blocking=True)
+        record: Path = corrections.record_problem(
+            run.journal_path.parent.parent,
+            corrections.edge(key, need),
+            row,
+        )
         kept: tuple[str, ...] = (str(record), source, *([ref] if ref else []))
         record_for_run(run, bead.id, kind="prerequisite-carried", detail=detail, evidence=kept)
     build_waits.wait_for(run, graph, reasons)

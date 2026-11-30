@@ -458,6 +458,19 @@ Notes on the diagram:
   cycle (`itemtiming.py`: its events since its last done, mark or re-queue; each dispatch, a resumed
   one included, counts from its start to its handback). The dashboard shows the median active
   elaboration time over the measured Epics.
+- A problem only the elaboration lane corrects (a missing dependency, missing work, wrong
+  specification text or a missing release Task) is one correction record,
+  `.claude/workflow-runs/corrections/<id>.json` (`correction-request.schema.json`). Only
+  `orchestrator/core/corrections.py` reads and writes it: every change is made under one lock and
+  replaces the file in one move, and every read checks the schema and that the record's parts agree.
+  Finding a problem again adds its Task and evidence to the same record.
+- A record gets one attempt for each set of relevant inputs: its need, its waiting Tasks' content
+  (not their priority, scores, notes or claim) and blockers, the Tasks it names, the specification,
+  authority and design files, and each matrix entry's owner Task, repository and approved mark. No
+  other bead, evidence or later waiting Task is one. Every attempt stays in the record, so a restart
+  forgets none. An interrupted attempt is the same attempt when it goes on. A failed record runs
+  again only on inputs no attempt worked from or left behind, or once after a supervisor start. A
+  Task that starts waiting after a result exists gets only its dependency.
 
 ## 6. Where beads and the matrix are read
 

@@ -1,0 +1,134 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Correction record",
+  "description": "One problem only the elaboration lane corrects: corrections/<id>.json beside the step journals' folder. orchestrator/core/corrections.py is the only reader and writer.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["formatVersion", "id", "createdAt", "updatedAt", "kind", "key", "need", "waiting", "status", "releasedAt", "attempts", "result", "carried"],
+  "properties": {
+    "formatVersion": {"const": 1},
+    "id": {"type": "string", "pattern": "^[0-9a-f]{16}$", "description": "The first 16 hex characters of the SHA-256 of the kind and the key."},
+    "createdAt": {"$ref": "#/definitions/moment"},
+    "updatedAt": {"$ref": "#/definitions/moment"},
+    "kind": {"enum": ["edge", "missing-work", "wrong-spec", "release"], "description": "edge: an existing Task builds the output and its dependency is missing. missing-work: nothing builds it. wrong-spec: text is wrong. release: finished code needs a release Task."},
+    "key": {"type": "object"},
+    "need": {"type": "object"},
+    "waiting": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/waiting"}, "description": "One row for each Task the problem concerns."},
+    "status": {"enum": ["open", "done", "failed"], "description": "open: no attempt has finished. Otherwise the outcome of the last finished attempt. It does not change while an attempt runs."},
+    "releasedAt": {"anyOf": [{"$ref": "#/definitions/moment"}, {"type": "null"}], "description": "When a supervisor start allowed a failed record one more attempt; null once that attempt starts."},
+    "attempts": {"type": "array", "items": {"$ref": "#/definitions/attempt"}, "description": "Every attempt, oldest first. Only the last can be unfinished, and it is resumed."},
+    "result": {"anyOf": [{"$ref": "#/definitions/result"}, {"type": "null"}]},
+    "carried": {"anyOf": [{"$ref": "#/definitions/carried"}, {"type": "null"}], "description": "Finished output the build lane had already authored for this problem."}
+  },
+  "allOf": [
+    {"if": {"properties": {"kind": {"const": "edge"}}}, "then": {"properties": {"key": {"$ref": "#/definitions/edge"}, "need": {"$ref": "#/definitions/outputNeed"}}}},
+    {"if": {"properties": {"kind": {"const": "missing-work"}}}, "then": {"properties": {"key": {"$ref": "#/definitions/missingWorkKey"}, "need": {"$ref": "#/definitions/outputNeed"}}}},
+    {"if": {"properties": {"kind": {"const": "wrong-spec"}}}, "then": {"properties": {"key": {"$ref": "#/definitions/wrongSpecKey"}, "need": {"$ref": "#/definitions/wrongSpecNeed"}}}},
+    {"if": {"properties": {"kind": {"const": "release"}}}, "then": {"properties": {"key": {"$ref": "#/definitions/releaseKey"}, "need": {"$ref": "#/definitions/releaseNeed"}}}}
+  ],
+  "definitions": {
+    "text": {"type": "string", "pattern": "\\S"},
+    "moment": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?\\+00:00$", "description": "UTC, ISO 8601."},
+    "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "path": {"type": "string", "pattern": "^/", "description": "An absolute path."},
+    "texts": {"type": "array", "items": {"$ref": "#/definitions/text"}, "uniqueItems": true},
+    "someTexts": {"type": "array", "items": {"$ref": "#/definitions/text"}, "uniqueItems": true, "minItems": 1},
+    "evidence": {"type": "array", "items": {"$ref": "#/definitions/path"}, "uniqueItems": true, "minItems": 1},
+    "repository": {"anyOf": [{"$ref": "#/definitions/text"}, {"type": "null"}], "description": "The repository that holds the output; null when none is known."},
+    "edge": {"type": "object", "additionalProperties": false, "required": ["consumer", "producer"], "properties": {"consumer": {"$ref": "#/definitions/text"}, "producer": {"$ref": "#/definitions/text"}}},
+    "missingWorkKey": {"type": "object", "additionalProperties": false, "required": ["repository", "matrixIds", "outputKey"], "properties": {"repository": {"$ref": "#/definitions/repository"}, "matrixIds": {"$ref": "#/definitions/texts"}, "outputKey": {"type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "description": "A short name of the output, reused from an open record for the same output."}}},
+    "wrongSpecKey": {"type": "object", "additionalProperties": false, "required": ["file", "textHash"], "properties": {"file": {"$ref": "#/definitions/path"}, "textHash": {"$ref": "#/definitions/digest"}}},
+    "releaseKey": {"type": "object", "additionalProperties": false, "required": ["repository", "tasks"], "properties": {"repository": {"$ref": "#/definitions/text"}, "tasks": {"$ref": "#/definitions/someTexts"}}},
+    "outputNeed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["output", "requiredStage", "matrixIds", "repository", "statement", "evidence"],
+      "properties": {
+        "output": {"$ref": "#/definitions/text"},
+        "requiredStage": {"enum": ["built", "published"]},
+        "matrixIds": {"$ref": "#/definitions/texts"},
+        "repository": {"$ref": "#/definitions/repository"},
+        "statement": {"$ref": "#/definitions/text"},
+        "evidence": {"$ref": "#/definitions/evidence"}
+      }
+    },
+    "wrongSpecNeed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "wrongText", "reason", "authority", "matrixIds", "evidence"],
+      "properties": {
+        "file": {"$ref": "#/definitions/path"},
+        "wrongText": {"$ref": "#/definitions/text", "description": "The exact wrong text."},
+        "reason": {"$ref": "#/definitions/text"},
+        "authority": {"type": "object", "additionalProperties": false, "required": ["path", "heading", "text"], "properties": {"path": {"$ref": "#/definitions/path"}, "heading": {"$ref": "#/definitions/text"}, "text": {"$ref": "#/definitions/text", "description": "The exact text that proves it wrong."}}},
+        "matrixIds": {"$ref": "#/definitions/texts"},
+        "evidence": {"$ref": "#/definitions/evidence"}
+      }
+    },
+    "releaseNeed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tasks", "output", "requiredStage", "matrixIds", "repository", "statement", "evidence"],
+      "properties": {
+        "tasks": {"$ref": "#/definitions/someTexts", "description": "The Tasks whose finished code the release publishes."},
+        "output": {"$ref": "#/definitions/text"},
+        "requiredStage": {"const": "published"},
+        "matrixIds": {"$ref": "#/definitions/texts"},
+        "repository": {"$ref": "#/definitions/text"},
+        "statement": {"$ref": "#/definitions/text"},
+        "evidence": {"$ref": "#/definitions/evidence"}
+      }
+    },
+    "waiting": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["task", "story", "blocking", "evidence", "recordedAt"],
+      "properties": {
+        "task": {"$ref": "#/definitions/text"},
+        "story": {"type": "string"},
+        "blocking": {"type": "boolean", "description": "Whether the Task waits for the correction."},
+        "evidence": {"$ref": "#/definitions/path"},
+        "recordedAt": {"$ref": "#/definitions/moment"}
+      }
+    },
+    "attempt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action", "tasks", "consumers", "inputs", "leftInputs", "startedAt", "finishedAt", "outcome", "detail", "journal"],
+      "properties": {
+        "action": {"enum": ["correct", "apply"], "description": "correct: the whole correction. apply: only the dependencies of waiting Tasks recorded after a result, with no agent."},
+        "tasks": {"$ref": "#/definitions/texts", "description": "The Tasks whose facts inputs covers."},
+        "consumers": {"$ref": "#/definitions/texts", "description": "The Tasks among them that waited for the correction."},
+        "inputs": {"$ref": "#/definitions/digest", "description": "The relevant inputs when the attempt started."},
+        "leftInputs": {"anyOf": [{"$ref": "#/definitions/digest"}, {"type": "null"}], "description": "The relevant inputs after what the attempt itself wrote; null when it wrote nothing they cover."},
+        "startedAt": {"$ref": "#/definitions/moment"},
+        "finishedAt": {"anyOf": [{"$ref": "#/definitions/moment"}, {"type": "null"}]},
+        "outcome": {"enum": ["done", "failed", null]},
+        "detail": {"type": "string"},
+        "journal": {"$ref": "#/definitions/path"}
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tasks", "stories", "edges", "files", "documents", "served"],
+      "properties": {
+        "tasks": {"$ref": "#/definitions/texts", "description": "The Tasks written."},
+        "stories": {"$ref": "#/definitions/texts", "description": "The Stories written."},
+        "edges": {"type": "array", "items": {"$ref": "#/definitions/edge"}, "uniqueItems": true, "description": "The dependencies written."},
+        "files": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["file", "before", "after"], "properties": {"file": {"$ref": "#/definitions/path"}, "before": {"anyOf": [{"$ref": "#/definitions/digest"}, {"type": "null"}]}, "after": {"$ref": "#/definitions/digest"}}}, "description": "Each changed file, with the SHA-256 of its content before (null when it did not exist) and after."},
+        "documents": {"type": "array", "items": {"$ref": "#/definitions/path"}, "uniqueItems": true, "description": "The specification and design documents that state the result."},
+        "served": {"$ref": "#/definitions/texts", "description": "The waiting Tasks that need nothing more: the dependency is in beads, or the Task needs none."}
+      }
+    },
+    "carried": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["draftTasks", "producers"],
+      "properties": {
+        "draftTasks": {"anyOf": [{"$ref": "#/definitions/path"}, {"type": "null"}], "description": "The accepted Tasks file, used instead of another decomposition."},
+        "producers": {"$ref": "#/definitions/texts", "description": "The Tasks already written, which need only their dependencies."}
+      }
+    }
+  }
+}
