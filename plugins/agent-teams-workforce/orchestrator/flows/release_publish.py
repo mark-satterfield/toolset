@@ -1,7 +1,8 @@
 """Publish a release's exact merged revision, and prove what the published version holds.
 
-``build:release-publish`` tests the merged commit in a detached worktree of its own, runs the
-stack's publish command there, checks the receipt it writes and then proves the release
+``build:release-publish`` tests the merged commit in one detached worktree and runs the stack's
+publish command in another, because a publish command needs a clean tree and installing and testing
+can leave files behind. It checks the receipt the command writes and then proves the release
 (``release_proof``). The publish command keeps its own lock, version and hash checks, and running
 it again on the same commit uploads nothing new, so a stopped step runs again safely. Only a proof
 completes the release. Without one, a further round starts from the integration branch as it is
@@ -40,13 +41,24 @@ UNPROVED: Final = "releaseUnproved"
 CLEANUP: Final = "releaseCleanup"
 """What of the release's worktrees and branches was left, one line each; nothing depends on it."""
 PUBLISH_SECONDS: Final = 1800.0
+TEST_PREFIX: Final = "publish-test"
 TREE_PREFIX: Final = "publish"
 WORKTREES: Final = ".worktrees"
 RECEIPT_TEXT: Final = ("checkedCommit", "package", "version", "domain", "domainOwner", "repository")
 OUTPUT_TAIL: Final = 4000
 
 
-def _publication_tree(run: StepRun, commit: str) -> Path:
+def _detached(run: StepRun, prefix: str, commit: str) -> Path:
+    """Name one of the step's detached worktrees of a commit.
+
+    Returns:
+        Its path; it need not exist.
+
+    """
+    return build_release.repository_of(run) / WORKTREES / f"{prefix}-{run.bead}-{commit}"
+
+
+def _checked_out(run: StepRun, prefix: str, commit: str) -> Path:
     """Check the exact merged commit out, detached, in a worktree of its own.
 
     Returns:
@@ -62,7 +74,7 @@ def _publication_tree(run: StepRun, commit: str) -> Path:
     run.tools.git(repository, ["fetch", "origin"], stage=STAGE)
     if commit not in release_proof.first_parents(run.tools, repository, base, STAGE):
         raise StepError(STAGE, OTHER_CAUSE, (f"{commit} is not on the first-parent history of origin/{base}",))
-    tree: Path = repository / WORKTREES / f"{TREE_PREFIX}-{run.bead}-{commit}"
+    tree: Path = _detached(run, prefix, commit)
     if not tree.exists():
         run.tools.git(repository, ["worktree", "add", "--detach", str(tree), commit], stage=STAGE)
     held: str = run.tools.git(tree, ["rev-parse", "HEAD"], stage=STAGE).stdout.strip()
@@ -151,7 +163,7 @@ def _failed_before(run: StepRun, commit: str, failed: dict[str, JsonValue]) -> b
     return again
 
 
-def _another_round(run: StepRun, tree: Path, facts: dict[str, JsonValue]) -> Completion:
+def _another_round(run: StepRun, commit: str, facts: dict[str, JsonValue]) -> Completion:
     """Start a further round from the integration branch as it is now, unless the last round ended the same way.
 
     Returns:
@@ -162,11 +174,12 @@ def _another_round(run: StepRun, tree: Path, facts: dict[str, JsonValue]) -> Com
     if latest(run, UNPROVED) == facts:
         base: str = check_type(latest(run, "defaultBranch"), str)
         reason: str = f"{run.bead} published nothing that holds its code, twice on the same inputs: {facts}"
+        tree: Path = _checked_out(run, TREE_PREFIX, commit)
         until: Hold = {"worktree": str(tree), "refs": [f"refs/remotes/origin/{base}", "refs/tags"]}
         build_hooks.hold(run, "release-held", StepError(STAGE, OTHER_CAUSE, (reason,)), reason, until)
     number: int = check_type(latest(run, build_release.ROUND), int)
     return Completion(
-        artifacts=(value_artifact(UNPROVED, facts), *_cleaned(run, tree, number)),
+        artifacts=(value_artifact(UNPROVED, facts), *_cleaned(run, commit, number)),
         add=(StepGroup((build_release.first_step(number + 1),)),),
     )
 
@@ -187,10 +200,9 @@ def publish(run: StepRun) -> Completion:
     """
     commit: str = check_type(latest(run, build_release.MERGE), str)
     command, test = build_release.commands_of(run)
-    tree: Path = _publication_tree(run, commit)
     failed: dict[str, JsonValue] | None = build_release.tested(
         run,
-        tree,
+        _checked_out(run, TEST_PREFIX, commit),
         test,
         run.context.work / "build" / str(run.step["id"]),
     )
@@ -200,8 +212,8 @@ def publish(run: StepRun) -> Completion:
         raise StepError(STAGE, OTHER_CAUSE, (reason, str(failed["evidence"])))
     if failed is not None:
         facts: dict[str, JsonValue] = {"reason": "tests", "version": released["version"], "commit": commit}
-        return _another_round(run, tree, facts)
-    receipt: dict[str, JsonValue] = _published(run, tree, commit, command)
+        return _another_round(run, commit, facts)
+    receipt: dict[str, JsonValue] = _published(run, _checked_out(run, TREE_PREFIX, commit), commit, command)
     wanted: release_proof.Wanted = release_proof.Wanted(
         package=build_release.package_of(run.context),
         distribution=check_type(released["distribution"], str),
@@ -219,35 +231,41 @@ def publish(run: StepRun) -> Completion:
             "commit": commit,
             "tag": tags.get(taken),
         }
-        return _another_round(run, tree, unproved)
+        return _another_round(run, commit, unproved)
     number: int = check_type(latest(run, build_release.ROUND), int)
     return Completion(
         artifacts=(
             value_artifact(release_proof.RELEASE, json_object(proof)),
             value_artifact("publicationReceipt", receipt),
-            *_cleaned(run, tree, number),
+            *_cleaned(run, commit, number),
         ),
     )
 
 
-def _cleaned(run: StepRun, tree: Path, number: int) -> tuple[ValueArtifact, ...]:
-    """Remove the publication worktree, and this round's release worktree and branches once they hold nothing unmerged.
+def _cleaned(run: StepRun, commit: str, number: int) -> tuple[ValueArtifact, ...]:
+    """Remove this round's worktrees, and its branches once they hold nothing unmerged.
 
-    The shepherd of a merged pull request removes them too, so what is already gone is no problem,
-    and nothing here fails the step.
+    The two detached worktrees hold a merged commit and what its commands generated, so they are
+    removed with what they generated. The shepherd of a merged pull request removes the release
+    worktree and its branches too, so what is already gone is no problem, and nothing here fails the step.
 
     Returns:
         What could not be removed, when anything could not.
 
     """
     repository: Path = build_release.repository_of(run)
-    removed: CommandResult = run.tools.command(
-        ["git", "worktree", "remove", str(tree)],
-        stage=STAGE,
-        cwd=repository,
-        check=False,
-    )
-    left: list[JsonValue] = [f"{tree}: {removed.stderr.strip()}"] if removed.exit else []
+    trees: list[Path] = [_detached(run, prefix, commit) for prefix in (TEST_PREFIX, TREE_PREFIX)]
+    removals: list[CommandResult] = [
+        run.tools.command(
+            ["git", "worktree", "remove", "--force", str(tree)],
+            stage=STAGE,
+            cwd=repository,
+            check=False,
+        )
+        for tree in trees
+        if tree.is_dir()
+    ]
+    left: list[JsonValue] = [removal.stderr.strip() for removal in removals if removal.exit]
     name: str = str(run.bead) if number == 1 else f"{run.bead}-{number}"
     release: Path = repository / WORKTREES / f"{build_release.TREE_PREFIX}-{name}-{repository.name}"
     if release.is_dir():
@@ -259,7 +277,8 @@ def _release_removed(run: StepRun, repository: Path, release: Path, branch: str)
     """Remove one release worktree and its branches.
 
     ``gitutils`` removes them when their pull request merged and holds all of them. A release that
-    needed no pull request has none, and its branch adds nothing to the integration branch.
+    needed no pull request has none: its branch adds nothing to the integration branch, and its
+    checks committed every change, so only what its commands generated is left in its worktree.
 
     Returns:
         What could not be removed.
@@ -274,7 +293,10 @@ def _release_removed(run: StepRun, repository: Path, release: Path, branch: str)
         return check_type(result["failures"], list[JsonValue])
     if result["pr"] is not None:
         return [f"{release}: {result['notes']} {result['failures']}"]
-    commands: list[list[str]] = [["worktree", "remove", str(release)], ["branch", "-D", branch]]
+    commands: list[list[str]] = [
+        ["worktree", "remove", "--force", str(release)],
+        ["branch", "-D", branch],
+    ]
     results = (run.tools.command(["git", *removal], stage=STAGE, cwd=repository, check=False) for removal in commands)
     failed = next((done for done in results if done.exit), None)
     return [] if failed is None else [f"{release}: {failed.stderr.strip()}"]

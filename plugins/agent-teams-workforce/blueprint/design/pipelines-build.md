@@ -522,8 +522,9 @@ never a deployment, and nothing here waits for a Story.
    step, and the next dispatch opens a new one. When the integration branch already holds everything the
    release would add, none is opened and that branch's commit is released.
 5. **Publication.** The merge commit must be on the integration branch's first-parent history, and the
-   merged pull request must have held the tested head. A detached worktree at exactly that commit runs the
-   suite and then the stack's one `publish` command, and its receipt is checked.
+   merged pull request must have held the tested head. The suite runs in one
+   detached worktree at exactly that commit, and the stack's one `publish` command in another, which is
+   clean. The receipt it writes is checked.
 6. **Proof.** A release is proved only when the remote's `v<version>` tag is on the integration branch's
    first-parent history, declares that version of that package and contains the merge commit, and
    CodeArtifact reports the version Published now. The newest such version is recorded as
