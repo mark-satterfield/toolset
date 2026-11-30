@@ -64,6 +64,7 @@ from bead_metadata import (
     ARG_ACCEPTANCE_CRITERIA,
     ARG_DECISION_IDS,
     ARG_DEFINITION_OF_DONE,
+    ARG_RELEASES_PACKAGE,
     ARG_REQUIREMENT_IDS,
     ARG_SPEC_PATHS,
     ARG_SPEC_SECTIONS,
@@ -93,11 +94,12 @@ from matrix_contract import (
     KIND_INFRASTRUCTURE,
     KIND_STACK,
     NO_BUILD_ORDER_KINDS,
+    REL_DISTRIBUTED_AS,
     Entry,
     EntryId,
     family_kinds,
 )
-from matrixstore import Matrix, as_entry_id, kind_of, matrix_path, shared_matrix
+from matrixstore import ATTR_REPOSITORY, Matrix, as_entry_id, kind_of, matrix_path, shared_matrix
 from matrixtraverse import authority_holder, build_home, capabilities
 
 #: The surfaces a Task may declare; anything else is dropped.
@@ -133,6 +135,9 @@ SIZE_KEYS: Final[tuple[str, ...]] = (
 PRODUCERS: Final = "producers"
 #: The required stage of a producer the consumer builds against without its publication or deployment.
 STAGE_BUILT: Final = "built"
+STAGE_PUBLISHED: Final = "published"
+ATTR_COMMANDS: Final = "commands"
+"""The stack attribute that maps a command name (deploy, publish, test) to its command line."""
 
 #: The slug of an artifact whose item name yields no slug characters; a slug, not an artifact kind.
 _FALLBACK_ARTIFACT_SLUG: Final[str] = "page"
@@ -598,6 +603,8 @@ class Task:
     """The other Epics' Tasks that build an item the Task cites or one such item requires
     (``buildowner.owner_blockers``); each is also in ``blocked_by_external``."""
     build_prerequisites: JsonObject = field(default_factory=dict)
+    releases_package: str | None = None
+    """The matrix id of the package the Task releases (:func:`settle_release`)."""
     events: list[str] = field(default_factory=list)
     """Each event the Task cites, as :func:`event_text` renders it."""
     infrastructure: bool = False
@@ -611,6 +618,7 @@ class Task:
         check_type(self.adds_to_entries, list[str], collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
         check_type(self.owner_blockers, list[str], collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
         check_type(self.build_prerequisites, JsonObject, collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
+        check_type(self.releases_package, str | None, collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
         check_type(self.events, list[str], collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
         check_type(self.key, str, collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
         check_type(self.repo_path, str, collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
@@ -1378,6 +1386,7 @@ class _TaskDocument:
     reuses: str | None
     blocked_by_external: tuple[str, ...]
     build_prerequisites: JsonObject
+    releases_package: str | None
     kind: str
 
     def __post_init__(self) -> None:
@@ -1419,6 +1428,117 @@ def _producer_tasks(prerequisites: JsonObject) -> list[str]:
 
     """
     return [check_type(row["task"], str) for row in _producer_rows(prerequisites)]
+
+
+def released_package(matrix: Matrix, repository: str) -> str | None:
+    """Name the package a repository's stacks publish.
+
+    Args:
+        matrix: The matrix.
+        repository: The repository name.
+
+    Returns:
+        The matrix id of the package a stack with a ``publish`` command is distributed as (the
+        repository's own name under ``package:`` when it records none), or None when no stack
+        of the repository publishes.
+
+    """
+    publishing: list[Entry] = [
+        stack
+        for stack in matrix.entries((KIND_STACK,))
+        if stack.attributes.get(ATTR_REPOSITORY) == repository
+        and isinstance(commands := stack.attributes.get(ATTR_COMMANDS), dict)
+        and commands.get("publish")
+    ]
+    packages: list[str] = [
+        relationship.end for stack in publishing for relationship in matrix.outgoing(stack.id, (REL_DISTRIBUTED_AS,))
+    ]
+    if packages:
+        return packages[0]
+    return f"package:{repository}" if publishing else None
+
+
+def settle_release(tasks: list[Task], package: str | None) -> None:
+    """Give a Story whose repository publishes a package exactly one Task that releases it, last of all.
+
+    The release Task is the final Task (one no other Task of the Story depends on) the Tasks file
+    names, else the last final Task in build order. It is made to depend on every other final Task,
+    so it follows every Task of the Story; a final Task has no dependent, so no edge closes a cycle.
+    A repository that publishes nothing has no release Task. What this changes from the Tasks
+    file is a warning.
+
+    Args:
+        tasks: The Story's Tasks in build order, changed in place; the release Task becomes the last.
+        package: The matrix id of the package the repository publishes, or None.
+
+    """
+    named: list[Task] = [task for task in tasks if task.releases_package]
+    for task in named:
+        task.releases_package = None
+    if package is None or not tasks:
+        _WARNINGS.extend(f"{task.key} releases no package: its repository publishes none" for task in named)
+        return
+    followed: set[str] = {key for task in tasks for key in task.depends_on}
+    final: list[Task] = [task for task in tasks if task.key not in followed]
+    release: Task = next((task for task in final if task in named), final[-1])
+    missing: list[str] = [task.key for task in final if task is not release]
+    release.releases_package = package
+    release.depends_on.extend(missing)
+    tasks.remove(release)
+    tasks.append(release)
+    if missing or [task.key for task in named] != [release.key]:
+        _WARNINGS.append(
+            f"{release.key} releases {package} after every other Task of its Story"
+            + (f"; it now depends on {', '.join(missing)}" if missing else ""),
+        )
+
+
+def _published_row(row: dict[str, JsonValue]) -> bool:
+    return row.get("requiredStage") == STAGE_PUBLISHED
+
+
+@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
+def published_producer_stories(tasks: list[Task]) -> list[str]:
+    """Name the producer Stories of every ``published`` prerequisite the Tasks declare.
+
+    Returns:
+        The Story ids, sorted, each once.
+
+    """
+    return sorted({
+        check_type(row["story"], str)
+        for task in tasks
+        for row in _producer_rows(task.build_prerequisites)
+        if _published_row(row)
+    })
+
+
+@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
+def wait_for_releases(tasks: list[Task], releases: Mapping[str, str]) -> None:
+    """Make each Task wait for the Task that releases a package it needs, not for a Task that only builds it.
+
+    The prerequisite rows keep the producer they name: they are evidence of what is consumed.
+
+    Args:
+        tasks: The Tasks about to be written; their blockers are changed in place.
+        releases: Producer Story -> the Task of it that releases its package.
+
+    """
+    for task in tasks:
+        moved: dict[str, str] = {
+            check_type(row["task"], str): releases[check_type(row["story"], str)]
+            for row in _producer_rows(task.build_prerequisites)
+            if _published_row(row) and row["story"] in releases
+        }
+        kept: set[str] = {
+            check_type(row["task"], str) for row in _producer_rows(task.build_prerequisites) if not _published_row(row)
+        }.union(task.owner_blockers)
+        task.blocked_by_external = list(
+            dict.fromkeys([
+                *(found for found in task.blocked_by_external if found not in moved or found in kept),
+                *moved.values(),
+            ]),
+        )
 
 
 def _built_row(row: dict[str, JsonValue]) -> bool:
@@ -1565,6 +1685,7 @@ def _task_document(value: JsonObject) -> _TaskDocument:
         reuses=check_type(reuses, str).strip() or None if reuses is not None else None,
         blocked_by_external=_task_strings(value.get("blockedByExternal")),
         build_prerequisites=check_type(value.get("buildPrerequisites") or {}, dict[str, JsonValue]),
+        releases_package=check_type(value.get(ARG_RELEASES_PACKAGE) or "", str).strip() or None,
         kind=check_type(value.get("type") or "", str).strip().casefold(),
     )
 
@@ -1616,6 +1737,7 @@ def _read_task(key: str, t: _TaskDocument, sources: _TaskSources) -> Task:
         adds_to_entries=added,
         owner_blockers=owners,
         build_prerequisites=t.build_prerequisites,
+        releases_package=t.releases_package,
         events=list(dict.fromkeys(sources.events[item] for item in t.requirement_ids if item in sources.events)),
         decision_ids=list(t.decision_ids) or list(sources.options.story_decision_ids),
         surfaces=surfaces,

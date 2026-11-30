@@ -77,8 +77,12 @@
               "type": "string"
             }
           },
+          "releasesPackage": {
+            "description": "The matrix id of the package (package:<name>) this Task releases, on the one Task of a Story whose stack publishes a package that merges and publishes it, after every other Task of the Story; null or absent on every other Task.",
+            "type": ["string", "null"]
+          },
           "buildPrerequisites": {
-            "description": "Structured real external producer stages required before this Task can execute its suite; each producer Task becomes a blocker of this Task. `built` only for a producer in the same repository; a producer in another repository is `published` or `deployed`. Evidence is an absolute existing artifact path. Include closed producer Tasks whose Story still needs publication or deployment; do not infer either from Task closure.",
+            "description": "Structured real external producer stages required before this Task can execute its suite; each producer Task becomes a blocker of this Task. `built` only for a producer in the same repository; a producer in another repository is `published`, and the Task waits for the Task that releases its package. Evidence is an absolute existing artifact path. A test of deployed resources runs at the Story's deployment and is never a prerequisite.",
             "type": "object", "additionalProperties": false, "required": ["producers"],
             "properties": {"producers": {"$ref": "../../pipeline-contracts/schemas/build-prerequisites.schema.json#/properties/producers"}}
           },

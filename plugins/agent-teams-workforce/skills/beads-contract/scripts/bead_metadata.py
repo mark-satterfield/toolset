@@ -16,7 +16,7 @@ type JsonValue = str | int | float | bool | list[JsonValue] | dict[str, JsonValu
 type JsonObject = dict[str, JsonValue]
 
 #: SHA-256 of the schema text this module was generated from.
-SCHEMA_SHA256: Final[str] = "95c3bbea23f77a578d776434925aa07f1fd04516c93e0fd80dfb5e2fdb07b75f"
+SCHEMA_SHA256: Final[str] = "48ff1a8c15e14739ba4af8ec9a755ffeac60dc31239cfc713894055f3ff3e022"
 
 #: The literal a producer writes for an undecided -or-unknown contract value; read as None.
 UNKNOWN: Final[str] = "unknown"
@@ -129,10 +129,14 @@ KEY_REQUIREMENT_IDS: Final[str] = "requirement_ids"
 #: JSON array of the matrix ids the Task states: its stack, the entries it builds and the shared capabilities it
 #: uses. The build passes them to `atw-matrix uses --ids` and `atw-matrix check-reuse --ids`.
 KEY_MATRIX_ELEMENTS: Final[str] = "matrix_elements"
-#: JSON object with producers: actual Task ids, parent Story ids, requiredStage built, published or deployed,
-#: consumed output and absolute evidence artifact paths. The build selector validates actual producer stages
-#: before dispatch. Missing on older Tasks means unknown, not ready evidence.
+#: JSON object with producers: actual Task ids, parent Story ids, requiredStage built or published (a Task
+#: written earlier may hold deployed), consumed output and absolute evidence artifact paths. It is evidence: the
+#: Task's blocks edges are what it waits for.
 KEY_BUILD_PREREQUISITES: Final[str] = "build_prerequisites"
+#: The matrix id of the package (package:<name>) this Task releases. Its build merges the finished library code
+#: through a pull request, publishes it and closes only when the publication is proved. Absent on every other
+#: Task. A Task that needs the published package depends on this Task.
+KEY_RELEASES_PACKAGE: Final[str] = "releases_package"
 #: JSON array of architecture view paths (relative to the arc42 folder, #<heading> for part of a view) the item
 #: was designed against.
 KEY_DECISION_IDS: Final[str] = "decision_ids"
@@ -252,6 +256,7 @@ ARG_DEFINITION_OF_DONE: Final[str] = "definitionOfDone"
 ARG_REQUIREMENT_IDS: Final[str] = "requirementIds"
 ARG_MATRIX_ELEMENTS: Final[str] = "matrix_elements"
 ARG_BUILD_PREREQUISITES: Final[str] = "buildPrerequisites"
+ARG_RELEASES_PACKAGE: Final[str] = "releasesPackage"
 ARG_DECISION_IDS: Final[str] = "decisionIds"
 ARG_SURFACES: Final[str] = "surfaces"
 ARG_TEST_STRATEGY: Final[str] = "testStrategy"
@@ -272,6 +277,7 @@ CONTRACT_SCHEMA: Final[tuple[tuple[str, str, ContractKind], ...]] = (
     (KEY_REQUIREMENT_IDS, ARG_REQUIREMENT_IDS, KIND_LIST),
     (KEY_MATRIX_ELEMENTS, ARG_MATRIX_ELEMENTS, KIND_LIST),
     (KEY_BUILD_PREREQUISITES, ARG_BUILD_PREREQUISITES, KIND_OBJECT_OR_UNKNOWN),
+    (KEY_RELEASES_PACKAGE, ARG_RELEASES_PACKAGE, KIND_TEXT),
     (KEY_DECISION_IDS, ARG_DECISION_IDS, KIND_LIST),
     (KEY_SURFACES, ARG_SURFACES, KIND_LIST_OR_UNKNOWN),
     (KEY_TEST_STRATEGY, ARG_TEST_STRATEGY, KIND_OBJECT_OR_UNKNOWN),
@@ -386,6 +392,7 @@ CONTRACT_KEYS: Final[tuple[str, ...]] = (
     KEY_REQUIREMENT_IDS,
     KEY_MATRIX_ELEMENTS,
     KEY_BUILD_PREREQUISITES,
+    KEY_RELEASES_PACKAGE,
     KEY_DECISION_IDS,
     KEY_SURFACES,
     KEY_TEST_STRATEGY,
@@ -502,6 +509,7 @@ class BeadMetadata(TypedDict, total=False):
     requirement_ids: str
     matrix_elements: str
     build_prerequisites: str
+    releases_package: str
     decision_ids: str
     surfaces: str
     test_strategy: str
@@ -580,6 +588,7 @@ class BuildContract(TypedDict, total=False):
     requirementIds: list[str]
     matrix_elements: list[str]
     buildPrerequisites: JsonObject | None
+    releasesPackage: str
     decisionIds: list[str]
     surfaces: list[str] | None
     testStrategy: JsonObject | None

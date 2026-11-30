@@ -493,7 +493,13 @@
       "$ref": "#/$defs/JsonObjectText",
       "x-groups": ["CONTRACT_KEYS"],
       "x-contract": {"argument": "buildPrerequisites", "kind": "object-or-unknown"},
-      "description": "JSON object with producers: actual Task ids, parent Story ids, requiredStage built, published or deployed, consumed output and absolute evidence artifact paths. The build selector validates actual producer stages before dispatch. Missing on older Tasks means unknown, not ready evidence."
+      "description": "JSON object with producers: actual Task ids, parent Story ids, requiredStage built or published (a Task written earlier may hold deployed), consumed output and absolute evidence artifact paths. It is evidence: the Task's blocks edges are what it waits for."
+    },
+    "releases_package": {
+      "type": "string",
+      "x-groups": ["CONTRACT_KEYS"],
+      "x-contract": {"argument": "releasesPackage", "kind": "text"},
+      "description": "The matrix id of the package (package:<name>) this Task releases. Its build merges the finished library code through a pull request, publishes it and closes only when the publication is proved. Absent on every other Task. A Task that needs the published package depends on this Task."
     },
     "decision_ids": {
       "$ref": "#/$defs/JsonList",

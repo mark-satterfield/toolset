@@ -145,6 +145,7 @@
               }
             },
             "buildPrerequisites": {"type": ["object", "null"]},
+            "releasesPackage": {"type": "string"},
             "decisionIds": {
               "type": "array",
               "items": {

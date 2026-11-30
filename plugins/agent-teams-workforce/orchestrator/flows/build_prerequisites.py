@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 from orchestrator.core import portfolio_bootstrap  # ruff: ignore[unused-import] - Install shared contract paths.
 
@@ -21,9 +21,7 @@ from orchestrator.core import portfolio_bootstrap  # ruff: ignore[unused-import]
 import beadgraph
 import beads_contract
 from bead_metadata import KEY_REPO_PATH
-from matrixstore import Matrix, as_entry_id
 from step_journal_contract import BeadId
-from story_deploy_args import VERIFIED_STATUSES
 from typeguard import check_type
 
 from orchestrator.core import step_journal
@@ -45,172 +43,8 @@ from orchestrator.flows.build_state import (
 if TYPE_CHECKING:
     from finding_contract import FindingKind
 
-
-def _completed_facts(path: Path) -> dict[str, JsonValue]:
-    """Read facts only from a completed and closed producer Story journal.
-
-    Args:
-        path: Canonical producer journal.
-
-    Returns:
-        Recorded facts, or an empty mapping while completion is unproven.
-
-    """
-    if not path.is_file():
-        return {}
-    steps = list(step_journal.steps_in_order(step_journal.read_journal(path)))
-    if not steps or any(step["status"] != "done" for step in steps):
-        return {}
-    facts: dict[str, JsonValue] = {
-        artifact["name"]: artifact["value"]
-        for step in steps
-        for artifact in step["artifacts"]
-        if artifact["kind"] == "value"
-    }
-    return facts if facts.get("closed") is True else {}
-
-
-class StorySnapshot:
-    """Completed producer Story facts, each journal read at most once within one query.
-
-    A snapshot belongs to one diagnosis, readiness check or candidate listing and is dropped
-    with it, so a later query always rereads the journals and sees new publication or
-    deployment receipts.
-    """
-
-    def __init__(self, directory: Path) -> None:
-        """Bind the canonical journal directory.
-
-        Args:
-            directory: Canonical journals directory.
-
-        """
-        self._directory: Path = directory
-        self._facts: dict[str, dict[str, JsonValue]] = {}
-
-    def facts(self, story: str) -> dict[str, JsonValue]:
-        """Read one Story's completed facts, reusing an earlier read in this query.
-
-        Args:
-            story: The producer Story's bead id.
-
-        Returns:
-            Its completed and closed facts, or an empty mapping while completion is unproven.
-
-        """
-        if story not in self._facts:
-            self._facts[story] = _completed_facts(_journal(self._directory, story))
-        return self._facts[story]
-
-
-def _deployment_in(facts: dict[str, JsonValue]) -> bool:
-    """Require actual verified stacks in completed Story facts.
-
-    Returns:
-        Whether the facts record nonempty successfully verified stacks.
-
-    """
-    stacks: JsonValue = facts.get("stacks")
-    return (
-        isinstance(stacks, list)
-        and bool(stacks)
-        and all(isinstance(stack, dict) and stack.get("status") in VERIFIED_STATUSES for stack in stacks)
-    )
-
-
-def _publication_in(facts: dict[str, JsonValue]) -> bool:
-    """Require a package availability receipt for the exact published commit.
-
-    Returns:
-        Whether the facts hold a complete CodeArtifact availability receipt for ``publishedHead``.
-
-    """
-    receipt: JsonValue = facts.get("packagePublication")
-    if not isinstance(receipt, dict) or receipt.get("available") is not True:
-        return False
-    fields: tuple[str, ...] = ("checkedCommit", "package", "version", "domain", "domainOwner", "repository")
-    if not all(isinstance(receipt.get(key), str) and bool(receipt.get(key)) for key in fields):
-        return False
-    return receipt.get("checkedCommit") == facts.get("publishedHead")
-
-
-def _delivered_in(facts: dict[str, JsonValue], stage: Literal["built", "published", "deployed"]) -> bool:
-    """Select the exact delivery evidence a stage requires from completed Story facts.
-
-    Returns:
-        Whether the requested delivery stage has evidence; built is checked by the Task reader.
-
-    Raises:
-        ValueError: If the stage is outside the shared contract.
-
-    """
-    if stage == "built":
-        return True
-    if stage == "published":
-        return _publication_in(facts)
-    if stage == "deployed":
-        return _deployment_in(facts)
-    message: str = f"Unknown prerequisite stage: {stage}"
-    raise ValueError(message)
-
-
-def deployment_verified(path: Path) -> bool:
-    """Require actual verified stacks, independently of package publication.
-
-    Args:
-        path: Canonical producer journal.
-
-    Returns:
-        Whether completed delivery records nonempty successfully verified stacks.
-
-    """
-    return _deployment_in(_completed_facts(path))
-
-
-def publication_verified(path: Path) -> bool:
-    """Require an explicit observation that the committed package version is available.
-
-    Args:
-        path: Canonical producer journal.
-
-    Returns:
-        Whether the completed Story recorded a matching CodeArtifact availability receipt.
-
-    """
-    return _publication_in(_completed_facts(path))
-
-
-def delivery_verified(path: Path, stage: Literal["built", "published", "deployed"]) -> bool:
-    """Select the exact producer evidence required by a consumer.
-
-    Args:
-        path: Canonical producer journal.
-        stage: Declared dependency stage; built is checked by the Task reader.
-
-    Returns:
-        Whether the requested delivery stage has evidence.
-
-    """
-    if stage == "built":
-        return True
-    return _delivered_in(_completed_facts(path), stage)
-
-
-def _delivered(producer: dict[str, JsonValue], snapshot: StorySnapshot) -> bool:
-    """Select delivery evidence for one validated producer row.
-
-    Args:
-        producer: Declared producer.
-        snapshot: This query's Story facts.
-
-    Returns:
-        Whether its delivery stage is evidenced.
-
-    """
-    stage = check_type(producer["requiredStage"], Literal["built", "published", "deployed"])
-    if stage == "built":
-        return True
-    return _delivered_in(snapshot.facts(check_type(producer["story"], str)), stage)
+DEPLOYED = "deployed"
+"""The stage of a producer row that a test of deployed resources needs; no new row names it."""
 
 
 def prerequisites_for_record(record: object) -> list[dict[str, JsonValue]]:
@@ -252,21 +86,19 @@ class WaitCycleError(ValueError):
 
     def __init__(self, cycle: tuple[str, ...]) -> None:
         """Keep the cycle's bead ids, first id repeated last, as the error's evidence."""
-        super().__init__(f"Unschedulable prerequisite Task/Story completion cycle: {' -> '.join(cycle)}")
+        super().__init__(f"Unschedulable prerequisite Task completion cycle: {' -> '.join(cycle)}")
         self.cycle = cycle
 
 
-def validate_wait_graph(records: object, waits: object, scheduling: object = None) -> None:
-    """Reject Task/Story completion cycles from a current snapshot and pending waits.
+def validate_wait_graph(records: object, waits: object) -> None:
+    """Reject Task completion cycles from a current snapshot and pending waits.
 
     Args:
         records: Current normalized tracker records.
         waits: Canonically validated pending waits, including the proposed wait.
-        scheduling: Optional actual host Task-to-blocking-Story scheduling edges.
 
     Raises:
-        WaitCycleError: Actual Task blockers and required Story deployment stages form a cycle.
-        ValueError: A wait names no existing evidence or a scheduling edge is not Task to Story.
+        WaitCycleError: Actual Task blockers and the producer Tasks of the waits form a cycle.
 
     """
     rows: list[dict[str, JsonValue]] = check_type(records, list[dict[str, JsonValue]])
@@ -278,20 +110,8 @@ def validate_wait_graph(records: object, waits: object, scheduling: object = Non
         if task.closed:
             continue
         edges[task.id] = {blocker for blocker in task.blockers if blocker in beads and not beads[blocker].closed}
-        if task.parent is not None:
-            edges.setdefault(task.parent, set()).add(task.id)
     for wait in pending_waits:
         _add_wait_edges(graph, edges, wait)
-    for task_id, story_id in check_type(scheduling or {}, dict[str, str]).items():
-        if (
-            task_id not in beads
-            or story_id not in beads
-            or beads[task_id].kind != "task"
-            or beads[story_id].kind != "story"
-        ):
-            message: str = f"Invalid actual scheduling relationship: {task_id} -> {story_id}"
-            raise ValueError(message)
-        edges.setdefault(task_id, set()).add(story_id)
     try:
         TopologicalSorter(edges).prepare()
     except CycleError as error:
@@ -299,12 +119,7 @@ def validate_wait_graph(records: object, waits: object, scheduling: object = Non
 
 
 def _add_wait_edges(graph: beadgraph.Graph, edges: dict[str, set[str]], wait: dict[str, JsonValue]) -> None:
-    """Validate one pending real consumer before adding its delivery-stage edges.
-
-    Raises:
-        StepError: A closed producer cannot complete missing historical delivery evidence.
-
-    """
+    """Validate one pending real consumer before adding an edge to each producer Task it waits for."""
     consumer: str = check_type(wait["task"], str)
     if (consumer in graph.beads and graph.beads[consumer].closed) or wait.get("elaboration") is not None:
         # An Epic's elaboration never waits on a build, so a wait for one adds no completion edge.
@@ -314,27 +129,33 @@ def _add_wait_edges(graph: beadgraph.Graph, edges: dict[str, set[str]], wait: di
     _validate_producers(graph, consumer, producers)
     for producer in producers:
         story: beadgraph.Bead = graph.beads[check_type(producer["story"], str)]
-        if producer["requiredStage"] != "built" and story.closed:
-            stage: str = "build:prerequisites-diagnosed"
-            message: str = (
-                f"Closed producer Story {story.id} has no verified delivery evidence; "
-                "history cannot be republished or redeployed as pending work"
-            )
-            raise StepError(stage, OTHER_CAUSE, (message,))
         _validate_repository_ownership(graph, graph.beads[consumer], story)
     edges.setdefault(consumer, set()).update(
-        check_type(producer["story"] if producer["requiredStage"] != "built" else producer["task"], str)
-        for producer in producers
+        check_type(producer["task"], str) for producer in producers if _unfinished(graph, producer)
     )
 
 
-def _active_waits(graph: beadgraph.Graph, directory: Path, snapshot: StorySnapshot) -> list[JsonValue]:
+def _unfinished(graph: beadgraph.Graph, producer: dict[str, JsonValue]) -> bool:
+    """Tell whether a producer still holds its consumer.
+
+    A finished Task's work is available at once, whatever the state of its Story: the consumer's
+    build brings in its commit, and a Task that releases a package closes only when the publication
+    is proved. Tests of deployed resources run at the Story's deployment, so a ``deployed`` row
+    never holds a Task.
+
+    Returns:
+        True for a ``built`` or ``published`` producer whose Task is open.
+
+    """
+    return producer["requiredStage"] != DEPLOYED and not graph.beads[check_type(producer["task"], str)].closed
+
+
+def _active_waits(graph: beadgraph.Graph, directory: Path) -> list[JsonValue]:
     """Read pending journal waits, excluding completed producer stages and historical waits.
 
     Args:
         graph: A current tracker snapshot.
         directory: Canonical journals directory.
-        snapshot: This diagnosis's producer Story facts.
 
     Returns:
         The currently unresolved structured waits from real open consumer Tasks.
@@ -358,15 +179,11 @@ def _active_waits(graph: beadgraph.Graph, directory: Path, snapshot: StorySnapsh
         ]
         if saved:
             wait: dict[str, JsonValue] = check_type(saved[-1], dict[str, JsonValue])
-            waits.append(_unresolved_wait(graph, snapshot, wait))
+            waits.append(_unresolved_wait(graph, wait))
     return [wait for wait in waits if isinstance(wait, dict) and wait["producers"]]
 
 
-def _unresolved_wait(
-    graph: beadgraph.Graph,
-    snapshot: StorySnapshot,
-    wait: dict[str, JsonValue],
-) -> dict[str, JsonValue]:
+def _unresolved_wait(graph: beadgraph.Graph, wait: dict[str, JsonValue]) -> dict[str, JsonValue]:
     """Retain only producer stages that current facts have not established.
 
     Returns:
@@ -377,70 +194,8 @@ def _unresolved_wait(
     _validate_producers(graph, check_type(wait["task"], str), producers)
     return {
         **wait,
-        "producers": [
-            producer
-            for producer in producers
-            if (
-                not graph.beads[check_type(producer["task"], str)].closed
-                or (producer["requiredStage"] != "built" and not _delivered(producer, snapshot))
-            )
-        ],
+        "producers": [producer for producer in producers if _unfinished(graph, producer)],
     }
-
-
-def producer_candidates(
-    graph: beadgraph.Graph,
-    matrix: Matrix,
-    stacks: set[str],
-    journals: Path,
-    exclude: str,
-) -> list[JsonValue]:
-    """Keep real Tasks, including closed Tasks whose producer Story has not delivered its output.
-
-    Args:
-        graph: A current tracker snapshot.
-        matrix: Current matrix relationships.
-        stacks: The supplied own and upstream stack ids.
-        journals: Canonical journal directory.
-        exclude: The consumer Task to leave out, or an empty string.
-
-    Returns:
-        Matching Tasks with their actual parent Story and distinct delivery evidence.
-
-    """
-    candidates: list[JsonValue] = []
-    snapshot: StorySnapshot = StorySnapshot(journals)
-    for record in graph.records:
-        bead: beadgraph.Bead = beadgraph.bead_of(record)
-        if bead.kind != "task" or bead.id == exclude:
-            continue
-        elements: list[str] = list(beads_contract.read_contract(record).get("matrix_elements", []))
-        if not any(_in_stacks(matrix, element, stacks) for element in elements):
-            continue
-        story: beadgraph.Bead | None = next((held for held in graph.ancestors(bead.id) if held.kind == "story"), None)
-        facts: dict[str, JsonValue] = {} if story is None else snapshot.facts(story.id)
-        candidates.append({
-            "task": bead.id,
-            "title": bead.title,
-            "status": bead.status,
-            "elements": list(elements),
-            "story": None if story is None else story.id,
-            "storyStatus": None if story is None else story.status,
-            "publicationVerified": story is not None and _publication_in(facts),
-            "deploymentVerified": story is not None and _deployment_in(facts),
-        })
-    return candidates
-
-
-def _in_stacks(matrix: Matrix, element: str, stacks: set[str]) -> bool:
-    """Tell whether a stated entry is in one of the supplied stacks.
-
-    Returns:
-        Whether this entry or its containing stack was supplied.
-
-    """
-    entry = matrix.find(as_entry_id(element))
-    return entry is not None and (element in stacks or matrix.home(entry.id, side=None) in stacks)
 
 
 def _journal(directory: Path, bead: str) -> Path:
@@ -654,9 +409,8 @@ def _producer_wait(run: StepRun, diagnosis: dict[str, JsonValue], again: str) ->
         "fingerprint": check_type(run.params()["fingerprint"], str),
         "producers": list(producers),
     }
-    snapshot: StorySnapshot = StorySnapshot(run.journal_path.parent)
-    unresolved: dict[str, JsonValue] = _unresolved_wait(graph, snapshot, wait)
-    waits: list[JsonValue] = _active_waits(graph, run.journal_path.parent, snapshot)
+    unresolved: dict[str, JsonValue] = _unresolved_wait(graph, wait)
+    waits: list[JsonValue] = _active_waits(graph, run.journal_path.parent)
     if unresolved["producers"]:
         waits.append(unresolved)
     try:
@@ -697,12 +451,6 @@ def _validate_producers(graph: beadgraph.Graph, consumer: str, producers: list[d
                 OTHER_CAUSE,
                 ("Producer Task/Story evidence disagrees with the tracker",),
             )
-        if producer["requiredStage"] != "built" and story is not None and held.parent == story.id:
-            raise StepError(
-                stage,
-                OTHER_CAUSE,
-                ("A consumer cannot wait for delivery of its own unfinished Story",),
-            )
 
 
 def _foreign_built(graph: beadgraph.Graph, consumer: str, producers: list[dict[str, JsonValue]]) -> list[str]:
@@ -742,16 +490,15 @@ def _validate_repository_ownership(
         raise StepError(stage, OTHER_CAUSE, (message,))
 
 
-def pending(wait: dict[str, JsonValue], directory: Path, control: Path) -> bool:
+def pending(wait: dict[str, JsonValue], control: Path) -> bool:
     """Check prerequisite progression without starting a session or retaining a slot.
 
     Args:
         wait: Accepted structured prerequisite wait.
-        directory: Canonical journal directory.
         control: Central tracker repository.
 
     Returns:
-        Whether any real producer still lacks the stage the consumer requires; False when the
+        Whether any producer Task the consumer needs is still open; False when the
         tracker no longer holds the producers the wait names, so the consumer is released.
 
     """
@@ -761,12 +508,7 @@ def pending(wait: dict[str, JsonValue], directory: Path, control: Path) -> bool:
         _validate_producers(graph, check_type(wait["task"], str), producers)
     except StepError:
         return False
-    snapshot: StorySnapshot = StorySnapshot(directory)
-    return any(
-        not graph.beads[check_type(producer["task"], str)].closed
-        or (producer["requiredStage"] != "built" and not _delivered(producer, snapshot))
-        for producer in producers
-    )
+    return any(_unfinished(graph, producer) for producer in producers)
 
 
 def observe(run: StepRun, again: str) -> Completion:

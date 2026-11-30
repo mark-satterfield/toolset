@@ -93,14 +93,18 @@ from hierarchy import (
     owned_elsewhere,
     plan_inputs_digest,
     planned_items,
+    published_producer_stories,
     read_story,
     read_task_deps,
     read_tasks,
+    released_package,
+    settle_release,
     size_metadata,
     story_builds,
     str_list,
     take_warnings,
     uncited_work,
+    wait_for_releases,
     work_items,
 )
 from scoring import JUDGED_HASH_KEY
@@ -126,6 +130,7 @@ from bead_metadata import (
     KEY_DEFINITION_OF_DONE,
     KEY_ELAB_KEY,
     KEY_MATRIX_ELEMENTS,
+    KEY_RELEASES_PACKAGE,
     KEY_REPO_PATH,
     KEY_REQUIREMENT_IDS,
     KEY_SPEC_PATH,
@@ -361,6 +366,8 @@ def task_metadata(task: Task) -> dict[str, str]:
     m[KEY_BUILDS_ENTRIES] = _json(task.builds_entries)
     m[KEY_ADDS_TO_ENTRIES] = _json(task.adds_to_entries)
     m[KEY_BUILD_PREREQUISITES] = _json(task.build_prerequisites)
+    if task.releases_package:
+        m[KEY_RELEASES_PACKAGE] = task.releases_package
     m[KEY_SURFACES] = _json(task.surfaces) if task.surfaces is not None else UNKNOWN
     m[KEY_TEST_STRATEGY] = _json(task.test_strategy) if task.test_strategy else UNKNOWN
     if task.cds_design_source:
@@ -569,6 +576,8 @@ def _read_plan(files: StoryFiles, root: Path | None, packages_dir: str | None) -
     )
     check_detailed_work(files, tasks)
     tasks = derive_prerequisites(files, tasks)
+    matrix: Matrix = shared_matrix(matrix_path(None, os.environ))
+    settle_release(tasks, released_package(matrix, Path(files.repo).name))
     check_cds_contract(files.slug, tasks)
     _assign_keys(tasks, files.slug, planned_items(files))
     return tasks
@@ -611,8 +620,9 @@ def _prepared(files: StoryFiles, root: Path | None, packages_dir: str | None) ->
 def _drop_foreign_built(repo: Path | None, tasks: list[Task]) -> None:
     """Settle the Tasks' blockers in other Epics from the tracker's repository paths.
 
-    A ``built`` prerequisite on another repository's Story is left out, and each overlapping Task
-    in the Task's own repository becomes a blocker.
+    A ``built`` prerequisite on another repository's Story is left out, each overlapping Task in
+    the Task's own repository becomes a blocker, and a ``published`` prerequisite waits for the
+    Task that releases the producer Story's package.
 
     Args:
         repo: The central repository, or None for the `CONTROL_REPO_ENV` repository.
@@ -626,6 +636,26 @@ def _drop_foreign_built(repo: Path | None, tasks: list[Task]) -> None:
         tasks,
         {bead.id: bead.metadata.get(KEY_REPO_PATH, "") for bead in overlapping.values()},
     )
+    wait_for_releases(tasks, _release_tasks(repo, published_producer_stories(tasks)))
+
+
+def _release_tasks(repo: Path | None, stories: list[str]) -> dict[str, str]:
+    """Find the Task of each Story that releases its package, an open one before a closed one.
+
+    Returns:
+        Story -> its release Task, for each Story that has one.
+
+    """
+    found: dict[str, str] = {}
+    for story in stories:
+        releases: list[Bead] = [
+            bead
+            for record in beadgraph.children(repo, story, "task")
+            if (bead := beadgraph.bead_of(record)).metadata.get(KEY_RELEASES_PACKAGE)
+        ]
+        if releases:
+            found[story] = min(releases, key=lambda bead: (bead.closed, bead.id)).id
+    return found
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
@@ -2040,8 +2070,8 @@ class _ClosureContext:
     slug_story: dict[str, str]
     matrix: Matrix
     """The matrix, which states the relationship between an item and an item it requires."""
-    followed: frozenset[str]
-    """The Tasks another Task of their own Story depends on; every other Task ends its Story's build."""
+    releases: frozenset[str]
+    """The Tasks that release their Story's package."""
 
 
 def _closure_context(span: SpanStories, stories: list[_SpanStory]) -> _ClosureContext:
@@ -2068,8 +2098,8 @@ def _closure_context(span: SpanStories, stories: list[_SpanStory]) -> _ClosureCo
             name: str = f"{story.name}-{task.key}"
             task_slug[name] = story.files.slug
             builds[name] = task.requirement_ids
-    followed: frozenset[str] = frozenset(
-        f"{story.name}-{key}" for story in stories for task in story.tasks for key in task.depends_on
+    releases: frozenset[str] = frozenset(
+        f"{story.name}-{task.key}" for story in stories for task in story.tasks if task.releases_package
     )
     return _ClosureContext(
         story_builds(span.scope),
@@ -2078,7 +2108,7 @@ def _closure_context(span: SpanStories, stories: list[_SpanStory]) -> _ClosureCo
         task_slug,
         slug_story,
         shared_matrix(matrix_path(None, os.environ)),
-        followed,
+        releases,
     )
 
 
@@ -2208,9 +2238,8 @@ def _release_builders(item: str, requirement: str, found: list[str], context: _C
 
     A need stated through the stack the required item is homed in (an ``imports`` of a library's
     stack through its package, say; :func:`hierarchy.build_via`) is satisfied by what that stack
-    releases, which is the whole of the Story's build: the Tasks of that Story no other Task of it
-    depends on, which follow every other Task of it. A need on the item itself is satisfied by the
-    Tasks that build the item.
+    releases: the Task of that Story that releases its package, which follows every other Task of
+    it. A need on the item itself is satisfied by the Tasks that build the item.
 
     Args:
         item: The item the dependent Tasks build.
@@ -2219,8 +2248,8 @@ def _release_builders(item: str, requirement: str, found: list[str], context: _C
         context: The closure's facts.
 
     Returns:
-        The release Tasks of the Story of ``found`` when the need is stated through the stack and
-        that Story has any; otherwise ``found``.
+        The release Task of the Story of ``found`` when the need is stated through the stack and
+        that Story has one; otherwise ``found``.
 
     """
     if (
@@ -2234,7 +2263,7 @@ def _release_builders(item: str, requirement: str, found: list[str], context: _C
         return found
     slug: str = context.task_slug[found[0]]
     release: list[str] = [
-        name for name, owner in context.task_slug.items() if owner == slug and name not in context.followed
+        name for name, owner in context.task_slug.items() if owner == slug and name in context.releases
     ]
     return release or found
 

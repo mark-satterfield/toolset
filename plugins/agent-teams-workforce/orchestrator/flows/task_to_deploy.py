@@ -1736,7 +1736,7 @@ def run(context: RunContext) -> dict[str, JsonValue]:
         if next_step is not None and next_step.get("script") == "build:prerequisites-ready":
             wait: dict[str, JsonValue] = _prerequisite_wait(journal)
             control: Path = control_repo()
-            if tools.portfolio("build:prerequisites-ready", build_prerequisites.pending, wait, path.parent, control):
+            if tools.portfolio("build:prerequisites-ready", build_prerequisites.pending, wait, control):
                 return {
                     "ok": False,
                     "stage": "waiting-for-prerequisites",

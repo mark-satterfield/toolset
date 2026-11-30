@@ -58,7 +58,6 @@ from orchestrator.core.models import OutputValidator, StaleInputError, StepError
 from orchestrator.core.step_findings import record_for_run, record_skipped_cycles
 from orchestrator.flows.architecture_files import ARTIFACT_TRD
 from orchestrator.flows.build_ownership import owned_write, refuse_ownership_drift
-from orchestrator.flows.build_prerequisites import producer_candidates
 from orchestrator.flows.elaboration_files import (
     ARTIFACT_ELEMENTS,
     ARTIFACT_SPAN,
@@ -106,6 +105,7 @@ from orchestrator.flows.elaboration_files import (
     write_contract,
 )
 from orchestrator.flows.elaboration_support import TASK_DECOMPOSITION_PHASE, enter_phase
+from orchestrator.flows.producers import producer_candidates
 from orchestrator.flows.repo_scoping import BuildContext, build_context, item_stacks
 from orchestrator.flows.spec_authoring import design_system, items_by_story
 
@@ -205,13 +205,7 @@ def _write_context(run: StepRun, held: Repository, existing: list[JsonValue]) ->
         if isinstance(dependency.get("stack"), str)
     }
     graph: beadgraph.Graph = run.tools.portfolio_read(TASK_CONTEXT, beadgraph.load, control_repository())
-    candidates: list[JsonValue] = producer_candidates(
-        graph,
-        matrix,
-        set(stacks) | upstream,
-        run.journal_path.parent,
-        "",
-    )
+    candidates: list[JsonValue] = producer_candidates(graph, matrix, set(stacks) | upstream)
     asked: list[str] = list(dict.fromkeys([*stacks, *sorted(upstream)]))
     open_work: WorkBatch | None = None
     if asked:
