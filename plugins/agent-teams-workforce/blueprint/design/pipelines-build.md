@@ -335,14 +335,10 @@ folder where its elaboration wrote them; a Story whose files are found nowhere i
 
 `build:prerequisites-ready` remains planned while producer stages are pending. Its dispatch
 returns the typed `waitingForPrerequisites` handback without a failure and releases its slot.
-Delivered readiness requires a complete producer Story journal with closure. `published`
-requires a `packagePublication` receipt observing the committed version available in CodeArtifact,
-matched by `checkedCommit` to the completed publication step. `deployed` requires nonempty
-successful stack verification evidence. A package receipt never proves layer deployment, and
-a successful version-skip without package availability never proves publication. Story status
-alone is insufficient. Existing `deployed` declarations retain their literal resource-delivery
-meaning; active package dependencies need evidence-based reassessment to `published`, never
-a blanket reinterpretation or rewriting of completed journals. After progression,
+A `built` or `published` producer holds the Task only while the producer Task is open: a release Task
+closes only on the proof of what its published version holds ("Releasing a package"). A `deployed`
+producer holds nothing, because tests that need deployed resources run at the Story's deployment.
+Nothing reads a Story's status or its deploy. After progression,
 a read-only `test-environment-provisioner` observation precedes the exact original suite and a
 fresh independent assessment in the original phase. The inputs fingerprints of the current
 dispatch bound diagnosis; accepted history is retained.
