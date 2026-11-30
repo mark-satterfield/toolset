@@ -9,8 +9,7 @@
       "required": [
         "bead",
         "journal",
-        "infraVocabulary",
-        "prCommand"
+        "infraVocabulary"
       ],
       "properties": {
         "bead": {
@@ -254,7 +253,7 @@
         "prCommand": {
           "type": "string",
           "minLength": 1,
-          "description": "The project's command that opens a pull request from the worktree it runs in; a release Task's build uses it."
+          "description": "The project's command that opens a pull request from the worktree it runs in; present when bead.releasesPackage is, whose release it opens."
         }
       }
     }

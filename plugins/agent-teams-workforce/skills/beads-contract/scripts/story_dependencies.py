@@ -72,7 +72,7 @@ SEPARATELY: Final = "write its beads without their edges, then add each edge wit
 
 
 @dataclass(frozen=True)
-class _Command:
+class BdCommand:
     """One `bd` command: its words, and the text on its standard input."""
 
     args: tuple[str, ...]
@@ -106,7 +106,7 @@ class _Command:
         return self.stdin if named in {"", "-"} else Path(named).read_text(encoding="utf-8")
 
 
-def _command(args: list[str], stdin: str) -> _Command:
+def parse_command(args: list[str], stdin: str) -> BdCommand:
     """Split a `bd` command's operands from its options.
 
     Returns:
@@ -119,7 +119,7 @@ def _command(args: list[str], stdin: str) -> _Command:
         for word, previous in zip(args, before, strict=True)
         if not word.startswith("-") and previous not in GLOBAL_VALUES
     )
-    return _Command(tuple(args), operands, stdin)
+    return BdCommand(tuple(args), operands, stdin)
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
@@ -133,7 +133,7 @@ def reads_stdin(args: list[str]) -> bool:
         True for `-`, `--stdin`, and a `batch` that names no file.
 
     """
-    command: _Command = _command(args, "")
+    command: BdCommand = parse_command(args, "")
     batch: bool = command.operands[:1] == ("batch",) and not command.values("-f", "--file")
     return "-" in args or "--stdin" in args or any(word.endswith("=-") for word in args) or batch
 
@@ -169,7 +169,7 @@ def _row_ids(line: str, kinds: list[str]) -> set[str]:
     return {str(row[key]) for key in ("from", "to", "issue_id", "depends_on_id") if row.get(key)}
 
 
-def _dep_ids(command: _Command) -> set[str]:
+def _dep_ids(command: BdCommand) -> set[str]:
     """Read the ends of the ordering edges a `dep` or `link` command adds.
 
     Returns:
@@ -202,7 +202,7 @@ def _holds_edges(plan: object) -> bool:
     return any((key in PLAN_EDGES and bool(value)) or _holds_edges(value) for key, value in plan.items())
 
 
-def _bulk_create(command: _Command) -> str:
+def _bulk_create(command: BdCommand) -> str:
     """Refuse a bulk `create` that states edges.
 
     Returns:
@@ -216,7 +216,7 @@ def _bulk_create(command: _Command) -> str:
     return ""
 
 
-def _created_edges(command: _Command) -> list[str]:
+def _created_edges(command: BdCommand) -> list[str]:
     """List the ordering edges a `create` gives its new bead.
 
     Returns:
@@ -230,7 +230,7 @@ def _created_edges(command: _Command) -> list[str]:
     return [*ordering, *command.values("--waits-for")]
 
 
-def _batch_ids(command: _Command) -> set[str]:
+def _batch_ids(command: BdCommand) -> set[str]:
     """Read the ends of the ordering edges a `batch` adds.
 
     Returns:
@@ -244,11 +244,11 @@ def _batch_ids(command: _Command) -> set[str]:
     return {bead for row in rows if row[:2] == ["dep", "add"] and _ordering(row[4:5]) for bead in row[2:4]}
 
 
-def _makes_story(command: _Command) -> bool:
+def _makes_story(command: BdCommand) -> bool:
     return STORY in {kind.strip().lower() for kind in command.values("-t", "--type")}
 
 
-def _refused_form(command: _Command) -> str:
+def _refused_form(command: BdCommand) -> str:
     """Refuse a command whose edges cannot be read, or that gives a Story edges without naming one.
 
     Returns:
@@ -270,7 +270,7 @@ def _refused_form(command: _Command) -> str:
     return _bulk_create(command)
 
 
-def _named_ids(command: _Command) -> set[str]:
+def _named_ids(command: BdCommand) -> set[str]:
     """Read every bead a command would make an end of an ordering edge.
 
     Returns:
@@ -300,7 +300,7 @@ def refusal(args: list[str], stdin: str, stories: Callable[[set[str]], set[str]]
         Why the command is refused, or "" when it may run.
 
     """
-    command: _Command = _command(args, stdin)
+    command: BdCommand = parse_command(args, stdin)
     if not command.operands or "--help" in args or "-h" in args:
         return ""
     try:

@@ -220,6 +220,9 @@ That is the whole mechanism; there is no separate parent index and no dependency
 **A Story never gates a Task.** A Story is a roll-up parent for reporting and tracking; it is
 never a dispatch precondition.
 
+**Only its build closes a Task that releases a package** (`releases_package`), on proof of the
+release. `atw-bd` refuses every other command that would close one (`release_closing.py`).
+
 **A Story has no dependencies.** Only Epics and Tasks do: a Task's `blocks` edges name Tasks, and
 an Epic's `tracks` edges name Epics. `atw-bd` and the pipeline's writer refuse, before anything
 is written, every form of a `bd` command that would make a Story either end of an edge that

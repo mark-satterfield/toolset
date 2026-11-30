@@ -95,9 +95,10 @@ from bead_metadata import (
     JsonObject,
     JsonValue,
 )
-from story_dependencies import STORIES_QUERY, reads_stdin, refusal
 from typeguard import CollectionCheckStrategy, check_type, typechecked
 
+# The driver loads this file by its path, so the modules beside it are found by their folder.
+sys.path.append(str(pathlib.Path(__file__).resolve().parent))
 # The driver environment names are defined once, in the pipeline-contracts skill, and the
 # failure causes once, in the orchestrator's handback contract; both load by plugin path.
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "skills" / "pipeline-contracts" / "scripts"))
@@ -106,6 +107,8 @@ sys.path.append(str(pathlib.Path(__file__).resolve().parents[3]))
 # isort: split
 from driver_surface_types import CONTROL_REPO_ENV
 from orchestrator.core.handback_contract import BD_TIMEOUT_CAUSE, CONTENTION_CAUSE, OTHER_CAUSE
+from release_closing import RELEASES_QUERY, close_refusal
+from story_dependencies import STORIES_QUERY, reads_stdin, refusal
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -1109,8 +1112,30 @@ class Reader:
             The Stories among them.
 
         """
-        rows: JsonValue = self._read(["--readonly", "sql", "--json", STORIES_QUERY], self.repo)
-        return beads & {str(json_object(row)["id"]) for row in check_type(rows, list[JsonObject])}
+        return beads & self._ids(STORIES_QUERY)
+
+    @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
+    def releases_among(self, beads: set[str]) -> set[str]:
+        """Return which of the given beads release a package.
+
+        Args:
+            beads: The bead ids.
+
+        Returns:
+            The release Tasks among them.
+
+        """
+        return beads & self._ids(RELEASES_QUERY)
+
+    def _ids(self, query: str) -> set[str]:
+        """Run one read-only query that selects bead ids.
+
+        Returns:
+            The ids.
+
+        """
+        rows: JsonValue = self._read(["--readonly", "sql", "--json", query], self.repo)
+        return {str(json_object(row)["id"]) for row in check_type(rows, list[JsonObject])}
 
     def _limit(self, shown: str) -> float:
         """Return the most seconds the next `bd` call may run: BD_TIMEOUT_ENV, cut to the deadline.
@@ -2046,7 +2071,11 @@ def run_passthrough(repo: str, args: list[str]) -> int:
     stdin: str | None = sys.stdin.read() if reads_stdin(args) else None
     reader: Reader = Reader(repo=repo)
     try:
-        refused: str = refusal(args, stdin or "", reader.stories_among)
+        refused: str = refusal(args, stdin or "", reader.stories_among) or close_refusal(
+            args,
+            stdin or "",
+            reader.releases_among,
+        )
         if refused:
             sys.stderr.write(f"[beads-contract] nothing was changed: {refused}\n")
             return 2
