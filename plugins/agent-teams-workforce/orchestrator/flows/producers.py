@@ -40,7 +40,7 @@ def producer_candidates(
         is proved (``release_proof.recorded``). A closed Task without a proof released nothing.
 
     """
-    releases: dict[str, beadgraph.Bead] = _releases(graph)
+    releases: dict[str, beadgraph.Bead] = _releases(graph, journals)
     candidates: list[JsonValue] = []
     for record in graph.records:
         bead: beadgraph.Bead = beadgraph.bead_of(record)
@@ -65,15 +65,21 @@ def producer_candidates(
     return candidates
 
 
-def _releases(graph: beadgraph.Graph) -> dict[str, beadgraph.Bead]:
+def _releases(graph: beadgraph.Graph, journals: Path) -> dict[str, beadgraph.Bead]:
     """Index each Story's release Task, an open one before a closed one.
+
+    A Task that closed before the ``releases_package`` key existed is one when the proof of its
+    earlier release is recorded.
 
     Returns:
         Story -> the Task that releases its package.
 
     """
     found: list[beadgraph.Bead] = [
-        bead for bead in graph.of_kind("task") if bead.parent and bead.metadata.get(KEY_RELEASES_PACKAGE)
+        bead
+        for bead in graph.of_kind("task")
+        if bead.parent
+        and (bead.metadata.get(KEY_RELEASES_PACKAGE) or release_proof.earlier_file(journals, bead.id).is_file())
     ]
     ordered: list[beadgraph.Bead] = sorted(found, key=lambda bead: (not bead.closed, bead.id))
     return {str(bead.parent): bead for bead in ordered}

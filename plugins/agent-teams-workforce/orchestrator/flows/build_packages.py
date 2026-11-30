@@ -17,7 +17,7 @@ from orchestrator.core import portfolio_bootstrap  # ruff: ignore[unused-import]
 
 # isort: split
 import beadgraph
-from bead_metadata import KEY_RELEASES_PACKAGE, KEY_REPO_PATH
+from bead_metadata import KEY_REPO_PATH
 from typeguard import check_type
 
 from orchestrator.core.handback_contract import OTHER_CAUSE
@@ -59,8 +59,8 @@ def releases(run: StepRun) -> list[PackageRelease]:
     """Read the proved releases a Task depends on directly, made by other repositories.
 
     Returns:
-        One proof per closed release Task among its blockers. A release Task closed without a
-        recorded proof (one closed before releases were proved) gives none.
+        One proof per closed blocker that has one. The proof alone names a release Task, because one
+        that closed before the ``releases_package`` key existed never gets the key.
 
     """
     graph: beadgraph.Graph = run.tools.portfolio_read(str(run.step["script"]), beadgraph.load, control_repo())
@@ -71,7 +71,7 @@ def releases(run: StepRun) -> list[PackageRelease]:
     proofs: list[PackageRelease | None] = [
         release_proof.recorded(run.journal_path.parent, bead.id)
         for bead in blockers
-        if bead.closed and bead.metadata.get(KEY_RELEASES_PACKAGE) and repository_of(graph, bead) != own
+        if bead.closed and repository_of(graph, bead) != own
     ]
     return [proof for proof in proofs if proof is not None]
 
