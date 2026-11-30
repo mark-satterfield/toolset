@@ -31,7 +31,6 @@ from orchestrator.flows.elaboration_files import (
     EDGES_RESULT,
     LIFECYCLE_DONE,
     STORY,
-    STORY_EDGES_RESULT,
     TASK,
 )
 from orchestrator.flows.elaboration_support import FINISH_PHASE
@@ -150,8 +149,6 @@ def journal_result(journal: Journal, context: RunContext) -> JsonObject:
     })
     for edges in map(json_object, _values(journal, EDGES_RESULT)):
         result.update({key: edges[key] for key in ("closureEdges", "crossStoryDependencies") if key in edges})
-    for written in _values(journal, STORY_EDGES_RESULT):
-        result["storyEdges"] = written
     recommendations: list[ToolingRecommendation] = _recommendations(journal)
     if recommendations:
         result["toolingRecommendations"] = [json_object(dict(entry)) for entry in recommendations]

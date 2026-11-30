@@ -48,6 +48,7 @@ from beadcontracts import PlannedWrite
 from contracts import JsonObject, JsonValue
 from orchestrator.core import handback_contract
 from orchestrator.core import tool_locks as locks
+from story_dependencies import STORIES_QUERY, story_refusal
 from typeguard import CollectionCheckStrategy, TypeCheckError, check_type, typechecked
 
 _ARGUMENT_ERROR: str = "Arguments violate the beadgraph input contract"
@@ -323,6 +324,29 @@ def blocking_edges(repo: Path | None) -> dict[str, set[str]]:
             raise GraphError(message, OTHER_CAUSE)
         waits.setdefault(str(row["waiting"]), set()).add(str(row["waited"]))
     return waits
+
+
+def _refuse_story_edges(added: Mapping[str, list[str]], repo: Path | None) -> None:
+    """Refuse edges either end of which is a Story; only Epics and Tasks have dependencies.
+
+    Args:
+        added: Dependent bead -> the beads it comes to wait for.
+        repo: The central repository, or None for the `CONTROL_REPO_ENV` repository.
+
+    Raises:
+        GraphError: An edge names a Story, or the tracker's Stories could not be read.
+
+    """
+    named: set[str] = {*added, *(blocker for blockers in added.values() for blocker in blockers)}
+    if not named:
+        return
+    rows: JsonValue = _bd_json(["--readonly", "sql", "--json", STORIES_QUERY], repo)
+    if not isinstance(rows, list):
+        message: str = f"{STORIES_QUERY} returned {type(rows).__name__}, not rows"
+        raise GraphError(message, OTHER_CAUSE)
+    refused: str = story_refusal(named & {str(row["id"]) for row in rows if isinstance(row, dict)})
+    if refused:
+        raise GraphError(refused, OTHER_CAUSE)
 
 
 @functools.cache
@@ -841,8 +865,8 @@ class Writer:
             removed: The `(dependent, blocker)` edges to remove.
 
         Raises:
-            GraphError: An edge would close a cycle while `skip_cycles` is False, or the edge lock
-                stayed held past its wait; no edge is added or removed.
+            GraphError: An edge names a Story, an edge would close a cycle while `skip_cycles` is
+                False, or the edge lock stayed held past its wait; no edge is added or removed.
 
         """
         wanted: dict[str, list[str]] = {bead_id: blockers for bead_id, blockers in added.items() if blockers}
@@ -861,15 +885,17 @@ class Writer:
             raise GraphError(str(exc), CONTENTION) from exc
 
     def _write_acyclic(self, added: dict[str, list[str]], removed: Sequence[tuple[str, str]]) -> None:
-        """Read every blocking edge, leave out or refuse an edge that closes a cycle, then make the changes.
+        """Refuse a Story's edge, leave out or refuse one that closes a cycle, then make the changes.
 
-        The caller holds the edge lock. Each bead's edges go to the database it was filed in.
+        An edge that names a Story refuses the whole write, whatever `skip_cycles` says; a removal
+        is always allowed. The caller holds the edge lock. Each bead's edges go to the database it was filed in.
 
         Args:
             added: Dependent bead -> the beads it comes to wait for; none is empty.
             removed: The `(dependent, blocker)` edges to remove.
 
         """
+        _refuse_story_edges(added, self.repo)
         waits: dict[str, set[str]] = blocking_edges(self.repo)
         for bead_id, blocker in removed:
             waits.get(bead_id, set()).discard(blocker)

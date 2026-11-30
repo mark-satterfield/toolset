@@ -286,14 +286,6 @@ class TaskReplacement(TypedDict):
     summary: ReplacementSummary
 
 
-class MovedStoryEdge(TypedDict):
-    """One `blocks` edge moved off a Story closed for having no Task, onto the Stories it waited for."""
-
-    dependent: str
-    closed: str
-    blockers: list[str]
-
-
 class StoryCloseFailure(TypedDict):
     """One Story with no Task that stayed open, and the error that kept it open."""
 
@@ -302,10 +294,9 @@ class StoryCloseFailure(TypedDict):
 
 
 class StoriesClosed(TypedDict):
-    """What closing an Epic's Stories with no Task did: each Story closed, each edge moved, each failure."""
+    """What closing an Epic's Stories with no Task did: each Story closed and each failure."""
 
     closed: list[str]
-    moved: list[MovedStoryEdge]
     failed: list[StoryCloseFailure]
 
 

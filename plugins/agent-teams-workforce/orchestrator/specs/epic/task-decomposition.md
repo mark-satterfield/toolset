@@ -70,7 +70,7 @@ under `usedAsBuilt` (the spec records that the Epic adds nothing to it, `spec-au
 no Task cites it and the Story document records it as used as built. Otherwise one Task builds only
 the addition the spec states and cites the item; `hierarchy.read_tasks` records the entry under its `adds_to_entries`
 (never `builds_entries`) and blocks it, and every Task whose cited items require the item, by the
-`builtBy` Tasks (`buildowner.owner_blockers`, written as outside blockers by the Story edge step,
+`builtBy` Tasks (`buildowner.owner_blockers`, written as outside blockers by the step that writes the Story's Task edges,
 which first removes an edge the other way between the same two Tasks). The elaboration keys are
 assigned over the items a Task may cite (`hierarchy.planned_items`: the unverified ones, owned
 ones included), so an addition Task keeps the key of a Task that built the whole item before.

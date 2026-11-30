@@ -387,6 +387,9 @@ def _doc(lines: list[str], doc: str) -> None:
 
 
 def _collection(lines: list[str], head: str, items: list[str], opener: str, closer: str) -> None:
+    if opener == "(" and len(items) == 1 and closer == ")":
+        lines.append(f"{head}({items[0]},)")
+        return
     lines.append(f"{head}{opener}")
     lines.extend(f"    {item}," for item in items)
     lines.append(closer)

@@ -66,10 +66,6 @@
                          not done; no `bd` call
     relay-read           print again the relay envelope of a result saved with `--relay FILE`,
                          re-running nothing; no `bd` call
-    story-edges          derive and write the Story -> Story `blocks` edges from Epic order within
-                         a repository and from Task edges between Stories in any repository;
-                         a Story whose order is contradictory gets no edge written
-                         a Task-level `apply-edges` runs it after it writes
 
 Every command prints one JSON object. With `--out FILE` the full object is written to FILE
 and stdout carries only its `summary`. With `--relay FILE` the full object is written to FILE
@@ -149,7 +145,6 @@ from reconfacts import ReconError, recon_facts
 from scoring import ScoringError, judge_input, plan, record, score
 from scoringcontracts import Plan
 from specui import SpecUiError, spec_ui_append
-from storyedges import story_edges
 from typeguard import CollectionCheckStrategy, check_type
 
 # The driver's environment variable names are generated into the pipeline-contracts skill, their
@@ -915,16 +910,6 @@ def _configure_command_22(sub: _Subcommands, common: argparse.ArgumentParser) ->
     _dry_run_flag(wae)
 
 
-def _configure_command_27(sub: _Subcommands, common: argparse.ArgumentParser) -> None:
-    """Register one command family and its arguments."""
-    sed: argparse.ArgumentParser = sub.add_parser(
-        "story-edges",
-        help="derive and write the Story -> Story `blocks` edges",
-        parents=[common],
-    )
-    _dry_run_flag(sed)
-
-
 def _configure_command_28(sub: _Subcommands, common: argparse.ArgumentParser) -> None:
     """Register one command family and its arguments."""
     erl: argparse.ArgumentParser = sub.add_parser(
@@ -1165,7 +1150,6 @@ _COMMAND_CONFIGURATORS: tuple[Callable[[_Subcommands, argparse.ArgumentParser], 
     _configure_command_15,
     _configure_command_16,
     _configure_command_22,
-    _configure_command_27,
     _configure_command_28,
     _configure_command_29,
     _configure_command_30,
@@ -1938,22 +1922,6 @@ def _dispatch_write_all_task_edges(context: _GraphCommand) -> JsonObject:
     })
 
 
-def _dispatch_story_edges(context: _GraphCommand) -> JsonObject:
-    """Execute the story-edges command selected by the CLI.
-
-    Returns:
-        The selected command result.
-
-    """
-    head: JsonObject
-    writer: Writer
-    graph: Graph
-    head = context.head
-    writer = context.writer
-    graph = context.graph
-    return json_object({**head, **story_edges(graph, writer)})
-
-
 def _dispatch_assess_plan(context: _GraphCommand) -> JsonObject:
     """Execute the assess-plan command selected by the CLI.
 
@@ -2141,9 +2109,6 @@ def _dispatch_apply_edges(context: _GraphCommand) -> JsonObject:
     summary["plannedWrites"] = len(check_type(result.get("planned") or [], list[JsonValue]))
     if not json_object(result["validation"])["ok"]:
         summary["validation"] = result["validation"]
-    if level == "task" and result.get("applied") and not writer.dry_run:
-        result["storyEdges"] = _story_edges_after(args.directory)
-        summary["storyEdges"] = _story_edges_summary(json_object(result["storyEdges"]))
     return json_object(head | result | {"summary": summary})
 
 
@@ -2279,7 +2244,6 @@ _WRITE_COMMANDS: dict[str, Callable[[_CommandOptions, JsonObject, Writer], JsonO
 _GRAPH_COMMANDS: dict[str, Callable[[_GraphCommand], JsonObject]] = {
     "write-story": _dispatch_write_story,
     "write-all-task-edges": _dispatch_write_all_task_edges,
-    "story-edges": _dispatch_story_edges,
     "assess-plan": _dispatch_assess_plan,
     "assess-context": _dispatch_assess_context,
     "score-plan": _dispatch_score_plan,
@@ -2336,44 +2300,6 @@ def run(args: _CommandOptions) -> JsonObject:
     if command in _GRAPH_COMMANDS:
         return _GRAPH_COMMANDS[command](_GraphCommand(args, head, writer, graph, level, item))
     return json_object(head | score(graph, writer))
-
-
-def _story_edges_after(directory: Path | None) -> JsonObject:
-    """Run `story-edges` over the tracker as it stands after a command wrote Task edges.
-
-    Args:
-        directory: The repository to run `bd` from, or None for the working directory.
-
-    Returns:
-        The `story-edges` result, or `{ok: false, error}` when the tracker could not be read
-        through `bd`.
-
-    """
-    graph: Graph
-    try:
-        graph = beadgraph.load(directory)
-        return json_object(story_edges(graph, Writer(directory)))
-    except GraphError as exc:
-        return {"ok": False, "error": str(exc)}
-
-
-def _story_edges_summary(result: JsonObject) -> JsonObject:
-    """Select the part of a `story-edges` result carried in its summary.
-
-    Args:
-        result: The `story-edges` result.
-
-    Returns:
-        Its summary, with the refusal's conflicts and cycles, or its error.
-
-    """
-    if result.get("error"):
-        return {"ok": False, "error": result["error"]}
-    out: JsonObject = json_object(result.get("summary") or {})
-    if result.get("refused"):
-        out["conflicts"] = result.get("conflicts") or []
-        out["cycles"] = result.get("cycles") or []
-    return out
 
 
 def _read_relay(relay_file: Path | None) -> int:

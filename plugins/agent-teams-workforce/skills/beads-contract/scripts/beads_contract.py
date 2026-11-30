@@ -95,6 +95,7 @@ from bead_metadata import (
     JsonObject,
     JsonValue,
 )
+from story_dependencies import STORIES_QUERY, reads_stdin, refusal
 from typeguard import CollectionCheckStrategy, check_type, typechecked
 
 # The driver environment names are defined once, in the pipeline-contracts skill, and the
@@ -1097,6 +1098,20 @@ class Reader:
             raise TypeError(argument_error)
         return self._bd(args, repo, stdin)
 
+    @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
+    def stories_among(self, beads: set[str]) -> set[str]:
+        """Return which of the given beads are Stories.
+
+        Args:
+            beads: The bead ids.
+
+        Returns:
+            The Stories among them.
+
+        """
+        rows: JsonValue = self._read(["--readonly", "sql", "--json", STORIES_QUERY], self.repo)
+        return beads & {str(json_object(row)["id"]) for row in check_type(rows, list[JsonObject])}
+
     def _limit(self, shown: str) -> float:
         """Return the most seconds the next `bd` call may run: BD_TIMEOUT_ENV, cut to the deadline.
 
@@ -2009,7 +2024,8 @@ def run_passthrough(repo: str, args: list[str]) -> int:
         args: The `bd` arguments.
 
     Returns:
-        0, or 2 when `bd` failed or the arguments name a database themselves.
+        0, or 2 when `bd` failed, the arguments name a database themselves, or the command would
+        give a Story a dependency.
 
     Raises:
         TypeError: An argument violates the declared input contract.
@@ -2027,10 +2043,14 @@ def run_passthrough(repo: str, args: list[str]) -> int:
         )
         sys.stderr.write(f"[beads-contract] {why}" + "\n")
         return 2
-    reads_stdin: bool = "-" in args or "--stdin" in args
-    stdin: str | None = sys.stdin.read() if reads_stdin else None
+    stdin: str | None = sys.stdin.read() if reads_stdin(args) else None
+    reader: Reader = Reader(repo=repo)
     try:
-        out: str = Reader(repo=repo).command(args, stdin=stdin)
+        refused: str = refusal(args, stdin or "", reader.stories_among)
+        if refused:
+            sys.stderr.write(f"[beads-contract] nothing was changed: {refused}\n")
+            return 2
+        out: str = reader.command(args, stdin=stdin)
     except BeadsError as exc:
         sys.stderr.write(f"[beads-contract] {exc}" + "\n")
         return 2

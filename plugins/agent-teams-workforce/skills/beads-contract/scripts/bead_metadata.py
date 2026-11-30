@@ -16,7 +16,7 @@ type JsonValue = str | int | float | bool | list[JsonValue] | dict[str, JsonValu
 type JsonObject = dict[str, JsonValue]
 
 #: SHA-256 of the schema text this module was generated from.
-SCHEMA_SHA256: Final[str] = "a32c218b347f10f2f35d2accefb4aba107e78fc27fb5f4a05edc8e4f28ce7875"
+SCHEMA_SHA256: Final[str] = "95c3bbea23f77a578d776434925aa07f1fd04516c93e0fd80dfb5e2fdb07b75f"
 
 #: The literal a producer writes for an undecided -or-unknown contract value; read as None.
 UNKNOWN: Final[str] = "unknown"
@@ -199,11 +199,6 @@ KEY_ARTIFACT_SPEC_CRITERIA_SHA256: Final[str] = "artifact_spec_criteria_sha256"
 KEY_ARTIFACT_SPEC_CRITERIA_VAULT_PATH: Final[str] = "artifact_spec_criteria_vault_path"
 KEY_ARTIFACT_STORY_PATH: Final[str] = "artifact_story_path"
 KEY_ARTIFACT_STORY_SHA256: Final[str] = "artifact_story_sha256"
-#: The Stories this Story is ordered after by a blocks edge depscore.py story-edges created.
-KEY_STORY_OWNED_BLOCKERS: Final[str] = "story_owned_blockers"
-KEY_STORY_OWNED_BLOCKERS_AT: Final[str] = "story_owned_blockers_at"
-#: Keyed by blocker id.
-KEY_STORY_EDGE_REASONS: Final[str] = "story_edge_reasons"
 #: The build_prerequisites producer rows depscore.py replace-tasks took off other open Tasks because they named a
 #: Task of this Story it deleted: each {consumer, row, buildsEntries}, buildsEntries the deleted Task's
 #: builds_entries. The Story's next retire-superseded step points each row at the written Tasks that build one of
@@ -448,13 +443,8 @@ ARTIFACT_KEYS: Final[tuple[str, ...]] = (
     KEY_ARTIFACT_STORY_PATH,
     KEY_ARTIFACT_STORY_SHA256,
 )
-#: Keys on a Story: its owned edges and the host's record of its deploy.
-STORY_KEYS: Final[tuple[str, ...]] = (
-    KEY_STORY_OWNED_BLOCKERS,
-    KEY_STORY_OWNED_BLOCKERS_AT,
-    KEY_STORY_EDGE_REASONS,
-    KEY_STORY_REPLACED_PREREQUISITES,
-)
+#: Keys on a Story.
+STORY_KEYS: Final[tuple[str, ...]] = (KEY_STORY_REPLACED_PREREQUISITES,)
 #: Keys WSJF scoring writes; numeric values are stored as text.
 WSJF_KEYS: Final[tuple[str, ...]] = (
     KEY_WSJF,
@@ -550,9 +540,6 @@ class BeadMetadata(TypedDict, total=False):
     artifact_spec_criteria_vault_path: str
     artifact_story_path: str
     artifact_story_sha256: str
-    story_owned_blockers: str
-    story_owned_blockers_at: str
-    story_edge_reasons: str
     story_replaced_prerequisites: str
     wsjf: str
     wsjf_calculated_at: str

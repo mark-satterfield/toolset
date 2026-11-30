@@ -73,8 +73,7 @@ it starts a new session. A session ended by a timeout is continued by the next d
 | 6 | Task edges | container, created with step `beadwrite.closure_task_edges` | that step plans the listing, the mapper's step and the edge write |
 | 7 | Score the Tasks | script `elaboration.score` | nothing |
 | 8 | Apply the done rule | script `elaboration.done_rule` | nothing |
-| 9 | Story edges | script `storyedges.story_edges` | nothing |
-| 10 | Mark the Epic elaborated | script `elaboration.finish` | nothing |
+| 9 | Mark the Epic elaborated | script `elaboration.finish` | nothing |
 
 ## How a step runs
 
@@ -103,15 +102,14 @@ same time, at most `ATW_ORCH_SESSIONS` of them, each running its own steps in or
 | Derive the Task edges the elements' requirements make | script `beadwrite.closure_task_edges` | every repository's Story document, spec documents and Tasks file, the span and the elements | file `closure edges`: an edge between the one Task that builds an element and the one Task that builds the element it requires, and, where several Tasks build either, the need (`itemNeeds`) for the mapper to place between the Tasks that provide and consume it; a relationship that never orders a build (a call) makes neither; fails when a required element has no Task that builds it |
 | List the Tasks of every Story for the dependency mapper | script `task_edges.listing` | the Tasks files, `closure edges` | file `task dependency listing` (`task-dependency-listing.schema.json`), which points to each Story's Tasks file and the closure edges |
 | Map the dependencies between Tasks of different Stories | agent `task-dependency-mapper`, only when the span has two or more repositories | the Tasks files, `closure edges` (its edges stand; its `itemNeeds` it places), the listing | file `task dependencies` |
-| Write the edges between Tasks of different Stories | script `beadwrite.write_all_task_edges` | `task dependencies` when the mapper ran, `closure edges`, the files of every Story | file `task edges written`, value `edges result`; any edge within a Story beads lacks (a journal planned before the per-Story edge step) is written too; an edge that would close a cycle over the Tasks, or make two Stories depend on each other, is dropped with a warning, and an edge that names no Task of the run, joins one Story or repeats another is rejected with a warning (`beadwrite.plan_task_edges`); each warning is also emitted as a `warning` note; an edge that would still close a cycle through edges beads already holds is left out at the write and recorded as a `dependency-cycle` finding for the Epic |
+| Write the edges between Tasks of different Stories | script `beadwrite.write_all_task_edges` | `task dependencies` when the mapper ran, `closure edges`, the files of every Story | file `task edges written`, value `edges result`; any edge within a Story beads lacks (a journal planned before the per-Story edge step) is written too; an edge that would close a cycle over the Tasks is dropped with a warning, and an edge that names no Task of the run, joins one Story or repeats another is rejected with a warning (`beadwrite.plan_task_edges`); each warning is also emitted as a `warning` note; an edge that would still close a cycle through edges beads already holds is left out at the write and recorded as a `dependency-cycle` finding for the Epic |
 
 ## Finish
 
 | Step | What it does | Records |
 |---|---|---|
 | `elaboration.score` | scores the Epic's Tasks without marking the Epic | value `unscored tasks` |
-| `elaboration.done_rule` | fails unless every repository of the span (the span step's value `repositories`) has its Story, its Tasks with every thing the Story builds cited, and no Task is unscored; closes, with reason "no Tasks", every open Story of the Epic that has no Task (`beadwrite.close_stories_without_tasks`): each open bead that waits for such a Story is moved onto the open beads that Story waits for, then the Story is closed, forced when its own blockers are open; a Story that stays open is recorded as a `done-rule-carried` finding and the others are still closed | value `done rule`, with `closedStories`, `movedStoryEdges` and `unclosedStories` |
-| `storyedges.story_edges` | writes the dependency edges between the Epic's Stories | value `story edges` |
+| `elaboration.done_rule` | fails unless every repository of the span (the span step's value `repositories`) has its Story, its Tasks with every thing the Story builds cited, and no Task is unscored; closes, with reason "no Tasks", every open Story of the Epic that has no Task (`beadwrite.close_stories_without_tasks`), forced when a blocker of its own is open; a Story that stays open is recorded as a `done-rule-carried` finding and the others are still closed | value `done rule`, with `closedStories` and `unclosedStories` |
 | `elaboration.finish` | marks the Epic elaborated | value `lifecycle done` |
 
 ## The dispatch result
@@ -132,7 +130,6 @@ Every field comes from the journal, so the result is the same whichever dispatch
 | `artifacts.phases` | `trd: passed` when step `trd.confirm` is done and holds the file `TRD`; `spec:<slug>: passed` for each value `story` |
 | `artifacts.filing` | `trd.md`: the dispatch argument `trdPath`, once the TRD phase passed |
 | `closureEdges`, `crossStoryDependencies` | value `edges result` of step `beadwrite.write_all_task_edges` |
-| `storyEdges` | value `story edges` |
 | `lifecycleDone` | value `lifecycle done` |
 | `toolingRecommendations` | the latest value `specialist recommendations` of an architect step: each `agent`, `description` and `reason` |
 | `failure` | the cause recorded on the failed step, when this dispatch ran it |

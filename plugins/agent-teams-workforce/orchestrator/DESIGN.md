@@ -124,7 +124,7 @@ asks the journal for the next step, runs it, and repeats until no step is left o
 it begins at the first step without child steps that is not done.
 
 The outermost steps of an Epic's journal are Open the run, Architecture, TRD, Specs and Stories,
-Tasks, Task edges, Score the Tasks, Apply the done rule, Story edges and Mark the Epic elaborated
+Tasks, Task edges, Score the Tasks, Apply the done rule and Mark the Epic elaborated
 (`flows/prd_to_spec.py` `outermost_steps`). A step with child steps is never run itself. Steps
 found at run time are added by the step that finds them: the open-run step plans the architect's
 Analyze step and the check after it, each architect step plans the specialists, the next Decide or
@@ -145,7 +145,7 @@ its code:
   `beadwrite.write_story`, `task_decomposition.context`, `beadwrite.plan_story_tasks`,
   `beadwrite.write_story_tasks`, `beadwrite.write_task`, `beadwrite.retire_superseded_tasks`, `beadwrite.write_story_task_edges`, `task_decomposition.record`,
   `beadwrite.closure_task_edges`, `task_edges.listing`, `beadwrite.write_all_task_edges`,
-  `elaboration.score`, `elaboration.done_rule`, `storyedges.story_edges`, `elaboration.finish`. A
+  `elaboration.score`, `elaboration.done_rule`, `elaboration.finish`. A
   handler returns a `Completion` or raises `StepError(stage, cause, evidence)` (section 6).
 - **Agent step.** The step's `agent` name is the key of a launch builder (`@agent_step(...)`). A
   builder of the architecture team is registered for every agent whose definition states its role;
@@ -265,7 +265,7 @@ The dispatch result (the handback, section 4.4) is assembled from the journal's 
 
 **Decision.** In-process import for every `scripts/portfolio/` module the flow uses (`matrixstore`,
 `matrixsync`, `matrixreview`, `matrixquery`, `beadgraph`, `beadwrite`,
-`hierarchy`, `elaboration`, `storyedges`, `cdsbundles`, `specui`, `archstate`).
+`hierarchy`, `elaboration`, `cdsbundles`, `specui`, `archstate`).
 Subprocess, argv list, no shell, with a timeout, for executables: `bd` (through
 `beadgraph.run_bd`), `git`, `gh`, `uv run <plugin>/skills/polyrepo-repo/scripts/polyrepo.py <cmd>
 --json`, `cdk` (`core/tools.py` `Tools.command`, `git`, `polyrepo`, `cdk`).
@@ -294,8 +294,8 @@ Subprocess, argv list, no shell, with a timeout, for executables: `bd` (through
   handback.
 - Every subprocess the tools layer starts has a timeout.
 
-The scoring step calls `elaboration.score_epic_tasks`, the marking step `elaboration.mark_elaborated`, and the Story edge step calls
-`storyedges.story_edges` (section 11.6).
+The scoring step calls `elaboration.score_epic_tasks` and the marking step `elaboration.mark_elaborated`
+(section 11.6).
 
 ### 2.3 Briefs carry facts only
 
@@ -442,7 +442,7 @@ The phases of `prd-to-spec` that the orchestrator emits as phase events are, in 
 display list is `skills/pipeline-contracts/schemas/composites.json`. The open-run step enters
 `architecture`, and the steps of the Architecture container run under it; `trd.confirm` enters
 `trd-authoring`; the span step enters `repo-scoping`; each spec step, Task step and the Task edge
-step enters its own phase, with the repository where it has one; the scoring, Story edge and
+step enters its own phase, with the repository where it has one; the scoring, done rule and
 marking steps enter `finish`. The handback's `artifacts.phases` holds `trd` and one `spec:<slug>`
 per repository, each read from the journal.
 
@@ -1265,11 +1265,9 @@ elaboration is done.
 - **The Task scope of the scoring steps.** Step `elaboration.score` calls
   `elaboration.score_epic_tasks`, which calls `scoring.score_tasks` for the Tasks under the Epic:
   RR-OE counts over every open Task's edges, walked only from those Tasks, and no Epic is computed
-  or written. Step `elaboration.done_rule` reads the Tasks it left unscored, step
-  `storyedges.story_edges` writes the Story edges (the Stories of the Epic whose order is
-  contradictory get none and are recorded as a `done-rule-carried` finding), and step
+  or written. Step `elaboration.done_rule` reads the Tasks it left unscored, and step
   `elaboration.finish` marks the Epic with `elaboration.mark_elaborated`.
-- **Long script steps report progress.** The edge write, the Story edges and the scoring emit a
+- **Long script steps report progress.** The edge write and the scoring emit a
   `phase` event as each real stage ends, so the driver's idle limit tells a hung run from a working
   one; no timer emits regardless of progress.
 - **The task-deps schema check is the mapper session's output check.** The session's output is

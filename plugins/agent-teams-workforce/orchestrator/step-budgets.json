@@ -29,7 +29,6 @@
     "beadwrite.write_all_task_edges": 30,
     "elaboration.score": 15,
     "elaboration.done_rule": 15,
-    "storyedges.story_edges": 15,
     "elaboration.finish": 15
   },
   "agents": {

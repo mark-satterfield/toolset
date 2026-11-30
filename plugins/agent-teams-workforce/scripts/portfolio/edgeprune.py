@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Remove the Task ``blocks`` edges that order nothing real, once, and the Story edges they made.
+"""Remove the Task ``blocks`` edges that order nothing real, once.
 
 Overlap with another Epic's planned work, a ``built`` prerequisite on another repository's
 Story, and an edge a longer path implies order no build. The Task writer adds cross-Epic edges
@@ -19,14 +19,11 @@ Task has not started (``task_started``):
 Every other edge is kept: same-repository consumption, a same-repository Task named in
 ``blockedByExternal`` (overlapping work in the same repository is a real build order), cross-repository ``published`` or
 ``deployed`` prerequisites, task-dependency-mapper and closure edges, and every edge nothing
-attributes. Then ``storyedges.story_edges`` is planned on the graph without those edges, and
-the owned Story edges it no longer derives are removed and dropped from their Stories'
-owned-blocker and edge-reason metadata. The Story edges the plan would add are recorded and
-left to the pipeline's next Story edge pass.
+attributes.
 
-Without ``--apply`` nothing is written. Either way ``--out`` receives every edge, prerequisite
-row and Story edge the run removes (or would), with its category and reason, and the original
-``build_prerequisites`` and Story edge metadata, which is enough to rebuild them.
+Without ``--apply`` nothing is written. Either way ``--out`` receives every edge and
+prerequisite row the run removes (or would), with its category and reason, and the original
+``build_prerequisites`` metadata, which is enough to rebuild them.
 
 Usage:
   edgeprune.py --artifacts <workflow-runs artifacts directory> --out <record.json> [--apply]
@@ -52,19 +49,15 @@ import portfolio_path  # ruff: ignore[unused-import] - Puts the plugin's contrac
 
 # isort: split
 import beadgraph
-import storyedges
 from bead_metadata import (
     KEY_BUILD_PREREQUISITES,
     KEY_REPO_PATH,
-    KEY_STORY_EDGE_REASONS,
-    KEY_STORY_OWNED_BLOCKERS,
-    KEY_STORY_OWNED_BLOCKERS_AT,
 )
 from beadwrite import task_started
 from hierarchy import redundant_edges
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Mapping
+    from collections.abc import Callable, Mapping
 
 type Edge = tuple[str, str]
 """``(dependent, blocker)``: the dependent Task waits for the blocker."""
@@ -85,12 +78,6 @@ STAGE_BUILT: Final = "built"
 PRODUCERS: Final = "producers"
 #: Edge removals sent in one `bd batch` transaction.
 CHUNK: Final = 500
-#: The Story metadata ``storyedges`` writes, recorded before the run changes it.
-STORY_EDGE_KEYS: Final[tuple[str, ...]] = (
-    KEY_STORY_OWNED_BLOCKERS,
-    KEY_STORY_OWNED_BLOCKERS_AT,
-    KEY_STORY_EDGE_REASONS,
-)
 #: The pauses before each retry of a write `bd` refused for a lock or a timeout, in seconds.
 BACKOFF: Final[tuple[int, ...]] = (10, 20, 40)
 
@@ -392,25 +379,6 @@ def stripped_prerequisites(graph: beadgraph.Graph, chosen: Mapping[Edge, str]) -
     }
 
 
-def _without(graph: beadgraph.Graph, removed: Iterable[Edge]) -> beadgraph.Graph:
-    """Copy the graph without the removed Task edges, for planning the Story edges.
-
-    Returns:
-        The copy.
-
-    """
-    gone: dict[str, set[str]] = {}
-    for dependent, blocker in removed:
-        gone.setdefault(dependent, set()).add(blocker)
-    beads: dict[str, beadgraph.Bead] = {
-        bead_id: dataclasses.replace(bead, blockers=tuple(b for b in bead.blockers if b not in gone[bead_id]))
-        if bead_id in gone
-        else bead
-        for bead_id, bead in graph.beads.items()
-    }
-    return beadgraph.Graph(beads=beads, source=graph.source, records=graph.records)
-
-
 def _retried[T](action: Callable[[], T], what: str) -> T:
     """Run one write, again after each pause in BACKOFF when `bd` reports a lock or a timeout.
 
@@ -467,84 +435,6 @@ def _write_metadata(writer: beadgraph.Writer, writes: list[tuple[str, dict[str, 
         _retried(functools.partial(writer.metadata, bead_id, pairs), f"metadata of {bead_id}")
 
 
-def plan_story_edges(graph: beadgraph.Graph) -> storyedges.StoryEdges:
-    """Plan the Story edges on a graph without writing anything.
-
-    Returns:
-        The ``story_edges`` result, its writes in ``planned``.
-
-    """
-    return storyedges.story_edges(graph, beadgraph.Writer(None, dry_run=True))
-
-
-def story_metadata(graph: beadgraph.Graph, removed: list[Edge]) -> list[tuple[str, dict[str, str]]]:
-    """Compute each Story's owned blockers and edge reasons without its removed Story edges.
-
-    Returns:
-        ``(Story, metadata)`` for each Story that loses an edge.
-
-    """
-    gone: dict[str, set[str]] = {}
-    for later, earlier in removed:
-        gone.setdefault(later, set()).add(earlier)
-    at: str = beadgraph.now_iso()
-    return [
-        (
-            story,
-            {
-                KEY_STORY_OWNED_BLOCKERS: beadgraph.join_ids(set(beadgraph.split_ids(_owned(graph, story))) - earlier),
-                KEY_STORY_OWNED_BLOCKERS_AT: at,
-                KEY_STORY_EDGE_REASONS: _reasons_without(
-                    graph.beads[story].metadata.get(KEY_STORY_EDGE_REASONS, ""),
-                    earlier,
-                ),
-            },
-        )
-        for story, earlier in sorted(gone.items())
-    ]
-
-
-def _owned(graph: beadgraph.Graph, story: str) -> str:
-    return graph.beads[story].metadata.get(KEY_STORY_OWNED_BLOCKERS, "")
-
-
-def _reasons_without(raw: str, earlier: set[str]) -> str:
-    """Drop the reasons of removed Story edges from a Story's edge reasons.
-
-    Returns:
-        The reasons JSON without those Stories; the text unchanged when it is not a JSON object.
-
-    """
-    try:
-        reasons: object = json.loads(raw) if raw else {}
-    except json.JSONDecodeError:
-        return raw
-    if not isinstance(reasons, dict):
-        return raw
-    return json.dumps(
-        {story: reason for story, reason in reasons.items() if story not in earlier},
-        sort_keys=True,
-        separators=(",", ":"),
-    )
-
-
-def apply_story_edges(writer: beadgraph.Writer, graph: beadgraph.Graph, planned: storyedges.StoryEdges) -> None:
-    """Remove the owned Story edges the Task edges no longer derive, and update their Stories' metadata.
-
-    The Story edges the plan would add are left to the pipeline's next Story edge pass: they were
-    pending before this run and are no removal.
-
-    Args:
-        writer: The tracker writer.
-        graph: The tracker graph the plan was made on.
-        planned: The dry-run ``story_edges`` result.
-
-    """
-    removed: list[Edge] = [(edge["later"], edge["earlier"]) for edge in planned["removed"]]
-    remove_edges(writer, removed)
-    _write_metadata(writer, story_metadata(graph, removed))
-
-
 def _record(
     context: Context,
     chosen: Mapping[Edge, str],
@@ -587,26 +477,6 @@ def _record(
     }
 
 
-def _story_record(graph: beadgraph.Graph, planned: storyedges.StoryEdges) -> dict[str, object]:
-    """Describe the Story edge changes and the Story metadata they replace.
-
-    Returns:
-        The removed Story edges, the additions left unwritten, the refused Stories and their cycles, and
-        the metadata before of each Story that loses an edge.
-
-    """
-    written: list[str] = sorted({edge["later"] for edge in planned["removed"]})
-    return {
-        "removed": planned["removed"],
-        "pendingAdditionsNotWritten": planned["added"],
-        "refusedStories": planned["refusedStories"],
-        "cycles": planned["cycles"],
-        "metadataBefore": {
-            story: {key: graph.beads[story].metadata.get(key, "") for key in STORY_EDGE_KEYS} for story in written
-        },
-    }
-
-
 def _arguments(argv: list[str] | None) -> argparse.Namespace:
     """Parse the command line.
 
@@ -638,25 +508,20 @@ def main(argv: list[str] | None = None) -> int:
     context: Context = Context(graph, places(graph), read_attribution(args.artifacts), rows)
     chosen, held = judge(context, live_edges(graph))
     prerequisites: dict[str, str] = stripped_prerequisites(graph, chosen)
-    planned: storyedges.StoryEdges = plan_story_edges(_without(graph, chosen))
     record: dict[str, object] = {
         "generatedAt": datetime.now(UTC).isoformat(),
         "applied": args.apply,
         **_record(context, chosen, held, prerequisites),
-        "storyEdges": _story_record(graph, planned),
     }
     args.out.write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
     sys.stdout.write(
-        json.dumps({"counts": record["counts"], "storyEdgesRemoved": len(planned["removed"]), "out": str(args.out)})
-        + "\n",
+        json.dumps({"counts": record["counts"], "out": str(args.out)}) + "\n",
     )
     if not args.apply:
         return 0
     writer: beadgraph.Writer = beadgraph.Writer(None)
     remove_edges(writer, sorted(chosen))
     _write_metadata(writer, [(task, {KEY_BUILD_PREREQUISITES: value}) for task, value in prerequisites.items()])
-    reloaded: beadgraph.Graph = beadgraph.load(None)
-    apply_story_edges(writer, reloaded, plan_story_edges(reloaded))
     return 0
 
 

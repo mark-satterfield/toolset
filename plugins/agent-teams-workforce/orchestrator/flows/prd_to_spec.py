@@ -78,7 +78,6 @@ from orchestrator.flows.elaboration_files import (
     SCORE,
     SPEC_CONTEXT,
     SPECS_CONTAINER,
-    STORY_EDGES,
     STORY_WRITE,
     TASKS_CONTAINER,
 )
@@ -219,17 +218,10 @@ def outermost_steps() -> list[StepPlan]:
             "inputs": ["specs", "tasks", "score"],
         },
         {
-            "ref": "story-edges",
-            "description": "Story edges",
-            "purpose": "A Story that needs another Story first is blocked by it",
-            "script": STORY_EDGES,
-            "inputs": ["done-rule"],
-        },
-        {
             "description": "Mark the Epic elaborated",
             "purpose": "The Epic is done with elaboration and its Tasks can be built",
             "script": MARK_DONE,
-            "inputs": ["story-edges"],
+            "inputs": ["done-rule"],
         },
     ]
 

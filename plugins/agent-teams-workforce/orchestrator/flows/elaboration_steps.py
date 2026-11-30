@@ -1,4 +1,4 @@
-"""The last steps of an elaboration: scoring, the done rule, Story edges and the Epic's mark.
+"""The last steps of an elaboration: scoring, the done rule and the Epic's mark.
 
 Each is one script step of the Epic's journal, planned when the journal is created. What a step
 needs from the repositories' steps it reads from the artifacts the steps its inputs name hold.
@@ -13,14 +13,13 @@ from typing import TYPE_CHECKING, Final
 import beadgraph
 import beadwrite
 import elaboration
-import storyedges
 from typeguard import check_type
 
 from orchestrator.core.driver_contracts import dispatch_arguments
 from orchestrator.core.io import JsonValue, json_object
 from orchestrator.core.journal_registry import removed, script_step
 from orchestrator.core.journal_steps import Completion, StepRun, value_artifact
-from orchestrator.core.step_findings import record_for_run, record_skipped_cycles
+from orchestrator.core.step_findings import record_for_run
 from orchestrator.flows.elaboration_files import (
     ARTIFACT_REPOSITORIES,
     DONE_RULE,
@@ -29,8 +28,6 @@ from orchestrator.flows.elaboration_files import (
     MARK_DONE,
     SCORE,
     STORY,
-    STORY_EDGES,
-    STORY_EDGES_RESULT,
     TASKS_RESULT,
     UNSCORED,
 )
@@ -50,7 +47,7 @@ if TYPE_CHECKING:
 
 TASK_SCORES_STAGE: Final = "task-scores"
 
-removed("architecture-impact-analyst", "reelaborate.restart")
+removed("architecture-impact-analyst", "reelaborate.restart", "storyedges.story_edges")
 
 
 def repository_rows(run: StepRun) -> list[dict[str, JsonValue]]:
@@ -143,8 +140,8 @@ def apply_done_rule(run: StepRun) -> Completion:
     ``done-rule-carried`` finding.
 
     Returns:
-        The done rule's result, with the Stories closed for having no Task (``closedStories``), the
-        edges moved off them (``movedStoryEdges``) and each one that stayed open (``unclosedStories``).
+        The done rule's result, with the Stories closed for having no Task (``closedStories``) and
+        each one that stayed open (``unclosedStories``).
 
     """
     enter_phase(run.context, run.agents.emit, FINISH_PHASE, DONE_RULE_STEP)
@@ -169,7 +166,6 @@ def apply_done_rule(run: StepRun) -> Completion:
     rule: dict[str, JsonValue] = {
         **done_rule(rows, True, unscored),
         "closedStories": stories["closed"],
-        "movedStoryEdges": stories["moved"],
         "unclosedStories": stories["failed"],
     }
     lacking: list[JsonValue] = check_type(rule["repositories"], list[JsonValue])
@@ -191,57 +187,6 @@ def apply_done_rule(run: StepRun) -> Completion:
             evidence=(),
         )
     return Completion(artifacts=(value_artifact(DONE_RULE, rule),))
-
-
-@script_step(STORY_EDGES)
-def story_edges(run: StepRun) -> Completion:
-    """Write the dependency edges between the Epic's Stories.
-
-    The Story edges are written for every Story whose order is consistent; the Stories of this
-    Epic whose order is contradictory are recorded as a ``done-rule-carried`` finding and the Epic
-    goes on. Nothing is planned for any other Epic: an Epic never corrects another Epic, so every
-    change this Epic's architecture needs in work other Epics built is a Task of this Epic's own
-    Stories.
-
-    Returns:
-        What the Story edge write returns, as an artifact.
-
-    """
-    enter_phase(run.context, run.agents.emit, FINISH_PHASE, STORY_EDGES)
-    repo: Path = Path(check_type(run.context.args[dispatch_arguments().KEY_BEADS_REPO_PATH], str))
-
-    def progress(detail: str) -> None:
-        enter_phase(run.context, run.agents.emit, FINISH_PHASE, f"{STORY_EDGES}: {detail}")
-
-    writers: list[beadgraph.Writer] = []
-
-    def write() -> storyedges.StoryEdges:
-        graph: beadgraph.Graph = run.tools.portfolio_read(FINISH_PHASE, beadgraph.load, repo)
-        progress(f"read {len(graph.beads)} beads")
-        writer: beadgraph.Writer = run.tools.portfolio(FINISH_PHASE, beadgraph.Writer, repo, skip_cycles=True)
-        writers.append(writer)
-        return run.tools.portfolio(
-            FINISH_PHASE,
-            storyedges.story_edges,
-            graph,
-            writer,
-            epic=str(run.bead),
-            progress=progress,
-        )
-
-    written: dict[str, JsonValue] = json_object(run.tools.operation(FINISH_PHASE, write))
-    record_skipped_cycles(run, writers[-1].skipped_cycles)
-    if written.get("ok") is False:
-        refused: list[JsonValue] = check_type(written.get("refusedStories", []), list[JsonValue])
-        record_for_run(
-            run,
-            str(run.bead),
-            kind="done-rule-carried",
-            detail=f"{STORY_EDGES}: the Story order of {json.dumps(refused)} is contradictory, so their Story edges "
-            "were not written; every other Story edge was written and the Epic goes on",
-            evidence=tuple(str(story) for story in refused),
-        )
-    return Completion(artifacts=(value_artifact(STORY_EDGES_RESULT, written),))
 
 
 @script_step(MARK_DONE)

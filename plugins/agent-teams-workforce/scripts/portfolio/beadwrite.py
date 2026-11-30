@@ -17,7 +17,7 @@ import os
 import re
 import threading
 from collections import Counter, OrderedDict
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass, field
 from operator import itemgetter
 from pathlib import Path
@@ -37,7 +37,6 @@ from beadcontracts import (
     EdgeCounts,
     EdgePlan,
     ExistingTask,
-    MovedStoryEdge,
     OrphanedPrerequisite,
     PlannedTask,
     ReplacedTask,
@@ -1362,70 +1361,6 @@ def _open_blockers(graph: Graph, bead: Bead) -> list[str]:
     return [blocker for blocker in bead.blockers if blocker not in graph.beads or not graph.beads[blocker].closed]
 
 
-def _waited_for(graph: Graph, story_id: str, empty: set[str]) -> list[str]:
-    """Name the open beads a Story with no Task waits for, through each other Story with no Task it waits for.
-
-    Args:
-        graph: The tracker graph.
-        story_id: The Story with no Task.
-        empty: Every Story with no Task being closed.
-
-    Returns:
-        The open beads, none of them a Story with no Task, in id order.
-
-    """
-    seen: set[str] = set()
-    pending: list[str] = [story_id]
-    found: set[str] = set()
-    while pending:
-        current: str = pending.pop()
-        if current in seen:
-            continue
-        seen.add(current)
-        blockers: list[str] = _open_blockers(graph, graph.beads[current])
-        pending.extend(blocker for blocker in blockers if blocker in empty)
-        found.update(blocker for blocker in blockers if blocker not in empty)
-    return sorted(found)
-
-
-def _move_dependents(graph: Graph, writer: Writer, story_id: str, empty: set[str]) -> list[MovedStoryEdge]:
-    """Move each open bead's wait on a Story with no Task onto the beads that Story waits for.
-
-    A Story with no Task builds nothing, so a bead that waits for it waits, through it, for what it
-    waits for; the edge is removed and those waits are added in one write.
-
-    Args:
-        graph: The tracker graph.
-        writer: The tracker writer.
-        story_id: The Story with no Task.
-        empty: Every Story with no Task being closed; their own waits on each other are not moved.
-
-    Returns:
-        Each edge moved, in dependent id order, with the waits added in its place.
-
-    """
-    targets: list[str] = _waited_for(graph, story_id, empty)
-    dependents: list[Bead] = sorted(
-        (
-            bead
-            for bead in graph.beads.values()
-            if story_id in bead.blockers and not bead.closed and bead.id not in empty
-        ),
-        key=lambda bead: bead.id,
-    )
-    moved: list[MovedStoryEdge] = [
-        {
-            "dependent": bead.id,
-            "closed": story_id,
-            "blockers": [target for target in targets if target not in bead.blockers and target != bead.id],
-        }
-        for bead in dependents
-    ]
-    added: dict[str, list[str]] = {row["dependent"]: row["blockers"] for row in moved}
-    writer.write_blocks(added, [(row["dependent"], story_id) for row in moved])
-    return moved
-
-
 def _failure(story_id: str, error: beadgraph.GraphError) -> StoryCloseFailure:
     """Record why one Story with no Task stayed open.
 
@@ -1444,30 +1379,19 @@ def _failure(story_id: str, error: beadgraph.GraphError) -> StoryCloseFailure:
     return {"story": story_id, "error": str(error)}
 
 
-def _close_empty_story(
-    graph: Graph,
-    writer: Writer,
-    story_id: str,
-    empty: set[str],
-) -> tuple[list[MovedStoryEdge], StoryCloseFailure | None]:
-    """Move one Story's dependents off it, then close it with reason "no Tasks", forced when it is blocked.
-
-    A Story whose dependents could not be moved stays open, so no bead loses a wait.
+def _close_empty_story(graph: Graph, writer: Writer, story_id: str) -> StoryCloseFailure | None:
+    """Close one Story with reason "no Tasks", forced when it is blocked.
 
     Returns:
-        The edges moved, and the failure that kept the Story open, or None.
+        The failure that kept the Story open, or None.
 
     """
-    try:
-        moved: list[MovedStoryEdge] = _move_dependents(graph, writer, story_id, empty)
-    except beadgraph.GraphError as exc:
-        return [], _failure(story_id, exc)
     force: list[str] = [FORCE_CLOSE] if _open_blockers(graph, graph.beads[story_id]) else []
     try:
         writer.bd(["close", story_id, "--reason", NO_TASKS_REASON, *force])
     except beadgraph.GraphError as exc:
-        return moved, _failure(story_id, exc)
-    return moved, None
+        return _failure(story_id, exc)
+    return None
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
@@ -1475,8 +1399,8 @@ def close_stories_without_tasks(graph: Graph, writer: Writer, epic_id: str) -> S
     """Close, with reason "no Tasks", every open Story of the Epic that has no Task.
 
     A Story exists only with its Tasks, so an open Story left with no Task when the Epic's
-    elaboration finishes is closed, never deleted, after its dependents are moved
-    (`_move_dependents`); it is force-closed (`FORCE_CLOSE`) when its own blockers are still open.
+    elaboration finishes is closed, never deleted; it is force-closed (`FORCE_CLOSE`) when a
+    blocker of its own is still open.
     A Story that fails to close is recorded and the others are still closed; a failure the
     enclosing operation retries is raised.
 
@@ -1486,7 +1410,7 @@ def close_stories_without_tasks(graph: Graph, writer: Writer, epic_id: str) -> S
         epic_id: The Epic.
 
     Returns:
-        The Stories closed and the edges moved, in id order, and each Story that stayed open with its error.
+        The Stories closed, in id order, and each Story that stayed open with its error.
 
     """
     empty: list[str] = [
@@ -1495,14 +1419,12 @@ def close_stories_without_tasks(graph: Graph, writer: Writer, epic_id: str) -> S
         if not story.closed
         and not any(bead.parent == story.id and bead.kind == "task" for bead in graph.beads.values())
     ]
-    held: set[str] = set(empty)
-    outcomes: list[tuple[str, list[MovedStoryEdge], StoryCloseFailure | None]] = [
-        (story_id, *_close_empty_story(graph, writer, story_id, held)) for story_id in empty
+    outcomes: list[tuple[str, StoryCloseFailure | None]] = [
+        (story_id, _close_empty_story(graph, writer, story_id)) for story_id in empty
     ]
     return {
-        "closed": [story_id for story_id, _, failure in outcomes if failure is None],
-        "moved": [edge for _, moved, _ in outcomes for edge in moved],
-        "failed": [failure for _, _, failure in outcomes if failure is not None],
+        "closed": [story_id for story_id, failure in outcomes if failure is None],
+        "failed": [failure for _, failure in outcomes if failure is not None],
     }
 
 
@@ -2405,18 +2327,15 @@ def _closure_edges(span: SpanStories, stories: list[_SpanStory]) -> ClosureEdges
 
 def _acyclic(
     accepted: list[TaskEdge],
-    slug_of: dict[str, str],
+    names: Collection[str],
     intra: list[tuple[str, str]],
     warnings: list[str],
 ) -> tuple[list[TaskEdge], set[tuple[str, str]]]:
-    """Keep the accepted edges, in order, that close no cycle over the Tasks or over the Stories.
-
-    A Story follows another when one of its Tasks follows one of the other's, so an edge is
-    dropped when the Story order it adds would make two Stories depend on each other.
+    """Keep the accepted edges, in order, that close no cycle over the Tasks.
 
     Args:
         accepted: The accepted edges between Tasks of different Stories, in order.
-        slug_of: Task name -> its Story's slug.
+        names: Every Task of the span by name.
         intra: The `(from, to)` edges within each Story by name.
         warnings: Changed in place: one warning for each edge dropped.
 
@@ -2431,24 +2350,15 @@ def _acyclic(
     after: dict[str, set[str]] = {}
     for frm, to in intra:
         after.setdefault(frm, set()).add(to)
-    story_after: dict[str, set[str]] = {}
-    cyclic: bool = build_order(sorted(slug_of), intra) is None
+    cyclic: bool = build_order(sorted(names), intra) is None
     kept: list[TaskEdge] = []
     for edge in accepted:
         pair: tuple[str, str] = (edge["from"], edge["to"])
         if cyclic or _leads_to(after, pair[1], pair[0]):
             warnings.append(f"edge {pair[0]} -> {pair[1]} would close a cycle over the Task graph; dropped")
             continue
-        story_pair: tuple[str, str] = (slug_of[pair[0]], slug_of[pair[1]])
-        if _leads_to(story_after, story_pair[1], story_pair[0]):
-            warnings.append(
-                f"edge {pair[0]} -> {pair[1]} would make Story {story_pair[1]} and Story {story_pair[0]} "
-                "depend on each other; dropped",
-            )
-            continue
         pairs.add(pair)
         after.setdefault(pair[0], set()).add(pair[1])
-        story_after.setdefault(story_pair[0], set()).add(story_pair[1])
         kept.append(edge)
     return kept, pairs
 
@@ -2490,10 +2400,8 @@ def plan_task_edges(span: SpanStories) -> EdgePlan:
     Returns:
         The accepted edges, the rejected ones, each blocked Task's blockers by name, and
         `warnings`: the closure's warnings, each rejected edge with its reason, and each edge
-        dropped because it would close a
-        cycle over the Epic's Task graph, or over its Stories, where a Story follows another when
-        one of its Tasks follows one of the other's, so that no two Stories depend on each other
-        (edges are taken in order, the closure's first).
+        dropped because it would close a cycle over the Epic's Task graph (edges are taken in
+        order, the closure's first).
 
     Raises:
         TypeError: An argument violates the declared input contract.

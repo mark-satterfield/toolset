@@ -34,7 +34,7 @@
     },
     {
       "name": "STORY_KEYS",
-      "doc": "Keys on a Story: its owned edges and the host's record of its deploy."
+      "doc": "Keys on a Story."
     },
     {
       "name": "WSJF_KEYS",
@@ -848,26 +848,6 @@
         "story",
         "sha256"
       ]
-    },
-    "story_owned_blockers": {
-      "$ref": "#/$defs/JsonList",
-      "x-groups": [
-        "STORY_KEYS"
-      ],
-      "description": "The Stories this Story is ordered after by a blocks edge depscore.py story-edges created."
-    },
-    "story_owned_blockers_at": {
-      "$ref": "#/$defs/IsoTime",
-      "x-groups": [
-        "STORY_KEYS"
-      ]
-    },
-    "story_edge_reasons": {
-      "$ref": "#/$defs/JsonObjectText",
-      "x-groups": [
-        "STORY_KEYS"
-      ],
-      "description": "Keyed by blocker id."
     },
     "story_replaced_prerequisites": {
       "$ref": "#/$defs/JsonList",
