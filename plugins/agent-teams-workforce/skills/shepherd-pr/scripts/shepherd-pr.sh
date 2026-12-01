@@ -10,9 +10,11 @@
 #   qualifies for merging       -> ends, exit 0
 #   checks running, or nothing  -> wait, poll again
 #   the shepherd can act on
-#   nothing new for MAX_STALLED -> ends, exit 2, naming what is still unfixed
-#   passes in a row, or not
-#   qualified past MAX_WAIT
+#   something to fix after      -> ends, exit 2, naming what is still unfixed
+#   MAX_PASSES working passes
+#   everything left has a cause -> ends, exit 2, giving each cause
+#   outside the repository
+#   not qualified past MAX_WAIT -> ends, exit 2, naming what it waited on
 #   passes blocked, or GitHub   -> wait and try again; past MAX_WAIT ends, exit 3,
 #   unreadable                     naming what blocks it
 #
@@ -20,19 +22,24 @@
 # session did not start, ended in an error (an account limit, for example), made
 # no tool call or did not load fix-pr; or the pass wrote what blocked it to
 # $SHEPHERD_BLOCKED_FILE; or the session's agents were refused and the pass left
-# the open threads and the head commit as they were. A blocked pass is never
-# counted as one that changed nothing. The wait before the next pass starts at
-# the poll interval and doubles for every blocked pass in a row.
+# the open threads and the head commit as they were. The wait before the next
+# pass starts at the poll interval and doubles for every blocked pass in a row.
 #
-# "Nothing new" for a pass: the open review threads that are not repeats of
-# a thread already addressed (the pass records its repeats in
-# $SHEPHERD_REPEATS_FILE), and the names of the failing checks, are the same
-# as when the previous pass started. A thread fixed in code, or answered with
-# a reasoned decline and resolved, is addressed and leaves the set: that is
-# progress even with no commit. A finding raised again after it was
-# addressed is a repeat, not new. A fix that makes a different check fail,
-# or a genuinely new thread, is new. The head commit, the review decision and
-# the merge state are not part of it.
+# "Working pass": every pass that is not blocked, whatever it did. The limit is
+# applied only when GitHub, read again, shows something another pass would have
+# to fix. The count of a run that was cut off before its ending is kept in
+# $SHEPHERD_LOG_DIR/working-passes, and the next run there carries it on.
+#
+# "Cause outside the repository": a pass that finds one records it in
+# $SHEPHERD_OUTSIDE_FILE, one line each, tab-separated: the head commit it left,
+# what the cause keeps unfixed, and the cause. What it can keep unfixed is a
+# failing check ("check:<workflow>/<name>") or a changes-requested review whose
+# dismissal GitHub refuses ("review:<id>"), and nothing else. The record is never
+# trusted alone and counts only until the next pass: the loop reads GitHub again,
+# and ends on the record only when the head commit is the recorded one, the
+# record covers everything there is to fix, every read worked, no check is
+# still running and GitHub has worked out the merge state. It waits for those,
+# and starts another pass when anything else is there to fix.
 #
 # "Qualifies for merging" is GitHub's own merge requirement facts: nothing
 # below is left to fix, no review decision of CHANGES_REQUESTED, no unresolved
@@ -48,8 +55,9 @@
 # audit comment.
 #
 # MERGE: merging and closing are not the shepherd's job. The loop never
-# merges, and does not wait for a merge. Every pass session runs with a deny
-# rule on `Bash(gh pr merge:*)`.
+# merges, and does not wait for a merge. Every pass session runs with deny
+# rules on `gh pr merge`, and on `obsidian-cli` and `bd`: a pass uses nothing
+# but the PR and the files of its repository (fix-pr says this in full).
 #
 # Each pass session loads the plugin this script belongs to (--plugin-dir), so
 # the fix-pr command exists whatever repository the PR's worktree is in. Each
@@ -60,9 +68,9 @@
 #
 # Environment:
 #   SHEPHERD_POLL_SECONDS         seconds between GitHub reads while waiting (60)
-#   SHEPHERD_MAX_STALLED_PASSES   passes in a row with nothing new (see above)
-#                                 before the shepherd ends as unable to fix the
-#                                 PR (3)
+#   SHEPHERD_MAX_PASSES           working passes in all (see above) before the
+#                                 shepherd ends as unable to fix the PR (3); a
+#                                 whole number of at least 1
 #   SHEPHERD_MAX_WAIT_SECONDS     seconds the loop may wait, since its last pass,
 #                                 for a PR that does not qualify for merging and
 #                                 has nothing the shepherd can act on, before it
@@ -70,10 +78,10 @@
 #                                 it waits in all between blocked passes in a
 #                                 row before it ends as blocked (7200; below
 #                                 shepherd-prs.sh's 4 h per-PR timeout)
-#   SHEPHERD_LOG_DIR              where loop.log, pass-<n>.jsonl, the repeat
-#                                 records repeats-pass-<n>.tsv, the blocked
-#                                 records blocked-pass-<n>.txt and ending are
-#                                 written
+#   SHEPHERD_LOG_DIR              where loop.log, pass-<time>-<n>.jsonl, the
+#                                 blocked records blocked-pass-<n>.txt, the
+#                                 outside-cause records outside-pass-<n>.tsv,
+#                                 working-passes and ending are written
 #                                 (${CLAUDE_CONFIG_DIR:-~/.claude}/shepherd-pr/<owner>-<repo>-<pr>)
 #
 # Exit status:
@@ -81,7 +89,8 @@
 #      or closed
 #   1  the shepherd could not start (bad arguments, a missing tool, not the
 #      plugin root)
-#   2  the shepherd could not fix the PR: what is still unfixed is printed
+#   2  the shepherd could not fix the PR: what is still unfixed is printed, with
+#      its cause when everything left has a cause outside the repository
 #   3  something other than the PR blocked the shepherd: the cause is printed
 # The same ending is written as one tab-separated line, "<exit> <outcome>
 # <message>", to $SHEPHERD_LOG_DIR/ending, where outcome is qualifies,
@@ -102,12 +111,17 @@ WORKDIR="${3:-$PWD}"
 WORKDIR="${WORKDIR%\"}"
 WORKDIR="${WORKDIR#\"}"
 POLL="${SHEPHERD_POLL_SECONDS:-60}"
-MAX_STALLED="${SHEPHERD_MAX_STALLED_PASSES:-3}"
+MAX_PASSES="${SHEPHERD_MAX_PASSES:-3}"
 MAX_WAIT="${SHEPHERD_MAX_WAIT_SECONDS:-7200}"
 PLUGIN_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd)"
 LOG_DIR="${SHEPHERD_LOG_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/shepherd-pr/$OWNER-$REPO-$PR_NUMBER}"
 FIX_COMMAND="agent-teams-workforce:fix-pr"
+NL=$'\n'
 
+if ! [[ "$MAX_PASSES" =~ ^[1-9][0-9]{0,3}$ ]]; then
+  echo "Error: SHEPHERD_MAX_PASSES must be a whole number from 1 to 9999, got '$MAX_PASSES'" >&2
+  exit 1
+fi
 if [ ! -d "$WORKDIR" ]; then
   echo "Error: working directory '$WORKDIR' does not exist" >&2
   exit 1
@@ -124,6 +138,12 @@ for tool in gh jq claude; do
 done
 mkdir -p "$LOG_DIR"
 ENDING_FILE="$LOG_DIR/ending"
+WORKED_FILE="$LOG_DIR/working-passes"
+# A run that reached its ending is over; one that did not was cut off, and this
+# run carries on its count of working passes.
+worked=0
+if [ ! -f "$ENDING_FILE" ] && [ -s "$WORKED_FILE" ]; then worked=$(< "$WORKED_FILE"); fi
+printf '%s\n' "$worked" > "$WORKED_FILE"
 rm -f "$ENDING_FILE"
 GH_ERRORS="$LOG_DIR/gh-errors.txt"
 : > "$GH_ERRORS"
@@ -133,13 +153,14 @@ echo "Shepherding PR #$PR_NUMBER in $OWNER/$REPO from $WORKDIR"
 echo "Plugin: $PLUGIN_ROOT  Logs: $LOG_DIR"
 
 # Review threads across EVERY page, and the changes-requested reviews. Prints
-# "<unresolved> <dismissable> <open-thread-ids>": the unresolved threads, the
-# CHANGES_REQUESTED reviews none of whose threads is still open (each pass
-# dismisses those), and the node ids of the unresolved threads as ",id,id,".
+# "<unresolved> <dismissable> <open-thread-ids>": how many threads are
+# unresolved, the ids of the CHANGES_REQUESTED reviews none of whose threads is
+# still open (each pass dismisses those) as "id,id" or "none", and the node ids
+# of the unresolved threads as ",id,id,".
 # A value is ERROR when its query is unreadable.
 thread_state() {
   local cursor_arg=(-F cursor=null) page count has_next cursor ids tids open_ids="," open_tids="," total=0
-  local requested id dismissable=0
+  local requested id dismissable=""
   while :; do
     # shellcheck disable=SC2016  # GraphQL variables, bound via -f/-F
     page=$(gh api graphql -f query='
@@ -188,60 +209,49 @@ thread_state() {
   for id in $requested; do
     case "$open_ids" in
       *",$id,"*) ;;
-      *) dismissable=$((dismissable + 1)) ;;
+      *) dismissable="${dismissable:+$dismissable,}$id" ;;
     esac
   done
-  echo "$total $dismissable $open_tids"
+  echo "$total ${dismissable:-none} $open_tids"
 }
 
-# The names of the checks failing (fail or cancel), sorted, one per line;
-# ERROR when the checks cannot be read.
-failing_check_names() {
-  gh pr checks "$PR_NUMBER" --repo "$OWNER/$REPO" --json name,bucket \
-    --jq '[.[] | select(.bucket == "fail" or .bucket == "cancel") | .name] | unique | .[]' \
-    || echo ERROR
-}
-
-# The node ids in a ",id,id," list ($1) that are not in the first column of
-# the repeat record $2: the open threads that are not repeats of a thread
-# already addressed. Printed sorted, comma-separated.
-non_repeat_threads() {
-  local current="$1" record="$2" id first repeat kept=()
-  local IFS=,
-  for id in $current; do
-    [ -n "$id" ] || continue
-    repeat=no
-    if [ -s "$record" ]; then
-      while IFS=$'\t' read -r first _; do
-        [ "$first" = "$id" ] && repeat=yes
-      done < "$record"
-    fi
-    [ "$repeat" = yes ] || kept+=("$id")
-  done
-  [ "${#kept[@]}" -gt 0 ] || return 0
-  printf '%s\n' "${kept[@]}" | sort | paste -sd, -
-}
-
-# Check state: PASS, FAIL <n>, PENDING <n>, or ERROR <why>. Only PASS is passing.
+# Check state, from one read, in two lines and more: PASS, FAIL <n>, PENDING
+# <n>, or ERROR <why> (only PASS is passing); how many checks are still running;
+# then each failing (fail or cancel) check as "check:<workflow>/<name>".
 ci_state() {
-  local out rc=0 failing pending
-  out=$(gh pr checks "$PR_NUMBER" --repo "$OWNER/$REPO" --json bucket \
-          --jq '[.[].bucket] | "\(map(select(. == "fail" or . == "cancel")) | length) \(map(select(. == "pending")) | length)"') || rc=$?
+  local out rc=0 failing pending names
+  out=$(gh pr checks "$PR_NUMBER" --repo "$OWNER/$REPO" --json name,workflow,bucket \
+          --jq 'def failing: map(select(.bucket == "fail" or .bucket == "cancel"));
+                "\(failing | length) \(map(select(.bucket == "pending")) | length)",
+                (failing | map("check:\(.workflow)/\(.name)") | unique | .[])') || rc=$?
   if [ "$rc" -ne 0 ]; then
-    printf 'ERROR %s\n' "$rc"
+    printf 'ERROR %s\n0\n' "$rc"
     return 0
   fi
   read -r failing pending <<<"$out"
   case "$failing$pending" in
-    ''|*[!0-9]*) printf 'ERROR unparseable\n'; return 0 ;;
+    ''|*[!0-9]*) printf 'ERROR unparseable\n0\n'; return 0 ;;
   esac
+  names="${out#*"$NL"}"
   if [ "$failing" -gt 0 ]; then
-    printf 'FAIL %s\n' "$failing"
+    printf 'FAIL %s\n%s\n%s\n' "$failing" "$pending" "$names"
   elif [ "$pending" -gt 0 ]; then
-    printf 'PENDING %s\n' "$pending"
+    printf 'PENDING %s\n%s\n' "$pending" "$pending"
   else
-    printf 'PASS\n'
+    printf 'PASS\n0\n'
   fi
+}
+
+# The cause recorded in $1 for every item of $3 (one per line), as one line;
+# fails when one has no cause recorded at the head commit $2. Only failing
+# checks and changes-requested reviews can have one.
+outside_causes() {
+  printf '%s\n' "$3" | awk -F '\t' -v head="$2" '
+    FILENAME == ARGV[1] { if ($1 == head && $2 ~ /^(check|review):/ && $3 != "") cause[$2] = substr($3, 1, 300); next }
+    !($0 in cause) { uncovered = 1; exit }
+    { text = text (text == "" ? "" : "; ") $0 ": " cause[$0] }
+    END { if (uncovered || text == "") exit 1; print text }
+  ' "$1" -
 }
 
 # Required check state: PASS (every required check passed or was skipped, or
@@ -376,7 +386,7 @@ blocked_wait_or_stop() {
     finish 3 blocked "Something other than PR #$PR_NUMBER blocks its shepherd: $blocked_passes blocked pass(es) in a row, with ${blocked_waited}s of waiting between them (limit ${MAX_WAIT}s). Cause: $1."
   fi
   if [ "$seconds" -gt "$remaining" ]; then seconds="$remaining"; fi
-  echo "$(date -u +%FT%TZ) pass $pass was blocked by something other than the PR: $1. It does not count as a pass that changed nothing. Next try in ${seconds}s."
+  echo "$(date -u +%FT%TZ) pass $pass was blocked by something other than the PR: $1. It does not count as a working pass. Next try in ${seconds}s."
   sleep "$seconds"
   blocked_waited=$((blocked_waited + seconds))
   blocked_delay=$((blocked_delay * 2))
@@ -386,12 +396,9 @@ first_blocked_delay=$((POLL > 0 ? POLL : 1))
 blocked_passes=0
 blocked_waited=0
 blocked_delay=$first_blocked_delay
-compared=no
-stalled=0
 pass=0
 waited=0
-prev_threads=""
-prev_failing=""
+outside_file=""
 while :; do
   if ! facts=$(pr_facts 2> "$GH_ERRORS"); then
     show_gh_errors
@@ -410,20 +417,23 @@ while :; do
   read -r unresolved dismissable open_threads <<<"$(thread_state 2> "$GH_ERRORS")"
   show_gh_errors
   thread_error=$(last_line "$GH_ERRORS")
-  checks=$(ci_state)
+  { read -r checks; read -r running; failing_checks=$(cat); } < <(ci_state)
   echo "$(date -u +%FT%TZ) state=$state merge=$merge_state review=$decision threads=$unresolved resolved-change-requests=$dismissable checks=$checks new-activity=$new_activity"
 
+  # What is there to fix, one item per line.
   reasons=""
-  case "$checks" in FAIL*) reasons="$reasons failing-checks" ;; esac
-  case "$unresolved" in ERROR|0) ;; *) reasons="$reasons unresolved-threads" ;; esac
+  case "$checks" in FAIL*) reasons+="$failing_checks$NL" ;; esac
+  case "$unresolved" in ERROR|0) ;; *) reasons+="unresolved-threads ($unresolved)$NL" ;; esac
   if [ "$decision" = "CHANGES_REQUESTED" ]; then
-    case "$dismissable" in ERROR|0) ;; *) reasons="$reasons changes-requested-review-to-dismiss" ;; esac
+    case "$dismissable" in ERROR|none) ;; *) reasons+="review:${dismissable//,/${NL}review:}$NL" ;; esac
   fi
   case "$merge_state" in
-    DIRTY)  reasons="$reasons merge-conflict" ;;
-    BEHIND) reasons="$reasons behind-base" ;;
+    DIRTY)  reasons+="merge-conflict$NL" ;;
+    BEHIND) reasons+="behind-base$NL" ;;
   esac
-  [ "$new_activity" = "yes" ] && reasons="$reasons reviewer-activity"
+  [ "$new_activity" = "yes" ] && reasons+="reviewer-activity$NL"
+  reasons="${reasons%"$NL"}"
+  reason_line="${reasons//$NL/, }"
 
   if [ -z "$reasons" ]; then
     required=$(required_state)
@@ -456,23 +466,44 @@ while :; do
     continue
   fi
 
+  if [ -s "$outside_file" ] && causes=$(outside_causes "$outside_file" "$head" "$reasons"); then
+    if [ "$unresolved" = ERROR ]; then
+      wait_or_stop blocked "the review threads could not be read from GitHub: $thread_error"
+    elif [ "$dismissable" = ERROR ]; then
+      wait_or_stop blocked "the changes-requested reviews could not be read from GitHub: $thread_error"
+    elif [[ "$checks" == ERROR* ]]; then
+      wait_or_stop blocked "the checks could not be read from GitHub ($checks)"
+    elif [ "$running" -gt 0 ]; then
+      wait_or_stop pr "checks still running ($running); everything else left has a cause outside the repository: $causes"
+    elif [ "$merge_state" = UNKNOWN ]; then
+      wait_or_stop pr "merge state UNKNOWN; everything else left has a cause outside the repository: $causes"
+    else
+      finish 2 could-not-fix "PR #$PR_NUMBER does not qualify for merging, and everything still unfixed has a cause outside the repository: $causes."
+    fi
+    continue
+  fi
+  if [ "$worked" -ge "$MAX_PASSES" ]; then
+    finish 2 could-not-fix "PR #$PR_NUMBER does not qualify for merging, and its shepherd reached its limit of $MAX_PASSES working pass(es). Still unfixed: $reason_line. The latest '## Shepherd-PR Run' audit comment on the PR records what its pass did."
+  fi
+
   pass=$((pass + 1))
+  worked=$((worked + 1))
+  printf '%s\n' "$worked" > "$WORKED_FILE"
   waited=0
-  start_failing=$(failing_check_names)
-  repeats_file="$LOG_DIR/repeats-pass-$pass.tsv"
-  : > "$repeats_file"
+  outside_file="$LOG_DIR/outside-pass-$pass.tsv"
+  : > "$outside_file"
   blocked_file="$LOG_DIR/blocked-pass-$pass.txt"
   : > "$blocked_file"
-  echo "--- pass $pass:$reasons ---"
+  echo "--- pass $pass (working pass $worked of $MAX_PASSES unless blocked): $reason_line ---"
   prompt="/${FIX_COMMAND} ${PR_NUMBER} ${OWNER}/${REPO} \"${WORKDIR}\""
   pass_log="$LOG_DIR/pass-$(date -u +%Y%m%dT%H%M%SZ)-$pass.jsonl"
   rc=0
   (cd "$WORKDIR" && printf '%s' "$prompt" \
-    | env -u CLAUDECODE SHEPHERD_PR_PASS=1 SHEPHERD_REPEATS_FILE="$repeats_file" \
-        SHEPHERD_BLOCKED_FILE="$blocked_file" CI=1 TERM=dumb NO_COLOR=1 \
+    | env -u CLAUDECODE SHEPHERD_PR_PASS=1 SHEPHERD_BLOCKED_FILE="$blocked_file" \
+        SHEPHERD_OUTSIDE_FILE="$outside_file" CI=1 TERM=dumb NO_COLOR=1 \
         claude --print --plugin-dir "$PLUGIN_ROOT" --permission-mode bypassPermissions \
           --output-format stream-json --verbose \
-          --settings '{"permissions":{"deny":["Bash(gh pr merge:*)","Bash(gh pr merge)"]}}' \
+          --settings '{"permissions":{"deny":["Bash(gh pr merge:*)","Bash(gh pr merge)","Bash(obsidian-cli:*)","Bash(obsidian-cli)","Bash(bd:*)","Bash(bd)"]}}' \
           > "$pass_log" 2> "${pass_log%.jsonl}.stderr") || rc=$?
   echo "--- pass $pass ended (exit $rc) ---"
   cat "${pass_log%.jsonl}.stderr"
@@ -499,6 +530,9 @@ while :; do
     fi
   fi
   if [ -n "$blocked_by" ]; then
+    worked=$((worked - 1))
+    printf '%s\n' "$worked" > "$WORKED_FILE"
+    outside_file=""
     blocked_passes=$((blocked_passes + 1))
     blocked_wait_or_stop "$blocked_by"
     continue
@@ -507,31 +541,6 @@ while :; do
   blocked_waited=0
   blocked_delay=$first_blocked_delay
 
-  # Nothing changed since the previous pass that was not blocked: the open threads that are not
-  # repeats of an already-addressed thread, and the failing checks by name,
-  # are the same as when the previous pass started. A thread the previous
-  # pass fixed, or answered with a reasoned decline, is resolved and leaves
-  # the set, so that pass counts as progress even without a commit.
-  repeats=0
-  [ -s "$repeats_file" ] && repeats=$(grep -c . "$repeats_file")
-  start_threads=$(non_repeat_threads "$open_threads" "$repeats_file")
-  failing_list=$(printf '%s' "$start_failing" | paste -sd, -)
-  prev_failing_list=$(printf '%s' "$prev_failing" | paste -sd, -)
-  if [ "$compared" = no ] || [ "$open_threads" = "ERROR" ] || [ "$start_failing" = "ERROR" ]; then
-    stalled=0
-  elif [ "$start_threads" = "$prev_threads" ] && [ "$start_failing" = "$prev_failing" ]; then
-    stalled=$((stalled + 1))
-    echo "Pass $pass: nothing changed since the previous pass: the same open threads apart from $repeats repeat(s) of threads already addressed (${start_threads:-none}), and the same checks fail (${failing_list:-none}) ($stalled of $MAX_STALLED in a row)."
-  else
-    stalled=0
-    echo "Pass $pass: changed since the previous pass: open non-repeat threads ${prev_threads:-none} -> ${start_threads:-none}; failing checks ${prev_failing_list:-none} -> ${failing_list:-none}."
-  fi
-  compared=yes
-  prev_threads="$start_threads"
-  prev_failing="$start_failing"
-  if [ "$stalled" -ge "$MAX_STALLED" ]; then
-    finish 2 could-not-fix "PR #$PR_NUMBER does not qualify for merging: $MAX_STALLED passes in a row found nothing changed (the same open threads apart from repeats of threads already addressed, and the same checks failing: ${failing_list:-none}); the passes made every fix they could and decided the rest cannot or should not change. Still unfixed:${reasons}. The latest '## Shepherd-PR Run' audit comment on the PR records each pass."
-  fi
   # Give CI and GitHub a moment to register what the pass pushed.
   sleep "$POLL"
 done
