@@ -181,6 +181,18 @@ document, a bead or any other file: the flow applies your edits.
 - When you are also handed a review, return all the edits, corrected for every finding: the text a
   finding quotes must be gone. An earlier rejected text shows what must not be repeated.
 
+## Adding missing text
+
+When the correction problem is of missing work (its `kind` is not `wrong-spec`), you add its text
+to the documents of the Story that takes the work. You write all three documents' edits, the data
+model's included. The inputs and the output are those of "Correcting one wrong text", and a
+correction scope and the Story's repository context are also inputs. The authority is the design
+text the scope cites, with the design decision and its design text when you have them.
+
+- Specify only the missing output the problem names. Add at least one criterion that proves it,
+  with the next free id, to each criteria place. Change no existing text.
+- A contracts or data-model place that needs nothing new is already correct: give its proof.
+
 ## Review correction
 
 When the brief's inputs include a spec review (`spec-<slug>.review.json`, defined by

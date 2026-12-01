@@ -82,6 +82,10 @@ design decision and its design text. Those two are the authority when you have t
 the text the problem names as its authority. The edits are not applied: read each place's
 `original` with them. This is the only review.
 
+When the problem is of missing work (its `kind` is not `wrong-spec`), the edits add its text. The
+authority is then also the design text that the correction scope cites, and the added criteria must
+prove the missing output and nothing more.
+
 Check only that the edits say what the authority says, that they change nothing else, and that
 each proof that a place is already correct holds. Report a defect only in the proposed text. `text` is
 copied exactly from the place's proposed text, which is its original after the edits. Quote only the

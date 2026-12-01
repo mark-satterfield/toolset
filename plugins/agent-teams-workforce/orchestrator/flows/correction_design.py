@@ -178,7 +178,7 @@ def design_check(facts: Facts) -> OutputValidator:
     def check(path: Path) -> dict[str, JsonValue]:
         document: dict[str, JsonValue] = strict_json(path)
         strictschema.validate(document, strict_json(DESIGN_SCHEMA), location=DESIGN_SCHEMA)
-        decision: Decision = _decision(document)
+        decision: Decision = read_decision(document)
         stated: bool = bool(decision["facts"] or decision["alreadyStated"])
         problems: list[str] = [
             f"{row['document']} is no document a correction may write"
@@ -199,7 +199,17 @@ def design_check(facts: Facts) -> OutputValidator:
     return check
 
 
-def _decision(document: dict[str, JsonValue]) -> Decision:
+def read_decision(document: dict[str, JsonValue]) -> Decision:
+    """Read what later steps need of a correction's design.
+
+    Args:
+        document: The design, already checked against its contract.
+
+    Returns:
+        The decision.
+
+    """
+
     def only(name: str, kind: type[Fact | Element]) -> list[dict[str, JsonValue]]:
         rows: list[dict[str, JsonValue]] = check_type(document[name], list[dict[str, JsonValue]])
         return [{key: row[key] for key in kind.__annotations__} for row in rows]
@@ -260,7 +270,7 @@ def homes(run: StepRun) -> Completion:
 
     """
     decided: str = check_type(run.params()["decision"], str)
-    decision: Decision = _decision(strict_json(Path(decided)))
+    decision: Decision = read_decision(strict_json(Path(decided)))
     if decision["refused"] is not None:
         raise StepError(DESIGN, OTHER_CAUSE, (decision["refused"],))
     stated: tuple[Path, str] | None = wrong_text(corrections.read(record_file(run)))

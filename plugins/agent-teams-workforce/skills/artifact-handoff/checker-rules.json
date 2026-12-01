@@ -687,7 +687,8 @@
         "orchestrator/flows/correction_text.py#replaced",
         "orchestrator/flows/correction_text.py#proposed",
         "orchestrator/flows/correction_text.py#_uncovered",
-        "orchestrator/flows/correction_text.py#_broken"
+        "orchestrator/flows/correction_text.py#_broken",
+        "orchestrator/flows/correction_text.py#_criteria_problems"
       ],
       "rules": [
         {
@@ -730,7 +731,19 @@
           "id": "criterion-ids",
           "enforced": "a correction keeps the id of every criterion",
           "home": "skills/pipeline-contracts/schemas/correction-text.schema.json",
-          "stated": "A correction keeps the id of every criterion"
+          "stated": "a correction keeps the id of every criterion"
+        },
+        {
+          "id": "added-criterion",
+          "enforced": "keeps the id of every criterion and adds at least one",
+          "home": "skills/pipeline-contracts/schemas/correction-text.schema.json",
+          "stated": "keeps the id of every criterion and adds at least one"
+        },
+        {
+          "id": "addition-keeps-text",
+          "enforced": "an addition to a specification document keeps the text it is added to",
+          "home": "skills/pipeline-contracts/schemas/correction-text.schema.json",
+          "stated": "each newText repeats its whole oldText"
         },
         {
           "id": "lifecycle-state",

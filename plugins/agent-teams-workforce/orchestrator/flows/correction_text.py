@@ -318,7 +318,23 @@ def _accepted(name: str, path: Path, facts: Facts) -> str | None:
     return None
 
 
-def _broken(place: Place, content: str, facts: Facts, folder: Path) -> list[str]:
+def _criteria_problems(place: Place, before: str, content: str, *, adds: bool) -> list[str]:
+    """Check that a criteria document keeps every criterion's id, and gains one when text is added.
+
+    Returns:
+        What is wrong with it.
+
+    """
+    old: set[str] = criteria_ids(before)
+    new: set[str] = criteria_ids(content)
+    if adds and not old < new:
+        return [f"{place['place']}: an addition keeps the id of every criterion and adds at least one"]
+    if not adds and old != new:
+        return [f"{place['place']}: a correction keeps the id of every criterion"]
+    return []
+
+
+def _broken(place: Place, content: str, facts: Facts, folder: Path, *, adds: bool) -> list[str]:
     """Find what an edit breaks in a place that was right before it.
 
     A problem the original already has is no reason to refuse a correction of other text.
@@ -337,8 +353,8 @@ def _broken(place: Place, content: str, facts: Facts, folder: Path) -> list[str]
     name: str | None = _document_name(Path(place["place"]).name)
     if name is None:
         return problems
-    if name == CRITERIA and criteria_ids(before) != criteria_ids(content):
-        problems.append(f"{place['place']}: a correction keeps the id of every criterion")
+    if name == CRITERIA:
+        problems.extend(_criteria_problems(place, before, content, adds=adds))
     after: Path = folder / Path(place["place"]).name
     after.write_text(content, encoding="utf-8")
     refused: str | None = _accepted(name, after, facts)
@@ -361,6 +377,7 @@ def text_check(places_file: Path, wrong: str | None, facts: Facts) -> OutputVali
 
     """
     places: dict[str, Place] = read_places(places_file)
+    adds: bool = wrong is None
 
     def check(path: Path) -> None:
         text: Text = read_text(path)
@@ -373,7 +390,14 @@ def text_check(places_file: Path, wrong: str | None, facts: Facts) -> OutputVali
             f"{name} still holds the wrong text" for name in sorted(edited) if wrong and wrong in contents[name]
         )
         problems.extend(
-            problem for name in sorted(edited) for problem in _broken(places[name], contents[name], facts, folder)
+            f"{row['place']}: an addition to a specification document keeps the text it is added to: {row['oldText']}"
+            for row in text["changes"]
+            if adds and _document_name(Path(row["place"]).name) is not None and row["oldText"] not in row["newText"]
+        )
+        problems.extend(
+            problem
+            for name in sorted(edited)
+            for problem in _broken(places[name], contents[name], facts, folder, adds=adds)
         )
         if problems:
             message: str = "; ".join(problems)
