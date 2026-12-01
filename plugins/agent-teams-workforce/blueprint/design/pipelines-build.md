@@ -107,7 +107,7 @@ flowchart TD
     judgment -->|Environment prevents verification| stop[Record failure and preserve accepted work]
     judgment -->|Passing behavior or valid product failure| review[Review architecture, correctness, code and test quality]
     review --> needed{Required implementation or warranted improvement?}
-    needed -->|Yes| code[Select specialists and develop behavior and prerequisites]
+    needed -->|Yes| code["Select specialists, develop the Task's own behavior and report missing prerequisites"]
     code --> suite
     needed -->|No| checkpoint[Record Green checkpoint and snapshot]
     checkpoint --> refactor[Review and apply worthwhile scoped code and test refactoring]

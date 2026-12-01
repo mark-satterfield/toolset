@@ -1,6 +1,6 @@
 ---
 name: implementer-contract
-description: How an implementer develops required behavior and prerequisites, resolves scoped quality findings, works with test authors in the existing suite, uses shared capabilities and returns factual build evidence.
+description: How an implementer develops required behavior, reports missing prerequisites, resolves scoped quality findings, works with test authors in the existing suite, uses shared capabilities and returns factual build evidence.
 user-invocable: false
 ---
 
@@ -34,7 +34,7 @@ in `tdd-guide` and in your specialty definition.
 
 ## The change
 
-1. Develop required behavior, its missing prerequisites and warranted improvements in the assigned scope. A passing suite does not eliminate architecture and code-quality review. Make no unrelated cleanup and manufacture no failure.
+1. Develop required behavior and warranted improvements in the assigned scope. Report a missing prerequisite and never build it (see "Missing prerequisites"). A passing suite does not eliminate architecture and code-quality review. Make no unrelated cleanup and manufacture no failure.
 2. Build to the contract. What the Task, its spec, the architecture views and the matrix record is
    decided: use every name and decision they give as given, read by the paths the brief names, and
    decide only a pure build detail none of them records. Never build, convert or change a name they
@@ -59,8 +59,7 @@ shared library, layer, chassis or service named, through the interface named, ra
 a copy, a local equivalent or a direct call to the AWS service or provider the capability wraps; the
 "You must" text of each entry says how. Not using a listed capability is not a defect and creates
 no work: the build records in the matrix what the code uses. When a capability you use lacks
-something required, develop that prerequisite in its owning repository and normal worktree instead
-of duplicating it locally.
+something required, report it as a missing prerequisite and do not duplicate it locally.
 A changed library must be published before a consumer can resolve its changed code. Only the
 release Task's version step sets a library's version. Never move a pin or lock file to a version
 whose release is not proved.
@@ -86,19 +85,20 @@ work needs such a change, leave the file as it is and name the change in `toolin
 
 ## Missing prerequisites
 
-The build develops unbuilt prerequisite packages, stacks, parameters, tables and services that
-the assigned behavior requires. Use their owning repositories and normal Story worktrees, preserve
-their contracts and verify their own suites. Report the developed repository, worktree and evidence
-in `prerequisites`. An unavailable external authority or required library publication is an explicit
-blocking fact, not permission to invent a local substitute.
+A prerequisite is a package, stack, parameter, table, service or shared capability that the assigned
+behavior needs and this Task does not build. When no code provides it, never build it, in this
+repository or another, and invent no local substitute. Report it in `prerequisites`, finish
+everything that does not need it, and report the real suite result. The build's diagnosis records
+it, and the elaboration lane adds the Task that builds it. An unavailable external authority or
+library publication is an explicit blocking fact too.
 
 ## An assigned repair scope
 
 `affected-repository` means: repair every baseline suite failure in the affected repository, even
 outside this Task's feature. Diagnose and fix the repository code and configuration those failures
 need; this is authorized work, not scope expansion. Preserve accepted behaviour and published
-contracts. Test changes still go through `testIssues`. Do no unrelated cleanup and change no other
-repository unless developing an identified prerequisite requires its owning repository. Missing
+contracts. Test changes still go through `testIssues`. Do no unrelated cleanup, change no other
+repository, and build no missing prerequisite. Missing
 authority remains an explicit blocking fact with evidence.
 
 ## Several implementers on one Task
@@ -120,7 +120,8 @@ Return, to the output schema the caller gives:
 - `changedFiles`: every file you created or changed, relative to the tree.
 - `evidence`: actual suite and targeted execution evidence, including failures.
 - `testIssues`: tests that need their author's ruling against the full contract.
-- `prerequisites`: prerequisite work developed in its owning repository, with worktree and evidence.
+- `prerequisites`: each missing prerequisite you did not build, with the repository that would hold it,
+  this Task's worktree and the evidence that it is missing.
 - `toolingChanges`: each tooling change the work needs, when there is one: the path, the exact change and
   what fails without it.
 

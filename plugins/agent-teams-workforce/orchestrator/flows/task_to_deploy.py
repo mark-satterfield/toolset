@@ -1117,7 +1117,7 @@ def _implementation_recheck(run: StepRun) -> Completion:
 
 
 def _implement(run: StepRun) -> Completion:
-    """Implement behavior and missing prerequisites while leaving test rulings to test writers.
+    """Implement the Task's own behavior while leaving test rulings to test writers.
 
     Returns:
         One specialist's real code-work session.
@@ -1128,7 +1128,7 @@ def _implement(run: StepRun) -> Completion:
         run,
         agent,
         OutputContract(CONTRACTS / "build-implementation.schema.json", "codeWork"),
-        "Implement and improve this Task, including its unbuilt prerequisite dependencies",
+        "Implement and improve this Task's own behavior. Report a prerequisite that no code provides; never build it",
     )
 
 

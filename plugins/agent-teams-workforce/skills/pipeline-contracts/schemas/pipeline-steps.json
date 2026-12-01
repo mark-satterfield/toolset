@@ -285,7 +285,7 @@
         },
         "build:implement": {
           "description": "Write the code with {implementer}",
-          "purpose": "Required behavior, missing prerequisites and warranted quality improvements are implemented",
+          "purpose": "The Task's own behavior and warranted quality improvements are implemented, and a missing prerequisite is reported",
           "runBy": "task-to-deploy",
           "params": ["implementer"],
           "reads": ["worktree", "suiteCommand", "baseline", "redRun", "greenRun", "cdsReview", "reuseReview", "testFiles", "codeReview", "implementationSelection", "design", "provisioning"],
