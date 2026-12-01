@@ -3,7 +3,7 @@
 Parent: [The pipelines: overview](pipelines.md)
 
 The build takes a Task under a Story and produces code and tests committed in the Story's
-worktree, with its complete repository suite passing. SkillSpoke Tier-1 Stories branch from develop; workspace provisioning refreshes origin/HEAD and rejects another integration base before creating a worktree. The Python orchestrator owns ordering,
+worktree, with its complete repository suite passing. SkillSpoke Tier-1 Stories branch from develop; workspace provisioning refreshes origin/HEAD and rejects another integration base before creating a worktree. A build never creates a repository: while the creation of the Task's repository is unfinished, the Task is held with no worktree until the repository's correction record is done. The Python orchestrator owns ordering,
 subprocesses, artifacts, correction bounds and journal transitions. Headless agent sessions do
 reasoning, code, test and documentation work. No model session relays a command or parses its
 exit status.

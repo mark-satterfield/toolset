@@ -471,7 +471,7 @@ sequenceDiagram
 **Subject:** deciding the repository and stack of every resource and component the design needs.
 **Scope:** the end of the architecture stage.
 **Purpose:** that repositories are decided from the resources and components, not before them.
-**Boundary:** creating a repository is the `span` step's, done with the `polyrepo-steward`'s `polyrepo` tool.
+**Boundary:** creating a repository is the elaboration lane's, done with the `polyrepo-steward`'s `polyrepo` tool.
 **Sources:** The owner: "But the architect skips steps when it immediately looks at the
 repositories. Those repositories are only based on the high-level architecure and none of the
 detailed design.", "How would architecture know which repos are needed until it knows which
@@ -507,7 +507,11 @@ Sources for the two steps not quoted above: "Does the design still fit there?" f
 "The architecture process is designed to clean up the matrix is it works". "span names it
 and creates it": the deterministic `span` step of `orchestrator/flows/repo_scoping.py` names
 each missing repository with the naming command and creates it with the steward's `polyrepo`
-tool; no agent session creates it.
+tool; no agent session creates it. Each repository's creation is one correction record with one
+attempt for each set of inputs and one more at each supervisor start
+(`orchestrator/flows/repository_creation.py`). A failed creation is a finding, and the span goes on
+with the folder it left. The repository's first specification step, and the record's own
+correction, make the next attempt the record allows, with no step set back.
 
 ## 6. The spec, the Stories and the Tasks
 
