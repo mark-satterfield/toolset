@@ -271,7 +271,9 @@ Notes on the diagram:
 - A repository with no root `cdk.json` is deployed by its recorded deploy commands, which are Taskfile
   tasks, under the same lock, included work, refs and deployed tests. The synth step runs `task install` and
   `task --dry`, which runs none of the deploy. The SSM check reads from that plan each parameter named
-  literally that another repository publishes, deploys the producers and waits for them. Such a deploy has no
+  literally that another repository publishes, deploys the producers and waits for them. A plan that holds a
+  command that publishes a package fails the synth step, which names the command for the fixer: only a release
+  Task's build publishes. Such a deploy has no
   stack to read, so it works when every command exits 0 and the deployed tests pass. A failed one goes
   to the fixer and keeps its deploying ref, because nothing shows how much of it was deployed.
 - The region and the environment are supplied when the deploy runs and are not a reason to stop

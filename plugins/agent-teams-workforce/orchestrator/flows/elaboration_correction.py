@@ -12,9 +12,10 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, TypedDict
 
-from orchestrator.core import portfolio_bootstrap  # ruff: ignore[unused-import] - Install shared contract paths.
-
-# isort: split
+from beads_contract import BdTimeoutError
+from gitutils import GitError
+from jsonschema import ValidationError
+from specui import SpecUiError
 from step_journal_contract import (
     BEAD_TYPE_EPIC,
     JOURNAL_SUFFIX,
@@ -39,11 +40,7 @@ from orchestrator.core.journal_run import JournalRunner, open_journal, unhandled
 from orchestrator.core.journal_steps import stage_of
 from orchestrator.core.models import StepError
 from orchestrator.core.tools import Tools
-from orchestrator.flows import (  # ruff: ignore[unused-import] - They register their steps.
-    correction_design,
-    correction_resolve,
-    correction_specification,
-)
+from orchestrator.flows import correction_design, correction_resolve, correction_review, correction_specification
 from orchestrator.flows.correction_state import APPLY, ATTEMPT, REGISTRY, RESOLVE, left_inputs, read_facts
 from orchestrator.flows.deploy_support import handback
 
@@ -63,9 +60,18 @@ RECORD_ERRORS: Final = (
     TypeError,
     LookupError,
     AttributeError,
+    BdTimeoutError,
+    GitError,
+    SpecUiError,
+    ValidationError,
 )
-"""What a correction step raises: the plugin's errors derive from these. It costs its record, never another's."""
+"""What a correction step raises, its error or the type it derives from. It costs its record, never another's."""
 ACCOUNT_CAUSES: Final = frozenset({QUOTA_CAUSE, API_CAUSE})
+
+correction_resolve.attach(REGISTRY)
+correction_design.attach(REGISTRY)
+correction_review.attach(REGISTRY)
+correction_specification.attach(REGISTRY)
 
 
 class Outcome(TypedDict):

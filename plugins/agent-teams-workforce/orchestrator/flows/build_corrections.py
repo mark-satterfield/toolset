@@ -13,9 +13,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal
 
-from orchestrator.core import portfolio_bootstrap  # ruff: ignore[unused-import] - Install shared contract paths.
-
-# isort: split
 import beadgraph
 import beads_contract
 from driver_surface_types import ARCH_PATH_ENV
@@ -152,7 +149,9 @@ def _record_producer(consumer: Consumer, row: dict[str, JsonValue], wait: Wait) 
     away: str = build_packages.repository_of(consumer.graph, task)
     local: bool = away == home or (not away and row["requiredStage"] == "built")
     found: str | None = (
-        task.id if local else producers.releasing(consumer.graph, task, consumer.run.journal_path.parent)
+        task.id
+        if local
+        else producers.releasing(consumer.graph, task, consumer.run.journal_path.parent, (consumer.bead.id,))
     )
     stated: str = f"{consumer.bead.id} consumes {row['output']}, which {task.id} builds"
     if found is None:

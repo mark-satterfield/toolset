@@ -371,7 +371,7 @@
       "code": "orchestrator/flows/correction_resolve.py",
       "anchors": [
         "SCOPE_SCHEMA",
-        "@REGISTRY.agent_step(MAPPER)"
+        "registry.agent_step(MAPPER)(mapper)"
       ],
       "launches": [
         "mapper"
@@ -387,7 +387,7 @@
       "code": "orchestrator/flows/correction_design.py",
       "anchors": [
         "DESIGN_SCHEMA",
-        "@REGISTRY.agent_step(ARCHITECT)"
+        "registry.agent_step(ARCHITECT)(architect)"
       ],
       "launches": [
         "architect"
@@ -405,7 +405,7 @@
       "code": "orchestrator/flows/correction_review.py",
       "anchors": [
         "validate=text_check(",
-        "@REGISTRY.agent_step(MAINTAINER, AUTHOR_CONTRACTS, AUTHOR_DATA_MODEL)"
+        "registry.agent_step(MAINTAINER, AUTHOR_CONTRACTS, AUTHOR_DATA_MODEL)(author)"
       ],
       "launches": [
         "author"
@@ -422,7 +422,7 @@
       "code": "orchestrator/flows/correction_review.py",
       "anchors": [
         "REVIEW_SCHEMA",
-        "@REGISTRY.agent_step(DESIGN_REVIEWER, REVIEWER)"
+        "registry.agent_step(DESIGN_REVIEWER, REVIEWER)(reviewer)"
       ],
       "launches": [
         "reviewer"

@@ -10,9 +10,6 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal, TypedDict
 
-from orchestrator.core import portfolio_bootstrap  # ruff: ignore[unused-import] - Install shared contract paths.
-
-# isort: split
 import strictschema
 from typeguard import check_type
 
@@ -26,7 +23,7 @@ from orchestrator.core.step_findings import record_for_run
 from orchestrator.flows.architecture_files import MAINTAINER
 from orchestrator.flows.build_sessions import latest
 from orchestrator.flows.correction_matrix import Element, planned
-from orchestrator.flows.correction_state import DECISION, REGISTRY, read_facts, record_file, work_folder
+from orchestrator.flows.correction_state import DECISION, read_facts, record_file, work_folder
 from orchestrator.flows.correction_text import SCHEMAS, Place, proposed, read_places, read_text, text_check
 from orchestrator.flows.elaboration_files import AUTHOR_CONTRACTS, AUTHOR_DATA_MODEL, REVIEWER
 
@@ -36,6 +33,7 @@ if TYPE_CHECKING:
 
     from orchestrator.core.corrections import Facts
     from orchestrator.core.io import JsonValue
+    from orchestrator.core.journal_registry import Registry
     from orchestrator.core.models import OutputValidator
 
 REVIEW_SCHEMA: Final[Path] = SCHEMAS / "correction-review.schema.json"
@@ -183,7 +181,6 @@ def planned_facts(run: StepRun, facts: Facts) -> Facts:
     return replace(facts, matrix=matrix)
 
 
-@REGISTRY.agent_step(MAINTAINER, AUTHOR_CONTRACTS, AUTHOR_DATA_MODEL)
 def author(run: StepRun) -> AgentLaunch:
     """Build the session that writes a part's text, or corrects it once after its review.
 
@@ -267,7 +264,6 @@ def _findings(path: Path) -> list[Finding]:
     return check_type(strict_json(path)["findings"], list[Finding])
 
 
-@REGISTRY.agent_step(DESIGN_REVIEWER, REVIEWER)
 def reviewer(run: StepRun) -> AgentLaunch:
     """Build the one review of a part's text.
 
@@ -293,7 +289,6 @@ def reviewer(run: StepRun) -> AgentLaunch:
     )
 
 
-@REGISTRY.script_step(SETTLE)
 def settle(run: StepRun) -> Completion:
     """Accept a part's text, unless it still contradicts its authority after its one correction.
 
@@ -336,3 +331,15 @@ def settle(run: StepRun) -> Completion:
             file_artifact(places_name(held["part"]), Path(held["places"])),
         ),
     )
+
+
+def attach(registry: Registry) -> None:
+    """Register the authors' and reviewers' sessions, and the step that settles their reviews.
+
+    Args:
+        registry: The correction flow's registry.
+
+    """
+    registry.agent_step(MAINTAINER, AUTHOR_CONTRACTS, AUTHOR_DATA_MODEL)(author)
+    registry.agent_step(DESIGN_REVIEWER, REVIEWER)(reviewer)
+    registry.script_step(SETTLE)(settle)

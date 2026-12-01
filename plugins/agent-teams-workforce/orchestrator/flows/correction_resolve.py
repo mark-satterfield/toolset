@@ -11,9 +11,6 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal, TypedDict
 
-from orchestrator.core import portfolio_bootstrap  # ruff: ignore[unused-import] - Install shared contract paths.
-
-# isort: split
 import strictschema
 from driver_surface_types import ARCH_PATH_ENV
 from matrixsync import vault_root
@@ -41,7 +38,6 @@ from orchestrator.flows.correction_state import (
     DESIGN,
     PLAN,
     PROBLEM,
-    REGISTRY,
     RESOLVE,
     SPECIFICATION,
     TASKS,
@@ -61,6 +57,7 @@ if TYPE_CHECKING:
     from step_journal_contract import StepPlan
 
     from orchestrator.core.corrections import Correction, Facts
+    from orchestrator.core.journal_registry import Registry
     from orchestrator.core.models import OutputValidator
 
 SCOPE_SCHEMA: Final[Path] = (
@@ -127,7 +124,9 @@ def _provider(facts: Facts, record: Correction, task: str, journals: Path) -> st
 
     """
     found: beadgraph.Bead = facts.graph.beads[task]
-    return producers.releasing(facts.graph, found, journals) if _stage(record) == "published" else task
+    if _stage(record) != "published":
+        return task
+    return producers.releasing(facts.graph, found, journals, [row["task"] for row in record["waiting"]])
 
 
 def _known(record: Correction) -> list[str]:
@@ -169,7 +168,6 @@ def _is_task(facts: Facts, task: str) -> bool:
     return task in facts.graph.beads and facts.graph.beads[task].kind == "task"
 
 
-@REGISTRY.script_step(RESOLVE)
 def resolve(run: StepRun) -> Completion:
     """Read the record, beads and the matrix again, and plan what the record still needs.
 
@@ -305,7 +303,6 @@ def planned_from(scope: Cited, provider: str | None, path: Path) -> tuple[Plan, 
     return {**plan, "plan": "unspecified"}, [*design, SPECIFICATION, TASKS, APPLY]
 
 
-@REGISTRY.agent_step(MAPPER)
 def mapper(run: StepRun) -> AgentLaunch:
     """Build the session that finds what already exists for a record's output.
 
@@ -339,3 +336,14 @@ def mapper(run: StepRun) -> AgentLaunch:
         request=f"Find what already exists for the missing output. The whole record, with its evidence, is {path}",
         files=((PROBLEM, problem_file(run, record)),),
     )
+
+
+def attach(registry: Registry) -> None:
+    """Register the first step and the mapper's session.
+
+    Args:
+        registry: The correction flow's registry.
+
+    """
+    registry.script_step(RESOLVE)(resolve)
+    registry.agent_step(MAPPER)(mapper)

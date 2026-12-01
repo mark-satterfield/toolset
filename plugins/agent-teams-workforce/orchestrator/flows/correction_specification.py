@@ -28,7 +28,6 @@ from orchestrator.flows.correction_review import first_text, text_name
 from orchestrator.flows.correction_state import (
     DECISION,
     PROBLEM,
-    REGISTRY,
     SPECIFICATION,
     problem_file,
     read_facts,
@@ -58,6 +57,7 @@ if TYPE_CHECKING:
 
     from orchestrator.core.corrections import Correction, Facts
     from orchestrator.core.io import JsonValue
+    from orchestrator.core.journal_registry import Registry
     from orchestrator.flows.correction_matrix import Element
 
 QUOTING_FIELDS: Final = ("description", "acceptance_criteria")
@@ -231,7 +231,6 @@ def _missing_text(run: StepRun, record: Correction) -> Completion:
     )
 
 
-@REGISTRY.script_step(SPECIFICATION)
 def specification(run: StepRun) -> Completion:
     """Save the places of a correction's specification text, and start its author.
 
@@ -254,3 +253,13 @@ def specification(run: StepRun) -> Completion:
     files.update({name: check_type(path, str) for name, path in decided.items() if path is not None})
     agent: str = AUTHOR_DATA_MODEL if stated[0].name.endswith(DATA_MODEL_SUFFIX) else AUTHOR_CONTRACTS
     return Completion(add=(StepGroup((first_text("specification", agent, places, stated[1], files),)),))
+
+
+def attach(registry: Registry) -> None:
+    """Register the specification's step.
+
+    Args:
+        registry: The correction flow's registry.
+
+    """
+    registry.script_step(SPECIFICATION)(specification)

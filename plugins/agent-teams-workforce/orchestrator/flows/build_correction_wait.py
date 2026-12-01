@@ -16,9 +16,6 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
-from orchestrator.core import portfolio_bootstrap  # ruff: ignore[unused-import] - Install shared contract paths.
-
-# isort: split
 import beadgraph
 import gitutils
 from matrixstore import matrix_path, read_matrix

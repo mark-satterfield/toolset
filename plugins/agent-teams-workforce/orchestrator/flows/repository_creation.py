@@ -14,9 +14,6 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, NamedTuple
 
-from orchestrator.core import portfolio_bootstrap  # ruff: ignore[unused-import] - Install shared contract paths.
-
-# isort: split
 import yaml
 from driver_surface_types import CONTROL_REPO_ENV
 from matrix_contract import KIND_STACK, LOCK_DIRECTORY, LOCK_SUFFIX, SIDE_REPOSITORY, Entry, EntryId
@@ -197,14 +194,19 @@ def github_organisation() -> str:
         The configuration's ``github_owner``.
 
     Raises:
-        SessionSetupError: The configuration states no ``github_owner``.
+        SessionSetupError: The configuration is not YAML, or states no ``github_owner``.
 
     """
     config: Path = _polyrepo_config()
-    settings: object = yaml.safe_load(config.read_text(encoding="utf-8"))
+    message: str
+    try:
+        settings: object = yaml.safe_load(config.read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        message = f"{config} is not YAML: {exc}"
+        raise SessionSetupError(message) from exc
     owner: object = settings.get(GITHUB_OWNER) if isinstance(settings, dict) else None
     if not isinstance(owner, str) or not owner.strip():
-        message: str = f"{config} states no {GITHUB_OWNER}: the GitHub organisation repositories are created in"
+        message = f"{config} states no {GITHUB_OWNER}: the GitHub organisation repositories are created in"
         raise SessionSetupError(message)
     return owner.strip()
 

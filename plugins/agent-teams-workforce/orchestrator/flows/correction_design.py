@@ -10,9 +10,6 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, TypedDict
 
-from orchestrator.core import portfolio_bootstrap  # ruff: ignore[unused-import] - Install shared contract paths.
-
-# isort: split
 import strictschema
 from matrix_contract import EntryId, MatrixError
 from matrixstore import Matrix
@@ -32,7 +29,6 @@ from orchestrator.flows.correction_state import (
     DECISION,
     DESIGN,
     PROBLEM,
-    REGISTRY,
     problem_file,
     read_facts,
     record_file,
@@ -44,6 +40,7 @@ if TYPE_CHECKING:
     from step_journal_contract import StepPlan
 
     from orchestrator.core.corrections import Correction, Facts
+    from orchestrator.core.journal_registry import Registry
     from orchestrator.core.models import OutputValidator
 
 DESIGN_SCHEMA: Final[Path] = SCHEMAS / "correction-design.schema.json"
@@ -110,7 +107,6 @@ def wrong_text(record: Correction) -> tuple[Path, str] | None:
     return Path(str(need["file"])).resolve(), str(need["wrongText"])
 
 
-@REGISTRY.script_step(DESIGN)
 def design(run: StepRun) -> Completion:
     """Start the decision of the facts a correction needs.
 
@@ -235,7 +231,6 @@ def read_decision(document: dict[str, JsonValue]) -> Decision:
     )
 
 
-@REGISTRY.agent_step(ARCHITECT)
 def architect(run: StepRun) -> AgentLaunch:
     """Build the session that decides the facts a correction needs.
 
@@ -268,7 +263,6 @@ def architect(run: StepRun) -> AgentLaunch:
     )
 
 
-@REGISTRY.script_step(HOMES)
 def homes(run: StepRun) -> Completion:
     """Save the homes of the decided facts as the only places the maintainer may edit.
 
@@ -296,3 +290,15 @@ def homes(run: StepRun) -> Completion:
     places: Path = save_places(work_folder(run) / "design", drafts)
     files: dict[str, str] = {DECISION: decided, PROBLEM: check_type(run.params()["problem"], str)}
     return Completion(add=(StepGroup((first_text("design", MAINTAINER, places, wrong, files),)),))
+
+
+def attach(registry: Registry) -> None:
+    """Register the design's steps.
+
+    Args:
+        registry: The correction flow's registry.
+
+    """
+    registry.script_step(DESIGN)(design)
+    registry.agent_step(ARCHITECT)(architect)
+    registry.script_step(HOMES)(homes)

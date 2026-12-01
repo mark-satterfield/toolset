@@ -12,9 +12,10 @@ import beads_contract
 from bead_metadata import KEY_RELEASES_PACKAGE
 from matrixstore import Matrix, as_entry_id
 
-from orchestrator.flows import release_proof
+from orchestrator.flows import build_packages, release_proof
 
 if TYPE_CHECKING:
+    from collections.abc import Collection, Sequence
     from pathlib import Path
 
     from orchestrator.core.io import JsonValue
@@ -107,26 +108,82 @@ def _follows(graph: beadgraph.Graph, task: str, earlier: str) -> bool:
     return False
 
 
-def releasing(graph: beadgraph.Graph, task: beadgraph.Bead, journals: Path) -> str | None:
+def releasing(
+    graph: beadgraph.Graph,
+    task: beadgraph.Bead,
+    journals: Path,
+    consumers: Collection[str] = (),
+) -> str | None:
     """Find the Task that releases a Task's code.
 
     Args:
         graph: A current tracker snapshot.
         task: The Task whose code is needed.
         journals: The step journals' folder, where the proofs of releases are found.
+        consumers: The Tasks that need the code.
 
     Returns:
-        A release Task of its Story that follows it and whose release is proved, else an open one;
-        None when neither exists. A release that does not follow the Task need not hold its code.
+        A release Task of its Story that follows it and whose release is proved, else an open one.
+        When its Story has neither, one of another Story of its repository that follows it: one
+        whose release is proved, else an open one that follows no consumer. None when no such Task
+        exists. A release that does not follow the Task need not hold its code.
 
     """
-    found: list[beadgraph.Bead] = [bead for bead in _release_tasks(graph, journals) if bead.parent == task.parent]
-    proved: list[str] = [
+    found: list[beadgraph.Bead] = _release_tasks(graph, journals)
+    story: list[beadgraph.Bead] = [bead for bead in found if bead.parent == task.parent]
+    proved: list[str] = [bead.id for bead in story if _follows(graph, bead.id, task.id) and _proved(bead, journals)]
+    own: list[str] = [*proved, *(bead.id for bead in story if not bead.closed)]
+    if own:
+        return own[0]
+    others: list[beadgraph.Bead] = _following_elsewhere(graph, task, found)
+    shipped: list[str] = [bead.id for bead in others if _proved(bead, journals)]
+    planned: list[str] = [
         bead.id
-        for bead in found
-        if bead.closed and _follows(graph, bead.id, task.id) and release_proof.recorded(journals, bead.id) is not None
+        for bead in others
+        if not bead.closed and not any(_follows(graph, bead.id, consumer) for consumer in consumers)
     ]
-    return next(iter([*proved, *(bead.id for bead in found if not bead.closed)]), None)
+    return _first(graph, shipped or planned, consumers)
+
+
+def _proved(bead: beadgraph.Bead, journals: Path) -> bool:
+    return bead.closed and release_proof.recorded(journals, bead.id) is not None
+
+
+def _following_elsewhere(
+    graph: beadgraph.Graph,
+    task: beadgraph.Bead,
+    found: Sequence[beadgraph.Bead],
+) -> list[beadgraph.Bead]:
+    """Keep the release Tasks of the other Stories of a Task's repository that follow it.
+
+    Returns:
+        Those release Tasks; none when the Task's repository is not recorded.
+
+    """
+    home: str = build_packages.repository_of(graph, task)
+    return [
+        bead
+        for bead in found
+        if home and build_packages.repository_of(graph, bead) == home and _follows(graph, bead.id, task.id)
+    ]
+
+
+def _first(graph: beadgraph.Graph, releases: Sequence[str], consumers: Collection[str]) -> str | None:
+    """Choose one release Task, the same one each time.
+
+    Returns:
+        One a consumer already depends on, else the one that follows the fewest of the others, then
+        the lowest id; None when there is none.
+
+    """
+    depended: set[str] = {
+        held for consumer in consumers if consumer in graph.beads for held in graph.beads[consumer].blockers
+    }
+    ranked: list[tuple[bool, int, str]] = [
+        (release not in depended, sum(_follows(graph, release, other) for other in releases), release)
+        for release in releases
+    ]
+    return min(ranked)[2] if ranked else None
 
 
 def _in_stacks(matrix: Matrix, element: str, stacks: set[str]) -> bool:

@@ -18,6 +18,7 @@ The driver runs this file as a command:
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import sys
 import tempfile
@@ -26,10 +27,8 @@ from typing import TYPE_CHECKING, Final, TypedDict
 
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    importlib.import_module("orchestrator")  # The package adds the shared contract paths.
 
-from orchestrator.core import portfolio_bootstrap  # ruff: ignore[unused-import] - Install shared contract paths.
-
-# isort: split
 import beadgraph
 from typeguard import CollectionCheckStrategy, TypeCheckError, check_type
 

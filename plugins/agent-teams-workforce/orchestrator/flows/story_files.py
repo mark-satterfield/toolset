@@ -10,9 +10,6 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from orchestrator.core import portfolio_bootstrap  # ruff: ignore[unused-import] - Install shared contract paths.
-
-# isort: split
 from bead_metadata import KEY_ELAB_KEY, KEY_REPO_PATH
 from step_journal_contract import BeadId, Journal
 
