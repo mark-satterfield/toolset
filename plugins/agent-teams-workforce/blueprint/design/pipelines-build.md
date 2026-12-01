@@ -322,14 +322,26 @@ repository's declarations, the package upgrade and the release correction. The f
 (`build:final-suite`, `build:final-suite-checked`) takes what they report before its own review and
 suite. `build:commit` commits nothing while one of them has reported something since the latest
 final suite: the final suite runs first, then the commit. Once the Task is being released,
-`build:release-checks` takes it, after it commits any correction and before it tests. Such a report
+`build:release-checks` takes it, before it commits any correction and before it tests. A step that
+could hold the Task before either of them runs takes the report first. `build:refactor-snapshot`
+takes it before its commit (only when a refactoring session will run), `build:package-upgrade`
+before it checks the lock files, and `build:release-version-checked` before it checks the version.
+`build:integrate`, `build:integrate-finish` and `build:release-integrate` can have a merge or pick in
+progress, so they take it only when the hooks reject that operation after its correction round. The
+diagnosis of a report taken at any of these steps except `build:refactor-snapshot` plans no
+integration first. When the Task then waits, the merge or pick in progress is left, its product work
+is kept under a ref (`integrationLeft`), and the next integration brings in the missing work before
+the one it left. Such a report
 is taken once (`reportTaken`), except one that holds the Task. Where nothing is reported, no
 session, review or suite is added.
 
 What the diagnosis records holds the Task at `build:correction-ready`. Afterwards the implementers
 continue, or the suite and the review that reported it run again; the suite, the code review and the
 final review follow a refactoring's report, and those and then the final suite follow a report the
-final suite takes. After a report the release checks take, they run again. A diagnosis says that
+final suite takes. After a report the release checks take, they run again. After one taken at an
+earlier step, that step runs again, with the suite and the code review before
+`build:refactor-snapshot`, with `build:release-integrate` in place of `build:release-version-checked`,
+and with the interrupted step in place of `build:integrate-finish`. A diagnosis says that
 nothing is missing with route `prerequisites` and no producers. It goes once to the implementers who reported; after the report of
 the refactoring or another session the build goes on, and a review's finding is carried. One that
 says work is missing but leaves nothing to wait for is a finding and holds the Task until an input changes. A report is
@@ -494,7 +506,8 @@ records `commitHookRejection` (the failing hook ids and their trimmed output), `
 findings to `lint-finding-fixer` (smallest change, suite kept green, no rule suppressed or reconfigured) and the
 step commits again. That is the step's one correction round in the Task's journal (`build_hooks.py`); a
 recorded rejection whose `build:hook-fix` step is not done is no round. When the
-hooks reject it again, nothing is committed: the step records a `commit-hook-rejected` finding naming the
+hooks reject it again, nothing is committed. Missing work the fixer reported is diagnosed before the
+Task is held ("the other sessions" above). Then the step records a `commit-hook-rejected` finding naming the
 remaining hook findings and the Task hands back `stopped-until-changed`, no failure, with its `hold`: the
 worktree the step uses and any refs that also matter. The driver holds it until one of them changes, and the
 next dispatch runs the step again. An uncommitted change to a tracked

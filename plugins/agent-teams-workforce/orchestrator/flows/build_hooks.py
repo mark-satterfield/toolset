@@ -6,7 +6,8 @@ output and the command evidence), ``build:hook-fix`` hands those findings to ``l
 and the step commits again. That is the one correction round the step gets in the Task's journal; a
 rejection no fixer worked on is no round.
 
-When the hooks reject the step's commit again, nothing is committed: the step records a
+When the hooks reject the step's commit again, nothing is committed. Missing work the fixer reported
+is diagnosed before the Task is held (``build_prerequisites``). The step records a
 ``commit-hook-rejected`` finding naming the remaining hook findings and raises
 :class:`TaskHeldError`, which :func:`held_handback` turns into the Task's
 ``stopped-until-changed`` handback. An uncommitted hook configuration in the worktree, which makes
@@ -98,14 +99,18 @@ def configuration_held(run: StepRun, blocked: HookConfigurationError) -> NoRetur
     hold(run, "commit-hook-rejected", blocked, headline)
 
 
-def _corrected(run: StepRun, script: str) -> bool:
+def corrected(run: StepRun) -> bool:
     """Tell whether this committing step already had its correction round, in any dispatch.
+
+    Args:
+        run: The committing step.
 
     Returns:
         True when an accepted step of the same script recorded a hook rejection and the fixer's step
         it planned is done.
 
     """
+    script: str = check_type(run.step["script"], str)
     fixed: set[str] = {
         step["id"]
         for step in step_journal.steps_in_order(run.journal())
@@ -133,7 +138,7 @@ def correction(run: StepRun, rejection: HookRejectionError) -> Completion:
 
     """
     script: str = check_type(run.step["script"], str)
-    if _corrected(run, script):
+    if corrected(run):
         hold(run, "commit-hook-rejected", rejection, _held_headline(str(run.bead), rejection))
     recorded: dict[str, JsonValue] = {
         "hooks": list(rejection.hooks),

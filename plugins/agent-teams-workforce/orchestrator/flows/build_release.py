@@ -268,6 +268,8 @@ def integrate(run: StepRun) -> Completion:
         What each Task's work brought in and the version step, or a conflict and the work that
         resolves it. The Task waits while its work shares a commit with an open Task's.
 
+    ``HookRejectionError`` propagates with the operation in progress.
+
     """
     workspace: Workspace = workspace_of(run)
     tree: Path = workspace.tree
@@ -281,8 +283,6 @@ def integrate(run: StepRun) -> Completion:
         rows: list[JsonValue] = build_integrate.bring_in(run, workspace, released=True)
     except build_integration.IntegrationConflictError as stopped:
         return build_integrate.conflict(run, str(stopped), list(stopped.paths))
-    except HookRejectionError as rejection:
-        return build_hooks.correction(run, rejection)
     basis: str = run.tools.git(tree, ["rev-parse", "HEAD"], stage=INTEGRATE_STAGE).stdout.strip()
     return Completion(
         artifacts=(
@@ -438,8 +438,12 @@ def version_checked(run: StepRun) -> Completion:
         The committed version and the checks; or the session again, for a result refused for the
         first time in this dispatch and for a problem reported in an earlier one. A problem reported
         in this dispatch, and a result refused again, hold the Task; no version is ever guessed.
+        The diagnosis of missing work a session reported comes first.
 
     """
+    missing: Completion | None = build_prerequisites.reported(run, build_reported.RELEASE_VERSION_CHECKED)
+    if missing is not None:
+        return missing
     work: dict[str, JsonValue] = artifact_document(run, VERSION_WORK)
     stated: str = str(work["problem"] or "")
     if stated and not count_in_dispatch(run, VERSION_STAGE, VERSION_WORK):
@@ -499,17 +503,20 @@ def _version_again(run: StepRun, problem: str) -> Completion:
 
 
 def checks(run: StepRun) -> Completion:
-    """Commit any correction, then run the package's suite and the deterministic checks on the release tree.
+    """Take what is reported, commit any correction, then run the package's suite and the deterministic checks.
 
     Args:
         run: The ``build:release-checks`` step.
 
     Returns:
         The tested head and the pull-request step; the diagnosis of missing work a session
-        reported, before anything is tested; or, for the first failure in this dispatch, the
+        reported, before anything is committed or tested; or, for the first failure in this dispatch, the
         implementation lead's selection. A further failure holds the Task.
 
     """
+    missing: Completion | None = build_prerequisites.reported(run, build_reported.RELEASE_CHECKS)
+    if missing is not None:
+        return missing
     workspace: Workspace = workspace_of(run)
     try:
         message: str = _message(run, f"fix(release): {run.bead} passes its checks on the release branch")
@@ -518,9 +525,6 @@ def checks(run: StepRun) -> Completion:
         build_hooks.configuration_held(run, blocked)
     except HookRejectionError as rejection:
         return build_hooks.correction(run, rejection)
-    missing: Completion | None = build_prerequisites.reported(run, build_reported.RELEASE_CHECKS)
-    if missing is not None:
-        return missing
     folder: Path = run.context.work / "build" / str(run.step["id"])
     failure: dict[str, JsonValue] | None = tested(run, workspace.tree, commands_of(run)[1], folder)
     ran: build_checks.Checks | None = build_checks.run_checks(run, "release-checks") if failure is None else None

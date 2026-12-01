@@ -1441,12 +1441,16 @@ def _snapshot(run: StepRun) -> Completion:
     """Keep a recoverable Green tree before refactoring code or tests.
 
     Returns:
-        The existing git utility's complete snapshot, or the decision that no refactoring session runs.
+        The existing git utility's complete snapshot, the decision that no refactoring session runs,
+        or, before the commit the hooks can reject, the diagnosis of missing work a session reported.
 
     """
     decision: build_policy.Decision = _refactoring(run)
     if decision.action != "run":
         return Completion(artifacts=(decision.artifact(),))
+    missing: Completion | None = build_prerequisites.reported(run, build_reported.SNAPSHOT)
+    if missing is not None:
+        return missing
     workspace: Workspace = _workspace(run)
     try:
         checkpoint(run.tools, workspace, _message(run, f"feat(build): checkpoint {run.bead}"))
@@ -1460,6 +1464,17 @@ def _snapshot(run: StepRun) -> Completion:
         ["snapshot", "--tree", str(workspace.tree)],
     )
     return Completion(artifacts=(value_artifact("refactorSnapshot", check_type(snapshot["tree"], str)),))
+
+
+def _package_upgrade(run: StepRun) -> Completion:
+    """Take what a session reports before a package still behind its proved version holds the Task.
+
+    Returns:
+        The diagnosis of the missing work, or what the upgrade plans (``build_packages.upgrade``).
+
+    """
+    missing: Completion | None = build_prerequisites.reported(run, build_reported.PACKAGE_UPGRADE)
+    return build_packages.upgrade(run) if missing is None else missing
 
 
 def _refactor(run: StepRun) -> Completion:
@@ -1825,9 +1840,10 @@ def _registry() -> Registry:
         "build:commit": _commit,
         build_hooks.FIX_STAGE: build_hooks.fix,
         build_follow.STAGE: build_follow.follow,
-        **build_integrate.HANDLERS,
-        **build_packages.HANDLERS,
+        **{key: build_prerequisites.integrating(step) for key, step in build_integrate.HANDLERS.items()},
+        build_packages.STAGE: _package_upgrade,
         **build_release.HANDLERS,
+        build_release.INTEGRATE_STAGE: build_prerequisites.integrating(build_release.integrate),
         **release_publish.HANDLERS,
         **build_repository_setup.HANDLERS,
     }

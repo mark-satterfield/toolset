@@ -188,7 +188,3 @@ def upgrade(run: StepRun) -> Completion:
         "published",
         followups=(new_step(STAGE, "Check that the proved versions are used"),),
     )
-
-
-HANDLERS: Final = {STAGE: upgrade}
-"""The build script keys this module handles."""
