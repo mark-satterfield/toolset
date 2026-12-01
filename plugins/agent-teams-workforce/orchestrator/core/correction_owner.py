@@ -23,7 +23,7 @@ from matrixtraverse import RuleReach, rule_reach
 from step_journal_contract import JOURNAL_SUFFIX
 from typeguard import check_type
 
-from .corrections import EdgeKey, ReleaseNeed, WrongSpecNeed
+from .corrections import EdgeKey, ReleaseNeed, RepositoryNeed, WrongSpecNeed
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -217,6 +217,8 @@ class Owners:
             return self._epic_of(check_type(record["key"], EdgeKey)["consumer"])
         if record["kind"] == "release":
             return self._epic_of(check_type(record["need"], ReleaseNeed)["tasks"][0])
+        if record["kind"] == "repository":
+            return check_type(record["need"], RepositoryNeed)["epic"]
         entries: list[str] = record["need"]["matrixIds"]
         if record["kind"] == "wrong-spec":
             file: Path = Path(check_type(record["need"], WrongSpecNeed)["file"])

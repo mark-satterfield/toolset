@@ -38,7 +38,7 @@ import buildowner
 import strictschema
 from matrix_contract import REL_DESCRIBED_BY, EntryId
 from matrixstore import ATTR_REPOSITORY, ID_SEPARATOR, Matrix
-from matrixtraverse import holder
+from matrixtraverse import ATTR_APP, holder
 from typeguard import CollectionCheckStrategy, check_type
 
 from .io import JsonValue, json_object, write_json
@@ -60,7 +60,7 @@ SCHEMA: Final[Path] = (
     Path(__file__).resolve().parents[2] / "skills" / "pipeline-contracts" / "schemas" / "correction-request.schema.json"
 )
 
-type Kind = Literal["edge", "missing-work", "wrong-spec", "release"]
+type Kind = Literal["edge", "missing-work", "wrong-spec", "release", "repository"]
 type Status = Literal["open", "done", "failed"]
 type Outcome = Literal["done", "failed"]
 type Action = Literal["correct", "apply"]
@@ -137,8 +137,26 @@ class ReleaseNeed(TypedDict):
     evidence: list[str]
 
 
-type Key = EdgeKey | MissingWorkKey | WrongSpecKey | ReleaseKey
-type AnyNeed = Need | WrongSpecNeed | ReleaseNeed
+class RepositoryKey(TypedDict):
+    """Identify a repository whose creation is unfinished."""
+
+    repository: str
+
+
+class RepositoryNeed(TypedDict):
+    """Describe a repository whose creation is unfinished."""
+
+    epic: str
+    repository: str
+    matrixIds: list[str]
+    statement: str
+    evidence: list[str]
+
+
+type Key = EdgeKey | MissingWorkKey | WrongSpecKey | ReleaseKey | RepositoryKey
+type AnyNeed = Need | WrongSpecNeed | ReleaseNeed | RepositoryNeed
+WHOLE: Final[frozenset[Kind]] = frozenset({"wrong-spec", "repository"})
+"""The kinds whose done record serves every Task at once."""
 
 
 class Waiting(TypedDict):
@@ -335,6 +353,20 @@ def release_needed(need: ReleaseNeed) -> Problem:
     return Problem("release", key, need)
 
 
+def unfinished_repository(need: RepositoryNeed) -> Problem:
+    """Describe a repository whose creation is unfinished.
+
+    Args:
+        need: The Epic that needs it, its name, and the stacks that name it.
+
+    Returns:
+        The problem: one for each repository, whichever Epic or Task finds it.
+
+    """
+    key: RepositoryKey = {"repository": need["repository"]}
+    return Problem("repository", key, need)
+
+
 def waiting(task: str, story: str, evidence: str, *, blocking: bool) -> Waiting:
     """Describe a Task a problem concerns.
 
@@ -400,6 +432,8 @@ def _expected_key(record: Correction) -> Key:
             return wrong_spec(check_type(record["need"], WrongSpecNeed)).key
         case "release":
             return release_needed(check_type(record["need"], ReleaseNeed)).key
+        case "repository":
+            return unfinished_repository(check_type(record["need"], RepositoryNeed)).key
 
 
 def _status_of(finished: Sequence[Attempt]) -> Status:
@@ -417,11 +451,10 @@ def _unserved(record: Correction, consumers: Sequence[str]) -> list[str]:
     """Name the given Tasks a record's result does not serve.
 
     Returns:
-        Those Tasks, sorted. Corrected text serves every Task at once, so a done ``wrong-spec``
-        record leaves none.
+        Those Tasks, sorted. A kind that serves every Task at once (:data:`WHOLE`) leaves none.
 
     """
-    if record["kind"] == "wrong-spec":
+    if record["kind"] in WHOLE:
         return []
     result: Result | None = record["result"]
     return sorted(set(consumers) - set(result["served"] if result is not None else ()))
@@ -594,8 +627,8 @@ def _merged_rows(held: Sequence[Waiting], row: Waiting) -> list[Waiting]:
     ]
 
 
-def record_problem(runs: Path, problem: Problem, row: Waiting) -> Path:
-    """Record a problem for a Task, in the problem's one record.
+def record_problem(runs: Path, problem: Problem, row: Waiting | None) -> Path:
+    """Record a problem in its one record, for a Task when one needs it.
 
     An existing record keeps its need, status, attempts and result, and gains the Task and the
     evidence it does not hold yet. With nothing to add, its file is left as it is.
@@ -603,7 +636,7 @@ def record_problem(runs: Path, problem: Problem, row: Waiting) -> Path:
     Args:
         runs: The folder that holds the step journals' folder.
         problem: The problem.
-        row: The Task it concerns.
+        row: The Task it concerns; None only for a ``repository`` problem the elaboration finds.
 
     Returns:
         The record's file.
@@ -624,7 +657,7 @@ def record_problem(runs: Path, problem: Problem, row: Waiting) -> Path:
                 "kind": problem.kind,
                 "key": problem.key,
                 "need": problem.need,
-                "waiting": [row],
+                "waiting": [] if row is None else [row],
                 "status": "open",
                 "releasedAt": None,
                 "attempts": [],
@@ -634,7 +667,7 @@ def record_problem(runs: Path, problem: Problem, row: Waiting) -> Path:
             _save(path, new)
             return path
         record: Correction = read(path)
-        rows: list[Waiting] = _merged_rows(record["waiting"], row)
+        rows: list[Waiting] = record["waiting"] if row is None else _merged_rows(record["waiting"], row)
         evidence: list[str] = list(dict.fromkeys((*record["need"]["evidence"], *problem.need["evidence"])))
         if rows != record["waiting"] or evidence != record["need"]["evidence"]:
             record["waiting"] = rows
@@ -748,6 +781,17 @@ def _entry_facts(facts: Facts, name: str) -> dict[str, object] | None:
     }
 
 
+def _stack_facts(matrix: Matrix, name: str) -> list[object] | None:
+    """Read what of a stack decides how its repository is created.
+
+    Returns:
+        Its app and repository; None for a stack the matrix does not hold.
+
+    """
+    found: Entry | None = matrix.find(EntryId(name))
+    return None if found is None else [found.attributes.get(ATTR_APP), found.attributes.get(ATTR_REPOSITORY)]
+
+
 def _design_documents(facts: Facts, name: str) -> set[Path]:
     """Name the design documents that describe a matrix entry.
 
@@ -779,6 +823,7 @@ def relevant_inputs(record: Correction, facts: Facts, tasks: Sequence[str] | Non
     each matrix entry its owner Task, repository and approved mark. Evidence and waiting rows grow
     when the same problem is found again, and a Task's priority, scores, notes and claim change
     with no effect on the correction, so none of them is covered; neither is any other bead.
+    For a ``repository`` record it covers only the name and each stack's app and repository.
 
     Args:
         record: The record.
@@ -789,6 +834,9 @@ def relevant_inputs(record: Correction, facts: Facts, tasks: Sequence[str] | Non
         The SHA-256 hex digest.
 
     """
+    if record["kind"] == "repository":
+        stacks: list[str] = sorted(record["need"]["matrixIds"])
+        return _hashed([record["key"], {name: _stack_facts(facts.matrix, name) for name in stacks}])
     covered: list[str] = sorted([row["task"] for row in record["waiting"]] if tasks is None else tasks)
     need: dict[str, JsonValue] = {
         name: value for name, value in json_object(record["need"]).items() if name != "evidence"
@@ -999,7 +1047,7 @@ def settled(record: Correction, task: str) -> bool:
         True when corrected text is in place or the result serves the Task.
 
     """
-    if record["kind"] == "wrong-spec":
+    if record["kind"] in WHOLE:
         return record["status"] == "done"
     return not _unserved(record, [task])
 
