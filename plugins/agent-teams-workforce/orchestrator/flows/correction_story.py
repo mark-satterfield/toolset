@@ -13,10 +13,10 @@ from typing import TYPE_CHECKING, Final, TypedDict
 import hierarchy
 from bead_metadata import KEY_REPO_PATH
 from matrix_contract import EntryId
-from step_journal_contract import STATUS_PLANNED, BeadId
+from step_journal_contract import STATUS_PLANNED, BeadId, Journal
 from typeguard import check_type
 
-from orchestrator.core import step_journal
+from orchestrator.core import pipeline_steps, step_journal
 from orchestrator.core.io import JsonValue, json_object
 from orchestrator.flows.correction_resolve import JOURNALS
 from orchestrator.flows.repo_scoping import can_build, placements, repository_name
@@ -36,15 +36,14 @@ STORY: Final = "correction story"
 ARTIFACTS: Final = "artifacts"
 SPECIFICATIONS: Final = ("spec", "data model", "criteria")
 """A Story's specification documents, by their names among its files."""
-NO_NEW_STORY: Final = "the documents of a new Story have no code yet"
-"""Why missing work that needs a new Story stops."""
 
 
 class StoryChoice(TypedDict):
     """Where missing work goes: its repository, the entries it builds, and the Story's files.
 
     ``source`` is what ``story_files.story_source`` returns for the open Story that takes the
-    work; None when the work needs a new Story.
+    work. For a new Story, ``correction_new_story`` gives the same shape with an empty ``story``;
+    until it does, the source is None.
     """
 
     epic: str
@@ -83,7 +82,7 @@ def work_repository(
         stated: The repository the correction's scope names.
         entries: The entries the work builds.
         added: The elements the correction's design adds.
-        facts: The matrix.
+        facts: The matrix as the design will leave it.
 
     Returns:
         The stated name; else the repository of the home stack of an added element, or of the
@@ -92,10 +91,9 @@ def work_repository(
     """
     if stated:
         return stated
-    existing: list[EntryId] = [EntryId(name) for name in entries if facts.matrix.find(EntryId(name)) is not None]
     stacks: list[EntryId] = [
-        *(EntryId(row["stack"]) for row in added if facts.matrix.find(EntryId(row["stack"])) is not None),
-        *(stack for entry in existing for stack in placements(facts.matrix, entry)),
+        *(EntryId(row["stack"]) for row in added),
+        *(stack for entry in entries for stack in placements(facts.matrix, EntryId(entry))),
     ]
     return repository_name(facts.matrix, stacks[0]) if stacks else None
 
@@ -104,14 +102,16 @@ def _untouched(journals: Path, story: str) -> bool:
     """Tell whether a Story's deployment has not started.
 
     Returns:
-        True when the Story has no journal, or every step of it is still planned.
+        True when the Story has no journal, or every deployment step of it is still planned. A
+        done step that wrote the Story or its Tasks is no deployment.
 
     """
     path: Path = step_journal.journal_path(journals, BeadId(story))
     if not path.is_file():
         return True
-    steps = step_journal.steps_in_order(step_journal.read_journal(path))
-    return all(step["status"] == STATUS_PLANNED for step in steps)
+    journal: Journal = step_journal.read_journal(path)
+    deploys: set[str | None] = {plan.get("script") for plan in pipeline_steps.plans(journal["pipeline"])}
+    return all(step["status"] == STATUS_PLANNED for step in journal["steps"] if step.get("script") in deploys)
 
 
 def takes_work(facts: Facts, story: str, runs: Path) -> bool:
@@ -152,8 +152,14 @@ def _built(source: dict[str, JsonValue]) -> set[str]:
     return built - set(story_used_as_built(contracts, data_model, criteria))
 
 
-def open_story(facts: Facts, epic: str, repository: str, entries: Collection[str], runs: Path) -> JsonValue:
-    """Find the open Story that can take missing work.
+def open_stories(
+    facts: Facts,
+    epic: str,
+    repository: str,
+    entries: Collection[str],
+    runs: Path,
+) -> list[dict[str, JsonValue]]:
+    """Find the open Stories that can take missing work.
 
     Args:
         facts: The tracker.
@@ -163,8 +169,7 @@ def open_story(facts: Facts, epic: str, repository: str, entries: Collection[str
         runs: The folder that holds the step journals' folder.
 
     Returns:
-        What ``story_files.story_source`` returns for the first Story that can, in id order; None
-        when no Story can.
+        What ``story_files.story_source`` returns for each Story that can, in id order.
 
     """
     beads: dict[str, beadgraph.Bead] = facts.graph.beads
@@ -178,4 +183,4 @@ def open_story(facts: Facts, epic: str, repository: str, entries: Collection[str
     found: list[dict[str, JsonValue] | str] = [
         story_source(runs / JOURNALS, runs / ARTIFACTS, story, beads[epic]) for story in candidates
     ]
-    return next((source for source in found if isinstance(source, dict) and _built(source) >= set(entries)), None)
+    return [source for source in found if isinstance(source, dict) and _built(source) >= set(entries)]

@@ -6,7 +6,7 @@ reads a copy of the matrix that already holds them. Nothing here changes the mat
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final, TypedDict
+from typing import TYPE_CHECKING, Final, NotRequired, TypedDict
 
 from matrix_contract import (
     AUTHORITY_SIDE,
@@ -19,6 +19,7 @@ from matrix_contract import (
 )
 from matrixstore import Matrix, as_entry_id, kind_of
 from matrixsync import sync_documents
+from matrixtraverse import ATTR_APP
 from matrixwrite import link, put
 
 from orchestrator.flows.repo_scoping import can_build, placements
@@ -39,6 +40,7 @@ class Element(TypedDict):
     stack: str
     reason: str
     publishedBy: list[str]
+    app: NotRequired[str]
 
 
 def _unfit(matrix: Matrix, row: Element) -> str | None:
@@ -86,6 +88,7 @@ def add_elements(matrix: Matrix, elements: Sequence[Element]) -> None:
             entry_id=entry,
             name=stated[entry]["name"],
             purpose=stated[entry]["reason"],
+            attributes={ATTR_APP: app} if (app := stated[entry].get("app")) else None,
         )
     homed: list[EntryId] = [entry for entry in stated if kind_of(entry) not in {KIND_STACK, KIND_EVENT}]
     for entry in homed:

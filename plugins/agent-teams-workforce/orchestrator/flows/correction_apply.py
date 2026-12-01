@@ -33,6 +33,7 @@ from orchestrator.flows.build_sessions import latest
 from orchestrator.flows.correction_copies import live_bead, live_document
 from orchestrator.flows.correction_design import is_home, read_decision
 from orchestrator.flows.correction_matrix import Element, add_elements
+from orchestrator.flows.correction_new_story import own_stories
 from orchestrator.flows.correction_resolve import JOURNALS, Plan, own_tasks, provided
 from orchestrator.flows.correction_review import places_name, text_name
 from orchestrator.flows.correction_state import (
@@ -47,8 +48,9 @@ from orchestrator.flows.correction_state import (
     starts_writing,
     work_folder,
 )
+from orchestrator.flows.correction_story import STORY
 from orchestrator.flows.correction_text import Place, proposed, read_places, read_text
-from orchestrator.flows.correction_work import SUFFIX, hold, unwritten_work, write_work
+from orchestrator.flows.correction_work import SUFFIX, hold, unwritten_stories, unwritten_work, write_work
 from orchestrator.flows.correction_writes import (
     EDGES,
     WRITTEN,
@@ -65,6 +67,7 @@ from orchestrator.flows.elaboration_files import control_repository
 if TYPE_CHECKING:
     from orchestrator.core.corrections import Attempt, ChangedFile, Correction, EdgeKey, Facts, Result
     from orchestrator.core.journal_registry import Registry
+    from orchestrator.flows.correction_review import Part
 
 APPLIED: Final = "applied"
 """The folder, beside a correction's journal, of each attempt's backups and writes."""
@@ -139,7 +142,7 @@ def _refused(owners: Owners, record: Correction, texts: Texts) -> list[str]:
 
 
 def _texts(run: StepRun) -> Texts:
-    """Read a correction's settled texts.
+    """Read a correction's settled texts; a new Story's documents are written with its other files.
 
     Returns:
         The design's and the specification's texts together; either can be absent.
@@ -149,7 +152,10 @@ def _texts(run: StepRun) -> Texts:
 
     """
     found: Texts = Texts()
-    for part in ("design", "specification"):
+    chosen: JsonValue = latest(run, STORY)
+    new: bool = chosen is not None and not json_object(json_object(chosen)["source"])["story"]
+    parts: tuple[Part, ...] = ("design",) if new else ("design", "specification")
+    for part in parts:
         text, held = latest(run, text_name(part)), latest(run, places_name(part))
         places: dict[str, Place] = read_places(Path(held)) if isinstance(held, str) else {}
         if set(places) & set(found.places):
@@ -231,7 +237,8 @@ def _write_work(run: StepRun, record: Correction, plan: Plan, copies: Copies) ->
         producers = provided(facts, record, runs_folder(run) / JOURNALS)
     if plan["plan"] in WORK_PLANS and not producers:
         raise StepError(APPLY, OTHER_CAUSE, (f"no Task provides what {record['id']} needs",))
-    return Work(tasks=own_tasks(facts, record), producers=producers, made=made)
+    tasks: list[str] = own_tasks(facts, record)
+    return Work(stories=own_stories(facts, tasks, record["id"]), tasks=tasks, producers=producers, made=made)
 
 
 def _open(facts: Facts, task: str) -> bool:
@@ -400,17 +407,18 @@ def _check_producers(facts: Facts, producers: list[str]) -> None:
         raise StepError(APPLY, OTHER_CAUSE, tuple(f"the producer {name} is no Task" for name in wrong))
 
 
-def _read_back(facts: Facts, work: Work, added: list[Element], writes: list[Write], copies: Copies) -> None:
+def _read_back(run: StepRun, facts: Facts, work: Work, added: list[Element], writes: list[Write]) -> None:
     """Read back the texts, the matrix entries and the Tasks this attempt wrote.
 
     Raises:
         StepError: One is not there.
 
     """
-    refuse_unwritten(writes, copies)
+    refuse_unwritten(writes, Copies(run.tools, control_repository()))
     absent: list[str] = [
         *(f"the matrix lacks {row['id']}" for row in added if facts.matrix.find(EntryId(row["id"])) is None),
         *unwritten_work(facts, work.made, work.tasks),
+        *unwritten_stories(run, facts, work.stories),
     ]
     if absent:
         raise StepError(APPLY, OTHER_CAUSE, tuple(absent))
@@ -468,7 +476,7 @@ def _apply(run: StepRun) -> Completion:
     _commit(run, writes, before.architecture)
     done: Completion = Completion(artifacts=(attempt_artifact(run),))
     after: Facts = read_facts(run.tools, APPLY)
-    _read_back(after, work, added, writes, copies)
+    _read_back(run, after, work, added, writes)
     _finish(run, work, _result(run, record, work, texts, after), skipped, after)
     return done
 

@@ -31,9 +31,10 @@ from orchestrator.core.journal_steps import (
     StepRun,
     file_artifact,
 )
-from orchestrator.core.models import PipelineDefectError, StepError
+from orchestrator.core.models import StepError
 from orchestrator.flows.build_sessions import latest
-from orchestrator.flows.correction_resolve import SCOPE, Plan, plan_steps, required_stage, task_key
+from orchestrator.flows.correction_new_story import complete_story
+from orchestrator.flows.correction_resolve import SCOPE, Plan, finished_code, plan_steps, required_stage, task_key
 from orchestrator.flows.correction_review import text_name
 from orchestrator.flows.correction_specification import choose_story
 from orchestrator.flows.correction_state import (
@@ -46,7 +47,7 @@ from orchestrator.flows.correction_state import (
     record_file,
     work_folder,
 )
-from orchestrator.flows.correction_story import NO_NEW_STORY, STORY, StoryChoice
+from orchestrator.flows.correction_story import STORY, StoryChoice
 from orchestrator.flows.correction_writes import digest
 from orchestrator.flows.elaboration_files import CONTEXT, CRITERIA, DECOMPOSER, TASKS_FILE, project_root
 from orchestrator.flows.story_files import writer_files
@@ -111,18 +112,6 @@ def _rows(document: Row, name: str) -> list[Row]:
     return check_type(document.get(name) or [], list[Row])
 
 
-def _unpublished(record: Correction, plan: Plan) -> list[str]:
-    """Name the finished code that needs nothing but its release.
-
-    Returns:
-        The Tasks a ``release`` record names, else the Task that already builds a published output.
-
-    """
-    if record["kind"] == "release":
-        return check_type(json_object(record["key"])["tasks"], list[str])
-    return [plan["builtBy"]] if plan["builtBy"] and required_stage(record) == "published" else []
-
-
 def _release(run: StepRun, missing: Missing, facts: Facts, *, published: bool) -> Missing:
     """Settle which Task releases the Story's package.
 
@@ -151,7 +140,7 @@ def _release(run: StepRun, missing: Missing, facts: Facts, *, published: bool) -
     releases: list[beadgraph.Bead] = [
         bead
         for bead in facts.graph.beads.values()
-        if bead.parent == source["story"] and bead.metadata.get(KEY_RELEASES_PACKAGE)
+        if source["story"] and bead.parent == source["story"] and bead.metadata.get(KEY_RELEASES_PACKAGE)
     ]
     waiting: list[beadgraph.Bead] = [bead for bead in releases if not beadwrite.task_started(bead)]
     if waiting:
@@ -395,24 +384,20 @@ def tasks(run: StepRun) -> Completion:
 
     Returns:
         The prepared work, or the decomposer's step. When no open Story states the work yet, the
-        steps that write its text come first.
-
-    Raises:
-        PipelineDefectError: The work needs a new Story.
+        steps that write its text, and a new Story's other files, come first.
 
     """
     record: Correction = corrections.read(record_file(run))
     plan: Plan = check_type(dict(run.params()), Plan)
     facts: Facts = read_facts(run.tools, TASKS)
-    code: list[str] = _unpublished(record, plan)
+    code: list[str] = [task for task in finished_code(record, plan) if task in facts.graph.beads]
     stated: JsonValue = latest(run, STORY)
     choice: StoryChoice = choose_story(run, record, facts) if stated is None else check_type(stated, StoryChoice)
     source: dict[str, JsonValue] | None = choice["source"]
-    homes: set[str | None] = {facts.graph.beads[task].parent for task in code if task in facts.graph.beads}
-    if code and (source is None or homes != {str(source["story"])}):
-        raise PipelineDefectError(TASKS, NotImplementedError(NO_NEW_STORY))
     if source is None or (stated is None and not code and not _states_work(source, run)):
         return plan_steps(plan, [SPECIFICATION, TASKS])
+    if not source["story"]:
+        complete_story(run, source, facts)
     empty: Missing = {
         "source": source,
         "entries": choice["entries"],

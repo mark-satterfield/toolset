@@ -17,7 +17,7 @@ import buildowner
 import hierarchy
 import scoring
 from bead_metadata import KEY_ELAB_KEY, KEY_WSJF
-from step_journal_contract import BEAD_TYPE_TASK, BeadId
+from step_journal_contract import BEAD_TYPE_STORY, BEAD_TYPE_TASK, BeadId
 from typeguard import check_type
 
 from orchestrator.core.agents import strict_json
@@ -28,11 +28,12 @@ from orchestrator.core.journal_steps import StepRun, file_artifact, value_artifa
 from orchestrator.core.models import StepError
 from orchestrator.core.tool_locks import ownership_lock
 from orchestrator.flows.build_sessions import latest
+from orchestrator.flows.correction_new_story import final_files, new_files, story_key
 from orchestrator.flows.correction_resolve import JOURNALS
 from orchestrator.flows.correction_state import APPLY, read_facts, runs_folder, starts_writing
-from orchestrator.flows.correction_story import takes_work
-from orchestrator.flows.correction_tasks import WORK, Prepared
-from orchestrator.flows.correction_writes import EDGES, prepare, read_writes, write_all
+from orchestrator.flows.correction_story import ARTIFACTS, takes_work
+from orchestrator.flows.correction_tasks import WORK, Missing, Prepared
+from orchestrator.flows.correction_writes import EDGES, WRITTEN, digest, prepare, read_writes, write_all
 from orchestrator.flows.elaboration_files import (
     CRITERIA,
     DATA_MODEL,
@@ -43,11 +44,12 @@ from orchestrator.flows.elaboration_files import (
     control_repository,
     project_root,
 )
-from orchestrator.flows.story_files import writer_files
+from orchestrator.flows.story_files import story_source, writer_files
 
 if TYPE_CHECKING:
     from orchestrator.core.corrections import Facts
     from orchestrator.core.io import JsonValue
+    from orchestrator.flows.correction_text import Place
     from orchestrator.flows.correction_writes import Copies
 
 SUFFIX: Final = "-tasks"
@@ -71,6 +73,22 @@ def _planned(run: StepRun, work: Prepared) -> list[hierarchy.Task]:
     return [task for task in tasks if task.key in work["keys"]]
 
 
+def _story(facts: Facts, work: Prepared) -> str:
+    """Find the bead of the Story that the new Tasks go in.
+
+    Returns:
+        Its id; empty while a new Story has none.
+
+    """
+    source: dict[str, JsonValue] = work["missing"]["source"]
+    found: list[str] = [
+        bead.id
+        for bead in facts.graph.beads.values()
+        if bead.parent == source["epic"] and bead.metadata.get(KEY_ELAB_KEY) == story_key(source)
+    ]
+    return str(source["story"]) or next(iter(found), "")
+
+
 def _written(facts: Facts, work: Prepared, planned: list[hierarchy.Task]) -> dict[str, str]:
     """Find the beads of the new Tasks.
 
@@ -78,7 +96,9 @@ def _written(facts: Facts, work: Prepared, planned: list[hierarchy.Task]) -> dic
         Each Task key that has a bead in the Story, with the bead's id.
 
     """
-    story: str = str(work["missing"]["source"]["story"])
+    story: str = _story(facts, work)
+    if not story:
+        return {}
     held: dict[str | None, str] = {
         bead.metadata.get(KEY_ELAB_KEY): bead.id for bead in facts.graph.beads.values() if bead.parent == story
     }
@@ -95,7 +115,8 @@ def _refuse_stale(run: StepRun, facts: Facts, work: Prepared, planned: list[hier
     """
     source: dict[str, JsonValue] = work["missing"]["source"]
     story: str = str(source["story"])
-    problems: list[str] = [] if takes_work(facts, story, runs_folder(run)) else [f"{story} can take no new Task"]
+    takes: bool = takes_work(facts, story, runs_folder(run)) if story else source["epic"] in facts.graph.beads
+    problems: list[str] = [] if takes else [f"{story or source['epic']} can take no new Task"]
     release: str | None = work["missing"]["releaseTask"]
     if release and (release not in facts.graph.beads or beadwrite.task_started(facts.graph.beads[release])):
         problems.append(f"the release Task {release} has started")
@@ -121,30 +142,38 @@ def hold(run: StepRun, folder: Path, copies: Copies) -> None:
     """
     if (folder / PREPARED).is_file():
         return
+    for earlier in _unfinished(folder.parent):
+        if not _created(run, earlier):
+            write_json(earlier / FINISHED, {"finished": False})
     stated: JsonValue = latest(run, WORK)
     if not isinstance(stated, str):
         raise StepError(APPLY, OTHER_CAUSE, ("no Task is prepared for the missing work",))
     work: Prepared = check_type(strict_json(Path(stated)), Prepared)
     _refuse_stale(run, read_facts(run.tools, APPLY), work, _planned(run, work))
-    target: str = check_type(work["missing"]["source"]["files"], dict[str, str])[TASKS_FILE]
+    source: dict[str, JsonValue] = work["missing"]["source"]
+    files: dict[str, str] = check_type(source["files"], dict[str, str])
     text: str = Path(work["tasks"]).read_bytes().decode("utf-8")
-    prepare(
-        folder,
-        {target: text},
-        {
-            target: {
-                "place": target,
-                "paths": [target],
-                "original": target,
-                "before": work["before"],
-                "mustChange": True,
-            },
-        },
-        copies,
-    )
+    contents: dict[str, str] = {files[TASKS_FILE]: text}
+    before: dict[str, str | None] = {files[TASKS_FILE]: work["before"]}
+    if not source["story"]:
+        contents = new_files(run, source, text)
+        before = {target: digest(held) for target, held in copies.read(list(contents)).items()}
+        source = {**source, "files": json_object(dict(final_files(run, source)))}
+    places: dict[str, Place] = {
+        target: {
+            "place": target,
+            "paths": [target],
+            "original": target,
+            "before": before[target],
+            "mustChange": True,
+        }
+        for target in contents
+    }
+    prepare(folder, contents, places, copies)
     kept: Path = folder / "tasks.json"
     kept.write_bytes(text.encode("utf-8"))
-    write_json(folder / PREPARED, json_object({**work, "tasks": str(kept)}))
+    missing: Missing = {**work["missing"], "source": source}
+    write_json(folder / PREPARED, json_object({**work, "missing": json_object(dict(missing)), "tasks": str(kept)}))
 
 
 def _create(run: StepRun, work: Prepared, planned: list[hierarchy.Task]) -> dict[str, str]:
@@ -175,8 +204,23 @@ def _create(run: StepRun, work: Prepared, planned: list[hierarchy.Task]) -> dict
 
 
 def _journals(run: StepRun, work: Prepared, planned: list[hierarchy.Task], ids: dict[str, str]) -> None:
-    """Create each new Task's journal, with the Story's files it is built from."""
-    files: dict[str, str] = check_type(work["missing"]["source"]["files"], dict[str, str])
+    """Create each new Task's journal, and a new Story's, with the Story's files."""
+    source: dict[str, JsonValue] = work["missing"]["source"]
+    files: dict[str, str] = check_type(source["files"], dict[str, str])
+    if not source["story"]:
+        create_child_journal(
+            runs_folder(run) / JOURNALS,
+            BeadId(_story(read_facts(run.tools, APPLY), work)),
+            BEAD_TYPE_STORY,
+            [
+                {
+                    "description": f"Write the Story bead of {Path(str(source['repoPath'])).name}",
+                    "purpose": "The missing work has a Story of its own",
+                    "script": APPLY,
+                },
+            ],
+            [file_artifact(name, Path(path)) for name, path in files.items()],
+        )
     handed = [file_artifact(name, Path(files[name])) for name in HANDED]
     for task in planned:
         create_child_journal(
@@ -201,7 +245,7 @@ def _blockers(run: StepRun, work: Prepared, planned: list[hierarchy.Task], ids: 
         The dependencies this wrote.
 
     """
-    story: str = str(work["missing"]["source"]["story"])
+    story: str = _story(read_facts(run.tools, APPLY), work)
     lacking: dict[str, list[str]] = run.tools.portfolio(
         APPLY,
         beadwrite.new_task_blockers,
@@ -243,11 +287,17 @@ def _score(run: StepRun, tasks: set[str]) -> None:
 def _write(run: StepRun, folder: Path, copies: Copies) -> dict[str, list[str]]:
     """Write one attempt's Tasks, or whatever of them is left to write.
 
+    A new Story's files come before its bead, which records their hashes. An open Story's Tasks
+    file changes only once the new Tasks exist.
+
     Returns:
         Each new Task, and the release Task, with the blockers the work gave it.
 
     """
     work: Prepared = _read(folder)
+    if not work["missing"]["source"]["story"] and not (folder / WRITTEN).is_file():
+        starts_writing(run)
+        write_all(folder, read_writes(folder) or [], copies)
     planned: list[hierarchy.Task] = _planned(run, work)
     starts_writing(run)
     ids: dict[str, str] = _create(run, work, planned)
@@ -261,7 +311,8 @@ def _write(run: StepRun, folder: Path, copies: Copies) -> dict[str, list[str]]:
         *({"consumer": task, "producer": name} for task, names in added.items() for name in names),
     ]
     write_json(folder / EDGES, json_object({"edges": rows}))
-    write_all(folder, read_writes(folder) or [], copies)
+    if work["missing"]["source"]["story"]:
+        write_all(folder, read_writes(folder) or [], copies)
     _score(run, set(ids.values()))
     write_json(folder / FINISHED, {"finished": True})
     made: dict[str, list[str]] = {task: [] for task in ids.values()}
@@ -284,12 +335,24 @@ def write_work(run: StepRun, applied: Path, current: Path, copies: Copies) -> di
 
     """
     made: dict[str, list[str]] = {}
-    for folder in sorted(applied.glob(f"*{SUFFIX}")):
-        if (folder / FINISHED).is_file() or not (folder / PREPARED).is_file():
-            continue
+    for folder in _unfinished(applied):
         if folder == current or _created(run, folder):
             made.update(_write(run, folder, copies))
     return made
+
+
+def _unfinished(applied: Path) -> list[Path]:
+    """List the attempts' folders whose work is prepared and neither finished nor given up.
+
+    Returns:
+        The folders, in order.
+
+    """
+    return [
+        folder
+        for folder in sorted(applied.glob(f"*{SUFFIX}"))
+        if (folder / PREPARED).is_file() and not (folder / FINISHED).is_file()
+    ]
 
 
 def _created(run: StepRun, folder: Path) -> bool:
@@ -300,6 +363,8 @@ def _created(run: StepRun, folder: Path) -> bool:
 
     """
     work: Prepared = _read(folder)
+    if not work["missing"]["source"]["story"] and not (folder / WRITTEN).is_file():
+        return False
     return bool(_written(read_facts(run.tools, APPLY), work, _planned(run, work)))
 
 
@@ -323,3 +388,23 @@ def unwritten_work(after: Facts, made: dict[str, list[str]], tasks: list[str]) -
         or not set(names) <= set(beads[task].blockers)
         or (task in tasks and not beads[task].metadata.get(KEY_WSJF))
     ]
+
+
+def unwritten_stories(run: StepRun, after: Facts, stories: list[str]) -> list[str]:
+    """Read back the new Stories, with the files that later work on them starts from.
+
+    Args:
+        run: The apply step.
+        after: What is there now.
+        stories: The new Stories of every attempt.
+
+    Returns:
+        What each Story lacks.
+
+    """
+    runs: Path = runs_folder(run)
+    beads: dict[str, beadgraph.Bead] = after.graph.beads
+    found: list[dict[str, JsonValue] | str] = [
+        story_source(runs / JOURNALS, runs / ARTIFACTS, beads[story], beads[str(run.bead)]) for story in stories
+    ]
+    return [problem for problem in found if isinstance(problem, str)]

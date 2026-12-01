@@ -84,7 +84,10 @@ the text the problem names as its authority. The edits are not applied: read eac
 
 When the problem is of missing work (its `kind` is not `wrong-spec`), the edits add its text. The
 authority is then also the design text that the correction scope cites, and the added criteria must
-prove the missing output and nothing more.
+prove the missing output and nothing more. A place whose `before` is null is a whole new document
+of a new Story: it covers exactly the `items` of the repository context, and criteria that the scope
+cites are part of its authority. A `proposed design document` is that architecture document as this
+correction will leave it; use it in place of the saved file.
 
 Check only that the edits say what the authority says, that they change nothing else, and that
 each proof that a place is already correct holds. Report a defect only in the proposed text. `text` is

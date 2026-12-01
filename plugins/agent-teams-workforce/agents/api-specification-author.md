@@ -194,6 +194,14 @@ text the scope cites, with the design decision and its design text when you have
 - Specify only the missing output the problem names. Add at least one criterion that proves it,
   with the next free id, to each criteria place. Change no existing text.
 - A contracts or data-model place that needs nothing new is already correct: give its proof.
+- A place whose `before` is null is a document of a new Story. Write each such document whole, in
+  `newDocuments`, as "Assignment" says for that document, and a data model as
+  `data-model-specification-author` writes it. Cover exactly the `items` of the repository
+  context. Number its criteria from the first id. When the scope cites criteria, the new criteria
+  state the same outcome. When the problem is only the release of finished code, its criteria prove
+  that the package that holds this code is published.
+- A `proposed design document` is that architecture document as this correction will leave it.
+  Read it in place of the saved file, and cite its headings by the document's own path.
 
 ## Review correction
 

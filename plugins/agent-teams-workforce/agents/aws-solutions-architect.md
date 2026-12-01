@@ -659,7 +659,8 @@ the shape that schema defines, and no other fields.
   exactly from its file.
 - `addedElements` names each element that is not in the matrix. A `matrixId` or `stack` is a matrix
   entry or one of `addedElements`. Give an element one home stack. An added event also names its
-  publishers in `publishedBy`.
+  publishers in `publishedBy`. A new stack in a repository that does not exist yet also names the
+  `app` that the repository is created in.
 - Set `refused` to the reason only when a requirements document or section 2 would have to change,
   or when nothing you can read settles the fact. Then the other lists are empty.
 

@@ -12,6 +12,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from bead_metadata import KEY_REPO_PATH
 from typeguard import check_type
 
 from orchestrator.core import corrections
@@ -20,12 +21,13 @@ from orchestrator.core.correction_owner import Owners
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.io import json_object
 from orchestrator.core.journal_steps import Completion, StepGroup, StepRun, value_artifact
-from orchestrator.core.models import PipelineDefectError, StepError
+from orchestrator.core.models import StepError
 from orchestrator.flows.build_sessions import latest
 from orchestrator.flows.correction_copies import places_of, wrong_text
 from orchestrator.flows.correction_design import read_decision
-from orchestrator.flows.correction_resolve import SCOPE
-from orchestrator.flows.correction_review import first_text, text_name
+from orchestrator.flows.correction_new_story import prepare_story
+from orchestrator.flows.correction_resolve import SCOPE, Plan, finished_code
+from orchestrator.flows.correction_review import first_text, planned_documents, planned_facts, text_name
 from orchestrator.flows.correction_state import (
     DECISION,
     PROBLEM,
@@ -37,12 +39,11 @@ from orchestrator.flows.correction_state import (
     work_folder,
 )
 from orchestrator.flows.correction_story import (
-    NO_NEW_STORY,
     SPECIFICATIONS,
     STORY,
     StoryChoice,
     needed_entries,
-    open_story,
+    open_stories,
     work_repository,
 )
 from orchestrator.flows.correction_text import (
@@ -55,10 +56,34 @@ from orchestrator.flows.correction_text import (
 from orchestrator.flows.elaboration_files import AUTHOR_CONTRACTS, AUTHOR_DATA_MODEL
 
 if TYPE_CHECKING:
+    import beadgraph
+
     from orchestrator.core.corrections import Correction, Facts
     from orchestrator.core.io import JsonValue
     from orchestrator.core.journal_registry import Registry
     from orchestrator.flows.correction_matrix import Element
+
+
+def _added(run: StepRun) -> list[Element]:
+    decided: JsonValue = latest(run, DECISION)
+    return read_decision(strict_json(Path(decided)))["addedElements"] if isinstance(decided, str) else []
+
+
+def _code(run: StepRun, record: Correction, facts: Facts) -> list[beadgraph.Bead]:
+    """Read the finished code that only needs its release.
+
+    Returns:
+        Its Tasks that beads holds. Only a Story that holds all of it can release it.
+
+    Raises:
+        StepError: There is such code, and beads holds none of its Tasks.
+
+    """
+    named: list[str] = finished_code(record, check_type(dict(run.params()), Plan))
+    held: list[beadgraph.Bead] = [facts.graph.beads[task] for task in named if task in facts.graph.beads]
+    if named and not held:
+        raise StepError(SPECIFICATION, OTHER_CAUSE, (f"beads holds none of {', '.join(named)}",))
+    return held
 
 
 def choose_story(run: StepRun, record: Correction, facts: Facts) -> StoryChoice:
@@ -73,24 +98,27 @@ def choose_story(run: StepRun, record: Correction, facts: Facts) -> StoryChoice:
         The choice.
 
     Raises:
-        StepError: No document and no matrix entry names the work's repository.
+        StepError: Nothing names the work's repository, or finished code is in several.
 
     """
-    decided: JsonValue = latest(run, DECISION)
-    added: list[Element] = (
-        read_decision(strict_json(Path(decided)))["addedElements"] if isinstance(decided, str) else []
-    )
+    added: list[Element] = _added(run)
+    code: list[beadgraph.Bead] = _code(run, record, facts)
     scope: dict[str, JsonValue] = strict_json(Path(check_type(run.params()["scope"], str)))
-    entries: list[str] = needed_entries(record, added, facts)
-    stated: str | None = check_type(scope["repository"], str | None)
-    repository: str | None = run.tools.portfolio(SPECIFICATION, work_repository, stated, entries, added, facts)
+    future: Facts = planned_facts(run, facts)
+    entries: list[str] = needed_entries(record, added, future)
+    built_in: set[str] = {Path(task.metadata.get(KEY_REPO_PATH, "")).name for task in code} - {""}
+    if len(built_in) > 1:
+        raise StepError(SPECIFICATION, OTHER_CAUSE, (f"one release cannot hold code of {sorted(built_in)}",))
+    stated: str | None = next(iter(built_in), check_type(scope["repository"], str | None))
+    repository: str | None = run.tools.portfolio(SPECIFICATION, work_repository, stated, entries, added, future)
     if repository is None:
         message: str = f"nothing names the repository that builds what {record['id']} needs"
         raise StepError(SPECIFICATION, OTHER_CAUSE, (message,))
     epic: str = str(run.bead)
-    source: JsonValue = run.tools.portfolio(
+    homes: set[JsonValue] = {task.parent for task in code}
+    sources: list[dict[str, JsonValue]] = run.tools.portfolio(
         SPECIFICATION,
-        open_story,
+        open_stories,
         facts,
         epic,
         repository,
@@ -101,7 +129,7 @@ def choose_story(run: StepRun, record: Correction, facts: Facts) -> StoryChoice:
         "epic": epic,
         "repository": repository,
         "entries": entries,
-        "source": None if source is None else json_object(source),
+        "source": next((source for source in sources if not code or homes == {source["story"]}), None),
     }
 
 
@@ -131,21 +159,23 @@ def _missing_text(run: StepRun, record: Correction) -> Completion:
     """Choose the Story of missing work, and start adding its text.
 
     Returns:
-        The choice, with the step of the author of the contracts and the criteria.
-
-    Raises:
-        PipelineDefectError: The work needs a new Story.
+        The choice, with the step of the author of the contracts and the criteria. A new Story's
+        files are prepared first.
 
     """
     facts: Facts = read_facts(run.tools, SPECIFICATION)
     choice: StoryChoice = choose_story(run, record, facts)
-    source: dict[str, JsonValue] | None = choice["source"]
-    if source is None:
-        raise PipelineDefectError(SPECIFICATION, NotImplementedError(NO_NEW_STORY))
-    places: Path = save_places(work_folder(run) / "specification", additions(Owners(facts), source, runs_folder(run)))
+    drafts: list[Draft]
+    if choice["source"] is None:
+        choice, drafts = prepare_story(run, choice, _added(run), facts)
+    else:
+        drafts = additions(Owners(facts), choice["source"], runs_folder(run))
+    source: dict[str, JsonValue] = json_object(choice["source"])
+    places: Path = save_places(work_folder(run) / "specification", drafts)
     held: dict[str, JsonValue] = {name: latest(run, name) for name in (SCOPE, DECISION, text_name("design"))}
     files: dict[str, str] = {PROBLEM: str(problem_file(run, record))}
     files.update({name: check_type(path, str) for name, path in held.items() if path is not None})
+    files.update(planned_documents(run, facts))
     files["repository context"] = check_type(source["files"], dict[str, str])["repository context"]
     return Completion(
         artifacts=(value_artifact(STORY, json_object(dict(choice))),),

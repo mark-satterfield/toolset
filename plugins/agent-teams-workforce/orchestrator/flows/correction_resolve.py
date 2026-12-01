@@ -134,6 +134,22 @@ def required_stage(record: Correction) -> str:
     return str(json_object(record["need"]).get("requiredStage", ""))
 
 
+def finished_code(record: Correction, plan: Plan) -> list[str]:
+    """Name the finished code that needs nothing but its release.
+
+    Args:
+        record: The record.
+        plan: Its plan.
+
+    Returns:
+        The Tasks a ``release`` record names, else the Task that already builds a published output.
+
+    """
+    if record["kind"] == "release":
+        return check_type(json_object(record["key"])["tasks"], list[str])
+    return [plan["builtBy"]] if plan["builtBy"] and required_stage(record) == "published" else []
+
+
 def _provider(facts: Facts, record: Correction, task: str, journals: Path) -> str | None:
     """Name the Task a consumer of a Task's output depends on.
 

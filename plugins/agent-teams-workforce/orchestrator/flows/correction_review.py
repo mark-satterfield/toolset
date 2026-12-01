@@ -22,9 +22,9 @@ from orchestrator.core.models import StepError
 from orchestrator.core.step_findings import record_for_run
 from orchestrator.flows.architecture_files import MAINTAINER
 from orchestrator.flows.build_sessions import latest
-from orchestrator.flows.correction_matrix import Element, planned
+from orchestrator.flows.correction_matrix import PLANNED_FOLDER, Element, planned
 from orchestrator.flows.correction_state import DECISION, read_facts, record_file, work_folder
-from orchestrator.flows.correction_text import SCHEMAS, Place, proposed, read_places, read_text, text_check
+from orchestrator.flows.correction_text import SCHEMAS, proposed, read_places, read_text, text_check
 from orchestrator.flows.elaboration_files import AUTHOR_CONTRACTS, AUTHOR_DATA_MODEL, REVIEWER
 
 if TYPE_CHECKING:
@@ -154,6 +154,41 @@ def _files(held: Round) -> tuple[tuple[str, Path], ...]:
     return tuple((label, Path(path)) for label, path in named.items() if path is not None)
 
 
+def settled_text(run: StepRun, part: Part) -> dict[str, str]:
+    """Read what a part's places say after its settled text.
+
+    Args:
+        run: A step after the part.
+        part: The part.
+
+    Returns:
+        The text of each place; empty when the part has no settled text.
+
+    """
+    text, places = latest(run, text_name(part)), latest(run, places_name(part))
+    if not isinstance(text, str) or not isinstance(places, str):
+        return {}
+    return proposed(read_text(Path(text)), read_places(Path(places)))
+
+
+def planned_documents(run: StepRun, facts: Facts) -> dict[str, str]:
+    """Name each design document as its correction will leave it, for sessions that cite its new headings.
+
+    Args:
+        run: A step of the specification part.
+        facts: The tracker and the matrix now.
+
+    Returns:
+        Each proposed document's file, by a label that names the document.
+
+    """
+    planned_facts(run, facts)
+    root: Path = facts.architecture.resolve()
+    folder: Path = work_folder(run) / "specification" / PLANNED_FOLDER
+    names: list[Path] = [Path(place).relative_to(root) for place in settled_text(run, "design")]
+    return {f"proposed design document {name}": str(folder / name) for name in names}
+
+
 def planned_facts(run: StepRun, facts: Facts) -> Facts:
     """Read a correction's facts as they will be once its settled design is applied.
 
@@ -165,17 +200,14 @@ def planned_facts(run: StepRun, facts: Facts) -> Facts:
         The facts, with the matrix ``correction_matrix.planned`` gives.
 
     """
-    decided, text, places = (latest(run, name) for name in (DECISION, text_name("design"), places_name("design")))
+    decided: JsonValue = latest(run, DECISION)
     added: list[Element] = (
         check_type(strict_json(Path(decided))["addedElements"], list[Element]) if isinstance(decided, str) else []
     )
-    texts: dict[str, str] = {}
-    if isinstance(text, str) and isinstance(places, str):
-        held: dict[str, Place] = read_places(Path(places))
-        root: Path = facts.architecture.resolve()
-        texts = {
-            str(Path(name).relative_to(root)): said for name, said in proposed(read_text(Path(text)), held).items()
-        }
+    root: Path = facts.architecture.resolve()
+    texts: dict[str, str] = {
+        str(Path(name).relative_to(root)): said for name, said in settled_text(run, "design").items()
+    }
     folder: Path = work_folder(run) / "specification"
     matrix: Matrix = run.tools.portfolio(run.step["description"], planned, facts.matrix, added, texts, folder)
     return replace(facts, matrix=matrix)
