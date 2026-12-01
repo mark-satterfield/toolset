@@ -168,6 +168,31 @@ The owner, 2026-11-19:
 
 - "An Epic should never correct another Epic. Assume the prior Epic's tasks were already built and deployed, and any changes would need to be made in the current Epic's tasks."
 
+This binds the elaboration of an Epic, which plans every change it needs in its own Tasks. The
+correction of a problem a build recorded is not one Epic correcting another: the next requirement
+governs it.
+
+#### Three lanes, and the correction of what a build finds missing or wrong
+
+The owner, 2026-11-30:
+
+- "There are 3 lanes: - elaboration -> Creates stories and tasks from Epics. - build -> Builds tasks. - deploy -> when all tasks for a story are "done", repo for that story is deployed."
+- "deploy means deploy to AWS. It doesn't mean publish to codeartifact"
+- "A story isn't supposed to have dependencies. Only Epics and Tasks. Stories ONLY deploy. Once all tasks for a story are finished, then the story deploys. Task development is independent of stories."
+
+The plan the owner approved on 2026-11-30, stated here and not quoted:
+
+- The build lane records missing work or wrong specification text and changes neither. The
+  elaboration lane finds the Epic that owns the work and adds only what is missing there, as a
+  small addition (the design, the specification, the Tasks, a Story only when one is needed, and
+  the Task dependencies), or corrects only the wrong text and its copies.
+- The addition belongs to the Epic that owns the work, whichever Epic's Task found the problem.
+  An Epic being elaborated never makes it. The owning Epic stays done and is not elaborated
+  again; no Story is specified again, no journal is restarted, and finished Tasks are untouched.
+- Only the Tasks that need the work wait for it, and each goes on from the same step.
+- Each problem gets one attempt for each set of relevant inputs. A failed one is a finding.
+- A correction never edits the owner's requirements documents or arc42 section 2.
+
 #### The TRD is written, then updated, during architecture
 
 The owner's statements about the TRD, in date order, quoted as given:

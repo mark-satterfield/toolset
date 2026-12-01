@@ -19,6 +19,7 @@ documentation are editable implementations of the owner's requirements.
 | Composite | Owner | Result |
 | --- | --- | --- |
 | `prd-to-spec` | Python orchestrator | Architecture, TRD, repository Stories, specs, Tasks, dependencies and scores |
+| `elaboration-correction` | Python orchestrator | Only the missing work added, or the wrong text corrected, for the records a done Epic owns |
 | `task-to-deploy` | Python orchestrator | Code and tests committed on the Story branch with the complete suite passing |
 | `story-deploy` | Control repository's Python driver | Deployment to AWS, verification, pull request and Story completion |
 | `deploy-mechanism` | Python orchestrator leaf | Whether the repository has anything to deploy to AWS, and by which recorded commands, read from the matrix and its code |
@@ -39,6 +40,9 @@ architecture and design, a TRD, repository-scoped Stories, implementation specs 
 Tasks describe activities; requirements remain in the PRD and TRD. Existing code is evidence
 to assess, never proof that behavior is complete. Tasks receive their dependency edges and
 WSJF values after creation. Every Task belongs to a Story under its Epic.
+
+A build that finds work missing or text wrong records it. The elaboration lane adds only that
+work, or corrects only that text, in the Epic that owns it, which stays done.
 
 See [the elaboration design](blueprint/design/pipelines-elaboration.md) and
 [architecture and matrix states](blueprint/design/pipelines-architecture-states.md).

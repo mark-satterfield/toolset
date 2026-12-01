@@ -97,9 +97,11 @@ the changed files and the generators' `--check` when a schema or shared block ch
 check suite exists for the pipeline tooling and none is written; a sanity check is not kept,
 committed, wired into a hook or run again by a later step. The owner's pipeline run is the test.
 
-The flow registry holds one flow, `prd-to-spec`. Its work is the steps of the Epic's journal
-(section 2.1), not separate flows: the only entry into the Epic pipeline is the driver
-(CONTEXT 7.18).
+The elaboration lane dispatches two flows. `prd-to-spec` elaborates an Epic: its work is the steps
+of the Epic's journal (section 2.1), not separate flows. `elaboration-correction` runs the correction
+records a done Epic owns, each from a journal of its own with its own step registry, and never
+reads or writes the Epic's state or journal (`blueprint/design/pipelines-elaboration.md` section
+9). The only entry into either is the driver (CONTEXT 7.18).
 
 **Reasons and evidence.**
 - The flows call the plugin's agent definitions, skills and `scripts/portfolio/` modules, and must
@@ -683,6 +685,11 @@ records the model in `run.json`; it passes no effort.
 | `review-dispute-decider` | | by the script, only when an author disputed a finding of the review |
 | `task-decomposer` | | by the script, in a repository's container under Tasks: the decomposition, and one correction when the plan has a gap |
 | `task-dependency-mapper` | | by the script, under Task edges, when the span has two or more repositories |
+
+A correction also launches `task-dependency-mapper`, `aws-solutions-architect`,
+`architecture-maintainer`, `architecture-conformance-reviewer`, `api-specification-author`,
+`data-model-specification-author`, `spec-reviewer` and `task-decomposer`, each from a step its
+script plans.
 
 No code chooses an agent for a subject: the architect and the lead choose from the
 `find-specialists` catalog, and the script starts the agent they name. `ATW_MATRIX_ROLE` is the

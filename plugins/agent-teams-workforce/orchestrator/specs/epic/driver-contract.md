@@ -92,6 +92,16 @@ events, holds or backs off the Epic, files finished documents in the vault, and 
 token cost. The Epic pipeline's own behaviour is specified in `<orch>/specs/epic/prd-to-spec.md`
 and the per-workflow specs beside it; this file covers only the boundary with the driver.
 
+The lane also dispatches the `elaboration-correction` composite, over the same transport, for a done
+Epic whose correction records have something to run. Its only flow-specific argument is
+`KEY_CORRECTIONS`, the records' absolute paths. Its handback never marks the Epic elaborated
+(`lifecycleDone` false) and names what became of each record (`corrections`). It is `ok` unless an
+attempt could not be run to its end: a failed attempt is finished in its record and is a
+`correction-failed` finding. Before dispatch the driver runs `<orch>/flows/correction_items.py`,
+which chooses the records and the Epic each runs under.
+`<plugin>/blueprint/design/pipelines-elaboration.md` section 9 describes the flow. Sections 2 to 5
+below describe `prd-to-spec`.
+
 ## 2. Selection facts the driver decides before dispatch
 
 From `selection.py` `_epic_candidates`, `elabstate.py`, `workitems.py`:

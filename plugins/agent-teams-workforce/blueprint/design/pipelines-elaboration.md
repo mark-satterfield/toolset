@@ -141,6 +141,7 @@ Notes on the diagram:
   Dependencies established ahead of time order shared work independently of approval and
   verification. Neither mark holds an Epic back; missing ordering is corrected in dependencies.
 - An Epic never corrects another Epic (the owner, 2026-11-19, `blueprint/requirements/pipelines.md`).
+  This is about an Epic's elaboration; a correction a build recorded is not part of one (section 9).
   When this Epic changes an architecture entry, contract, stack or shared component that other
   Epics' work rests on, that work is treated as built and deployed, and every change it needs is
   planned, stated in the TRD and decomposed as Tasks of this Epic's own Stories, in the
@@ -616,6 +617,8 @@ Notes on the diagram:
   run-wide stop, the other repositories' containers run to their end, and the Epic hands back the
   repository's own failure ahead of any interruption that followed it.
 - Task decomposition is drawn in section 8.
+- An elaboration writes one Spec and one Story per repository. Work a correction adds later goes in
+  the Epic's open Story for the repository, or in a Spec and a Story of its own (section 9).
 - One Spec and one Story per repository, and Tasks under each Story, are stated by
   [requirements/pipelines.md](../requirements/pipelines.md) and the vault's `docs/sdlc/sdlc.md`.
   The matrix records no Story and no Task (the owner: "The matrix does not include stories and
@@ -668,7 +671,7 @@ R57: a later Epic's change clears the approved mark until that Epic's architectu
 
 **Subject:** turning each Spec into its Story and the Story into Tasks.
 **Scope:** from written Specs to Stories and Tasks in beads, ready for the build.
-**Purpose:** one Story per Spec and per repository, and Tasks detailed enough that the build
+**Purpose:** one Story for each Spec, each scoped to one repository, and Tasks detailed enough that the build
 decides nothing that was decided upstream.
 **Boundary:** the build of a Task is in [build](pipelines-build.md); the order the driver works
 Tasks in is in [driver](pipelines-driver.md).
@@ -736,3 +739,57 @@ Decisions in this diagram, each for one reason:
   files in place. `backfill_built_entries.py` gives Tasks
   written before this rule their `builds_entries` and reports the entries two Epics already
   build, for the owner's cleanup.
+
+## 9. Corrections: missing work and wrong text
+
+**Subject:** what the elaboration lane does with one correction record.
+**Scope:** from a record a build or the repository span made to its recorded result.
+**Purpose:** missing work is added, or wrong text corrected, in place, while the owning Epic stays done.
+**Boundary:** what the build records and how its Task waits are in [build](pipelines-build.md);
+attempts, relevant inputs and the owner Epic are in [driver](pipelines-driver.md) section 5; the
+record's fields are in `correction-request.schema.json`.
+**Sources:** [requirements/pipelines.md](../requirements/pipelines.md), "Three lanes, and the
+correction of what a build finds missing or wrong".
+
+```mermaid
+flowchart TD
+    rec(["A record has something to run, and its owner Epic is done"]) --> kind{"What is needed?"}
+    kind -->|"a repository to finish"| create["Attempt the repository's creation"] --> done(["Record done"])
+    kind -->|"only a dependency"| apply["correction.apply: write, read back, finish the record"]
+    kind -->|"anything else"| resolve["correction.resolve: a script looks for Tasks that provide the output; when none does, task-dependency-mapper finds what exists and a script checks each citation"]
+    resolve -->|"Tasks already provide it, or the text is no longer wrong"| apply
+    resolve -->|"no specification states it, or design text is wrong"| design["correction.design: design facts, then their exact text"]
+    resolve -->|"specification text is missing or wrong"| spec["correction.specification: the exact specification text"]
+    resolve -->|"a specification states it"| tasks["correction.tasks: only the new Tasks"]
+    design --> spec
+    spec -->|"work is missing"| tasks
+    spec -->|"only text was wrong"| apply
+    tasks --> apply
+    apply --> done
+```
+
+- **The flow:** `elaboration-correction` (`orchestrator/flows/elaboration_correction.py`) runs an
+  Epic's records one after another, and one record's failure is its own. It never reads or writes
+  the Epic's state or journal. Each record has its own journal and work folder,
+  `.claude/workflow-runs/correction-journals/<record id>/`. Nothing is written outside that folder
+  before `correction.apply`, except the creation of a repository and the matrix entries it needs.
+- **Design:** `aws-solutions-architect` decides the facts and `architecture-maintainer` writes
+  their text. **Specification:** `api-specification-author` writes the contracts and criteria, and
+  `data-model-specification-author` the data model. **Tasks:** `task-decomposer` returns only new
+  Tasks, so every saved Task, edge and score stays as it is. For finished code that only needs
+  publishing, it returns one release Task.
+- **Review:** each text is reviewed once, by `architecture-conformance-reviewer` for design and
+  `spec-reviewer` for a specification, and corrected at most once (`correction_review.py`).
+- **The Story** (`correction_story.py`): the owner Epic's open Story for the repository takes the
+  work when nothing of it has been deployed, its files are found, it builds every entry the work
+  needs and it has an open Task. Otherwise the work gets a Story of its own
+  (`correction_new_story.py`), and a repository it needs is created first.
+- **Text:** an edit replaces text found exactly once in its original, in every live copy of it or
+  in none. A requirements document and arc42 section 2 are never a place that can change.
+- **Apply** (`correction_apply.py`) writes the text, the matrix, the new Story and Tasks, the
+  dependencies of the waiting Tasks, and the scores last. Each stage first finds what it already
+  wrote, so a stopped apply repeats nothing. It reads everything back before the record is done.
+  A dependency that would close a cycle is refused. No closed bead, accepted review or finished
+  step is changed.
+- **A failed attempt** is a `correction-failed` finding. The next record runs, and only the Tasks
+  that need the failed one wait.

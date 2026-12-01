@@ -459,9 +459,9 @@ Notes on the diagram:
   one included, counts from its start to its handback). The dashboard shows the median active
   elaboration time over the measured Epics.
 - A problem only the elaboration lane corrects (a missing dependency, missing work, wrong
-  specification text or a missing release Task) is one correction record,
+  text, a missing release Task or an unfinished repository) is one correction record,
   `.claude/workflow-runs/corrections/<id>.json` (`correction-request.schema.json`). Only
-  `orchestrator/core/corrections.py` reads and writes it: every change is made under one lock and
+  `orchestrator/core/corrections.py` writes it: every change is made under one lock and
   replaces the file in one move, and every read checks the schema and that the record's parts agree.
   Finding a problem again adds its Task and evidence to the same record.
 - A record gets one attempt for each set of relevant inputs: its need, its waiting Tasks' content
@@ -479,6 +479,16 @@ Notes on the diagram:
   `drives` relationship with basis `owns` names, then the highest WSJF, then the lowest id. An Epic
   that is closed or not yet ready to elaborate owns nothing, and neither does no Epic: the first
   waiting Task's Epic that can own the record then does. An Epic being elaborated stays the owner.
+- The driver (`correctionitems.py`) asks the plugin's `correction_items.py` which records have
+  something to run when a record file changes, and otherwise every 300 s. A done Epic with such
+  records is one ordinary item of the elaboration lane. It ranks as the highest-ranked of that Epic
+  and the waiting Tasks' Epics. Records of an Epic that is ready or being elaborated wait for that
+  elaboration. A correction stopped for spending without progress fails the attempt that was
+  running and holds nothing else. Every supervisor start releases each failed record once.
+- The dashboard calls each one a specification correction (`correctionview.py`). It lists every
+  record with its kind, output, Tasks and state, and shows a running one at its own journal's step.
+- `atw-preflight` fails on a correction record that cannot be read and checks each correction's
+  journal against the correction steps, so the keeper launches nothing until they pass.
 
 ## 6. Where beads and the matrix are read
 
