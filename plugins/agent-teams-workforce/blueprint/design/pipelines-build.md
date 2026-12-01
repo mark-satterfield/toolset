@@ -383,12 +383,11 @@ fresh execution evidence remain required.
 
 ## Prerequisites and shared capabilities
 
-The build develops missing prerequisite services, libraries and infrastructure in their owning
-repositories and normal worktrees. It does not merely stop because a prerequisite has not yet
-been built, and it takes a behaviour a shared capability provides from that capability rather than
-writing it locally. Required external authority
-and unpublished SkillSpoke library changes remain explicit blocking facts under their existing
-rules; a consumer pin or lockfile is never changed ahead of publication.
+A missing prerequisite service, library or infrastructure is built by a Task of its own, in its
+owning repository. The build of the Task that needs it records it as "The build only records"
+above describes, and waits with no slot. It takes a behaviour a shared capability provides from
+that capability rather than writing it locally. A consumer pin or lockfile is never changed ahead
+of publication.
 
 Shared-capability review considers the capabilities named by the Task's matrix IDs
 (`matrix_elements`). The matrix is a best guess the build corrects from the code, so every

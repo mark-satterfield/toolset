@@ -88,9 +88,10 @@ still open when their correction allowance is spent, are carried as recorded res
 `carriedFindings` value artifact on the deciding step, and `carriedFindings` and the headline
 of the build handback), shown on the dashboard's detail pane, while the build continues. Only
 an error stops a build: a failed command or suite, a crash, an exhausted retry of failing work,
-unschedulable work or a missing input. The build develops missing prerequisites in
-their owning repositories instead of duplicating shared capabilities or merely reporting
-them unbuilt. Unpublished libraries retain their publication boundary.
+unschedulable work or a missing input. A build that needs something another Task builds, or
+that nothing builds, records it for the elaboration lane and gives its slot back. Its Task waits
+and goes on from the same step. It never writes a copy of a shared capability or uses an
+unpublished library.
 
 Before commit, the resulting code and tests receive independent review, the whole suite
 passes and mapped regression evidence is verified. Normal repository hooks run. A regressing
