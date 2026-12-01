@@ -120,7 +120,8 @@ has neither a TRD nor a spec pack. Read the problem, the missing work, the Story
 Tasks and any correction text: that text is approved and is not in the Story's documents yet. Write
 only new Tasks, in the shape of pipeline-contracts' `correction-tasks.schema.json` and no other
 fields, for exactly the output the problem needs. Saved Tasks, edges and scores stay exactly as
-they are, so repeat none. Each new Task builds one of the missing work's `entries` (any item of the
+they are, so repeat none. Give no new Task a key that the missing work's `takenKeys` lists: a Task
+not yet among the saved ones can hold it. Each new Task builds one of the missing work's `entries` (any item of the
 Story when it names none), cited by item id, unless it only releases the package. `release` says what
 is released: for `none`, set `releasesPackage` on no Task; for `add`, add one last Task that releases
 `package` and sets it; for `only`, the finished `code` needs nothing but its release, so write that

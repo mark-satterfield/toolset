@@ -58,9 +58,9 @@ from orchestrator.flows.correction_writes import (
     Copies,
     Write,
     bead_field,
+    digest,
     prepare,
     read_writes,
-    refuse_unwritten,
     write_all,
 )
 from orchestrator.flows.elaboration_files import control_repository
@@ -294,7 +294,7 @@ def _story_hashes(facts: Facts, writes: list[Write]) -> list[tuple[str, str, str
     """Find the open Stories that record the hash a changed file had before.
 
     Returns:
-        Each Story, its metadata key and the file's new hash. A hash that was not current stays.
+        Each Story, its metadata key and the hash the file has now. A hash that was not current stays.
 
     """
     changed: dict[Path, Write] = {Path(row["target"]): row for row in writes if not bead_field(row["target"])[0]}
@@ -307,9 +307,9 @@ def _story_hashes(facts: Facts, writes: list[Write]) -> list[tuple[str, str, str
         for sha in (artifact_key(kind, "sha256"),)
     ]
     return [
-        (story, key, changed[path]["after"])
+        (story, key, str(digest(path.read_bytes().decode("utf-8"))))
         for story, key, path, held in stated
-        if path in changed and held == changed[path]["before"]
+        if path in changed and held == changed[path]["before"] and path.is_file()
     ]
 
 
@@ -408,14 +408,13 @@ def _check_producers(facts: Facts, producers: list[str]) -> None:
         raise StepError(APPLY, OTHER_CAUSE, tuple(f"the producer {name} is no Task" for name in wrong))
 
 
-def _read_back(run: StepRun, facts: Facts, work: Work, added: list[Element], writes: list[Write]) -> None:
-    """Read back the texts, the matrix entries and the Tasks this attempt wrote.
+def _read_back(run: StepRun, facts: Facts, work: Work, added: list[Element]) -> None:
+    """Read back the matrix entries and the Tasks this attempt wrote; its texts were, as they were written.
 
     Raises:
         StepError: One is not there.
 
     """
-    refuse_unwritten(writes, Copies(run.tools, control_repository()))
     absent: list[str] = [
         *(f"the matrix lacks {row['id']}" for row in added if facts.matrix.find(EntryId(row["id"])) is None),
         *unwritten_work(facts, work.made, work.tasks),
@@ -479,7 +478,7 @@ def _apply(run: StepRun) -> Completion:
     _commit(run, writes, before.architecture)
     done: Completion = Completion(artifacts=(attempt_artifact(run),))
     after: Facts = read_facts(run.tools, APPLY)
-    _read_back(run, after, work, added, writes)
+    _read_back(run, after, work, added)
     record_replaced(run, record)
     _finish(run, work, _result(run, record, work, texts, after), skipped, after)
     return done

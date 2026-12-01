@@ -163,6 +163,10 @@ def _provider(facts: Facts, record: Correction, task: str, journals: Path) -> st
     return producers.releasing(facts.graph, found, journals, [row["task"] for row in record["waiting"]])
 
 
+ADDED_PART: Final = ":correction-"
+"""What the elaboration key of a Task that a correction added holds before its record's id."""
+
+
 def task_key(slug: str, record: str, key: str) -> str:
     """Name a Task that a correction adds, so its bead is found again whatever its record holds.
 
@@ -175,7 +179,7 @@ def task_key(slug: str, record: str, key: str) -> str:
         Its elaboration key, which no other Task takes.
 
     """
-    return f"task:{slug}:correction-{record}:{key}"
+    return f"task:{slug}{ADDED_PART}{record}:{key}"
 
 
 def own_tasks(facts: Facts, record: Correction) -> list[str]:
@@ -189,7 +193,7 @@ def own_tasks(facts: Facts, record: Correction) -> list[str]:
         The Tasks, in id order.
 
     """
-    part: str = f":correction-{record['id']}:"
+    part: str = f"{ADDED_PART}{record['id']}:"
     return sorted(bead.id for bead in facts.graph.beads.values() if part in str(bead.metadata.get(KEY_ELAB_KEY, "")))
 
 

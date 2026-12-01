@@ -37,6 +37,7 @@ from orchestrator.flows.correction_new_story import complete_story
 from orchestrator.flows.correction_replaced import needs_no_work
 from orchestrator.flows.correction_resolve import SCOPE, Plan, finished_code, plan_steps, required_stage, task_key
 from orchestrator.flows.correction_review import text_name
+from orchestrator.flows.correction_rows import taken_keys
 from orchestrator.flows.correction_specification import choose_story
 from orchestrator.flows.correction_state import (
     DECISION,
@@ -79,7 +80,8 @@ class Missing(TypedDict):
     releases the package, and ``only`` when the finished ``code`` needs nothing but its release.
     ``releaseTask`` and ``releaseKey`` name the Story's release Task that has not started; it
     comes to depend on each added Task. ``earlierReleases`` are the keys of its other release
-    Tasks, which the added release Task follows.
+    Tasks, which the added release Task follows. ``takenKeys`` are the keys that corrections gave
+    to the Story's Tasks; one that has not finished is not in its Tasks file yet.
     """
 
     source: dict[str, JsonValue]
@@ -90,6 +92,7 @@ class Missing(TypedDict):
     releaseTask: str | None
     releaseKey: str | None
     earlierReleases: list[str]
+    takenKeys: list[str]
 
 
 class Added(TypedDict):
@@ -225,7 +228,9 @@ def _new_problems(missing: Missing, saved: Row, added: Added) -> list[str]:
     old: list[str] = [str(row["key"]) for row in _rows(saved, "tasks")]
     new: list[str] = [str(row["key"]) for row in added["tasks"]]
     known: set[str] = {*old, *new}
-    problems: list[str] = [f"the Task key {key} is taken" for key in new if [*old, *new].count(key) > 1]
+    problems: list[str] = [
+        f"the Task key {key} is taken" for key in new if key in missing["takenKeys"] or [*old, *new].count(key) > 1
+    ]
     problems.extend(
         f"the edge from {row['from']} to {row['to']} does not run to a new Task from one that exists"
         for row in added["edges"]
@@ -411,6 +416,7 @@ def tasks(run: StepRun) -> Completion:
         "releaseTask": None,
         "releaseKey": None,
         "earlierReleases": [],
+        "takenKeys": sorted(taken_keys(facts, str(source["story"])).values()),
     }
     missing: Missing = _release(run, empty, facts, published=required_stage(record) == "published")
     folder: Path = work_folder(run) / "tasks"

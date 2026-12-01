@@ -30,6 +30,7 @@ from orchestrator.core.tool_locks import ownership_lock
 from orchestrator.flows.build_sessions import latest
 from orchestrator.flows.correction_new_story import final_files, new_files, story_key
 from orchestrator.flows.correction_resolve import JOURNALS
+from orchestrator.flows.correction_rows import add_rows, file_keys, taken_keys
 from orchestrator.flows.correction_state import APPLY, read_facts, runs_folder, starts_writing
 from orchestrator.flows.correction_story import ARTIFACTS, takes_work
 from orchestrator.flows.correction_tasks import WORK, Missing, Prepared
@@ -110,7 +111,8 @@ def _refuse_stale(run: StepRun, facts: Facts, work: Prepared, planned: list[hier
 
     Raises:
         StepError: Its deployment has started or it has no open Task, its release Task has
-            started, or another Epic came to own an entry that a new Task builds.
+            started, another Task took a new Task's key, or another Epic came to own an entry
+            that a new Task builds.
 
     """
     source: dict[str, JsonValue] = work["missing"]["source"]
@@ -120,6 +122,11 @@ def _refuse_stale(run: StepRun, facts: Facts, work: Prepared, planned: list[hier
     release: str | None = work["missing"]["releaseTask"]
     if release and (release not in facts.graph.beads or beadwrite.task_started(facts.graph.beads[release])):
         problems.append(f"the release Task {release} has started")
+    own: set[str | None] = {task.elab_key for task in planned}
+    taken: set[str] = {key for name, key in taken_keys(facts, story).items() if name not in own}
+    if story:
+        taken |= file_keys(Path(check_type(source["files"], dict[str, str])[TASKS_FILE]))
+    problems.extend(f"the Task key {key} is taken" for key in work["keys"] if key in taken)
     claimed: set[str] = {entry for task in planned for entry in (*task.builds_entries, *task.adds_to_entries)}
     items = run.tools.portfolio_read(APPLY, hierarchy.story_builds, _files(work).scope)
     cited = [item for item in items.values() if item.get("matrixId") in claimed]
@@ -238,11 +245,19 @@ def _journals(run: StepRun, work: Prepared, planned: list[hierarchy.Task], ids: 
         )
 
 
-def _blockers(run: StepRun, work: Prepared, planned: list[hierarchy.Task], ids: dict[str, str]) -> dict[str, list[str]]:
+def _blockers(
+    run: StepRun,
+    folder: Path,
+    work: Prepared,
+    planned: list[hierarchy.Task],
+    ids: dict[str, str],
+) -> list[dict[str, str]]:
     """Write the new Tasks' blockers, and make the release Task follow the new Tasks.
 
+    What is written is saved first, so that the result of a stopped write names it too.
+
     Returns:
-        The dependencies this wrote.
+        Every dependency the work wrote.
 
     """
     story: str = _story(read_facts(run.tools, APPLY), work)
@@ -264,10 +279,19 @@ def _blockers(run: StepRun, work: Prepared, planned: list[hierarchy.Task], ids: 
         absent: list[str] = [name for name in names if name not in facts.graph.beads[task].blockers]
         lacking[task] = list(dict.fromkeys([*lacking.get(task, []), *absent]))
     added: dict[str, list[str]] = {task: names for task, names in lacking.items() if names}
+    saved: Path = folder / EDGES
+    held: list[dict[str, str]] = (
+        check_type(strict_json(saved)["edges"], list[dict[str, str]]) if saved.is_file() else []
+    )
+    rows: list[dict[str, str]] = [
+        *(row for row in held if row["producer"] in facts.graph.beads[row["consumer"]].blockers),
+        *({"consumer": task, "producer": name} for task, names in added.items() for name in names),
+    ]
+    write_json(saved, json_object({"edges": rows}))
     if added:
         writer: beadgraph.Writer = beadgraph.Writer(control_repository())
         run.tools.portfolio(APPLY, writer.write_blocks, added)
-    return added
+    return rows
 
 
 def _score(run: StepRun, tasks: set[str]) -> None:
@@ -288,31 +312,25 @@ def _write(run: StepRun, folder: Path, copies: Copies) -> dict[str, list[str]]:
     """Write one attempt's Tasks, or whatever of them is left to write.
 
     A new Story's files come before its bead, which records their hashes. An open Story's Tasks
-    file changes only once the new Tasks exist.
+    file takes the new Tasks' rows only once the new Tasks exist.
 
     Returns:
         Each new Task, and the release Task, with the blockers the work gave it.
 
     """
     work: Prepared = _read(folder)
-    if not work["missing"]["source"]["story"] and not (folder / WRITTEN).is_file():
+    source: dict[str, JsonValue] = work["missing"]["source"]
+    if not source["story"] and not (folder / WRITTEN).is_file():
         starts_writing(run)
         write_all(folder, read_writes(folder) or [], copies)
     planned: list[hierarchy.Task] = _planned(run, work)
     starts_writing(run)
     ids: dict[str, str] = _create(run, work, planned)
     _journals(run, work, planned, ids)
-    added: dict[str, list[str]] = _blockers(run, work, planned, ids)
-    held: list[dict[str, str]] = (
-        check_type(strict_json(folder / EDGES)["edges"], list[dict[str, str]]) if (folder / EDGES).is_file() else []
-    )
-    rows: list[dict[str, str]] = [
-        *held,
-        *({"consumer": task, "producer": name} for task, names in added.items() for name in names),
-    ]
-    write_json(folder / EDGES, json_object({"edges": rows}))
-    if work["missing"]["source"]["story"]:
-        write_all(folder, read_writes(folder) or [], copies)
+    rows: list[dict[str, str]] = _blockers(run, folder, work, planned, ids)
+    if source["story"]:
+        target: str = check_type(source["files"], dict[str, str])[TASKS_FILE]
+        add_rows(folder, Path(target), Path(work["tasks"]), work["keys"], copies)
     _score(run, set(ids.values()))
     write_json(folder / FINISHED, {"finished": True})
     made: dict[str, list[str]] = {task: [] for task in ids.values()}

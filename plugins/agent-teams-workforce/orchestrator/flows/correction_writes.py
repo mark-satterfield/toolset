@@ -2,7 +2,8 @@
 
 Every copy is backed up, and its text before and after is hashed, before the first is written. A
 write that goes on compares each copy with both hashes. One that has a third text was changed by
-someone else: it is left alone, and each copy already written is put back.
+someone else: it is left alone, and each copy already written is put back. Once every copy has been
+read back, the write is over: a later edit belongs to whoever made it, and nothing is put back.
 """
 
 from __future__ import annotations
@@ -32,7 +33,7 @@ if TYPE_CHECKING:
 WRITES: Final = "texts.json"
 WRITTEN: Final = "texts-written.json"
 EDGES: Final = "edges.json"
-"""The dependencies that one folder of writes added."""
+"""The dependencies that one folder of writes adds, saved before they are written."""
 METADATA_PREFIX: Final = "metadata."
 FIELD_FLAGS: Final[dict[str, str]] = {"description": "--description", "acceptance_criteria": "--acceptance"}
 WRITE_ERRORS: Final = (StepError, OSError)
@@ -230,7 +231,7 @@ def _put_back(writes: Sequence[Write], copies: Copies) -> None:
 
 
 def write_all(folder: Path, writes: Sequence[Write], copies: Copies) -> None:
-    """Write every copy, or put back those that were written.
+    """Write every copy, or put back those that were written; do nothing once all were written.
 
     Args:
         folder: The attempt's own folder.
@@ -242,6 +243,8 @@ def write_all(folder: Path, writes: Sequence[Write], copies: Copies) -> None:
             with its new text.
 
     """
+    if (folder / WRITTEN).is_file():
+        return
     targets: list[str] = [row["target"] for row in writes]
     now: dict[str, str | None] = copies.read(targets)
     found: dict[str, str | None] = {target: digest(text) for target, text in now.items()}
@@ -253,19 +256,15 @@ def write_all(folder: Path, writes: Sequence[Write], copies: Copies) -> None:
     try:
         for row in pending:
             copies.write(row["target"], _saved(row["content"]))
-        refuse_unwritten(writes, copies)
+        _refuse_unwritten(writes, copies)
     except WRITE_ERRORS:
         _put_back(writes, copies)
         raise
     write_json(folder / WRITTEN, {"written": True})
 
 
-def refuse_unwritten(writes: Sequence[Write], copies: Copies) -> None:
+def _refuse_unwritten(writes: Sequence[Write], copies: Copies) -> None:
     """Read every copy back.
-
-    Args:
-        writes: The writes.
-        copies: The copies.
 
     Raises:
         StepError: A copy does not have its new text.
