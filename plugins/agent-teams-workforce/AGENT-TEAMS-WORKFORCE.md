@@ -21,7 +21,7 @@ documentation are editable implementations of the owner's requirements.
 | `prd-to-spec` | Python orchestrator | Architecture, TRD, repository Stories, specs, Tasks, dependencies and scores |
 | `task-to-deploy` | Python orchestrator | Code and tests committed on the Story branch with the complete suite passing |
 | `story-deploy` | Control repository's Python driver | Deployment to AWS, verification, pull request and Story completion |
-| `deploy-mechanism` | Python orchestrator leaf | Whether the repository has anything to deploy to AWS, read from its recorded deploy commands and its code |
+| `deploy-mechanism` | Python orchestrator leaf | Whether the repository has anything to deploy to AWS, and by which recorded commands, read from the matrix and its code |
 | `story-deploy-fix` | Python orchestrator leaf | Genuine diagnosis and code correction, measured tests and normal-hook commit |
 | `built-version` | Python orchestrator leaf | Measured built/effective architecture comparison and independently reviewed reconciliation |
 

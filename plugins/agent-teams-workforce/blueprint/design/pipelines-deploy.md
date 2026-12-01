@@ -113,7 +113,8 @@ Notes on the diagram:
   needs no reasoning.
 - A repository deploys when one of its stacks records a deploy command in the matrix, or when the
   Story's branch holds a root `cdk.json`, because a repository can hold a CDK app before the matrix
-  records its command. Whether it publishes a package plays no part.
+  records its command. Whether it publishes a package plays no part. A worktree with no root `cdk.json`,
+  for example a static site's, is deployed by its recorded commands (section 3).
 - A repository with nothing to deploy records that and goes on to its pull request, because not every
   repository has a stack and the Story still needs its code merged. A branch that would change no file
   on develop, whose work another Story's pull request already merged, closes with no pull request.
@@ -129,7 +130,8 @@ Notes on the diagram:
   states.
 - A value known only at deploy time, such as the region or the environment, is supplied at
   deploy time and stops nothing (section 3). The environment is the one the driver names in
-  `ATW_DEPLOY_ENV`; every CDK command of the deploy passes it as `--context env=<name>`.
+  `ATW_DEPLOY_ENV`; every CDK command of the deploy passes it as `--context env=<name>`, and every
+  recorded deploy command as `ENV=<name>`.
 - The deploy checks nothing the build already did, because the owner wants trust: "I need more
   fault-tolerance for the pipeline, and need more trust." Tests that need deployed resources run here,
   after the stacks are verified: the `deployed` runs of the Story's regression ledger, in the Story's
@@ -266,6 +268,12 @@ Notes on the diagram:
   `smoke-test-author`.
 - The names of stacks, resources and parameters come from the task and the spec, and the
   parameter names another stack writes come from the matrix. The deploy creates no name.
+- A repository with no root `cdk.json` is deployed by its recorded deploy commands, which are Taskfile
+  tasks, under the same lock, included work, refs and deployed tests. The synth step runs `task install` and
+  `task --dry`, which runs none of the deploy. The SSM check reads from that plan each parameter named
+  literally that another repository publishes, deploys the producers and waits for them. Such a deploy has no
+  stack to read, so it works when every command exits 0 and the deployed tests pass. A failed one goes
+  to the fixer and keeps its deploying ref, because nothing shows how much of it was deployed.
 - The region and the environment are supplied when the deploy runs and are not a reason to stop
   or to report a gap: the region by the AWS profile, the environment as `--context env=<name>` from
   `ATW_DEPLOY_ENV` on every CDK command.
@@ -689,7 +697,7 @@ knows to deploy a story."; `ops/sdlc-automation/keeper.py`, `supervisor.py`, `se
 | Starts the deploy of a Story, starts the verification of what it built, and closes the Story bead | The deploy lane of `supervisor.py`, which `keeper.py` runs (the owner: "keeper is what knows to deploy a story"; `selection.select_deploy`, `storydeploy.py`) | Knows the Story's Tasks are all built, and is the one setter of bead states |
 | Reads whether the repository has anything to deploy to AWS | `orchestrator/flows/deploy_mechanism.py` | The matrix's recorded deploy commands, and whether the Story's branch holds a CDK app |
 | Takes in what other Stories deployed | `orchestrator/flows/deploy_integration.py` | A deployment removes what its branch lacks |
-| Runs `cdk deploy` | A script | Running a named command needs no reasoning |
+| Runs `cdk deploy`, or the recorded deploy commands when there is no root `cdk.json` | A script | Running a named command needs no reasoning |
 | Writes the smoke tests | `smoke-test-author`, before the deploy | Its subject: smoke tests of a change's critical paths, parameterized by environment variables so they run against the deployment |
 | Decides that the deployment works | A script: every stack complete and the smoke tests passing | Deploy success alone does not show the code runs |
 | Fixes a failed deploy | `deploy-failure-fixer` | Its subject: diagnosing a failed integration, synth, deploy or verification and fixing it in the worktree, with the synth assertion tests |

@@ -2,7 +2,8 @@
 
 It has when one of its stacks records a deploy command in the matrix, or when the code to deploy
 holds a CDK app: a repository can hold one before the matrix records its command. Whether the
-repository publishes a package plays no part.
+repository publishes a package plays no part. A repository with a CDK app at its root is deployed
+with ``cdk``; any other is deployed by its recorded commands, which the ruling carries.
 """
 
 from __future__ import annotations
@@ -78,16 +79,17 @@ def run(context: RunContext) -> dict[str, JsonValue]:
         message = f"{repository}: the matrix holds no stack of this repository"
         msg = "no-deploy-mechanism"
         raise StepError(msg, OTHER_CAUSE, (message,))
-    commands = [json_object(json_object(row["stack"]).get("commands") or {}) for row in stacks]
-    declared: bool = any(bool(item.get("deploy")) for item in commands)
+    recorded = [json_object(json_object(row["stack"]).get("commands") or {}).get("deploy") for row in stacks]
+    commands: list[JsonValue] = [*dict.fromkeys(str(item) for item in recorded if item)]
     app: bool = holds_cdk_app(tools, tree, story)
     found: list[str] = [
-        *(["a recorded deploy command"] if declared else []),
+        *(["a recorded deploy command"] if commands else []),
         *(["a CDK app"] if app else []),
     ]
     mechanism: dict[str, JsonValue] = {
         "repository": str(tree),
-        "deploys": declared or app,
+        "deploys": bool(commands) or app,
+        "commands": commands,
         "reason": f"{repository} has {' and '.join(found) or 'no recorded deploy command and no CDK app'}",
     }
     return handback(context, "ask", f"{repository}: whether it deploys to AWS was read", mechanism=mechanism)
