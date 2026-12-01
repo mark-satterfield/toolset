@@ -22,10 +22,11 @@ from orchestrator.core.io import json_object
 from orchestrator.core.journal_steps import Completion, StepGroup, StepRun, value_artifact
 from orchestrator.core.models import PipelineDefectError, StepError
 from orchestrator.flows.build_sessions import latest
-from orchestrator.flows.correction_design import DECISION, Element, read_decision, wrong_text
+from orchestrator.flows.correction_design import read_decision, wrong_text
 from orchestrator.flows.correction_resolve import SCOPE
 from orchestrator.flows.correction_review import first_text, text_name
 from orchestrator.flows.correction_state import (
+    DECISION,
     PROBLEM,
     REGISTRY,
     SPECIFICATION,
@@ -57,6 +58,7 @@ if TYPE_CHECKING:
 
     from orchestrator.core.corrections import Correction, Facts
     from orchestrator.core.io import JsonValue
+    from orchestrator.flows.correction_matrix import Element
 
 QUOTING_FIELDS: Final = ("description", "acceptance_criteria")
 QUOTING_METADATA: Final = ("definition_of_done",)

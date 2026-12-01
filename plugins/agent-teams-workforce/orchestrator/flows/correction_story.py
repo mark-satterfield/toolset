@@ -32,7 +32,7 @@ if TYPE_CHECKING:
     import beadgraph
 
     from orchestrator.core.corrections import Correction, Facts
-    from orchestrator.flows.correction_design import Element
+    from orchestrator.flows.correction_matrix import Element
 
 STORY: Final = "correction story"
 """The value artifact that holds the choice; ``correction.tasks`` reads it."""

@@ -46,6 +46,8 @@ APPLY: Final = "correction.apply"
 
 PROBLEM: Final = "correction problem"
 """The label of the file that holds a record's problem and its relevant inputs."""
+DECISION: Final = "design decision"
+"""The file artifact that holds the design a correction decided."""
 WRITES_FILE: Final = "writes.json"
 
 ATTEMPT: Final = "correction attempt"

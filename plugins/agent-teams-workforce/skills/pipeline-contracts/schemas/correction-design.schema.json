@@ -103,7 +103,8 @@
           "kind",
           "name",
           "stack",
-          "reason"
+          "reason",
+          "publishedBy"
         ],
         "properties": {
           "id": {
@@ -122,11 +123,20 @@
           "stack": {
             "type": "string",
             "pattern": "\\S",
-            "description": "The id of the stack that holds it: a matrix entry or one of addedElements."
+            "description": "The id of the stack that holds it: a matrix entry or one of addedElements. A stack names itself. An event names the stack of one of its publishers."
           },
           "reason": {
             "type": "string",
-            "pattern": "\\S"
+            "pattern": "\\S",
+            "description": "What it is, in one or two sentences, which becomes its purpose in the matrix. For an event, when it is published."
+          },
+          "publishedBy": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "description": "For an event, the id of each service or component that publishes it: a matrix entry or one of addedElements. Empty for any other element."
           }
         }
       },

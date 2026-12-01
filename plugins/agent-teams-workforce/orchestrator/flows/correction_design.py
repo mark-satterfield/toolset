@@ -14,7 +14,8 @@ from orchestrator.core import portfolio_bootstrap  # ruff: ignore[unused-import]
 
 # isort: split
 import strictschema
-from matrix_contract import EntryId
+from matrix_contract import EntryId, MatrixError
+from matrixstore import Matrix
 from typeguard import check_type
 
 from orchestrator.core import corrections
@@ -24,9 +25,11 @@ from orchestrator.core.io import JsonValue, json_object
 from orchestrator.core.journal_steps import AgentLaunch, Completion, NewStep, StepGroup, StepRun, file_artifact
 from orchestrator.core.models import StepError
 from orchestrator.flows.architecture_files import ARCHITECT, MAINTAINER
+from orchestrator.flows.correction_matrix import Element, add_elements
 from orchestrator.flows.correction_resolve import SCOPE
 from orchestrator.flows.correction_review import first_text
 from orchestrator.flows.correction_state import (
+    DECISION,
     DESIGN,
     PROBLEM,
     REGISTRY,
@@ -44,7 +47,6 @@ if TYPE_CHECKING:
     from orchestrator.core.models import OutputValidator
 
 DESIGN_SCHEMA: Final[Path] = SCHEMAS / "correction-design.schema.json"
-DECISION: Final = "design decision"
 HOMES: Final = "correction.homes"
 HOME_FOLDERS: Final = ("arc42", "detailed")
 CONSTRAINTS: Final = ("arc42", "02-architecture-constraints")
@@ -64,13 +66,6 @@ class Fact(TypedDict):
     document: str
     matrixId: str | None
     sources: list[Source]
-
-
-class Element(TypedDict):
-    """What the check reads of an added element."""
-
-    id: str
-    stack: str
 
 
 class Decision(TypedDict):
@@ -155,12 +150,26 @@ def _unknown(decision: Decision, facts: Facts) -> list[str]:
     """
     added: set[str] = {row["id"] for row in decision["addedElements"]}
     named: set[str] = {row["matrixId"] for row in decision["facts"] if row["matrixId"] is not None}
-    named |= {row["stack"] for row in decision["addedElements"]}
+    named |= {name for row in decision["addedElements"] for name in (row["stack"], *row["publishedBy"])}
     existing: set[str] = {name for name in added | named if facts.matrix.find(EntryId(name)) is not None}
     return [
         *(f"{name} is already in the matrix, so it is no added element" for name in sorted(added & existing)),
         *(f"{name} is in neither the matrix nor addedElements" for name in sorted(named - existing - added)),
     ]
+
+
+def _refused(elements: list[Element], facts: Facts) -> list[str]:
+    """Add a design's elements to a copy of the matrix.
+
+    Returns:
+        Why the matrix refuses them; empty when it does not.
+
+    """
+    try:
+        add_elements(Matrix(facts.matrix.document()), elements)
+    except MatrixError as error:
+        return [str(error)]
+    return []
 
 
 def design_check(facts: Facts) -> OutputValidator:
@@ -188,7 +197,8 @@ def design_check(facts: Facts) -> OutputValidator:
         problems.extend(
             _unquoted([*decision["alreadyStated"], *(row for fact in decision["facts"] for row in fact["sources"])]),
         )
-        problems.extend(_unknown(decision, facts))
+        unknown: list[str] = _unknown(decision, facts)
+        problems.extend(unknown or _refused(decision["addedElements"], facts))
         if stated == (decision["refused"] is not None):
             problems.append("state the facts or where they are already stated, or else why you refuse")
         if problems:

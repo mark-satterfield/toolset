@@ -6,6 +6,7 @@ its own reviewer. They only prepare files: ``correction.apply`` makes the edits.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal, TypedDict
 
@@ -23,11 +24,14 @@ from orchestrator.core.journal_steps import AgentLaunch, Completion, NewStep, St
 from orchestrator.core.models import StepError
 from orchestrator.core.step_findings import record_for_run
 from orchestrator.flows.architecture_files import MAINTAINER
-from orchestrator.flows.correction_state import REGISTRY, read_facts, record_file
-from orchestrator.flows.correction_text import SCHEMAS, proposed, read_places, read_text, text_check
+from orchestrator.flows.build_sessions import latest
+from orchestrator.flows.correction_matrix import Element, planned
+from orchestrator.flows.correction_state import DECISION, REGISTRY, read_facts, record_file, work_folder
+from orchestrator.flows.correction_text import SCHEMAS, Place, proposed, read_places, read_text, text_check
 from orchestrator.flows.elaboration_files import AUTHOR_CONTRACTS, AUTHOR_DATA_MODEL, REVIEWER
 
 if TYPE_CHECKING:
+    from matrixstore import Matrix
     from step_journal_contract import StepPlan
 
     from orchestrator.core.corrections import Facts
@@ -152,6 +156,33 @@ def _files(held: Round) -> tuple[tuple[str, Path], ...]:
     return tuple((label, Path(path)) for label, path in named.items() if path is not None)
 
 
+def planned_facts(run: StepRun, facts: Facts) -> Facts:
+    """Read a correction's facts as they will be once its settled design is applied.
+
+    Args:
+        run: A step of the specification part.
+        facts: The tracker and the matrix now.
+
+    Returns:
+        The facts, with the matrix ``correction_matrix.planned`` gives.
+
+    """
+    decided, text, places = (latest(run, name) for name in (DECISION, text_name("design"), places_name("design")))
+    added: list[Element] = (
+        check_type(strict_json(Path(decided))["addedElements"], list[Element]) if isinstance(decided, str) else []
+    )
+    texts: dict[str, str] = {}
+    if isinstance(text, str) and isinstance(places, str):
+        held: dict[str, Place] = read_places(Path(places))
+        root: Path = facts.architecture.resolve()
+        texts = {
+            str(Path(name).relative_to(root)): said for name, said in proposed(read_text(Path(text)), held).items()
+        }
+    folder: Path = work_folder(run) / "specification"
+    matrix: Matrix = run.tools.portfolio(run.step["description"], planned, facts.matrix, added, texts, folder)
+    return replace(facts, matrix=matrix)
+
+
 @REGISTRY.agent_step(MAINTAINER, AUTHOR_CONTRACTS, AUTHOR_DATA_MODEL)
 def author(run: StepRun) -> AgentLaunch:
     """Build the session that writes a part's text, or corrects it once after its review.
@@ -164,7 +195,8 @@ def author(run: StepRun) -> AgentLaunch:
     corrects: bool = held["review"] is not None
     places: Path = Path(held["places"])
     rejected: Path = places.parent / REJECTED_FILE
-    facts: Facts = read_facts(run.tools, run.step["description"])
+    now: Facts = read_facts(run.tools, run.step["description"])
+    facts: Facts = now if held["part"] == "design" else planned_facts(run, now)
     earlier: tuple[tuple[str, Path], ...] = ((REJECTED, rejected),) if rejected.is_file() else ()
 
     def accept(_: StepRun, output: Path) -> Completion:
