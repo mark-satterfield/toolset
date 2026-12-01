@@ -34,6 +34,7 @@ from orchestrator.core.journal_steps import (
 from orchestrator.core.models import StepError
 from orchestrator.flows.build_sessions import latest
 from orchestrator.flows.correction_new_story import complete_story
+from orchestrator.flows.correction_replaced import needs_no_work
 from orchestrator.flows.correction_resolve import SCOPE, Plan, finished_code, plan_steps, required_stage, task_key
 from orchestrator.flows.correction_review import text_name
 from orchestrator.flows.correction_specification import choose_story
@@ -384,9 +385,12 @@ def tasks(run: StepRun) -> Completion:
 
     Returns:
         The prepared work, or the decomposer's step. When no open Story states the work yet, the
-        steps that write its text, and a new Story's other files, come first.
+        steps that write its text, and a new Story's other files, come first. Nothing when the
+        design does not need the work.
 
     """
+    if needs_no_work(run):
+        return Completion()
     record: Correction = corrections.read(record_file(run))
     plan: Plan = check_type(dict(run.params()), Plan)
     facts: Facts = read_facts(run.tools, TASKS)

@@ -9,6 +9,7 @@
     "facts",
     "alreadyStated",
     "addedElements",
+    "replacedTexts",
     "refused"
   ],
   "properties": {
@@ -146,6 +147,57 @@
         }
       },
       "description": "Each element the facts add to the design; empty when they describe only existing entries."
+    },
+    "replacedTexts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "file",
+          "wrongText",
+          "reason",
+          "authority"
+        ],
+        "properties": {
+          "file": {
+            "type": "string",
+            "pattern": "^/",
+            "description": "Absolute path of the Epic's specification document that holds the text."
+          },
+          "wrongText": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "The exact text that asks for the output."
+          },
+          "reason": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "Why the design does not need the output."
+          },
+          "authority": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path",
+              "heading"
+            ],
+            "properties": {
+              "path": {
+                "type": "string",
+                "pattern": "^/",
+                "description": "Absolute path of the design document that decides otherwise: an existing one, or the document of one of facts."
+              },
+              "heading": {
+                "type": "string",
+                "pattern": "\\S",
+                "description": "Its heading line the decision is under, exactly as it reads, or the heading of that fact."
+              }
+            }
+          }
+        }
+      },
+      "description": "For missing work only, when the design does not need the output: each exact specification text that asks for it. No specification, Story or Task is then written, and each text is corrected. Empty when the work is needed, and always empty for wrong text."
     },
     "refused": {
       "type": [

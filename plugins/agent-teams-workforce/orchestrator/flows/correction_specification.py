@@ -26,6 +26,7 @@ from orchestrator.flows.build_sessions import latest
 from orchestrator.flows.correction_copies import places_of, wrong_text
 from orchestrator.flows.correction_design import read_decision
 from orchestrator.flows.correction_new_story import prepare_story
+from orchestrator.flows.correction_replaced import REPLACED, replaced_texts
 from orchestrator.flows.correction_resolve import SCOPE, Plan, finished_code
 from orchestrator.flows.correction_review import first_text, planned_documents, planned_facts, text_name
 from orchestrator.flows.correction_state import (
@@ -58,7 +59,7 @@ from orchestrator.flows.elaboration_files import AUTHOR_CONTRACTS, AUTHOR_DATA_M
 if TYPE_CHECKING:
     import beadgraph
 
-    from orchestrator.core.corrections import Correction, Facts
+    from orchestrator.core.corrections import Correction, Facts, WrongSpecNeed
     from orchestrator.core.io import JsonValue
     from orchestrator.core.journal_registry import Registry
     from orchestrator.flows.correction_matrix import Element
@@ -188,12 +189,16 @@ def specification(run: StepRun) -> Completion:
 
     Returns:
         The step of the agent that owns the document; nothing when a wrong design text is in no
-        specification. For missing work, see ``_missing_text``.
+        specification. For missing work, see ``_missing_text``; when the design does not need it,
+        only the texts that ask for it.
 
     """
     record: Correction = corrections.read(record_file(run))
     stated: tuple[Path, str] | None = wrong_text(record)
     if stated is None:
+        replaced: list[WrongSpecNeed] = replaced_texts(run, record)
+        if replaced:
+            return Completion(artifacts=(value_artifact(REPLACED, [json_object(dict(need)) for need in replaced]),))
         return _missing_text(run, record)
     owners: Owners = Owners(read_facts(run.tools, SPECIFICATION))
     drafts: list[Draft] = places_of(owners, record, runs_folder(run), str(run.bead))

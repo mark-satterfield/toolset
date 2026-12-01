@@ -44,7 +44,7 @@ from typeguard import CollectionCheckStrategy, check_type
 from .io import JsonValue, json_object, write_json
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Sequence
+    from collections.abc import Generator, Iterable, Sequence
 
     import beadgraph
     from bead_metadata import BuildContract
@@ -1115,6 +1115,26 @@ def blocking_records(runs: Path, task: str) -> dict[Path, Correction]:
         if any(row["task"] == task and row["blocking"] for row in record["waiting"])
     ]
     return {path_of(runs, record): record for record in sorted(found, key=itemgetter("id"))}
+
+
+def replacing(runs: Path, records: Iterable[Path], task: str) -> list[Path]:
+    """Find the records of wrong text that a Task waits for since the design needed no new work.
+
+    Args:
+        runs: The folder that holds the step journals' folder.
+        records: The records of missing work; a record that replaces one names it in its evidence.
+        task: The Task.
+
+    Returns:
+        Their files, in id order.
+
+    """
+    names: set[str] = {path.name for path in records}
+    return [
+        path
+        for path, record in blocking_records(runs, task).items()
+        if record["kind"] == "wrong-spec" and names & {Path(source).name for source in record["need"]["evidence"]}
+    ]
 
 
 def task_inputs(graph: beadgraph.Graph, task: str, runs: Path, project: Path) -> str:

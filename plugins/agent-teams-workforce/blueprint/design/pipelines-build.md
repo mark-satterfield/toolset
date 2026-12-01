@@ -297,6 +297,8 @@ the others stand. A `missing-work` diagnosis that names no exact work or text is
 While a record is not settled for the Task, or a Task it needs is open, the Task stands at
 `build:correction-ready` (`build_correction_wait.py`), which starts no agent. The dispatch hands
 back `stopped-until-changed` with no failure and gives its slot back, and the step stays planned.
+When a correction finds that the design does not need a missing output, the gate also waits for the
+`wrong-spec` records that replace it.
 The Task keeps its bead, journal, branch and work. Once what it waits for is there, the same step
 brings in the finished work, plans the upgrade to a released package, and continues at the step
 that failed. Text the elaboration lane corrected is recorded as `correctedText`, so the next

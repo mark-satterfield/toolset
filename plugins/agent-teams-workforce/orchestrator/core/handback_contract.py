@@ -96,6 +96,8 @@ PULL_REQUEST_STAGE: Final = "waiting-for-pull-request"
 """Stage of a release Task whose pull request (``prUrl``) is open; it holds no build slot and is no failure."""
 VALIDATION_STAGE: Final = "handback-validation"
 """Stage of a replacement document when the rejected document named no usable stage."""
+_RULED_STAGES: Final[frozenset[str]] = STOP_STAGES | {HELD_STAGE, PULL_REQUEST_STAGE}
+"""Stages that require an interrupted failure or a field of their own, which a replacement document lacks."""
 
 SHUTDOWN_CAUSE: Final = "shutdown"
 OTHER_CAUSE: Final = "other"
@@ -1085,7 +1087,7 @@ def rejected(payload: object, exc: BaseException, bead: str, detail: str) -> Han
     original_headline: object = raw.get("headline")
     original_detail: object = raw.get("detailPath")
     stage: str = (
-        original_stage if isinstance(original_stage, str) and original_stage not in STOP_STAGES else VALIDATION_STAGE
+        original_stage if isinstance(original_stage, str) and original_stage not in _RULED_STAGES else VALIDATION_STAGE
     )
     defect: Failure = {
         "stage": stage,

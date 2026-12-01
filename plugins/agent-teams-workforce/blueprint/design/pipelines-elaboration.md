@@ -763,7 +763,7 @@ flowchart TD
     resolve -->|"a specification states it"| tasks["correction.tasks: only the new Tasks"]
     design --> spec
     spec -->|"work is missing"| tasks
-    spec -->|"only text was wrong"| apply
+    spec -->|"only text was wrong, or the design needs no work"| apply
     tasks --> apply
     apply --> done
 ```
@@ -778,6 +778,11 @@ flowchart TD
   `data-model-specification-author` the data model. **Tasks:** `task-decomposer` returns only new
   Tasks, so every saved Task, edge and score stays as it is. For finished code that only needs
   publishing, it returns one release Task.
+- **Work the design does not need** (`correction_replaced.py`): the architect names each exact
+  specification text that asks for the output, and the heading that decides otherwise. The
+  specification step proves each one, and nothing is authored for the output. `correction.apply` writes
+  the design, then records each text as a `wrong-spec` record for the same Tasks, then finishes its own.
+  Each waiting Task's gate also waits for those records. They are corrected like any other wrong text.
 - **Review:** each text is reviewed once, by `architecture-conformance-reviewer` for design and
   `spec-reviewer` for a specification, and corrected at most once (`correction_review.py`).
 - **The Story** (`correction_story.py`): the owner Epic's open Story for the repository takes the

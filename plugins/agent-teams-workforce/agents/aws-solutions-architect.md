@@ -661,6 +661,12 @@ the shape that schema defines, and no other fields.
   entry or one of `addedElements`. Give an element one home stack. An added event also names its
   publishers in `publishedBy`. A new stack in a repository that does not exist yet also names the
   `app` that the repository is created in.
+- When the problem is missing work and the design does not need the output, for example because
+  the service declares the resource itself, state the fact that decides it, or quote where it is
+  already stated. Then write one row of `replacedTexts` for each exact specification text that
+  asks for the output, starting with the text of each Task under `waiting`. Its `authority` names
+  that decision. No work is written, and each text is corrected instead. `replacedTexts` is empty
+  whenever some new work is needed, and always for wrong text.
 - Set `refused` to the reason only when a requirements document or section 2 would have to change,
   or when nothing you can read settles the fact. Then the other lists are empty.
 

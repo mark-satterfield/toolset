@@ -34,6 +34,7 @@ from orchestrator.flows.correction_copies import live_bead, live_document
 from orchestrator.flows.correction_design import is_home, read_decision
 from orchestrator.flows.correction_matrix import Element, add_elements
 from orchestrator.flows.correction_new_story import own_stories
+from orchestrator.flows.correction_replaced import needs_no_work, record_replaced
 from orchestrator.flows.correction_resolve import JOURNALS, Plan, own_tasks, provided
 from orchestrator.flows.correction_review import places_name, text_name
 from orchestrator.flows.correction_state import (
@@ -458,6 +459,8 @@ def _apply(run: StepRun) -> Completion:
     """
     record: Correction = corrections.read(record_file(run))
     plan: Plan = check_type(dict(run.params()), Plan)
+    if needs_no_work(run):
+        plan = {**plan, "plan": "text"}
     copies: Copies = Copies(run.tools, control_repository())
     corrects: bool = _attempt(run)["action"] == "correct"
     texts: Texts = _texts(run) if corrects else Texts()
@@ -477,6 +480,7 @@ def _apply(run: StepRun) -> Completion:
     done: Completion = Completion(artifacts=(attempt_artifact(run),))
     after: Facts = read_facts(run.tools, APPLY)
     _read_back(run, after, work, added, writes)
+    record_replaced(run, record)
     _finish(run, work, _result(run, record, work, texts, after), skipped, after)
     return done
 

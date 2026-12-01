@@ -97,6 +97,17 @@ def _unsettled(records: Iterable[Path], task: str) -> list[Path]:
     return waited
 
 
+def _waited(wait: dict[str, JsonValue], runs: Path, task: str) -> list[Path]:
+    """List the records a wait names, and those they turned into.
+
+    Returns:
+        Their files, each once.
+
+    """
+    named: list[Path] = [Path(name) for name in check_type(wait["records"], list[str])]
+    return list(dict.fromkeys([*named, *corrections.replacing(runs, named, task)]))
+
+
 def waiting(context: RunContext, path: Path, journal: Journal, tools: Tools) -> dict[str, JsonValue] | None:
     """Hand the Task back while its journal stands at the gate and what it waits for is not there.
 
@@ -114,7 +125,7 @@ def waiting(context: RunContext, path: Path, journal: Journal, tools: Tools) -> 
     if next_step is None or next_step.get("script") != GATE:
         return None
     wait: dict[str, JsonValue] = json_object(_recorded(journal, WAIT))
-    records: list[Path] = [Path(name) for name in check_type(wait["records"], list[str])]
+    records: list[Path] = _waited(wait, path.parent.parent, context.bead)
     tree: Path = Path(check_type(_recorded(journal, "worktree"), str))
     graph: beadgraph.Graph = tools.portfolio_read(GATE, beadgraph.load, control_repo(), with_description=True)
     inputs: HoldInputs = build_waits.hold_inputs(graph, context.bead, tree, records)
@@ -149,7 +160,7 @@ def ready(run: StepRun) -> Completion:
     """
     again: str = check_type(run.params()["again"], str)
     wait: dict[str, JsonValue] = json_object(latest(run, WAIT))
-    paths: list[Path] = [Path(name) for name in check_type(wait["records"], list[str])]
+    paths: list[Path] = _waited(wait, run.journal_path.parent.parent, str(run.bead))
     found: list[corrections.Correction] = [corrections.read(path) for path in paths if path.is_file()]
     corrected: list[JsonValue] = [
         {"record": record["id"], **json_object(record["need"])} for record in found if record["kind"] == "wrong-spec"

@@ -17,6 +17,7 @@ from typeguard import check_type
 
 from orchestrator.core import corrections
 from orchestrator.core.agents import strict_json
+from orchestrator.core.correction_owner import Owners
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.io import JsonValue
 from orchestrator.core.journal_steps import AgentLaunch, Completion, NewStep, StepGroup, StepRun, file_artifact
@@ -40,7 +41,7 @@ from orchestrator.flows.correction_text import SCHEMAS, Draft, documents, save_p
 if TYPE_CHECKING:
     from step_journal_contract import StepPlan
 
-    from orchestrator.core.corrections import Facts
+    from orchestrator.core.corrections import Correction, Facts
     from orchestrator.core.journal_registry import Registry
     from orchestrator.core.models import OutputValidator
 
@@ -62,8 +63,25 @@ class Fact(TypedDict):
     """What the check and the next step read of a decided fact."""
 
     document: str
+    heading: str
     matrixId: str | None
     sources: list[Source]
+
+
+class Home(TypedDict):
+    """A document and its heading line."""
+
+    path: str
+    heading: str
+
+
+class Replaced(TypedDict):
+    """Specification text that asks for an output the design does not need, and what decides otherwise."""
+
+    file: str
+    wrongText: str
+    reason: str
+    authority: Home
 
 
 class Decision(TypedDict):
@@ -72,6 +90,7 @@ class Decision(TypedDict):
     facts: list[Fact]
     alreadyStated: list[Source]
     addedElements: list[Element]
+    replacedTexts: list[Replaced]
     refused: str | None
 
 
@@ -153,11 +172,43 @@ def _refused(elements: list[Element], facts: Facts) -> list[str]:
     return []
 
 
-def design_check(facts: Facts) -> OutputValidator:
-    """Build the check of a correction's design: its contract, homes, sources and matrix entries.
+def _unfounded(decision: Decision, record: Correction, facts: Facts) -> list[str]:
+    """Check the texts a decision says ask for an output the design does not need.
+
+    Returns:
+        Why such a text cannot be corrected, and each authority that will not exist.
+
+    """
+    rows: list[Replaced] = decision["replacedTexts"]
+    if not rows:
+        return []
+    homes: set[tuple[Path, str]] = {(Path(row["document"]).resolve(), row["heading"]) for row in decision["facts"]}
+    owners: Owners = Owners(facts)
+    foreign: list[str] = [row["file"] for row in rows if owners.specification_epic(Path(row["file"])) is None]
+    proofs: list[tuple[Path, str]] = [
+        (Path(row["authority"]["path"]).resolve(), row["authority"]["heading"]) for row in rows
+    ]
+    absent: list[tuple[Path, str]] = [
+        (file, heading)
+        for file, heading in proofs
+        if (file, heading) not in homes
+        and not (file.is_file() and heading in file.read_text(encoding="utf-8").splitlines())
+    ]
+    return [
+        *(["replacedTexts is only for missing work"] if record["kind"] == "wrong-spec" else []),
+        *(["replacedTexts and addedElements cannot both be given"] if decision["addedElements"] else []),
+        *(f"{file} is no Epic's specification document" for file in foreign),
+        *_unquoted([{"path": row["file"], "text": row["wrongText"]} for row in rows]),
+        *(f"{file} has no heading {heading!r}, and no fact adds it" for file, heading in absent),
+    ]
+
+
+def design_check(facts: Facts, record: Correction) -> OutputValidator:
+    """Build the check of a correction's design: its contract, homes, sources, matrix entries and replaced texts.
 
     Args:
         facts: The matrix and the architecture.
+        record: The record the design is for.
 
     Returns:
         A check that raises ``ValueError``, or ``jsonschema.ValidationError``; both send the
@@ -178,6 +229,7 @@ def design_check(facts: Facts) -> OutputValidator:
         problems.extend(
             _unquoted([*decision["alreadyStated"], *(row for fact in decision["facts"] for row in fact["sources"])]),
         )
+        problems.extend(_unfounded(decision, record, facts))
         unknown: list[str] = _unknown(decision, facts)
         problems.extend(unknown or _refused(decision["addedElements"], facts))
         if stated == (decision["refused"] is not None):
@@ -210,6 +262,7 @@ def read_decision(document: dict[str, JsonValue]) -> Decision:
             "facts": only("facts", Fact),
             "alreadyStated": document["alreadyStated"],
             "addedElements": only("addedElements", Element),
+            "replacedTexts": document["replacedTexts"],
             "refused": document["refused"],
         },
         Decision,
@@ -224,7 +277,8 @@ def architect(run: StepRun) -> AgentLaunch:
 
     """
     scope: JsonValue = run.params()["scope"]
-    problem: Path = problem_file(run, corrections.read(record_file(run)))
+    record: Correction = corrections.read(record_file(run))
+    problem: Path = problem_file(run, record)
     facts: Facts = read_facts(run.tools, ARCHITECT)
 
     def accept(_: StepRun, output: Path) -> Completion:
@@ -240,7 +294,7 @@ def architect(run: StepRun) -> AgentLaunch:
 
     return AgentLaunch(
         output=work_folder(run) / "design" / "decision.json",
-        validate=design_check(facts),
+        validate=design_check(facts, record),
         outcome="The decided design facts this correction needs, each with its one home.",
         accept=accept,
         request="Correct one design fact: decide only what this correction record needs",
