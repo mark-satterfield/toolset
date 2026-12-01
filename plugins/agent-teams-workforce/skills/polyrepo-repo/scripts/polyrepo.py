@@ -7045,17 +7045,21 @@ def _open_pr(
     """Push the worktree's branch and open its pull request with the project's PR command.
 
     `text` is the title and body, `how` the PR command and a footer line for the body. The row gets
-    `status` `pr-opened` (with `pr_url`) or `pr-failed`.
+    `status` `pr-opened` (with `pr_url`) or `pr-failed`. The PR command prints the URL once the
+    pull request exists, so a URL with a failing exit status is an open pull request whose `error`
+    says what failed after it opened.
     """
     title, body = text
     pr_command, pr_footer = how
     footer = f"\n\n{pr_footer}" if pr_footer else ""
     cp = run([str(pr_command), "--title", title, "--body", body + footer], cwd=worktree, timeout=PR_TIMEOUT)
     url = cp.stdout.strip().splitlines()[0] if cp.stdout.strip() else ""
-    if not url or cp.returncode != 0:
+    if not url.startswith("https://"):
         row.update(status="pr-failed", error=_last_line(cp))
         return
     row.update(status="pr-opened", pr_url=url)
+    if cp.returncode != 0:
+        row.update(error=f"the PR command exited {cp.returncode}: {_last_line(cp)}")
 
 
 def _stage_changes(

@@ -37,6 +37,18 @@ This command never merges the PR, and neither does the loop script. A pass's job
 
 Whatever keeps the PR from qualifying for merging, a pass fixes when its cause is in the repository: code, tests, dependencies, the development environment, configuration, or anything else the repository holds, whether or not this PR introduced it and whether or not it is in the PR's diff. The Guards below and the confidence gate (3.3) govern how a cause is fixed, not which causes are fixed. A cause outside the repository is not worked around from inside it (Phase 5).
 
+### When something other than the PR blocks the pass
+
+A pass is blocked when something that is not part of the pull request keeps it from doing its work: for example a hook refuses the agents it needs, or a tool, a login or a service it needs does not work. First correct what you can, such as an agent call a hook refused for how it was written, and continue with everything that is not affected. Never go around a refusal.
+
+A pass that is still blocked, and has fixed, answered or resolved nothing, ends there. It does not post the audit comment (Phase 6): the loop takes everything older than the newest audit comment as handled. When `SHEPHERD_BLOCKED_FILE` is set in the environment (the loop sets it for every pass and creates the file empty), write the cause to it as one line, naming what refused or failed and its exact message. The loop then reports that cause, and does not count the pass as one that changed nothing. Leave the file empty in every other pass: a problem in the pull request, a decision deferred to a human, and a cause outside the repository that makes a check fail (Phase 5) do not block a pass.
+
+```bash
+if [ -n "${SHEPHERD_BLOCKED_FILE:-}" ]; then
+  printf '%s\n' "$CAUSE" > "$SHEPHERD_BLOCKED_FILE"
+fi
+```
+
 ### Guards (every pass)
 
 - **Never merge.** No `gh pr merge` (no `gh api .../merge` either), no `--admin`.
@@ -794,6 +806,7 @@ Before ending the pass, verify:
 - [ ] Every failing check was reproduced with the command its workflow runs, and fixed (or escalated with evidence)
 - [ ] No lint/type config was loosened, no test was weakened, skipped or deleted, no workflow was weakened, no hook was bypassed, nothing was merged
 - [ ] Every unresolved thread has a decision record from Phase 3
+- [ ] When something other than the PR blocked the pass and it did nothing: its cause is in `SHEPHERD_BLOCKED_FILE` (when the variable is set), no audit comment is posted, and the other items below and above do not apply
 - [ ] Every thread judged a repeat of an already-addressed thread is written to `SHEPHERD_REPEATS_FILE` with the earlier thread it repeats (when the variable is set)
 - [ ] Every thread has a reaction matching its disposition
 - [ ] Every thread has a reply comment posted (zero silent threads)

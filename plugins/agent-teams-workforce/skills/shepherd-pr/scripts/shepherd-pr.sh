@@ -13,6 +13,16 @@
 #   nothing new for MAX_STALLED -> ends, exit 2, naming what is still unfixed
 #   passes in a row, or not
 #   qualified past MAX_WAIT
+#   passes blocked, or GitHub   -> wait and try again; past MAX_WAIT ends, exit 3,
+#   unreadable                     naming what blocks it
+#
+# "Blocked" for a pass: something other than the pull request stopped it. Its
+# session did not start, ended in an error (an account limit, for example), made
+# no tool call or did not load fix-pr; or the pass wrote what blocked it to
+# $SHEPHERD_BLOCKED_FILE; or the session's agents were refused and the pass left
+# the open threads and the head commit as they were. A blocked pass is never
+# counted as one that changed nothing. The wait before the next pass starts at
+# the poll interval and doubles for every blocked pass in a row.
 #
 # "Nothing new" for a pass: the open review threads that are not repeats of
 # a thread already addressed (the pass records its repeats in
@@ -56,10 +66,13 @@
 #   SHEPHERD_MAX_WAIT_SECONDS     seconds the loop may wait, since its last pass,
 #                                 for a PR that does not qualify for merging and
 #                                 has nothing the shepherd can act on, before it
-#                                 ends as unable to fix the PR (7200; below
+#                                 ends as unable to fix the PR; also the most
+#                                 it waits in all between blocked passes in a
+#                                 row before it ends as blocked (7200; below
 #                                 shepherd-prs.sh's 4 h per-PR timeout)
 #   SHEPHERD_LOG_DIR              where loop.log, pass-<n>.jsonl, the repeat
-#                                 records repeats-pass-<n>.tsv and ending are
+#                                 records repeats-pass-<n>.tsv, the blocked
+#                                 records blocked-pass-<n>.txt and ending are
 #                                 written
 #                                 (${CLAUDE_CONFIG_DIR:-~/.claude}/shepherd-pr/<owner>-<repo>-<pr>)
 #
@@ -69,12 +82,17 @@
 #   1  the shepherd could not start (bad arguments, a missing tool, not the
 #      plugin root)
 #   2  the shepherd could not fix the PR: what is still unfixed is printed
+#   3  something other than the PR blocked the shepherd: the cause is printed
 # The same ending is written as one tab-separated line, "<exit> <outcome>
 # <message>", to $SHEPHERD_LOG_DIR/ending, where outcome is qualifies,
-# merged, closed or could-not-fix; a caller that cannot see the exit status
+# merged, closed, could-not-fix or blocked; a caller that cannot see the exit status
 # reads it there.
 
 set -euo pipefail
+
+# A shepherd is not a pipeline session: the pipeline's stop markers never reach
+# its pass sessions. Every other variable does.
+unset ATW_STOP_FILE ATW_KEEPER_STOP_FILE ATW_KEEPER_STOP_FD
 
 PR_NUMBER="${1:?Usage: shepherd-pr.sh <pr-number> [owner/repo] [working-directory]}"
 REPO_SLUG="${2:-$(gh repo view --json nameWithOwner --jq .nameWithOwner)}"
@@ -107,6 +125,8 @@ done
 mkdir -p "$LOG_DIR"
 ENDING_FILE="$LOG_DIR/ending"
 rm -f "$ENDING_FILE"
+GH_ERRORS="$LOG_DIR/gh-errors.txt"
+: > "$GH_ERRORS"
 exec > >(tee -a "$LOG_DIR/loop.log") 2>&1
 
 echo "Shepherding PR #$PR_NUMBER in $OWNER/$REPO from $WORKDIR"
@@ -225,14 +245,17 @@ ci_state() {
 }
 
 # Required check state: PASS (every required check passed or was skipped, or
-# the repository requires none), PENDING <n>, FAIL <n>, or ERROR <why>.
+# the repository requires none), PENDING <n>, FAIL <n>, NOT-REPORTED (the branch
+# has no check yet), or ERROR <why>. gh's stderr goes to $GH_ERRORS, never into
+# the text that is parsed.
 required_state() {
   local out rc=0 failing pending
   out=$(gh pr checks "$PR_NUMBER" --repo "$OWNER/$REPO" --required --json bucket \
-          --jq '[.[].bucket] | "\(map(select(. == "fail" or . == "cancel")) | length) \(map(select(. == "pending")) | length)"' 2>&1) || rc=$?
+          --jq '[.[].bucket] | "\(map(select(. == "fail" or . == "cancel")) | length) \(map(select(. == "pending")) | length)"' 2> "$GH_ERRORS") || rc=$?
   if [ "$rc" -ne 0 ]; then
-    case "$out" in
+    case "$(< "$GH_ERRORS")" in
       *"no required checks"*) printf 'PASS\n' ;;
+      *"no checks reported"*) printf 'NOT-REPORTED\n' ;;
       *) printf 'ERROR %s\n' "$rc" ;;
     esac
     return 0
@@ -275,18 +298,52 @@ pr_facts() {
       | @tsv'
 }
 
-# Summarise one pass's stream-json log: whether the fix-pr command was loaded,
-# how many tools the pass called, and its final result line.
-pass_summary() {
-  local log="$1" loaded tools result
-  loaded=$(jq -r --arg cmd "$FIX_COMMAND" 'select(.type == "system" and .subtype == "init")
-            | if ([.slash_commands[]? | select(. == $cmd)] | length) > 0 then "yes" else "NO" end' "$log" | head -n 1)
-  tools=$(jq -s '[.[] | select(.type == "assistant") | .message.content[]? | select(.type == "tool_use")] | length' "$log")
-  result=$(jq -r 'select(.type == "result") | "\(.subtype) is_error=\(.is_error) turns=\(.num_turns): \(.result // "" | gsub("\n"; " ") | .[0:300])"' "$log" | tail -n 1)
-  echo "pass $pass: fix-pr loaded=${loaded:-unknown} tool-calls=$tools result=${result:-none} log=$log"
-  if [ "$loaded" != "yes" ] || [ "$tools" = "0" ]; then
-    echo "WARNING: pass $pass did no work (fix-pr loaded=${loaded:-unknown}, tool-calls=$tools). Read $log"
-  fi
+# The last non-empty line of a file, in one line of at most 300 characters.
+last_line() {
+  awk 'NF { last = $0 } END { gsub(/\t/, " ", last); print substr(last, 1, 300) }' "$1"
+}
+
+# Print gh's stderr of the last read, which that read kept out of its data.
+show_gh_errors() {
+  if [ -s "$GH_ERRORS" ]; then cat "$GH_ERRORS"; fi
+}
+
+# Read one pass's stream-json log ($1), skipping any line that is not JSON.
+# Prints five lines: whether the fix-pr command was loaded, how many tools the
+# pass called, its final result, why its session failed (empty when it did
+# not), and the first refusal of one of its agents (empty when none was).
+pass_facts() {
+  jq -nRr --arg cmd "$FIX_COMMAND" '
+    def line: tostring | gsub("[\\t\\r\\n]+"; " ") | .[0:300];
+    [inputs | fromjson? | select(type == "object")] as $rows
+    | ([$rows[] | select(.type == "system" and .subtype == "init")] | first) as $init
+    | ([$rows[] | select(.type == "result")] | last) as $result
+    | ([$rows[] | select(.type == "rate_limit_event") | .rate_limit_info] | last) as $limit
+    | (if $init == null then "unknown"
+       elif ([$init.slash_commands[]? | select(. == $cmd)] | length) > 0 then "yes"
+       else "NO" end) as $loaded
+    | ([$rows[] | select(.type == "assistant") | .message.content[]? | objects
+        | select(.type == "tool_use")] | length) as $tools
+    | (if $result == null then ""
+       else ($result.result // ($result.errors // [] | map(tostring) | join("; "))) end | line) as $said
+    | $loaded, $tools,
+      (if $result == null then "none"
+       else "\($result.subtype) is_error=\($result.is_error) turns=\($result.num_turns): \($said)" end),
+      (if $result != null and $result.is_error == true and $limit.status == "rejected" then
+         "the Claude account limit was reached (\($limit.rateLimitType // "unknown limit"), resets at \($limit.resetsAt | if type == "number" then todate else "an unstated time" end)): \($said)"
+       elif $result != null and $result.is_error == true then
+         "the pass session ended in an error (\($result.subtype)): \($said)"
+       elif $init == null then "the pass session did not start"
+       elif $loaded != "yes" then "the pass session did not load \($cmd)"
+       elif $result == null then "the pass session ended before it finished"
+       elif $tools == 0 then "the pass session made no tool call: \($said)"
+       else "" end),
+      ([ ($rows[] | select(.type == "system") | .workflow_progress[]? | objects | .error | strings),
+         ($rows[] | select(.type == "user") | .message.content | arrays | .[] | objects
+          | select(.type == "tool_result" and .is_error == true) | .content
+          | if type == "array" then (map(objects | .text // "") | join(" ")) else tostring end)
+         | select(test("(spawn|resume) denied by a plugin")) ] | first // "" | line)
+  ' "$1"
 }
 
 # End the shepherd: print the message, record the ending for a caller, exit.
@@ -297,35 +354,62 @@ finish() {
   exit "$code"
 }
 
-# Sleep one poll interval, counted against MAX_WAIT since the last pass; past
-# it, end as unable to fix the PR, naming what the loop was waiting on.
+# Sleep one poll interval, counted against MAX_WAIT since the last pass. Past
+# it, end naming what the loop was waiting on ($2): as unable to fix the PR, or
+# as blocked when $1 is blocked (GitHub cannot be read).
 wait_or_stop() {
   if [ "$waited" -ge "$MAX_WAIT" ]; then
-    finish 2 could-not-fix "PR #$PR_NUMBER does not qualify for merging after ${waited}s since the last pass (limit ${MAX_WAIT}s) with nothing the shepherd can act on; still waiting on: $1."
+    if [ "$1" = blocked ]; then
+      finish 3 blocked "Something other than PR #$PR_NUMBER blocks its shepherd, ${waited}s since the last pass (limit ${MAX_WAIT}s): $2."
+    fi
+    finish 2 could-not-fix "PR #$PR_NUMBER does not qualify for merging after ${waited}s since the last pass (limit ${MAX_WAIT}s) with nothing the shepherd can act on; still waiting on: $2."
   fi
   sleep "$POLL"
   waited=$((waited + POLL))
 }
 
+# A blocked pass: wait, for longer each time in a row, or end as blocked once
+# those waits add up to MAX_WAIT.
+blocked_wait_or_stop() {
+  local remaining=$((MAX_WAIT - blocked_waited)) seconds="$blocked_delay"
+  if [ "$remaining" -le 0 ]; then
+    finish 3 blocked "Something other than PR #$PR_NUMBER blocks its shepherd: $blocked_passes blocked pass(es) in a row, with ${blocked_waited}s of waiting between them (limit ${MAX_WAIT}s). Cause: $1."
+  fi
+  if [ "$seconds" -gt "$remaining" ]; then seconds="$remaining"; fi
+  echo "$(date -u +%FT%TZ) pass $pass was blocked by something other than the PR: $1. It does not count as a pass that changed nothing. Next try in ${seconds}s."
+  sleep "$seconds"
+  blocked_waited=$((blocked_waited + seconds))
+  blocked_delay=$((blocked_delay * 2))
+}
+
+first_blocked_delay=$((POLL > 0 ? POLL : 1))
+blocked_passes=0
+blocked_waited=0
+blocked_delay=$first_blocked_delay
+compared=no
 stalled=0
 pass=0
 waited=0
 prev_threads=""
 prev_failing=""
 while :; do
-  if ! facts=$(pr_facts); then
+  if ! facts=$(pr_facts 2> "$GH_ERRORS"); then
+    show_gh_errors
     echo "$(date -u +%FT%TZ) could not read the PR; retrying in ${POLL}s"
-    wait_or_stop "the PR could not be read"
+    wait_or_stop blocked "the PR could not be read from GitHub: $(last_line "$GH_ERRORS")"
     continue
   fi
-  IFS=$'\t' read -r state merge_state decision _ new_activity <<<"$facts"
+  show_gh_errors
+  IFS=$'\t' read -r state merge_state decision head new_activity <<<"$facts"
 
   case "$state" in
     MERGED) finish 0 merged "PR #$PR_NUMBER is MERGED." ;;
     CLOSED) finish 0 closed "PR #$PR_NUMBER is CLOSED." ;;
   esac
 
-  read -r unresolved dismissable open_threads <<<"$(thread_state)"
+  read -r unresolved dismissable open_threads <<<"$(thread_state 2> "$GH_ERRORS")"
+  show_gh_errors
+  thread_error=$(last_line "$GH_ERRORS")
   checks=$(ci_state)
   echo "$(date -u +%FT%TZ) state=$state merge=$merge_state review=$decision threads=$unresolved resolved-change-requests=$dismissable checks=$checks new-activity=$new_activity"
 
@@ -343,25 +427,32 @@ while :; do
 
   if [ -z "$reasons" ]; then
     required=$(required_state)
+    show_gh_errors
     waiting_on=""
+    unreadable=""
     case "$required" in
       PASS) ;;
+      ERROR*)   unreadable="$unreadable, the required checks could not be read from GitHub: $(last_line "$GH_ERRORS") (gh ${required#ERROR })" ;;
       PENDING*) waiting_on="$waiting_on, required checks still running (${required#PENDING })" ;;
       *)        waiting_on="$waiting_on, required checks $required" ;;
     esac
     case "$unresolved" in
       0) ;;
-      *) waiting_on="$waiting_on, review threads unreadable" ;;
+      *) unreadable="$unreadable, the review threads could not be read from GitHub: $thread_error" ;;
     esac
     [ "$decision" = "CHANGES_REQUESTED" ] && waiting_on="$waiting_on, review decision CHANGES_REQUESTED"
     case "$merge_state" in
       CLEAN|HAS_HOOKS|UNSTABLE) ;;
       *) waiting_on="$waiting_on, merge state $merge_state (review decision $decision)" ;;
     esac
+    if [ -n "$unreadable" ]; then
+      wait_or_stop blocked "${unreadable#, }"
+      continue
+    fi
     if [ -z "$waiting_on" ]; then
       finish 0 qualifies "PR #$PR_NUMBER qualifies for merging (merge state $merge_state, required checks passed, no unresolved threads, review decision $decision)."
     fi
-    wait_or_stop "${waiting_on#, }"
+    wait_or_stop pr "${waiting_on#, }"
     continue
   fi
 
@@ -370,20 +461,53 @@ while :; do
   start_failing=$(failing_check_names)
   repeats_file="$LOG_DIR/repeats-pass-$pass.tsv"
   : > "$repeats_file"
+  blocked_file="$LOG_DIR/blocked-pass-$pass.txt"
+  : > "$blocked_file"
   echo "--- pass $pass:$reasons ---"
   prompt="/${FIX_COMMAND} ${PR_NUMBER} ${OWNER}/${REPO} \"${WORKDIR}\""
   pass_log="$LOG_DIR/pass-$(date -u +%Y%m%dT%H%M%SZ)-$pass.jsonl"
   rc=0
   (cd "$WORKDIR" && printf '%s' "$prompt" \
-    | env -u CLAUDECODE SHEPHERD_PR_PASS=1 SHEPHERD_REPEATS_FILE="$repeats_file" CI=1 TERM=dumb NO_COLOR=1 \
+    | env -u CLAUDECODE SHEPHERD_PR_PASS=1 SHEPHERD_REPEATS_FILE="$repeats_file" \
+        SHEPHERD_BLOCKED_FILE="$blocked_file" CI=1 TERM=dumb NO_COLOR=1 \
         claude --print --plugin-dir "$PLUGIN_ROOT" --permission-mode bypassPermissions \
           --output-format stream-json --verbose \
           --settings '{"permissions":{"deny":["Bash(gh pr merge:*)","Bash(gh pr merge)"]}}' \
-          > "$pass_log") || rc=$?
+          > "$pass_log" 2> "${pass_log%.jsonl}.stderr") || rc=$?
   echo "--- pass $pass ended (exit $rc) ---"
-  pass_summary "$pass_log"
+  cat "${pass_log%.jsonl}.stderr"
+  session_said=$(last_line "${pass_log%.jsonl}.stderr")
+  if ! { read -r loaded && read -r tools && read -r result && read -r session_failure && read -r refusal; } \
+      < <(pass_facts "$pass_log"); then
+    loaded=unknown tools=unknown result=unreadable refusal=""
+    session_failure="the pass session's log $pass_log could not be read"
+  fi
+  echo "pass $pass: fix-pr loaded=$loaded tool-calls=$tools result=$result log=$pass_log"
 
-  # Nothing changed since the previous pass: the open threads that are not
+  blocked_by=$(last_line "$blocked_file")
+  if [ -z "$blocked_by" ] && [ -n "$session_failure" ]; then
+    blocked_by="$session_failure (exit $rc${session_said:+; $session_said})"
+  elif [ -z "$blocked_by" ] && [ "$rc" -ne 0 ]; then
+    blocked_by="the pass session exited $rc${session_said:+: $session_said}"
+  elif [ -z "$blocked_by" ] && [ -n "$refusal" ]; then
+    # A pass that got past the refusal changed something; one that did not left
+    # the PR as it was. Unreadable facts say nothing, and do not excuse a pass.
+    read -r _ _ end_threads <<<"$(thread_state)"
+    if end_facts=$(pr_facts); then
+      IFS=$'\t' read -r _ _ _ end_head _ <<<"$end_facts"
+      if [ "$end_threads" = "$open_threads" ] && [ "$end_head" = "$head" ]; then blocked_by="$refusal"; fi
+    fi
+  fi
+  if [ -n "$blocked_by" ]; then
+    blocked_passes=$((blocked_passes + 1))
+    blocked_wait_or_stop "$blocked_by"
+    continue
+  fi
+  blocked_passes=0
+  blocked_waited=0
+  blocked_delay=$first_blocked_delay
+
+  # Nothing changed since the previous pass that was not blocked: the open threads that are not
   # repeats of an already-addressed thread, and the failing checks by name,
   # are the same as when the previous pass started. A thread the previous
   # pass fixed, or answered with a reasoned decline, is resolved and leaves
@@ -393,7 +517,7 @@ while :; do
   start_threads=$(non_repeat_threads "$open_threads" "$repeats_file")
   failing_list=$(printf '%s' "$start_failing" | paste -sd, -)
   prev_failing_list=$(printf '%s' "$prev_failing" | paste -sd, -)
-  if [ "$pass" -eq 1 ] || [ "$open_threads" = "ERROR" ] || [ "$start_failing" = "ERROR" ]; then
+  if [ "$compared" = no ] || [ "$open_threads" = "ERROR" ] || [ "$start_failing" = "ERROR" ]; then
     stalled=0
   elif [ "$start_threads" = "$prev_threads" ] && [ "$start_failing" = "$prev_failing" ]; then
     stalled=$((stalled + 1))
@@ -402,6 +526,7 @@ while :; do
     stalled=0
     echo "Pass $pass: changed since the previous pass: open non-repeat threads ${prev_threads:-none} -> ${start_threads:-none}; failing checks ${prev_failing_list:-none} -> ${failing_list:-none}."
   fi
+  compared=yes
   prev_threads="$start_threads"
   prev_failing="$start_failing"
   if [ "$stalled" -ge "$MAX_STALLED" ]; then
