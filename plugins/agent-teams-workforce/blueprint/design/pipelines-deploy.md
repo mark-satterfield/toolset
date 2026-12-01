@@ -100,7 +100,7 @@ flowchart TD
     shep --> ok{"Checks passing and threads resolved?"}
     ok -->|"yes"| ver["A deterministic step sets what the Story built and tested verified in the matrix - section 7"]
     ver --> gh["GitHub auto-merge merges the pull request, a separate step after the test"]
-    ok -->|"no: the shepherd cannot fix what is left"| blocked2(["Pull request and Story stay open, cause reported to the owner"])
+    ok -->|"no: the shepherd cannot fix what is left, or something other than the pull request blocks it"| blocked2(["Pull request and Story stay open, cause reported to the owner"])
     gh --> clean["The shepherd removes the Story's worktree, local branch and GitHub branch immediately after the merge"]
     clean --> doneS(["Close the Story"])
 ```
@@ -503,8 +503,8 @@ sequenceDiagram
     alt checks passing and threads resolved
         GH->>GH: auto-merge merges into develop
         GH-->>DW: merged
-    else the shepherd cannot fix what is left
-        SH-->>DW: what is left, with its cause
+    else the shepherd cannot fix what is left, or something other than the pull request blocks it
+        SH-->>DW: what is left or what blocks it, with its cause
         Note over DW,BD: the pull request and the Story stay open, and the cause is reported to the owner
     end
 ```
@@ -514,8 +514,9 @@ Notes on the diagram:
 - A change the shepherd pushes re-runs the repository's checks. The deployment made before the pull
   request is not repeated by the merge. The Story waits for GitHub to report the pull request merged.
 - The loop exits when the checks pass and the threads are resolved, and GitHub merges; or when
-  the shepherd cannot fix what is left, when the pull request and the Story stay open and the cause
-  is reported to the owner, because merge is automatic and never forced.
+  the shepherd cannot fix what is left or something other than the pull request blocks it, when the
+  pull request and the Story stay open and the cause is reported to the owner, because merge is
+  automatic and never forced.
 - No agent merges and the owner is never asked to merge.
 
 ## 7. Verification: the matrix's verified marks
@@ -617,7 +618,7 @@ stateDiagram-v2
     shepherding --> shepherding : the shepherd pushes a fix / checks re-run
     shepherding --> verifiedS : checks pass / what the Story built and tested set verified
     verifiedS --> merged : threads resolve / GitHub auto-merge
-    shepherding --> stuck : the shepherd cannot fix what is left
+    shepherding --> stuck : the shepherd cannot fix what is left, or something other than the pull request blocks it
     merged --> closed : the driver closes the Story
     record --> closed : develop already holds its content
     closed --> [*]

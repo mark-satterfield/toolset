@@ -7,7 +7,7 @@ argument-hint: <pr-number> [owner/repo] [working-directory]
 
 Run ONE pass of the PR shepherd on PR $ARGUMENTS.
 
-Make exactly ONE pass: stabilize the branch, gather context, triage every thread and review, execute dispositions, fix every failing check, and post an audit comment — Phases 1 to 6 below — then stop. Do not run the `shepherd-pr` skill's loop, do not loop, and do not wait for CI to re-run: the loop re-reads GitHub and starts another pass when one is warranted. To shepherd a PR until it qualifies for merging, invoke the `shepherd-pr` skill itself instead.
+Make exactly ONE pass: stabilize the branch, gather context, triage every thread and review, execute dispositions, fix every failing check, and post an audit comment (except a blocked pass that did nothing (see "When something other than the PR blocks the pass")) — Phases 1 to 6 below — then stop. Do not run the `shepherd-pr` skill's loop, do not loop, and do not wait for CI to re-run: the loop re-reads GitHub and starts another pass when one is warranted. To shepherd a PR until it qualifies for merging, invoke the `shepherd-pr` skill itself instead.
 
 ### Argument contract
 
@@ -727,7 +727,7 @@ A pass does **not** wait for CI to re-run. The `shepherd-pr` skill's loop re-rea
 
 ### Phase 6: Post Audit Comment
 
-The audit comment is the single persistent log of what the shepherd did this pass. It is posted at the end of every pass, regardless of outcome.
+The audit comment is the single persistent log of what the shepherd did this pass. It is posted at the end of every pass, regardless of outcome, except a blocked pass that did nothing (see "When something other than the PR blocks the pass").
 
 ```bash
 gh pr comment "$PR_NUMBER" --repo "$OWNER/$REPO" --body "$AUDIT_BODY"
@@ -789,7 +789,7 @@ gh pr comment "$PR_NUMBER" --repo "$OWNER/$REPO" --body "$AUDIT_BODY"
 - Recommended next step: re-invoke / human review / merge-ready
 ````
 
-The audit comment must be posted **before** the pass ends, even if some phases failed. The audit trail is the goal; outcome is one row in it.
+The audit comment must be posted **before** the pass ends, even if some phases failed, except a blocked pass that did nothing (see "When something other than the PR blocks the pass"). The audit trail is the goal; outcome is one row in it.
 
 The audit comment never contains `@coderabbitai` or any other `@`-mention, not even inside code formatting: CodeRabbit answers every mention with a reply, and each reply would start another pass. Name CodeRabbit in plain words.
 
