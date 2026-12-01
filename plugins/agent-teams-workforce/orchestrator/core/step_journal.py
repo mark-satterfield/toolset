@@ -2545,7 +2545,8 @@ def _validate_paths(args: argparse.Namespace) -> list[Path]:
 
     Returns:
         Every ``--journal`` given, then the file of ``--bead`` inside ``--dir`` or, without
-        ``--bead``, every journal file directly inside ``--dir`` in name order.
+        ``--bead``, every journal file directly inside ``--dir`` and then every one directly inside
+        a folder of it (each correction's journal is in its record's folder), in path order.
 
     Raises:
         StepJournalError: No journal was named, ``--bead`` was given without ``--dir``, or
@@ -2570,7 +2571,7 @@ def _validate_paths(args: argparse.Namespace) -> list[Path]:
     if not folder.is_dir():
         message = f"--dir {folder} is not a directory"
         raise StepJournalError(message)
-    return [*journals, *sorted(folder.glob(f"*{JOURNAL_SUFFIX}"))]
+    return [*journals, *sorted(folder.glob(f"*{JOURNAL_SUFFIX}")), *sorted(folder.glob(f"*/*{JOURNAL_SUFFIX}"))]
 
 
 def _journal_problems(path: Path) -> list[str]:
@@ -2719,7 +2720,8 @@ def _parser() -> argparse.ArgumentParser:
     validate.add_argument("--journal", action="append", help="a journal file; repeatable")
     validate.add_argument(
         "--dir",
-        help=f"a directory: with --bead its journal for that bead, otherwise every *{JOURNAL_SUFFIX} in it",
+        help=f"a directory: with --bead its journal for that bead, otherwise every *{JOURNAL_SUFFIX} "
+        "in it or in a folder of it",
     )
     validate.add_argument("--bead", help="the bead id; with --dir it names one journal file")
     record: argparse.ArgumentParser = commands.add_parser(

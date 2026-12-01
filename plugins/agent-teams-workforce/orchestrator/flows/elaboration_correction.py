@@ -53,6 +53,7 @@ from orchestrator.flows.correction_state import APPLY, ATTEMPT, REGISTRY, RESOLV
 from orchestrator.flows.deploy_support import handback
 
 if TYPE_CHECKING:
+    from orchestrator.core.journal_registry import Registry
     from orchestrator.core.models import RunContext
 
 LOGGER: Final = logging.getLogger(__name__)
@@ -92,6 +93,16 @@ class Outcome(TypedDict):
     outcome: str
     detail: str
     failure: Failure | None
+
+
+def step_registry() -> Registry:
+    """Give the code of every step of a correction's journal.
+
+    Returns:
+        The registry that the correction steps' modules fill.
+
+    """
+    return REGISTRY
 
 
 def outermost_steps() -> list[StepPlan]:
