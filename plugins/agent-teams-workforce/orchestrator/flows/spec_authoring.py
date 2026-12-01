@@ -132,6 +132,7 @@ from orchestrator.flows.elaboration_files import (
 )
 from orchestrator.flows.elaboration_support import SPEC_AUTHORING_PHASE, enter_phase
 from orchestrator.flows.repo_scoping import BuildContext, build_context, item_stacks
+from orchestrator.flows.repository_creation import finish_if_unfinished
 from orchestrator.flows.spec_authoring_ui import normalize_ui
 from orchestrator.flows.spec_pack import (
     contract_files,
@@ -1116,7 +1117,9 @@ def context(run: StepRun) -> Completion:
     entries call for (:func:`story_surfaces`). When another Epic came to own an entry the span
     planned (or stopped owning one) since the span step ran, or the architect's result came to name
     other elements for the Stories, nothing is specified: the span runs
-    again (``build_ownership.refuse_ownership_drift``, ``refuse_scope_drift``).
+    again (``build_ownership.refuse_ownership_drift``, ``refuse_scope_drift``). When the repository's
+    creation is unfinished, the step first makes the attempt its correction record allows, and goes
+    on whatever that came to (``repository_creation.finish_if_unfinished``).
 
     Returns:
         The repository, its context file and its spec pack as artifacts, with the repository's
@@ -1131,6 +1134,7 @@ def context(run: StepRun) -> Completion:
     enter_phase(run.context, run.agents.emit, SPEC_AUTHORING_PHASE, SPEC_CONTEXT, held.path)
     refuse_ownership_drift(run, SPEC_CONTEXT)
     refuse_scope_drift(run, SPEC_CONTEXT)
+    finish_if_unfinished(run, Path(held.path).name)
     dispatch: DispatchArguments = dispatch_arguments()
     every_build: dict[str, JsonValue] = json_object(
         run.tools.portfolio(SPEC_CONTEXT, hierarchy.story_builds, span_files(run.inputs)),

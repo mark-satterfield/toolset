@@ -20,3 +20,7 @@ if _WSJF not in sys.path:
 _PIPELINE_CONTRACTS: str = str(Path(__file__).resolve().parents[2] / "skills" / "pipeline-contracts" / "scripts")
 if _PIPELINE_CONTRACTS not in sys.path:
     sys.path.insert(0, _PIPELINE_CONTRACTS)
+
+_RESOURCE_NAMING: str = str(Path(__file__).resolve().parents[2] / "skills" / "resource-naming" / "scripts")
+if _RESOURCE_NAMING not in sys.path:
+    sys.path.insert(0, _RESOURCE_NAMING)

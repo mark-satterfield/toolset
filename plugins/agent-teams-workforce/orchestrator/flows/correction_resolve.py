@@ -2,7 +2,8 @@
 
 There are four plans. ``edge``: Tasks already provide the output, so only the dependencies are
 missing. ``text``: one wrong text is corrected with its copies. ``specified``: a specification
-already states the missing work. ``unspecified``: none does.
+already states the missing work. ``unspecified``: none does. A repository whose creation is
+unfinished needs no plan: its creation is attempted at once.
 """
 
 from __future__ import annotations
@@ -34,7 +35,7 @@ from orchestrator.core.journal_steps import (
 )
 from orchestrator.core.models import StepError
 from orchestrator.core.tools import env_path
-from orchestrator.flows import producers
+from orchestrator.flows import producers, repository_creation
 from orchestrator.flows.correction_state import (
     APPLY,
     DESIGN,
@@ -173,13 +174,21 @@ def resolve(run: StepRun) -> Completion:
 
     Returns:
         The attempt with a plan and its steps; or with one mapper session, when only the owner's
-        documents can say what exists.
+        documents can say what exists; or alone, when it created the record's repository.
+
+    Raises:
+        StepError: The creation of the record's repository failed.
 
     """
     path: Path = record_file(run)
     record: Correction = corrections.read(path)
-    facts: Facts = read_facts(run.tools, RESOLVE)
     attempt = attempt_artifact(run)
+    if record["kind"] == "repository":
+        tried: Correction = repository_creation.create(run.tools, path, str(run.bead)).record
+        if tried["status"] != "done":
+            raise StepError(RESOLVE, OTHER_CAUSE, (tried["attempts"][-1]["detail"],))
+        return Completion(artifacts=(attempt,))
+    facts: Facts = read_facts(run.tools, RESOLVE)
     if record["kind"] == "wrong-spec":
         design: bool = Path(str(json_object(record["need"])["file"])).is_relative_to(facts.architecture)
         text: Plan = {"plan": "text", "producers": [], "builtBy": None, "scope": None}

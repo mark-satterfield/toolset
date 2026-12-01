@@ -163,6 +163,20 @@ def git_operation(tools: Tools, stage: str, arguments: list[str]) -> dict[str, J
     return document
 
 
+def tree_name(repository: Path, story_id: str) -> str:
+    """Name a Story's worktree folder in a repository.
+
+    Args:
+        repository: The repository.
+        story_id: The Story.
+
+    Returns:
+        The folder's name.
+
+    """
+    return PATH_COMPONENT.sub("-", f"{story_id}-{repository.name}")
+
+
 def provision(tools: Tools, repository: Path, story_id: str) -> Workspace:
     """Create or reuse the Story's own worktree and independently verify its git identity.
 
@@ -197,7 +211,7 @@ def provision(tools: Tools, repository: Path, story_id: str) -> Workspace:
         message = "Story work requires the migrated develop integration branch"
         stage: str = "build:workspace"
         raise StepError(stage, OTHER_CAUSE, (message,))
-    name: str = PATH_COMPONENT.sub("-", f"{story_id}-{repository.name}")
+    name: str = tree_name(repository, story_id)
     branch: str = f"{WORKTREE_PREFIX}/{story_id}"
     planned: dict[str, JsonValue] = git_operation(
         tools,

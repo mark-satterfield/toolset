@@ -20,9 +20,10 @@ from matrixquery import ATTR_PRD, ATTR_PRD_PATH
 from matrixshared import BASIS_OWNS
 from matrixstore import ATTR_BASIS, ID_SEPARATOR
 from matrixtraverse import RuleReach, rule_reach
-from step_journal_contract import JOURNAL_SUFFIX
+from step_journal_contract import JOURNAL_SUFFIX, BeadId
 from typeguard import check_type
 
+from . import step_journal
 from .corrections import EdgeKey, ReleaseNeed, RepositoryNeed, WrongSpecNeed
 
 if TYPE_CHECKING:
@@ -67,6 +68,21 @@ def started_epic(runs: Path, record: str) -> str | None:
     """
     held: list[Path] = sorted(journal_folder(runs, record).glob(f"*{JOURNAL_SUFFIX}"))
     return held[0].name.removesuffix(JOURNAL_SUFFIX) if held else None
+
+
+def journal_file(runs: Path, record: str, epic: str) -> Path:
+    """Name a record's journal.
+
+    Args:
+        runs: The folder that holds the step journals' folder.
+        record: The record's id.
+        epic: The Epic that names the journal when the record has none.
+
+    Returns:
+        Its path.
+
+    """
+    return step_journal.journal_path(journal_folder(runs, record), BeadId(started_epic(runs, record) or epic))
 
 
 def _under(file: Path, folder: str) -> str | None:

@@ -217,10 +217,14 @@ def _workspace_step(run: StepRun) -> Completion:
     Returns:
         The actual tree and branch artifacts.
 
+    ``TaskHeldError`` propagates while the repository's creation is unfinished.
+
     """
     bead: dict[str, JsonValue] = _object(run, "bead")
-    story: dict[str, JsonValue] = json_object(bead["story"])
-    workspace: Workspace = provision(run.tools, Path(check_type(bead["repoPath"], str)), check_type(story["id"], str))
+    repository: Path = Path(check_type(bead["repoPath"], str))
+    story: str = check_type(json_object(bead["story"])["id"], str)
+    build_correction_wait.hold_for_repository(run, repository, story)
+    workspace: Workspace = provision(run.tools, repository, story)
     additions: list[NewStep] = []
     if bead.get("cdsDesignSource") in {"bundle", "cds"}:
         additions.append(_new("build:design-source", "Carry the Task's recorded UI design source"))

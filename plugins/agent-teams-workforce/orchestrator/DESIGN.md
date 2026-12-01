@@ -1181,10 +1181,14 @@ container per repository, each with its first step `spec_authoring.context`.
 
 A repository of a stack a Story builds in exists when its row in `polyrepo.py inventory` shows it
 cloned, on GitHub and in the manifest (`present`), its creation finished (`create_unfinished`) and a
-commit (`last_commit`). One that does not exist is created by the span step with
+commit (`last_commit`). One that does not exist is created by the elaboration lane with
 `polyrepo.py create`, which requires `--space` and takes the template from the name. A folder an
 earlier failed `create` left is `create`'s own output, which the next `create` replaces or
-finishes.
+finishes. Each repository's creation is one correction record with one attempt for each set of
+inputs (`flows/repository_creation.py`): a failed one is a finding, the span goes on with the
+folder it left, and the record, the repository's first specification step or a span that runs
+again makes the next attempt the record allows. Only the elaboration lane creates. A Task of the
+repository is held until the record is done.
 The tool records the stack the new repository holds in the matrix.
 
 - **The template** is the type of the repository's stacks, the last token of a stack's name

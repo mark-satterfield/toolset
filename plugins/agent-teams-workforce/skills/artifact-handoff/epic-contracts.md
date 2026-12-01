@@ -80,7 +80,7 @@ The PRD and portfolio workflows run their commands and accept agent files throug
 |---|---|---|---|
 | span: `<work>/repo-scoping.json` | the span step | the spec and Task steps; the spec authors; `task-decomposer` | `placement.schema.json` |
 | elements: `<work>/span-elements.json` | the span step | the spec and Task steps; the spec authors; `task-decomposer` | `target-report.schema.json#/$defs/DeltaResult` |
-| repository creation: `<work>/repo-creation.json` | the span step | the orchestrator's handback | `orchestrator/flows/repo_scoping.py` `create_repositories` |
+| repository creation: `<work>/repo-creation.json` | the span step | the orchestrator's handback | `orchestrator/flows/repo_scoping.py` `_create_missing` |
 
 ## Specs and Stories
 

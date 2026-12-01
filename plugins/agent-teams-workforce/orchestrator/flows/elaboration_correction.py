@@ -190,9 +190,7 @@ def _journal(context: RunContext, path: Path) -> Path:
         Its path.
 
     """
-    runs: Path = path.parent.parent
-    epic: str = correction_owner.started_epic(runs, path.stem) or context.bead
-    return step_journal.journal_path(correction_owner.journal_folder(runs, path.stem), BeadId(epic))
+    return correction_owner.journal_file(path.parent.parent, path.stem, context.bead)
 
 
 def _failed(context: RunContext, path: Path, exc: Exception, sessions: int) -> Outcome:

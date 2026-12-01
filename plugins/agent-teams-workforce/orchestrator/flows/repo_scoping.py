@@ -28,8 +28,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, NamedTuple, TypedDict
 
-import yaml
-
 # The driver surface and the placement contract are defined once, in their skills.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "artifact-handoff" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "pipeline-contracts" / "scripts"))
@@ -43,12 +41,9 @@ from matrix_contract import (
     FAMILY_DEPENDENCY,
     KIND_EVENT,
     KIND_STACK,
-    LOCK_DIRECTORY,
-    LOCK_SUFFIX,
     NO_BUILD_ORDER_KINDS,
     REL_DESCRIBED_BY,
     RUNTIME_ONLY_KINDS,
-    SIDE_REPOSITORY,
     Entry,
     EntryId,
     MatrixError,
@@ -70,7 +65,6 @@ from matrixwrite import put
 from naming_command import (
     NamingAnswer,
     NamingCommandError,
-    check_repository,
     produced,
     require_naming_command,
     run_naming,
@@ -98,15 +92,13 @@ from typeguard import CollectionCheckStrategy, check_type, typechecked
 from orchestrator.core import step_journal
 from orchestrator.core.agent_context import SessionSetupError
 from orchestrator.core.driver_contracts import dispatch_arguments
-from orchestrator.core.handback import failure_for
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.io import JsonValue, json_object, write_json
 from orchestrator.core.journal_registry import script_step
 from orchestrator.core.journal_steps import Completion, NewStep, StepGroup, StepRun, file_artifact, value_artifact
 from orchestrator.core.models import StepError
 from orchestrator.core.step_findings import record_for_run
-from orchestrator.core.tool_locks import file_lock, seconds
-from orchestrator.core.tools import Tools, env_path
+from orchestrator.core.tools import env_path
 from orchestrator.flows.architecture_files import read_context, read_result
 from orchestrator.flows.elaboration_files import (
     ARTIFACT_CREATION,
@@ -118,6 +110,16 @@ from orchestrator.flows.elaboration_files import (
 )
 from orchestrator.flows.elaboration_support import REPO_SCOPING_PHASE, enter_phase
 from orchestrator.flows.repo_placement import forbidden
+from orchestrator.flows.repository_creation import (
+    CREATION_STAGE,
+    Creation,
+    Made,
+    attempt_for,
+    existing_path,
+    inventory,
+    inventory_row,
+    objects,
+)
 
 # isort: split
 from step_journal_contract import KIND_VALUE, PLANNED_FOR_PREFIX, StepId
@@ -137,27 +139,8 @@ EPIC_NAMED: Final = re.compile(r"\b(?:requirement|epic):([^/\s:]+)")
 ELEMENTS_FILE: Final = "span-elements.json"
 """The files the span step writes in the Epic's work directory: the placements and the items."""
 CONTEXT_PURPOSE: Final = "The items this repository builds and the steps that specify them are known"
-CREATION_STAGE: Final = "repo-creation"
-CREATE_TIMEOUT_ENV: Final = "ATW_REPO_CREATE_TIMEOUT"
-CREATE_TIMEOUT: Final = 3600.0
-"""Seconds ``polyrepo create`` may take: its own environment setup alone may take 1800 and a synth 900."""
-CREATE_LOCK_PREFIX: Final = "repo-create-"
-"""The lock file of a repository's creation, beside the matrix's lock, is this prefix and the name."""
-PRESENT_WHERE: Final[tuple[str, ...]] = ("disk", "github", "manifest")
-"""Where a repository that exists is present: its clone, GitHub and the manifest."""
-CREATE_PROBLEMS: Final[tuple[str, ...]] = (
-    "format_error",
-    "matrix_error",
-    "beads_error",
-    "gitnexus_error",
-)
-"""The steps of ``polyrepo create`` after the push to GitHub whose failure leaves the repository made."""
 WEB_TYPE: Final = "web"
 """The stack type of a web front-end build, as the project's naming standard lists it."""
-POLYREPO_CONFIG_ENV: Final = "POLYREPO_CONFIG"
-POLYREPO_CONFIG: Final = Path(".polyrepo") / "config.yaml"
-GITHUB_OWNER: Final = "github_owner"
-"""The ``polyrepo`` tool's configuration file, the variable that names it, and its key of the GitHub organisation."""
 EVIDENCE_RESULT: Final = "architecture result"
 """The evidence of every item: the architect's result lists it under addedOrChangedElements or unchangedWorkElements."""
 FIELD_ADDED_OR_CHANGED: Final = "addedOrChangedElements"
@@ -216,306 +199,6 @@ class RepositoryStacks:
     """The type of each stack, the last token of its name, without repeats: it marks a web front end."""
     purpose: str
     """The stacks' purposes, joined."""
-
-
-def _objects(value: object) -> list[dict[str, JsonValue]]:
-    return check_type(value, list[dict[str, JsonValue]], collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-
-
-@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def inventory(tools: Tools, name: str | None = None) -> dict[str, JsonValue]:
-    """Read the repository inventory and validate its row collection, without fetching any repository.
-
-    Args:
-        tools: The step's tools.
-        name: The one repository to read (``polyrepo inventory --all --name``), wherever it is
-            present; None reads every one on disk.
-
-    Returns:
-        The inventory object the ``polyrepo`` tool printed.
-
-    """
-    named: list[str] = ["--all", "--name", name] if name else []
-    result = tools.polyrepo(["inventory", "--no-fetch", *named], stage=REPO_SCOPING_PHASE)
-    value = json_object(json.loads(result.stdout))
-    _objects(value["repos"])
-    return value
-
-
-def _naming_preflight(missing: Sequence[MissingRepo]) -> str | None:
-    """Check, before any repository is created, that the naming command accepts every name to create.
-
-    Returns:
-        Each refused name with the naming command's violations; None when every name is accepted.
-
-    """
-    refused: list[str] = []
-    for repo in missing:
-        check = check_repository(repo[KEY_NAME])
-        if not check.valid:
-            refused.append(f"{check.name} ({check.problem})")
-    if not refused:
-        return None
-    return (
-        "The naming command refuses the repository names the matrix's stacks state: "
-        + "; ".join(refused)
-        + ". Correct each stack's repository attribute to a name the naming command gives."
-    )
-
-
-def _polyrepo_config() -> Path:
-    """Find the ``polyrepo`` tool's configuration file the way the tool finds it.
-
-    ``$POLYREPO_CONFIG`` first, then ``.polyrepo/config.yaml`` in the working directory or a
-    folder above it, then in the control repository.
-
-    Returns:
-        The configuration file.
-
-    Raises:
-        SessionSetupError: No configuration file is found.
-
-    """
-    named: str = os.environ.get(POLYREPO_CONFIG_ENV, "").strip()
-    here: Path = Path.cwd().resolve()
-    candidates: list[Path] = [Path(named)] if named else []
-    candidates.extend(folder / POLYREPO_CONFIG for folder in (here, *here.parents))
-    candidates.append(env_path(CONTROL_REPO_ENV) / POLYREPO_CONFIG)
-    found: Path | None = next((candidate for candidate in candidates if candidate.is_file()), None)
-    if found is None:
-        message: str = (
-            f"no {POLYREPO_CONFIG} found (${POLYREPO_CONFIG_ENV}, the working directory or the control repository)"
-        )
-        raise SessionSetupError(message)
-    return found
-
-
-def github_organisation() -> str:
-    """Read the GitHub organisation repositories are created in, as the ``polyrepo`` tool's configuration states it.
-
-    Returns:
-        The configuration's ``github_owner``.
-
-    Raises:
-        SessionSetupError: The configuration states no ``github_owner``.
-
-    """
-    config: Path = _polyrepo_config()
-    settings: object = yaml.safe_load(config.read_text(encoding="utf-8"))
-    owner: object = settings.get(GITHUB_OWNER) if isinstance(settings, dict) else None
-    if not isinstance(owner, str) or not owner.strip():
-        message: str = f"{config} states no {GITHUB_OWNER}: the GitHub organisation repositories are created in"
-        raise SessionSetupError(message)
-    return owner.strip()
-
-
-def _preflight(tools: Tools, owner: str) -> None:
-    """Check that the GitHub CLI is signed in as an active member of the organisation.
-
-    Raises:
-        SessionSetupError: It is not: this machine is not set up to create a repository.
-
-    """
-    signed_in = tools.command(["gh", "auth", "status"], stage=CREATION_STAGE, check=False)
-    if signed_in.exit:
-        message: str = f"the GitHub CLI is not signed in on this machine: {signed_in.stderr.strip()}"
-        raise SessionSetupError(message)
-    membership = tools.command(
-        ["gh", "api", f"user/memberships/orgs/{owner}", "--jq", ".state"],
-        stage=CREATION_STAGE,
-        check=False,
-    )
-    if membership.exit or membership.stdout.strip() != "active":
-        state: str = membership.stdout.strip() or membership.stderr.strip()
-        message = f"the signed-in GitHub account is not an active member of {owner}: {state}"
-        raise SessionSetupError(message)
-
-
-def _record_repository(stacks: Sequence[EntryId], created: str) -> None:
-    """Record the repository that was created on each stack that named another.
-
-    The fact is read from the repository that now exists, so it is stated from the repository
-    side, which leaves each stack's own side, name and purpose as they are.
-    """
-
-    def change(matrix: Matrix) -> None:
-        stack: EntryId
-        for stack in stacks:
-            put(matrix, KIND_STACK, SIDE_REPOSITORY, entry_id=stack, attributes={ATTR_REPOSITORY: created})
-
-    update_matrix(matrix_path(None, os.environ), change)
-
-
-def _create(missing: MissingRepo, tools: Tools, home: RepositoryStacks) -> dict[str, JsonValue]:
-    """Create one repository with the ``polyrepo`` tool, in the app space its stacks name.
-
-    The tool runs once, with no retry: a second attempt finds the repository it half made. Its
-    success is judged from the JSON object it prints, not its exit status: the repository is made
-    when the object names its absolute path, no ``error`` (the error of a step that stops before
-    or at the push to GitHub) and no unfinished creation (``create_unfinished``). Another later
-    step's failure (:data:`CREATE_PROBLEMS`) leaves the repository made and is kept in the outcome.
-
-    Any other output fails the step, and the next dispatch runs ``create`` again, which finishes
-    what is left.
-
-    Returns:
-        The path of the new clone, and the problems of the steps after the push.
-
-    """
-    name: str = missing[KEY_NAME]
-    result = tools.polyrepo(
-        ["create", name, "--space", min(home.apps)],
-        stage=CREATION_STAGE,
-        timeout=seconds(CREATE_TIMEOUT_ENV, CREATE_TIMEOUT),
-        retry=False,
-        check=False,
-    )
-    try:
-        value = json_object(json.loads(result.stdout))
-    except ValueError:
-        raise tools.failure(CREATION_STAGE, OTHER_CAUSE, result.to_json()) from None
-    path = check_type(value.get("path"), str | None)
-    if value.get("error") or value.get("create_unfinished") or not path or not Path(path).is_absolute():
-        raise tools.failure(CREATION_STAGE, OTHER_CAUSE, {**result.to_json(), "result": value})
-    created = check_type(value.get("repo"), str | None)
-    if created and created != name:
-        tools.portfolio(CREATION_STAGE, _record_repository, home.stacks, created)
-    problems: list[JsonValue] = [f"{key}: {value[key]}" for key in CREATE_PROBLEMS if value.get(key)]
-    return {KEY_REPO_PATH: path, "existed": False, "problems": problems}
-
-
-def _creation_lock(name: str) -> Path:
-    """Name the lock file that one repository's creation holds, beside the matrix's lock.
-
-    Returns:
-        The lock file, named for the repository without case.
-
-    """
-    return matrix_path(None, os.environ).parent / LOCK_DIRECTORY / f"{CREATE_LOCK_PREFIX}{name.casefold()}{LOCK_SUFFIX}"
-
-
-def _existing_path(row: Mapping[str, JsonValue]) -> str | None:
-    """Read the path of a repository that exists in full, from its inventory row.
-
-    Returns:
-        Its path when it is cloned, on GitHub and in the manifest (:data:`PRESENT_WHERE`), its
-        creation is finished and it has a commit; None otherwise.
-
-    """
-    present: dict[str, JsonValue] = json_object(row.get("present") or {})
-    path: JsonValue = row.get("path")
-    if not isinstance(path, str) or not path or row.get("create_unfinished") or not row.get("last_commit"):
-        return None
-    return path if all(present.get(place) for place in PRESENT_WHERE) else None
-
-
-def _present(tools: Tools, name: str) -> str | None:
-    """Read whether a repository exists in full now, from a fresh inventory of that one name.
-
-    Returns:
-        Its path (:func:`_existing_path`), or None.
-
-    """
-    folded: str = name.casefold()
-    rows: list[dict[str, JsonValue]] = _objects(inventory(tools, name)["repos"])
-    return next((_existing_path(row) for row in rows if check_type(row["name"], str).casefold() == folded), None)
-
-
-def _ensure_repository(
-    missing: MissingRepo,
-    tools: Tools,
-    home: RepositoryStacks,
-    owner: str,
-    *,
-    preflight_done: bool,
-) -> tuple[dict[str, JsonValue], bool]:
-    """Use the repository when it exists in full, or create it, under the lock of its creation.
-
-    The inventory is read again under the lock, so a repository another Epic created while this
-    one waited is used, not created twice. A repository is used only when it exists in full
-    (:func:`_existing_path`); any other is created, since ``polyrepo create`` completes a
-    repository an earlier run made in part.
-
-    Returns:
-        The outcome (the path) and whether GitHub access was verified.
-
-    """
-    name: str = missing[KEY_NAME]
-    with file_lock(_creation_lock(name), seconds(CREATE_TIMEOUT_ENV, CREATE_TIMEOUT) * 2):
-        existing: str | None = _present(tools, name)
-        if existing is not None:
-            return {KEY_REPO_PATH: existing, "existed": True}, preflight_done
-        if not preflight_done:
-            _preflight(tools, owner)
-        return _create(missing, tools, home), True
-
-
-@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def create_repositories(
-    ruling: PlacementRuling,
-    tools: Tools,
-    homes: Mapping[str, RepositoryStacks],
-    owner: str,
-    work: Path,
-) -> dict[str, JsonValue]:
-    """Create the repositories the span names and the inventory lacks, after verifying GitHub access.
-
-    Every failure is recorded in the creation record and fails the step, so the next dispatch runs
-    the step again and creates what is still missing.
-
-    Args:
-        ruling: The span, whose missing repositories are created.
-        tools: The step's tools.
-        homes: The stacks of the span by the repository each names (:func:`repository_stacks`).
-        owner: The GitHub organisation the repositories are created in.
-        work: The Epic's work directory, where the creation record is written.
-
-    Returns:
-        Measured creation results.
-
-    Raises:
-        StepError: The naming command refuses a repository name (checked for every name before any
-            is created), or a deterministic repository operation fails.
-        SessionSetupError: The GitHub CLI is not signed in as an active member of the organisation.
-        ValueError: Repository output is invalid.
-        OSError: A repository operation cannot access a required resource.
-        KeyError: A required repository field is absent.
-
-    """
-    created: list[dict[str, JsonValue]] = []
-    failures: list[dict[str, JsonValue]] = []
-    refused: str | None = _naming_preflight(ruling[KEY_MISSING_REPOS])
-    if refused:
-        write_json(work / "repo-creation.json", {"created": created, "failures": [{"error": refused}]})
-        raise StepError(CREATION_STAGE, OTHER_CAUSE, (refused,))
-    preflight_done = False
-    for missing in ruling[KEY_MISSING_REPOS]:
-        facts: dict[str, JsonValue] = {
-            KEY_NAME: missing[KEY_NAME],
-            KEY_ITEM_IDS: list(missing[KEY_ITEM_IDS]),
-        }
-        try:
-            outcome, preflight_done = _ensure_repository(
-                missing,
-                tools,
-                homes[missing[KEY_NAME]],
-                owner,
-                preflight_done=preflight_done,
-            )
-        except (StepError, SessionSetupError, ValueError, OSError, KeyError) as exc:
-            failures.append(
-                json_object({
-                    **facts,
-                    "error": list(exc.evidence) if isinstance(exc, StepError) else str(exc),
-                    "failure": failure_for(CREATION_STAGE, exc, agent_started=False),
-                }),
-            )
-            write_json(work / "repo-creation.json", {"created": created, "failures": failures})
-            raise
-        created.append({**facts, **outcome})
-    result = json_object({"created": created, "failures": failures})
-    write_json(work / "repo-creation.json", result)
-    return result
 
 
 def _stated_id(stated: str) -> EntryId | None:
@@ -1158,7 +841,7 @@ def _ruling(
     """Group what the Stories build by the repository of the stack each item is built in.
 
     A repository counts as existing only when the inventory row of its name shows that it exists
-    in full (:func:`_existing_path`). Every other name, one an earlier ``polyrepo create`` left
+    in full (:func:`existing_path`). Every other name, one an earlier ``polyrepo create`` left
     unfinished included, is a missing repository, so the step runs ``polyrepo create`` on it again.
 
     Returns:
@@ -1183,7 +866,7 @@ def _ruling(
     }
     for name, built in grouped.items():
         row: dict[str, JsonValue] = live.get(name.casefold(), {})
-        known: str | None = _existing_path(row)
+        known: str | None = existing_path(row)
         path: str | None = str(Path(known).resolve()) if known else None
         if path is not None and forbidden(Path(path), control, arch):
             record_for_run(
@@ -1480,6 +1163,65 @@ def _read_story_builds(run: StepRun) -> tuple[Matrix, list[DeltaItem], list[str]
     return run.tools.portfolio(SPAN, read_matrix, matrix_path(None, os.environ)), items, [*duplicates, *problems]
 
 
+def _creation_error(creation: Creation | None, name: str) -> str | None:
+    """Say why a missing repository's creation is not finished.
+
+    Returns:
+        Why; None when its record is done.
+
+    """
+    if creation is None:
+        return f"no stack of the matrix names {name}"
+    return None if creation.record["status"] == "done" else creation.record["attempts"][-1]["detail"]
+
+
+def _create_missing(run: StepRun, matrix: Matrix, ruling: PlacementRuling) -> Path:
+    """Make the creation attempt of each missing repository, and give its placement the repository's path.
+
+    A repository whose creation stopped part way has its folder, so its Story is specified there
+    while its record waits for another attempt, and only its Tasks wait for the creation.
+
+    Returns:
+        The creation record.
+
+    Raises:
+        StepError: A repository has no folder, so nothing can be placed in it. Every other missing
+            repository was attempted first.
+
+    """
+    items: dict[str, list[JsonValue]] = {repo[KEY_NAME]: list(repo[KEY_ITEM_IDS]) for repo in ruling[KEY_MISSING_REPOS]}
+    tried: dict[str, Creation | None] = {name: attempt_for(run, matrix, name) for name in items}
+    made: dict[str, Made] = {name: held.made for name, held in tried.items() if held and held.made}
+    found: dict[str, JsonValue] = {
+        name: made[name].path if name in made else inventory_row(run.tools, name).get("path") for name in items
+    }
+    paths: dict[str, str] = {name: str(Path(path).resolve()) for name, path in found.items() if isinstance(path, str)}
+    errors: dict[str, str | None] = {name: _creation_error(held, name) for name, held in tried.items()}
+    written: Path = run.context.work / "repo-creation.json"
+    record: dict[str, JsonValue] = json_object({
+        "created": [
+            {
+                KEY_NAME: name,
+                KEY_ITEM_IDS: items[name],
+                KEY_REPO_PATH: paths[name],
+                "existed": held.existed,
+                "problems": list(held.problems),
+            }
+            for name, held in made.items()
+        ],
+        "failures": [
+            {KEY_NAME: name, KEY_ITEM_IDS: items[name], "error": error} for name, error in errors.items() if error
+        ],
+    })
+    write_json(written, record)
+    absent: list[str] = [name for name in items if name not in paths]
+    if absent:
+        raise StepError(CREATION_STAGE, OTHER_CAUSE, (f"no folder exists for {', '.join(absent)}", str(written)))
+    for placement in ruling[KEY_PLACEMENTS]:
+        placement[KEY_REPO_PATH] = placement[KEY_REPO_PATH] or paths[placement["repoName"]]
+    return written
+
+
 @script_step(SPAN)
 def span(run: StepRun) -> Completion:
     """Read what the Epic's Stories build from the architect's result and plan one spec step per repository.
@@ -1493,8 +1235,11 @@ def span(run: StepRun) -> Completion:
 
     What it lists that cannot be built (:func:`story_build_problems`) and a repository it cannot
     place in are recorded as ``span-problem`` findings and the span continues with what can be
-    placed. The step fails as an item failure only when a repository cannot be created (a name the
-    naming command refuses, or a failed ``polyrepo create``); the next dispatch runs it again.
+    placed. A failed creation is in its repository's correction record and a finding, and the span
+    continues with the folder the creation left. The step fails as an item failure only when a
+    missing repository has no folder, for example when the naming command refuses its name. The
+    creation is tried again only as its record allows. Only a span that can be recorded replaces
+    the elements file, which the next one compares its items with.
 
     Returns:
         The span file, the elements file, the repository paths, the creation record when a
@@ -1517,7 +1262,7 @@ def span(run: StepRun) -> Completion:
     work: Path = run.context.work
     earlier: list[dict[str, JsonValue]] = _earlier_items(work / ELEMENTS_FILE)
     homes: dict[str, RepositoryStacks] = run.tools.portfolio(SPAN, repository_stacks, matrix, items)
-    repositories: list[dict[str, JsonValue]] = _objects(inventory(run.tools)["repos"])
+    repositories: list[dict[str, JsonValue]] = objects(inventory(run.tools)["repos"])
     ruling: PlacementRuling = _ruling(run, items, homes, repositories)
     elements: DeltaResult = {
         "ok": True,
@@ -1526,17 +1271,10 @@ def span(run: StepRun) -> Completion:
         "items": items,
         "warnings": duplicates,
     }
-    write_json(work / ELEMENTS_FILE, elements)
     artifacts: list[Artifact] = [file_artifact(ARTIFACT_ELEMENTS, work / ELEMENTS_FILE)]
     if ruling[KEY_MISSING_REPOS]:
-        creation: dict[str, JsonValue] = create_repositories(ruling, run.tools, homes, github_organisation(), work)
-        artifacts.append(file_artifact(ARTIFACT_CREATION, work / "repo-creation.json"))
-        made: dict[str, str] = {
-            check_type(repo[KEY_NAME], str).casefold(): check_type(repo[KEY_REPO_PATH], str)
-            for repo in _objects(creation["created"])
-        }
-        for placement in ruling[KEY_PLACEMENTS]:
-            placement[KEY_REPO_PATH] = placement[KEY_REPO_PATH] or made[placement["repoName"].casefold()]
+        artifacts.append(file_artifact(ARTIFACT_CREATION, _create_missing(run, matrix, ruling)))
+    write_json(work / ELEMENTS_FILE, elements)
     span_path: Path = work / SPAN_FILE
     write_json(span_path, ruling)
     repos: list[str] = list(dict.fromkeys(check_type(p[KEY_REPO_PATH], str) for p in ruling[KEY_PLACEMENTS]))

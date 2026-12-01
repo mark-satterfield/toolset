@@ -6,11 +6,13 @@ an open Task blocks it, the Task is handed back ``stopped-until-changed`` and th
 planned. Then the same gate brings the finished work in and the build continues at the step that
 failed. A failure this Task cannot change is held the same way, at ``build:prerequisites-suite``:
 each later dispatch runs the suite again, and an agent judges it only when its result or the
-Task's inputs changed.
+Task's inputs changed. A Task whose repository the elaboration lane has not finished creating is
+held before its worktree exists (:func:`hold_for_repository`).
 """
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
@@ -18,6 +20,8 @@ from orchestrator.core import portfolio_bootstrap  # ruff: ignore[unused-import]
 
 # isort: split
 import beadgraph
+import gitutils
+from matrixstore import matrix_path, read_matrix
 from typeguard import check_type
 
 from orchestrator.core import corrections, step_journal
@@ -27,7 +31,14 @@ from orchestrator.core.journal_steps import Completion, StepRun, value_artifact
 from orchestrator.core.models import StepError
 from orchestrator.core.step_findings import record_for_run
 from orchestrator.core.tool_locks import control_repo
-from orchestrator.flows import build_hooks, build_integrate, build_prerequisite_round, build_waits
+from orchestrator.flows import (
+    build_hooks,
+    build_integrate,
+    build_prerequisite_round,
+    build_waits,
+    build_workspace,
+    repository_creation,
+)
 from orchestrator.flows.build_sessions import accepted_steps, latest
 from orchestrator.flows.build_state import in_dispatch, new_step, workspace_of
 
@@ -35,6 +46,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
 
     from finding_contract import FindingKind
+    from matrixstore import Matrix
     from step_journal_contract import Journal
 
     from orchestrator.core.handback_contract import HoldInputs
@@ -227,6 +239,48 @@ def hold_if_unchanged(run: StepRun, again: str, suite: dict[str, JsonValue], pre
     same: bool = all(suite.get(name) == previous.get(name) for name in ("exitCode", "failing"))
     if HELD_PARAM in run.params() and suite.get("exitCode") != 0 and same:
         _hold_if_same_inputs(run, again)
+
+
+def hold_for_repository(run: StepRun, repository: Path, story: str) -> None:
+    """Hold the Task, before its worktree exists, while its repository's creation is unfinished.
+
+    The creation's record is written or gains the Task, and the elaboration lane runs it. What ends
+    the hold is read before the record is checked, so no change falls between the two. A repository
+    whose record is done, or that no stack names, is left to the worktree's own checks.
+
+    Args:
+        run: The ``build:workspace`` step.
+        repository: The Task's repository.
+        story: Its Story, whose worktree the hold names; it does not exist yet.
+
+    Raises:
+        TaskHeldError: The creation is unfinished.
+
+    """
+    stage: str = run.step["script"]
+    task: str = str(run.bead)
+    if not repository_creation.unfinished(repository_creation.inventory_row(run.tools, repository.name)):
+        return
+    graph: beadgraph.Graph = run.tools.portfolio_read(stage, beadgraph.load, control_repo(), with_description=True)
+    epic: beadgraph.Bead | None = graph.epic_of(task)
+    matrix: Matrix = run.tools.portfolio_read(stage, read_matrix, matrix_path(None, os.environ))
+    path: Path | None = repository_creation.record_unfinished(
+        matrix,
+        run.journal_path,
+        story if epic is None else epic.id,
+        repository.name,
+        corrections.waiting(task, story, str(run.journal_path), blocking=True),
+    )
+    if path is None:
+        return
+    tree: Path = Path(gitutils.planned_path(str(repository), build_workspace.tree_name(repository, story), None))
+    records = corrections.blocking_records(run.journal_path.parent.parent, task)
+    inputs: HoldInputs = build_waits.hold_inputs(graph, task, tree, records)
+    if corrections.settled(corrections.read(path), task):
+        return
+    headline: str = f"{task} waits for correction {path.stem}: the creation of {repository.name} is unfinished"
+    cause: StepError = StepError(stage, OTHER_CAUSE, (headline, str(path)))
+    raise build_hooks.TaskHeldError(headline, cause, {"worktree": str(tree), "refs": []}, inputs)
 
 
 def _hold_if_same_inputs(run: StepRun, again: str) -> None:
