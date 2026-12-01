@@ -10,9 +10,6 @@ from __future__ import annotations
 import logging
 from functools import partial
 from pathlib import Path
-from subprocess import (  # ruff: ignore[suspicious-subprocess-import] - exception classification only; no process is launched
-    SubprocessError,
-)
 from typing import TYPE_CHECKING, Final, TypedDict
 
 from orchestrator.core import portfolio_bootstrap  # ruff: ignore[unused-import] - Install shared contract paths.
@@ -56,7 +53,6 @@ FIRST_STEP: Final[dict[corrections.Action, str]] = {"correct": RESOLVE, "apply":
 RECORD_ERRORS: Final = (
     StepError,
     TypeCheckError,
-    SubprocessError,
     OSError,
     RuntimeError,
     ValueError,
