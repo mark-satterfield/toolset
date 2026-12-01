@@ -38,7 +38,7 @@ import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "artifact-handoff" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "pipeline-contracts" / "scripts"))
@@ -415,6 +415,26 @@ def design_system(run: StepRun) -> dict[str, JsonValue]:
 
     """
     return json_object(run.context.args.get(dispatch_arguments().KEY_DESIGN_SYSTEM) or {})
+
+
+def context_sources(run: StepRun, result: Path) -> dict[str, JsonValue]:
+    """Name what a Story's repository context points to beside the matrix.
+
+    Args:
+        run: A step of a run with the elaboration's dispatch arguments.
+        result: The architect's result.
+
+    Returns:
+        The context's ``prd``, ``architectureResult`` and ``designSystem``.
+
+    """
+    dispatch: DispatchArguments = dispatch_arguments()
+    prd: str = check_type(json_object(run.context.args[dispatch.KEY_PRD])[dispatch.PRD_PATH], str)
+    return {
+        "prd": str(Path(prd).resolve()),
+        "architectureResult": str(result.resolve()),
+        dispatch.KEY_DESIGN_SYSTEM: design_system(run),
+    }
 
 
 def spec_document_path(work: Path, slug: str, name: str) -> Path:
@@ -1042,6 +1062,81 @@ def story_context(matrix: Matrix, built: Sequence[JsonValue], every_build: Mappi
     return build_context(matrix, built, items_by_story(every_build))
 
 
+@dataclass(frozen=True)
+class StoryPlan:
+    """A Story to write files for.
+
+    Attributes:
+        epic: Its Epic.
+        path: Its repository's path.
+        slug: Its slug.
+        frontend: Whether its repository is a frontend repository.
+        matrix: The matrix its files are written from.
+        every_build: What every Story beside it builds (``hierarchy.story_builds``), by item id.
+
+    """
+
+    epic: str
+    path: str
+    slug: str
+    frontend: bool
+    matrix: Matrix
+    every_build: Mapping[str, JsonValue]
+
+    @property
+    def items(self) -> list[JsonValue]:
+        """The items of what this Story builds."""
+        return [item for item in self.every_build.values() if json_object(item)["slug"] == self.slug]
+
+
+class StoryFacts(NamedTuple):
+    """What a Story builds, and its repository context."""
+
+    stacks: dict[EntryId, list[EntryId]]
+    scopes: list[StoryScope]
+    entries: list[EntryId]
+    context: dict[str, JsonValue]
+
+
+def story_facts(story: StoryPlan, arch: Path, sources: Mapping[str, JsonValue]) -> StoryFacts:
+    """Gather what a Story's specification is written from.
+
+    Args:
+        story: The Story.
+        arch: The architecture root.
+        sources: The context's ``prd``, ``architectureResult`` and ``designSystem``.
+
+    Returns:
+        The stacks it builds in, their story scopes, the entries it builds, and its repository
+        context (``spec-context.schema.json``).
+
+    """
+    items: list[JsonValue] = story.items
+    stacks: dict[EntryId, list[EntryId]] = item_stacks(story.matrix, items)
+    scopes: list[StoryScope] = [story_scope(story.matrix, stack, built) for stack, built in stacks.items()]
+    depended: BuildContext = story_context(story.matrix, items, story.every_build)
+    entries: list[EntryId] = list(dict.fromkeys(entry for built in stacks.values() for entry in built))
+    stacked: list[JsonValue] = [{"stack": stack, "entries": list(built)} for stack, built in stacks.items()]
+    return StoryFacts(
+        stacks,
+        scopes,
+        entries,
+        {
+            "epic": story.epic,
+            "repoPath": story.path,
+            "slug": story.slug,
+            "frontend": story.frontend,
+            "items": items,
+            KEY_STACKS: stacked,
+            "documents": _scope_documents(arch, scopes),
+            KEY_BUILD_SCOPE: build_scopes(story.matrix, entries, items),
+            KEY_COMPONENT_DOCUMENTS: component_documents(arch, story.matrix, [*stacks, *entries]),
+            "dependsOn": [json_object(dependency) for dependency in depended["dependsOn"]],
+            **sources,
+        },
+    )
+
+
 def _write_pack(
     run: StepRun,
     held: Repository,
@@ -1135,44 +1230,21 @@ def context(run: StepRun) -> Completion:
     refuse_ownership_drift(run, SPEC_CONTEXT)
     refuse_scope_drift(run, SPEC_CONTEXT)
     finish_if_unfinished(run, Path(held.path).name)
-    dispatch: DispatchArguments = dispatch_arguments()
     every_build: dict[str, JsonValue] = json_object(
         run.tools.portfolio(SPEC_CONTEXT, hierarchy.story_builds, span_files(run.inputs)),
     )
-    items: list[JsonValue] = [item for item in every_build.values() if json_object(item)["slug"] == held.slug]
-    if not items:
+    if all(json_object(item)["slug"] != held.slug for item in every_build.values()):
         raise StepError(SPEC_CONTEXT, OTHER_CAUSE, (f"the span places no item in {held.path}",))
     matrix: Matrix = run.tools.portfolio_read(SPEC_CONTEXT, read_matrix, matrix_path(None, os.environ))
-    stacks: dict[EntryId, list[EntryId]] = run.tools.portfolio(SPEC_CONTEXT, item_stacks, matrix, items)
-    scopes: list[StoryScope] = [
-        run.tools.portfolio(SPEC_CONTEXT, story_scope, matrix, stack, built) for stack, built in stacks.items()
-    ]
-    depended: BuildContext = run.tools.portfolio(SPEC_CONTEXT, story_context, matrix, items, every_build)
-    prd: Path = Path(check_type(json_object(run.context.args[dispatch.KEY_PRD])[dispatch.PRD_PATH], str)).resolve()
-    stacked: list[JsonValue] = [{"stack": stack, "entries": list(built)} for stack, built in stacks.items()]
-    entries: list[EntryId] = list(dict.fromkeys(entry for built in stacks.values() for entry in built))
-    scoped: list[JsonValue] = build_scopes(matrix, entries, items)
-    component: list[JsonValue] = component_documents(architecture_root(run), matrix, [*stacks, *entries])
-    documents: list[JsonValue] = _scope_documents(architecture_root(run), scopes)
-    path: Path = write_contract(
-        spec_context_path(run.context.work, held.slug),
-        {
-            "epic": str(run.bead),
-            "repoPath": held.path,
-            "slug": held.slug,
-            "frontend": held.frontend,
-            "items": items,
-            KEY_STACKS: stacked,
-            "documents": documents,
-            KEY_BUILD_SCOPE: scoped,
-            KEY_COMPONENT_DOCUMENTS: component,
-            "dependsOn": [json_object(dependency) for dependency in depended["dependsOn"]],
-            "prd": str(prd),
-            "architectureResult": str(Path(read_context(run)["resultPath"]).resolve()),
-            dispatch.KEY_DESIGN_SYSTEM: design_system(run),
-        },
-        SPEC_CONTEXT_SCHEMA,
+    found: StoryFacts = run.tools.portfolio(
+        SPEC_CONTEXT,
+        story_facts,
+        StoryPlan(str(run.bead), held.path, held.slug, held.frontend, matrix, every_build),
+        architecture_root(run),
+        context_sources(run, Path(read_context(run)["resultPath"])),
     )
+    path: Path = write_contract(spec_context_path(run.context.work, held.slug), found.context, SPEC_CONTEXT_SCHEMA)
+    documents: list[JsonValue] = check_type(found.context["documents"], list[JsonValue])
     return Completion(
         artifacts=(
             value_artifact(REPOSITORY, held.facts()),
@@ -1180,15 +1252,15 @@ def context(run: StepRun) -> Completion:
             file_artifact(DESIGN_VALUES, design_values(documents, design_values_path(path))),
             file_artifact(
                 SPEC_PACK,
-                _write_pack(run, held, matrix, ids=[*stacks, *entries], scopes=scopes),
+                _write_pack(run, held, matrix, ids=[*found.stacks, *found.entries], scopes=found.scopes),
             ),
         ),
         add=(
             _repository_steps(
                 run,
                 held,
-                run.tools.portfolio(SPEC_CONTEXT, story_surfaces, matrix, entries, frontend=held.frontend),
-                dynamodb=run.tools.portfolio(SPEC_CONTEXT, holds_dynamodb, matrix, list(stacks)),
+                run.tools.portfolio(SPEC_CONTEXT, story_surfaces, matrix, found.entries, frontend=held.frontend),
+                dynamodb=run.tools.portfolio(SPEC_CONTEXT, holds_dynamodb, matrix, list(found.stacks)),
             ),
         ),
     )
@@ -1215,14 +1287,37 @@ def not_applicable(run: StepRun) -> Completion:
     if not isinstance(name, str) or name not in NOT_APPLICABLE_SUBJECT:
         raise StepError(SPEC_NOT_APPLICABLE, OTHER_CAUSE, (f"no spec document a script writes: {name!r}",))
     built: list[dict[str, JsonValue]] = objects(strict_json(run.inputs.file(SPEC_PACK))["entries"])
-    used: list[str] = sorted(addition_entries(run.inputs.file(CONTEXT)))
+    path: Path = document_file(run, held, name)
+    used: set[str] = addition_entries(run.inputs.file(CONTEXT))
+    path.write_text(not_applicable_text(name, Path(held.path).name, built, used), encoding="utf-8")
+    return Completion(artifacts=(file_artifact(name, path),))
+
+
+def not_applicable_text(
+    name: str,
+    repository_name: str,
+    built: Sequence[Mapping[str, JsonValue]],
+    used: Collection[str],
+) -> str:
+    """Write the contracts or the data model of a Story that builds nothing it specifies.
+
+    Args:
+        name: The document, one of :data:`NOT_APPLICABLE_SUBJECT`.
+        repository_name: The name of the Story's repository.
+        built: The entries the Story builds (``entry_rows``).
+        used: The ``addition`` entries of its repository context.
+
+    Returns:
+        The document.
+
+    """
     lines: list[str] = [
         "---",
         "decisionIds: []",
-        f"usedAsBuilt: {json.dumps(used)}",
+        f"usedAsBuilt: {json.dumps(sorted(used))}",
         "---",
         "",
-        f"# {DOCUMENT_TITLE[name]} of {Path(held.path).name}",
+        f"# {DOCUMENT_TITLE[name]} of {repository_name}",
         "",
         f"This repository's Story builds no {NOT_APPLICABLE_SUBJECT[name]}, so this document specifies none.",
         "What the Story builds:",
@@ -1233,9 +1328,7 @@ def not_applicable(run: StepRun) -> Completion:
         ),
         "",
     ]
-    path: Path = document_file(run, held, name)
-    path.write_text("\n".join(lines), encoding="utf-8")
-    return Completion(artifacts=(file_artifact(name, path),))
+    return "\n".join(lines)
 
 
 @script_step(UI_BUNDLES)
@@ -1425,6 +1518,63 @@ def built_line(item: Mapping[str, JsonValue], names: Mapping[str, str], matrix: 
     return f"{item_id}: {name}: {purpose}" if purpose else f"{item_id}: {name}"
 
 
+def story_contents(
+    documents: Sequence[Path],
+    context_file: Path,
+    title: str,
+    matrix: Matrix,
+    arch: Path,
+) -> dict[str, JsonValue]:
+    """End a Story's specification documents with their links, and state its Story document.
+
+    Args:
+        documents: Its contracts, data model and criteria.
+        context_file: Its repository context.
+        title: What its title says after its repository's name.
+        matrix: The matrix.
+        arch: The architecture root.
+
+    Returns:
+        The Story document (``story-document.schema.json``).
+
+    """
+    held: dict[str, JsonValue] = json_object(strict_json(context_file))
+    items: list[dict[str, JsonValue]] = objects(held["items"])
+    component: list[dict[str, JsonValue]] = objects(held[KEY_COMPONENT_DOCUMENTS])
+    for written in documents:
+        link_documents(written, component)
+    citations: list[JsonValue] = list(
+        dict.fromkeys(
+            value.strip()
+            for path in documents[:2]
+            for value in document(path, matrix, SPEC_FRONT_MATTER, arch)[0]
+            if value.strip()
+        ),
+    )
+    contracts, data_model, criteria = documents
+    used: list[JsonValue] = list(story_used_as_built(contracts, data_model, criteria))
+    names: dict[str, str] = {check_type(item[KEY_ID], str): check_type(item[KEY_ELEMENT], str) for item in items}
+    lines: list[str] = [
+        f"Repository: {held['repoPath']}",
+        "",
+        "What the Story builds:",
+        *(f"- {built_line(item, names, matrix)}" for item in items),
+        "",
+        *([USED_AS_BUILT_HEADING, *(f"- {entry}" for entry in used), ""] if used else []),
+        "Specifications:",
+        *(f"- {path}" for path in documents),
+        "",
+        "Architecture and design documents:",
+        *(f"- {found['path']}" for found in component),
+    ]
+    return {
+        "title": f"{Path(str(held['repoPath'])).name}: {title}",
+        "description": "\n".join(lines),
+        "decisionIds": citations,
+        "usedAsBuilt": used,
+    }
+
+
 @script_step(STORY_DOCUMENT_STEP)
 def story_document(run: StepRun) -> Completion:
     """Write the Story document of one repository from its reviewed spec documents.
@@ -1438,49 +1588,18 @@ def story_document(run: StepRun) -> Completion:
     """
     held: Repository = repository(run.inputs)
     documents: list[Path] = [run.inputs.file(name) for name in (SPEC, DATA_MODEL, CRITERIA)]
-    held_context: dict[str, JsonValue] = json_object(strict_json(run.inputs.file(CONTEXT)))
-    items: list[dict[str, JsonValue]] = objects(held_context["items"])
     dispatch: DispatchArguments = dispatch_arguments()
     matrix: Matrix = run.tools.portfolio_read(STORY_DOCUMENT_STEP, read_matrix, matrix_path(None, os.environ))
-    arch: Path = architecture_root(run)
-    component: list[dict[str, JsonValue]] = objects(held_context[KEY_COMPONENT_DOCUMENTS])
-    for written in documents:
-        link_documents(written, component)
-    citations: list[str] = list(
-        dict.fromkeys(
-            value.strip()
-            for path in documents[:2]
-            for value in document(path, matrix, SPEC_FRONT_MATTER, arch)[0]
-            if value.strip()
-        ),
-    )
-    used: list[JsonValue] = list(story_used_as_built(*documents))
     prd: dict[str, JsonValue] = json_object(run.context.args[dispatch.KEY_PRD])
-    names: dict[str, str] = {check_type(item[KEY_ID], str): check_type(item[KEY_ELEMENT], str) for item in items}
-    lines: list[str] = [
-        f"Repository: {held.path}",
-        "",
-        "What the Story builds:",
-        *(f"- {built_line(item, names, matrix)}" for item in items),
-        "",
-        *([USED_AS_BUILT_HEADING, *(f"- {entry}" for entry in used), ""] if used else []),
-        "Specifications:",
-        *(f"- {path}" for path in documents),
-        "",
-        "Architecture and design documents:",
-        *(f"- {document['path']}" for document in component),
-    ]
-    decisions: list[JsonValue] = list(citations)
-    path: Path = write_contract(
-        story_document_path(run.context.work, held.slug),
-        {
-            "title": f"{Path(held.path).name}: {prd.get(dispatch.PRD_TITLE) or run.bead}",
-            "description": "\n".join(lines),
-            "decisionIds": decisions,
-            "usedAsBuilt": used,
-        },
-        STORY_DOCUMENT_SCHEMA,
+    stated: dict[str, JsonValue] = story_contents(
+        documents,
+        run.inputs.file(CONTEXT),
+        str(prd.get(dispatch.PRD_TITLE) or run.bead),
+        matrix,
+        architecture_root(run),
     )
+    path: Path = write_contract(story_document_path(run.context.work, held.slug), stated, STORY_DOCUMENT_SCHEMA)
+    decisions: JsonValue = stated["decisionIds"]
     return Completion(artifacts=(file_artifact(STORY_DOCUMENT, path), value_artifact(DECISION_IDS, decisions)))
 
 

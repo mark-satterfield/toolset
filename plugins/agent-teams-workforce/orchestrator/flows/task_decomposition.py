@@ -35,7 +35,7 @@ import hierarchy
 import strictschema
 from bead_metadata import ARG_REQUIREMENT_IDS, KEY_ELAB_KEY, KEY_REQUIREMENT_IDS
 from matrixstore import Matrix, matrix_path, read_matrix
-from matrixtasks import TaskBead, WorkBatch, tasks_of, work_batch
+from matrixtasks import WorkBatch, tasks_of, work_batch
 from typeguard import CollectionCheckStrategy, check_type
 
 from orchestrator.core import step_journal
@@ -107,7 +107,7 @@ from orchestrator.flows.elaboration_files import (
 from orchestrator.flows.elaboration_support import TASK_DECOMPOSITION_PHASE, enter_phase
 from orchestrator.flows.producers import producer_candidates
 from orchestrator.flows.repo_scoping import BuildContext, build_context, item_stacks
-from orchestrator.flows.spec_authoring import design_system, items_by_story
+from orchestrator.flows.spec_authoring import StoryPlan, design_system, items_by_story
 
 # isort: split
 # The journal modules put the pipeline-contracts scripts directory on sys.path.
@@ -177,8 +177,13 @@ def task_facts(bead: beadgraph.Bead) -> dict[str, JsonValue]:
     }
 
 
-def _write_context(run: StepRun, held: Repository, existing: list[JsonValue]) -> Path:
-    """Write the task context file of one repository's Story (``task-context.schema.json``).
+def story_task_context(
+    story: StoryPlan,
+    graph: beadgraph.Graph,
+    journals: Path,
+    existing: list[JsonValue],
+) -> dict[str, JsonValue]:
+    """State what a Story's Tasks are decomposed from (``task-context.schema.json``).
 
     The file holds the Tasks that exist, by id and without their descriptions; each stack the
     Story builds in with the entries it builds there, for the decomposer's own ``atw-matrix
@@ -188,6 +193,44 @@ def _write_context(run: StepRun, held: Repository, existing: list[JsonValue]) ->
     read of the tracker and the matrix this step makes, so the decomposer runs no command per
     stack.
 
+    Args:
+        story: The Story.
+        graph: The tracker.
+        journals: The step journals' folder.
+        existing: The Tasks that exist.
+
+    Returns:
+        The context.
+
+    """
+    built: list[JsonValue] = story.items
+    stacks: dict[EntryId, list[EntryId]] = item_stacks(story.matrix, built)
+    depended: BuildContext = build_context(story.matrix, built, items_by_story(story.every_build))
+    upstream: set[str] = {
+        check_type(dependency["stack"], str)
+        for dependency in depended["dependsOn"]
+        if isinstance(dependency.get("stack"), str)
+    }
+    candidates: list[JsonValue] = producer_candidates(graph, story.matrix, set(stacks) | upstream, journals)
+    asked: list[str] = list(dict.fromkeys([*stacks, *sorted(upstream)]))
+    open_work: WorkBatch | None = None
+    if asked:
+        open_work = work_batch(story.matrix, tasks_of(graph), asked, story.epic)
+    return {
+        "epic": story.epic,
+        "repoPath": story.path,
+        "slug": story.slug,
+        "stacks": [{"stack": stack, "entries": list(entries)} for stack, entries in stacks.items()],
+        "existingTasks": existing,
+        "dependsOn": [json_object(dependency) for dependency in depended["dependsOn"]],
+        "producerCandidates": candidates,
+        **({} if open_work is None else {"openWork": json_object(open_work)}),
+    }
+
+
+def _write_context(run: StepRun, held: Repository, existing: list[JsonValue]) -> Path:
+    """Write the task context file of one repository's Story, from one read of beads and the matrix.
+
     Returns:
         The file.
 
@@ -195,41 +238,18 @@ def _write_context(run: StepRun, held: Repository, existing: list[JsonValue]) ->
     every: dict[str, JsonValue] = json_object(
         run.tools.portfolio(TASK_CONTEXT, hierarchy.story_builds, span_files(run.inputs)),
     )
-    built: list[JsonValue] = [item for item in every.values() if json_object(item)["slug"] == held.slug]
     matrix: Matrix = run.tools.portfolio_read(TASK_CONTEXT, read_matrix, matrix_path(None, os.environ))
-    stacks: dict[EntryId, list[EntryId]] = run.tools.portfolio(TASK_CONTEXT, item_stacks, matrix, built)
-    depended: BuildContext = run.tools.portfolio(TASK_CONTEXT, build_context, matrix, built, items_by_story(every))
-    upstream: set[str] = {
-        check_type(dependency["stack"], str)
-        for dependency in depended["dependsOn"]
-        if isinstance(dependency.get("stack"), str)
-    }
     graph: beadgraph.Graph = run.tools.portfolio_read(TASK_CONTEXT, beadgraph.load, control_repository())
-    candidates: list[JsonValue] = producer_candidates(
+    story: StoryPlan = StoryPlan(str(run.bead), held.path, held.slug, held.frontend, matrix, every)
+    stated: dict[str, JsonValue] = run.tools.portfolio(
+        TASK_CONTEXT,
+        story_task_context,
+        story,
         graph,
-        matrix,
-        set(stacks) | upstream,
         run.journal_path.parent,
+        existing,
     )
-    asked: list[str] = list(dict.fromkeys([*stacks, *sorted(upstream)]))
-    open_work: WorkBatch | None = None
-    if asked:
-        held_tasks: list[TaskBead] = run.tools.portfolio_read(TASK_CONTEXT, tasks_of, graph)
-        open_work = run.tools.portfolio_read(TASK_CONTEXT, work_batch, matrix, held_tasks, asked, str(run.bead))
-    return write_contract(
-        task_context_path(run.context.work, held.slug),
-        {
-            "epic": str(run.bead),
-            "repoPath": held.path,
-            "slug": held.slug,
-            "stacks": [{"stack": stack, "entries": list(entries)} for stack, entries in stacks.items()],
-            "existingTasks": existing,
-            "dependsOn": [json_object(dependency) for dependency in depended["dependsOn"]],
-            "producerCandidates": candidates,
-            **({} if open_work is None else {"openWork": json_object(open_work)}),
-        },
-        TASK_CONTEXT_SCHEMA,
-    )
+    return write_contract(task_context_path(run.context.work, held.slug), stated, TASK_CONTEXT_SCHEMA)
 
 
 needs_params(TASK_CONTEXT, TASK_WRITE)

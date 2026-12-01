@@ -54,8 +54,12 @@ def _done_files(journal: Journal) -> dict[str, str]:
     }
 
 
-def _on_disk(work: Path, slug: str) -> dict[str, str]:
-    """Name the producer Story's files where its Epic's elaboration writes them.
+def on_disk(work: Path, slug: str) -> dict[str, str]:
+    """Name a Story's files in the folder they are written in.
+
+    Args:
+        work: The folder; an elaborated Story's is its Epic's work folder.
+        slug: The Story's slug.
 
     Returns:
         Each required file (:data:`REQUIRED`) by its artifact name.
@@ -140,7 +144,7 @@ def story_source(
     if not slug:
         return f"producer Story {story.id} has no elaboration key"
     recorded: dict[str, str] = _journal_files(directory, story, epic)
-    disk: dict[str, str] = _on_disk(artifacts / epic.id, slug)
+    disk: dict[str, str] = on_disk(artifacts / epic.id, slug)
     files: dict[str, str] = {name: recorded[name] if _usable(recorded.get(name)) else disk[name] for name in REQUIRED}
     absent: list[str] = [name for name in REQUIRED if not _usable(files[name])]
     if absent:
