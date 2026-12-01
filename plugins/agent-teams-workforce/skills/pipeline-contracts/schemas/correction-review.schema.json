@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "agent-teams-workforce/skills/pipeline-contracts/schemas/correction-review.schema.json",
+  "title": "Correction review",
+  "description": "The one independent review of a correction's text. orchestrator/flows/correction_review.py checks it and decides what its findings mean.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "findings",
+    "summary"
+  ],
+  "properties": {
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "place",
+          "text",
+          "problem",
+          "doneWhen",
+          "contradictsAuthority"
+        ],
+        "properties": {
+          "place": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "The place the finding is on."
+          },
+          "text": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "The faulty text, copied exactly from the place's proposed text. It must be gone once the finding is corrected."
+          },
+          "problem": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "doneWhen": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "contradictsAuthority": {
+            "type": "boolean",
+            "description": "Whether this text says something its authority (the design facts, or the record's authority) contradicts."
+          }
+        }
+      }
+    },
+    "summary": {
+      "type": "string",
+      "pattern": "\\S"
+    }
+  }
+}

@@ -64,6 +64,21 @@ Review every file the correction changed or created, and account for every file 
 A built view is matched only when you compared it view by view and every element it shows
 reads the same in the effective version.
 
+## Reviewing the text of a correction
+
+When the output schema is pipeline-contracts' `schemas/correction-review.schema.json`, this is the
+whole assignment: write exactly the shape that schema defines, and no other fields. The `elaboration-correction` flow hands you the correction problem, the places
+file, the text (the exact edits) and the design decision, which is the authority. The edits are not applied: read each place's
+`original` with them. This is the only review.
+
+Check only that the edits say what the authority says, that they change nothing else, and that
+each proof that a place is already correct holds. Report a defect only in the proposed text. `text` is
+copied exactly from the place's proposed text, which is its original after the edits. Quote only the
+faulty words: they must be gone once the finding is corrected. If something is missing, quote the
+sentence that must change to state it. Set `contradictsAuthority` to true only when the quoted text
+says something its authority contradicts. Such a finding that stays open stops the correction. Any
+other finding that stays open is recorded. Return an empty `findings` list when there is no defect.
+
 ## What you return
 
 Return the result in the output schema the brief carries (artifact-handoff's

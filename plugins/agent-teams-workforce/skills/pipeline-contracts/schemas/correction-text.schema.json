@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "agent-teams-workforce/skills/pipeline-contracts/schemas/correction-text.schema.json",
+  "title": "Correction text",
+  "description": "The exact edits one correction makes, prepared and not applied. The documents' author writes it for the elaboration-correction flow; orchestrator/flows/correction_text.py checks it, and correction.apply is its only reader that changes a document.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "changes",
+    "newDocuments",
+    "alreadyCorrect",
+    "summary"
+  ],
+  "properties": {
+    "changes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "place",
+          "oldText",
+          "newText"
+        ],
+        "properties": {
+          "place": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "A place from the places file."
+          },
+          "oldText": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "Text found exactly once in the place's original."
+          },
+          "newText": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "What replaces it. To add text, repeat oldText and add to it."
+          }
+        }
+      },
+      "description": "The edits of existing places (a place with a `before`). Each oldText is in the place's original exactly once and differs from its newText. No two edits overlap. An edit also changes each of the place's `paths`, so write it once. No edited place may keep the wrong text. A correction keeps the id of every criterion, every lifecycle_state line, and the JSON form of a place that is JSON. An edited specification document passes its own check (atw-spec-check) whenever its original does."
+    },
+    "newDocuments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "place",
+          "content"
+        ],
+        "properties": {
+          "place": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "A place from the places file whose `before` is null."
+          },
+          "content": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "The whole document."
+          }
+        }
+      },
+      "description": "One row for each place whose `before` is null. No other place takes one."
+    },
+    "alreadyCorrect": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "place",
+          "text"
+        ],
+        "properties": {
+          "place": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "A place from the places file that needs no change."
+          },
+          "text": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "Exact text of its original that proves it."
+          }
+        }
+      },
+      "description": "Give every place either its edits or one alreadyCorrect proof, never both. A place with mustChange needs edits."
+    },
+    "summary": {
+      "type": "string",
+      "pattern": "\\S"
+    }
+  }
+}

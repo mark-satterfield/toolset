@@ -629,6 +629,144 @@
       ]
     },
     {
+      "checker": "correction design",
+      "output": "the architect's correction design",
+      "agents": [
+        "aws-solutions-architect"
+      ],
+      "functions": [
+        "orchestrator/flows/correction_design.py#design_check",
+        "orchestrator/flows/correction_design.py#design_check.check",
+        "orchestrator/flows/correction_design.py#_unquoted",
+        "orchestrator/flows/correction_design.py#_unknown"
+      ],
+      "rules": [
+        {
+          "id": "homes",
+          "enforced": "is no document a correction may write",
+          "home": "agents/aws-solutions-architect.md",
+          "stated": "Every home is a Markdown document under"
+        },
+        {
+          "id": "quotes",
+          "enforced": "does not hold this exact text",
+          "home": "agents/aws-solutions-architect.md",
+          "stated": "Copy every quote"
+        },
+        {
+          "id": "added-elements",
+          "enforced": "is already in the matrix, so it is no added element",
+          "home": "agents/aws-solutions-architect.md",
+          "stated": "names each element that is not in the matrix"
+        },
+        {
+          "id": "known-entries",
+          "enforced": "is in neither the matrix nor addedElements",
+          "home": "agents/aws-solutions-architect.md",
+          "stated": "entry or one of `addedElements`"
+        },
+        {
+          "id": "decided-or-refused",
+          "enforced": "state the facts or where they are already stated",
+          "home": "agents/aws-solutions-architect.md",
+          "stated": "Then the other lists are empty"
+        }
+      ]
+    },
+    {
+      "checker": "correction text",
+      "output": "the exact edits of a correction",
+      "agents": [
+        "architecture-maintainer",
+        "api-specification-author",
+        "data-model-specification-author"
+      ],
+      "functions": [
+        "orchestrator/flows/correction_text.py#text_check",
+        "orchestrator/flows/correction_text.py#text_check.check",
+        "orchestrator/flows/correction_text.py#replaced",
+        "orchestrator/flows/correction_text.py#proposed",
+        "orchestrator/flows/correction_text.py#_uncovered",
+        "orchestrator/flows/correction_text.py#_broken"
+      ],
+      "rules": [
+        {
+          "id": "one-match",
+          "enforced": "each oldText is found exactly once",
+          "home": "skills/pipeline-contracts/schemas/correction-text.schema.json",
+          "stated": "is in the place's original exactly once and differs"
+        },
+        {
+          "id": "no-overlap",
+          "enforced": "two changes overlap",
+          "home": "skills/pipeline-contracts/schemas/correction-text.schema.json",
+          "stated": "No two edits overlap"
+        },
+        {
+          "id": "place-kind",
+          "enforced": "a change names a place that exists",
+          "home": "skills/pipeline-contracts/schemas/correction-text.schema.json",
+          "stated": "One row for each place whose `before` is null"
+        },
+        {
+          "id": "coverage",
+          "enforced": "needs either its edits or one proof",
+          "home": "skills/pipeline-contracts/schemas/correction-text.schema.json",
+          "stated": "Give every place either its edits or one alreadyCorrect proof"
+        },
+        {
+          "id": "must-change",
+          "enforced": "cannot be already correct",
+          "home": "skills/pipeline-contracts/schemas/correction-text.schema.json",
+          "stated": "A place with mustChange needs edits"
+        },
+        {
+          "id": "wrong-text-gone",
+          "enforced": "still holds the wrong text",
+          "home": "skills/pipeline-contracts/schemas/correction-text.schema.json",
+          "stated": "No edited place may keep the wrong text"
+        },
+        {
+          "id": "criterion-ids",
+          "enforced": "a correction keeps the id of every criterion",
+          "home": "skills/pipeline-contracts/schemas/correction-text.schema.json",
+          "stated": "A correction keeps the id of every criterion"
+        },
+        {
+          "id": "lifecycle-state",
+          "enforced": "its lifecycle_state must stay as it is",
+          "home": "skills/pipeline-contracts/schemas/correction-text.schema.json",
+          "stated": "every lifecycle_state line"
+        },
+        {
+          "id": "json",
+          "enforced": "it must stay a JSON document",
+          "home": "skills/pipeline-contracts/schemas/correction-text.schema.json",
+          "stated": "the JSON form of a place that is JSON"
+        }
+      ]
+    },
+    {
+      "checker": "correction review",
+      "output": "the review of a correction's text",
+      "agents": [
+        "architecture-conformance-reviewer",
+        "spec-reviewer"
+      ],
+      "functions": [
+        "orchestrator/flows/correction_review.py#review_check",
+        "orchestrator/flows/correction_review.py#review_check.check"
+      ],
+      "rules": [
+        {
+          "id": "quoted",
+          "enforced": "its proposed text does not hold",
+          "home": "skills/pipeline-contracts/schemas/correction-review.schema.json",
+          "stated": "copied exactly from the place's proposed text"
+        }
+      ]
+    },
+    {
       "checker": "cross-Story Task dependencies",
       "output": "the mapper's cross-Story dependency file",
       "agents": [

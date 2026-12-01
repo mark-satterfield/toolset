@@ -1,0 +1,165 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "agent-teams-workforce/skills/pipeline-contracts/schemas/correction-design.schema.json",
+  "title": "Correction design",
+  "description": "The design facts one correction record needs. aws-solutions-architect writes it for the elaboration-correction flow; orchestrator/flows/correction_design.py checks it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "facts",
+    "alreadyStated",
+    "addedElements",
+    "refused"
+  ],
+  "properties": {
+    "facts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "statement",
+          "document",
+          "heading",
+          "matrixId",
+          "sources",
+          "options"
+        ],
+        "properties": {
+          "statement": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "The one decided fact, complete and exact."
+          },
+          "document": {
+            "type": "string",
+            "pattern": "^/",
+            "description": "Absolute path of the fact's one home: a Markdown document under arc42 (never section 2) or detailed."
+          },
+          "heading": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "The heading line the fact belongs under, exactly as it reads, or the new one to add."
+          },
+          "matrixId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "\\S",
+            "description": "The matrix entry the fact describes, or one of addedElements; null when it describes no entry."
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/source"
+            },
+            "minItems": 1
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "option",
+                "chosen",
+                "reason"
+              ],
+              "properties": {
+                "option": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "chosen": {
+                  "type": "boolean"
+                },
+                "reason": {
+                  "type": "string",
+                  "pattern": "\\S"
+                }
+              }
+            },
+            "description": "Every option considered, with the one chosen; empty when there was no choice."
+          }
+        }
+      },
+      "description": "Each decided fact that no document states, or that one states wrongly."
+    },
+    "alreadyStated": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/source"
+      },
+      "description": "The exact approved text that already states what was asked for."
+    },
+    "addedElements": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "stack",
+          "reason"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "The new matrix entry's id, such as component:example."
+          },
+          "kind": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "name": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "stack": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "The id of the stack that holds it: a matrix entry or one of addedElements."
+          },
+          "reason": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        }
+      },
+      "description": "Each element the facts add to the design; empty when they describe only existing entries."
+    },
+    "refused": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "\\S",
+      "description": "Why this must not be decided here, for example because only the owner's requirements can settle it; null otherwise."
+    }
+  },
+  "$defs": {
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "text"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "pattern": "^/"
+        },
+        "text": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "Text copied exactly from the file."
+        }
+      }
+    }
+  }
+}

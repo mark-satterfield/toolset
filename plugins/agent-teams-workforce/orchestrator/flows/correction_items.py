@@ -37,7 +37,7 @@ from orchestrator.core import corrections, step_journal
 from orchestrator.core.correction_owner import Owners, started_epic
 from orchestrator.core.io import JsonValue, json_object
 from orchestrator.core.tools import Tools
-from orchestrator.flows.correction_state import facts_of
+from orchestrator.flows.correction_state import facts_of, left_inputs
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -161,7 +161,7 @@ def _last_started(record: corrections.Correction) -> str:
     return max((step.get("started", "") for step in steps), default="")
 
 
-def overspent(runs: Path, paths: Sequence[str], detail: str) -> Path | None:
+def overspent(runs: Path, paths: Sequence[str], detail: str, tools: Tools) -> Path | None:
     """Fail the attempt that was running when the driver stopped a dispatch for its spend.
 
     A dispatch runs its records one after another, so the attempt that was running is the
@@ -171,6 +171,7 @@ def overspent(runs: Path, paths: Sequence[str], detail: str) -> Path | None:
         runs: The folder that holds the step journals' folder.
         paths: The records the dispatch named. One that cannot be read is left as it is.
         detail: What the attempt spent.
+        tools: The command boundary.
 
     Returns:
         Its record's file; None when no attempt had started a step.
@@ -183,7 +184,7 @@ def overspent(runs: Path, paths: Sequence[str], detail: str) -> Path | None:
     running: Path | None = max(started, key=lambda path: started[path], default=None)
     if running is None or not started[running]:
         return None
-    corrections.finish(running, "failed", detail)
+    corrections.finish(running, "failed", detail, left=left_inputs(running, tools, STAGE))
     return running
 
 
@@ -192,7 +193,8 @@ def _answer(command: str, runs: Path) -> object:
         return {"released": [str(path) for path in corrections.release(runs)]}
     if command == OVERSPENT:
         stopped: Overspent = check_type(json.load(sys.stdin), Overspent)
-        failed: Path | None = overspent(runs, stopped["paths"], stopped["detail"])
+        with tempfile.TemporaryDirectory() as evidence:
+            failed: Path | None = overspent(runs, stopped["paths"], stopped["detail"], Tools(Path(evidence)))
         return {"failed": None if failed is None else str(failed)}
     records: list[dict[str, JsonValue]] = check_type(
         json.load(sys.stdin),

@@ -378,6 +378,57 @@
       ]
     },
     {
+      "output": "correction design",
+      "agents": [
+        "aws-solutions-architect"
+      ],
+      "schema": "skills/pipeline-contracts/schemas/correction-design.schema.json",
+      "pointer": "file",
+      "code": "orchestrator/flows/correction_design.py",
+      "anchors": [
+        "DESIGN_SCHEMA",
+        "@REGISTRY.agent_step(ARCHITECT)"
+      ],
+      "launches": [
+        "architect"
+      ]
+    },
+    {
+      "output": "correction text",
+      "agents": [
+        "architecture-maintainer",
+        "api-specification-author",
+        "data-model-specification-author"
+      ],
+      "schema": "skills/pipeline-contracts/schemas/correction-text.schema.json",
+      "pointer": "file",
+      "code": "orchestrator/flows/correction_review.py",
+      "anchors": [
+        "validate=text_check(",
+        "@REGISTRY.agent_step(MAINTAINER, AUTHOR_CONTRACTS, AUTHOR_DATA_MODEL)"
+      ],
+      "launches": [
+        "author"
+      ]
+    },
+    {
+      "output": "correction review",
+      "agents": [
+        "architecture-conformance-reviewer",
+        "spec-reviewer"
+      ],
+      "schema": "skills/pipeline-contracts/schemas/correction-review.schema.json",
+      "pointer": "file",
+      "code": "orchestrator/flows/correction_review.py",
+      "anchors": [
+        "REVIEW_SCHEMA",
+        "@REGISTRY.agent_step(DESIGN_REVIEWER, REVIEWER)"
+      ],
+      "launches": [
+        "reviewer"
+      ]
+    },
+    {
       "output": "cross-Story Task dependencies",
       "agents": [
         "task-dependency-mapper"

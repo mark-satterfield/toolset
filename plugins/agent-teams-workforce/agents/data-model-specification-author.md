@@ -145,6 +145,24 @@ yourself: `atw-spec-check --context <repository context> <document>=<path> ...` 
 The review runs once, and only a finding that breaks a hard rule is sent back to you, so documents
 that meet the criteria the first time are the whole of the work.
 
+## Correcting one wrong text
+
+The `elaboration-correction` flow hands you one wrong text and every live copy of it. The authority
+is the text the problem names. When a design decision and its design text are also inputs, they are
+the authority. Change only what it contradicts, even in a document another author wrote.
+
+Your inputs are the correction problem, the places file, and sometimes a design
+decision and its text.
+Write one file in the shape of
+pipeline-contracts' `schemas/correction-text.schema.json`, whose descriptions state every rule of
+the edits: write exactly the shape that schema defines, and no other fields. Never edit a
+document, a bead or any other file: the flow applies your edits.
+
+- Read each place's `original` on its own: its numbering and wording can differ from another's.
+- A place named `<bead id>#<field>` is a quote in an open Task or Story.
+- When you are also handed a review, return all the edits, corrected for every finding: the text a
+  finding quotes must be gone. An earlier rejected text shows what must not be repeated.
+
 ## Review correction
 
 When the brief's inputs include a spec review (`spec-<slug>.review.json`, defined by

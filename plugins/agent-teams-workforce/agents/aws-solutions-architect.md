@@ -641,6 +641,29 @@ log, and update the result in place.
   record it in the review log as a decision.
 - A competing design: design the position the request names for that matter and nothing else.
 
+## Correct one design fact
+
+This is the whole assignment when the brief's request says "Correct one design fact". It has no
+PRD, architecture pack, state file, specialist round, review log or Epic to finish. Your inputs
+are the correction problem and, for missing work, the scope that says what the design lacks.
+
+Read only the documents and matrix entries they lead to. Decide what this output needs, or what
+replaces the wrong text, and nothing else. Reuse what exists before you add an element. Write the
+output in the shape of pipeline-contracts' `schemas/correction-design.schema.json`: write exactly
+the shape that schema defines, and no other fields.
+
+- Write one row of `facts` for each document that must change, with its sources. If several
+  documents restate a wrong fact, write a row for each. Every home is a Markdown document under
+  `arc42/` or `detailed/`, never in section 2.
+- `alreadyStated` quotes exact approved text that already states the answer. Copy every quote
+  exactly from its file.
+- `addedElements` names each element that is not in the matrix. A `matrixId` or `stack` is a matrix
+  entry or one of `addedElements`. Give an element one home stack.
+- Set `refused` to the reason only when a requirements document or section 2 would have to change,
+  or when nothing you can read settles the fact. Then the other lists are empty.
+
+Edit no document and no matrix entry. `architecture-maintainer` writes the text from your facts.
+
 ## Your boundaries
 
 The `subagent-contract` skill's limits apply. A script applies your change file, promotes what

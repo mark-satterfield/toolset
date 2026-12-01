@@ -23,7 +23,7 @@ from typeguard import check_type
 from orchestrator.core import corrections
 from orchestrator.core.agents import strict_json
 from orchestrator.core.handback_contract import OTHER_CAUSE
-from orchestrator.core.io import JsonValue, json_object, write_json
+from orchestrator.core.io import JsonValue, json_object
 from orchestrator.core.journal_steps import (
     AgentLaunch,
     Completion,
@@ -40,11 +40,13 @@ from orchestrator.flows.correction_state import (
     APPLY,
     DESIGN,
     PLAN,
+    PROBLEM,
     REGISTRY,
     RESOLVE,
     SPECIFICATION,
     TASKS,
     attempt_artifact,
+    problem_file,
     read_facts,
     record_file,
     runs_folder,
@@ -65,7 +67,6 @@ SCOPE_SCHEMA: Final[Path] = (
     Path(__file__).resolve().parents[2] / "skills" / "pipeline-contracts" / "schemas" / "correction-scope.schema.json"
 )
 SCOPE: Final = "correction scope"
-PROBLEM: Final = "correction problem"
 JOURNALS: Final = "step-journals"
 
 type PlanName = Literal["edge", "text", "specified", "unspecified"]
@@ -304,33 +305,6 @@ def planned_from(scope: Cited, provider: str | None, path: Path) -> tuple[Plan, 
     return {**plan, "plan": "unspecified"}, [*design, SPECIFICATION, TASKS, APPLY]
 
 
-def _problem(run: StepRun, record: Correction) -> Path:
-    """Write what the mapper works from: the problem, and the relevant inputs its attempt started with.
-
-    The record itself changes with every attempt and every time the problem is found again. This
-    file changes only with the problem and its relevant inputs, so a new attempt on unchanged
-    inputs takes the scope the session already wrote.
-
-    Returns:
-        The file.
-
-    """
-    need: dict[str, JsonValue] = {
-        name: value for name, value in json_object(record["need"]).items() if name != "evidence"
-    }
-    attempt: corrections.Attempt = record["attempts"][-1]
-    stated: dict[str, JsonValue] = json_object({
-        "kind": record["kind"],
-        "key": record["key"],
-        "need": need,
-        "waiting": attempt["tasks"],
-        "inputs": attempt["inputs"],
-    })
-    path: Path = work_folder(run) / "problem.json"
-    write_json(path, stated)
-    return path
-
-
 @REGISTRY.agent_step(MAPPER)
 def mapper(run: StepRun) -> AgentLaunch:
     """Build the session that finds what already exists for a record's output.
@@ -363,5 +337,5 @@ def mapper(run: StepRun) -> AgentLaunch:
         outcome="What already exists for the output this correction record needs.",
         accept=accept,
         request=f"Find what already exists for the missing output. The whole record, with its evidence, is {path}",
-        files=((PROBLEM, _problem(run, record)),),
+        files=((PROBLEM, problem_file(run, record)),),
     )

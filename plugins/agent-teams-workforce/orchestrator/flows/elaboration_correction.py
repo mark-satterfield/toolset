@@ -39,8 +39,12 @@ from orchestrator.core.journal_run import JournalRunner, open_journal, unhandled
 from orchestrator.core.journal_steps import stage_of
 from orchestrator.core.models import StepError
 from orchestrator.core.tools import Tools
-from orchestrator.flows import correction_resolve  # ruff: ignore[unused-import] - Registers its steps.
-from orchestrator.flows.correction_state import APPLY, ATTEMPT, REGISTRY, RESOLVE, read_facts
+from orchestrator.flows import (  # ruff: ignore[unused-import] - They register their steps.
+    correction_design,
+    correction_resolve,
+    correction_specification,
+)
+from orchestrator.flows.correction_state import APPLY, ATTEMPT, REGISTRY, RESOLVE, left_inputs, read_facts
 from orchestrator.flows.deploy_support import handback
 
 if TYPE_CHECKING:
@@ -208,7 +212,8 @@ def _failed(context: RunContext, path: Path, exc: Exception, sessions: int) -> O
     detail: str = f"{failure['stage']}: {exc}"
     if not uses_attempt(failure, _journal(context, path)):
         return {"record": path.stem, "outcome": "unfinished", "detail": detail, "failure": failure}
-    corrections.finish(path, "failed", detail)
+    tools: Tools = Tools(_journal(context, path).parent / correction_owner.WORK_FOLDER / "evidence" / "failed")
+    corrections.finish(path, "failed", detail, left=left_inputs(path, tools, STAGE))
     entry = finding(
         context.bead,
         context.bead,
