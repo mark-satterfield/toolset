@@ -308,22 +308,34 @@ elaboration, which may write the missing work itself.
 
 A passing suite does not prove that a Task has what it needs, so missing work that is reported is
 diagnosed the same way before the build goes on (`build_reported.py`). A report is a prerequisite
-the latest implementers or the refactoring return in `prerequisites`, or a blocking contract finding, in a code, CDS or
-final review, that names no exact wrong text. `build:green-check`, `build:code-reviewed`,
+any session that changes files returns in `prerequisites` (for the implementers and the refactoring,
+the latest ones), or a blocking contract finding, in a code, CDS or final review, that names no exact
+wrong text. `build:green-check`, `build:code-reviewed`,
 `build:audit-reviewed` and `build:final-review-checked` take the reports. The refactoring's is taken by
 a second `build:refactor-check` step, after the suite is judged and any restoration is done. When
 the Task lacks work it depends on, that work is brought in first. The refactoring's report is then
-taken again, because the refactoring does not run again. After any other report, the implementers
-or the review that reported it run again. What
-the diagnosis records holds the Task at `build:correction-ready`. Afterwards the implementers
+taken again, because the refactoring does not run again. After the implementers' or a review's
+report, the implementers or the review that reported it run again.
+
+The other sessions are the documentation writers, the commit hook fixer, the correction of the
+repository's declarations, the package upgrade and the release correction. The final suite
+(`build:final-suite`, `build:final-suite-checked`) takes what they report before its own review and
+suite. `build:commit` commits nothing while one of them has reported something since the latest
+final suite: the final suite runs first, then the commit. Once the Task is being released,
+`build:release-checks` takes it, after it commits any correction and before it tests. Such a report
+is taken once (`reportTaken`), except one that holds the Task. Where nothing is reported, no
+session, review or suite is added.
+
+What the diagnosis records holds the Task at `build:correction-ready`. Afterwards the implementers
 continue, or the suite and the review that reported it run again; the suite, the code review and the
-final review follow a refactoring's report. A diagnosis says that nothing is missing with route
-`prerequisites` and no producers. It goes once to the implementers who reported; after a
-refactoring's report the build goes on, and a review's finding is carried. One that says work is missing but
-leaves nothing to wait for is a finding and holds the Task until an input changes. A report is
+final review follow a refactoring's report, and those and then the final suite follow a report the
+final suite takes. After a report the release checks take, they run again. A diagnosis says that
+nothing is missing with route `prerequisites` and no producers. It goes once to the implementers who reported; after the report of
+the refactoring or another session the build goes on, and a review's finding is carried. One that
+says work is missing but leaves nothing to wait for is a finding and holds the Task until an input changes. A report is
 diagnosed once for the Task's inputs and what it names (the repositories, or the review's
-findings), not for each work tree. What the implementers had diagnosed is not diagnosed again
-when the refactoring reports it.
+findings), not for each work tree. What one session had diagnosed is not diagnosed again
+when another session reports it.
 
 The suite runs again after a diagnosis only when something the failing tests depend on changed: the
 repository's declarations or specification text corrected, a prerequisite Task finished, or the

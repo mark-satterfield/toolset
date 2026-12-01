@@ -90,8 +90,9 @@ behavior needs and this Task does not build. When no code provides it, never bui
 repository or another, and invent no local substitute. Report it in `prerequisites`, finish
 everything that does not need it, and report the real suite result. The build diagnoses each report
 even when the suite passes. When work is missing, the elaboration lane adds the Task that builds
-it, and this Task waits. Its implementers then build what needed it; when only the refactoring
-reported it, the Task is reviewed again and they correct what those reviews find. Report it again in
+it, and this Task waits. Its implementers then build what needed it. When only another session
+reported it, such as the refactoring, the Task is reviewed again and they correct what those reviews
+find; during a release, the release checks run again. Report it again in
 each later result while it is still missing. An unavailable external authority or
 library publication is an explicit blocking fact too.
 

@@ -5,9 +5,9 @@ The suite runs again only after something its failing tests depend on changed
 the elaboration lane (``build_corrections``), and the Task waits for them at
 ``build:correction-ready`` (``build_correction_wait``). A failure goes to the implementers, once,
 only when its diagnosis leaves something this Task can change. Otherwise the Task is held, with no
-failure. The same failure on unchanged inputs is never diagnosed again. Missing work that
-implementers, the refactoring or reviewers report (``build_reported``) is diagnosed the same way,
-also when the suite passes (:func:`reported`).
+failure. The same failure on unchanged inputs is never diagnosed again. Missing work that a review
+or any session that changes files reports (``build_reported``) is diagnosed the same way, also when
+the suite passes (:func:`reported`).
 """
 
 from __future__ import annotations
@@ -282,8 +282,14 @@ def diagnosed(run: StepRun) -> Completion:
     diagnosis: dict[str, JsonValue] = artifact_document(run, "prerequisiteDiagnosis")
     fingerprint: str = check_type(run.params()["fingerprint"], str)
     applied: Completion = _apply(run, diagnosis, again)
+    held: bool = any(artifact["name"] == build_prerequisite_round.HELD for artifact in applied.artifacts)
+    taken: bool = again in build_reported.OTHERS and not held
     return Completion(
-        artifacts=(value_artifact(build_prerequisite_round.FINGERPRINT, fingerprint), *applied.artifacts),
+        artifacts=(
+            value_artifact(build_prerequisite_round.FINGERPRINT, fingerprint),
+            *((value_artifact(build_reported.TAKEN, again),) if taken else ()),
+            *applied.artifacts,
+        ),
         add=applied.add,
         again=applied.again,
     )

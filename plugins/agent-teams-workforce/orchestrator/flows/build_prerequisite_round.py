@@ -209,8 +209,8 @@ def hand_off(
     it; with none selected yet, the implementation lead selects them first. In the Red phase
     (before any implementer is selected) the build continues to its own implementer selection.
     A failing baseline setup goes back to the baseline, which measures the baseline without it.
-    Implementers who reported missing work continue with the diagnosis; after a refactoring's report the
-    build goes on, and a review's finding is carried.
+    Implementers who reported missing work continue with the diagnosis; after the report of the
+    refactoring or another session the build goes on, and a review's finding is carried.
 
     Args:
         run: The current build step.

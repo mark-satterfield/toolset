@@ -9,7 +9,8 @@ Task closes only on proof (``release_proof``). Its steps:
   nothing a sibling Task does is touched.
 - ``build:release-version`` and ``build:release-version-checked``: one session applies the
   project's version rules; the script checks its result against the live registry and commits it.
-- ``build:release-checks``: the package's test suite and the deterministic checks on that tree.
+- ``build:release-checks``: the package's test suite and the deterministic checks on that tree,
+  once the missing work the release's sessions report is diagnosed.
 - ``build:release-pull-request`` and ``build:release-merge-wait``: the pull request through the
   project's command. An open one gives the build slot back (:func:`waiting`).
 - ``build:release-publish``: the merged revision is tested and published (``release_publish``).
@@ -39,7 +40,16 @@ from orchestrator.core.handback_contract import (
 from orchestrator.core.io import JsonValue, json_object
 from orchestrator.core.journal_steps import Completion, StepGroup, StepRun, value_artifact
 from orchestrator.core.models import StepError
-from orchestrator.flows import build_checks, build_hooks, build_integrate, build_integration, build_tree, release_proof
+from orchestrator.flows import (
+    build_checks,
+    build_hooks,
+    build_integrate,
+    build_integration,
+    build_prerequisites,
+    build_reported,
+    build_tree,
+    release_proof,
+)
 from orchestrator.flows.build_sessions import OutputContract, latest, reasoned
 from orchestrator.flows.build_state import (
     CONTRACTS,
@@ -71,7 +81,7 @@ BRANCH_STAGE: Final = "build:release-branch"
 INTEGRATE_STAGE: Final = "build:release-integrate"
 VERSION_STAGE: Final = "build:release-version"
 VERSION_CHECKED_STAGE: Final = "build:release-version-checked"
-CHECKS_STAGE: Final = "build:release-checks"
+CHECKS_STAGE: Final = build_reported.RELEASE_CHECKS
 CORRECT_STAGE: Final = "build:release-correct"
 CORRECT_WORK_STAGE: Final = "build:release-correct-work"
 PULL_REQUEST_STEP: Final = "build:release-pull-request"
@@ -495,7 +505,8 @@ def checks(run: StepRun) -> Completion:
         run: The ``build:release-checks`` step.
 
     Returns:
-        The tested head and the pull-request step; or, for the first failure in this dispatch, the
+        The tested head and the pull-request step; the diagnosis of missing work a session
+        reported, before anything is tested; or, for the first failure in this dispatch, the
         implementation lead's selection. A further failure holds the Task.
 
     """
@@ -507,6 +518,9 @@ def checks(run: StepRun) -> Completion:
         build_hooks.configuration_held(run, blocked)
     except HookRejectionError as rejection:
         return build_hooks.correction(run, rejection)
+    missing: Completion | None = build_prerequisites.reported(run, build_reported.RELEASE_CHECKS)
+    if missing is not None:
+        return missing
     folder: Path = run.context.work / "build" / str(run.step["id"])
     failure: dict[str, JsonValue] | None = tested(run, workspace.tree, commands_of(run)[1], folder)
     ran: build_checks.Checks | None = build_checks.run_checks(run, "release-checks") if failure is None else None

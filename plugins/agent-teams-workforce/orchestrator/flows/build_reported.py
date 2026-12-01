@@ -1,9 +1,11 @@
-"""Find the missing work that implementers, the refactoring and reviewers report, whether or not the suite passes.
+"""Find the missing work that sessions and reviews report, whether or not the suite passes.
 
 A passing suite does not prove that a Task has what it needs. Before the build goes on from the
 step that takes a report, the report is diagnosed as a failing suite is (``build_prerequisites``).
-Each kind of report is named by the step its Task continues at once the missing work is there; the
-refactoring's is named by the step that plans its session.
+Each kind of report is named by the step its Task continues at once the missing work is there,
+except two: the refactoring's is named by the step that plans its session, and that of every
+session that is neither an implementer's nor the refactoring's by the step that takes it, which is
+the final suite, or the release checks once the Task is being released.
 """
 
 from __future__ import annotations
@@ -19,6 +21,8 @@ from orchestrator.flows.build_sessions import accepted_steps
 from orchestrator.flows.build_state import artifact_document, new_step
 
 if TYPE_CHECKING:
+    from step_journal_contract import Step
+
     from orchestrator.core.journal_steps import NewStep, StepRun
 
 PLAN_CODE: Final = "build:plan-code"
@@ -26,6 +30,16 @@ REFACTOR: Final = "build:refactor"
 RECHECK: Final = "build:implementation-recheck"
 CDS_AUDIT: Final = "build:cds-audit"
 FINAL_REVIEW: Final = "build:final-review"
+FINAL_SUITE: Final = "build:final-suite"
+"""The report of the other sessions: every one that is neither an implementer nor the refactoring."""
+RELEASE_CHECKS: Final = "build:release-checks"
+"""The report of the other sessions once the Task is being released."""
+OTHERS: Final = frozenset({FINAL_SUITE, RELEASE_CHECKS})
+TAKEN: Final = "reportTaken"
+"""Recorded by a diagnosis of the other sessions' report that does not hold the Task: what it read is done."""
+FINAL_RUN: Final = "finalRun"
+CODE_WORK: Final = "codeWork"
+"""The artifact of an implementer's session."""
 PREREQUISITES: Final = "prerequisites"
 REFACTOR_WORK: Final = "refactorWork"
 """The artifact of the refactoring session, recorded with the prerequisites it reports."""
@@ -38,7 +52,7 @@ class Report:
     """One kind of report.
 
     Attributes:
-        review: The artifact of the review that reports; None for implementers and the refactoring.
+        review: The artifact of the review that reports; None when sessions that change files report.
         taken_by: The step that takes the report.
         resume: The steps the Task continues with once the missing work is there.
         params: The parameters of ``taken_by``.
@@ -62,7 +76,55 @@ REPORTS: Final[dict[str, Report]] = {
         {"review": "cdsReview", "again": CDS_AUDIT},
     ),
     FINAL_REVIEW: Report("finalCodeReview", "build:final-review-checked", (RECHECK, FINAL_REVIEW)),
+    FINAL_SUITE: Report(None, FINAL_SUITE, (RECHECK, FINAL_REVIEW, FINAL_SUITE)),
+    RELEASE_CHECKS: Report(None, RELEASE_CHECKS, (RELEASE_CHECKS,)),
 }
+
+
+def _reported(steps: list[Step]) -> list[dict[str, JsonValue]]:
+    """Read the prerequisites steps report.
+
+    Returns:
+        The rows, in step order.
+
+    """
+    return [
+        json_object(row)
+        for step in steps
+        for artifact in step["artifacts"]
+        if artifact["kind"] == "value" and artifact["name"] == PREREQUISITES
+        for row in check_type(artifact["value"], list[JsonValue])
+    ]
+
+
+def _others_since(run: StepRun, name: str) -> list[dict[str, JsonValue]]:
+    """Read what the other sessions report after the latest step that recorded an artifact.
+
+    Returns:
+        The rows; every one when no step recorded it.
+
+    """
+    steps: list[Step] = accepted_steps(run)
+    names: list[set[str]] = [{artifact["name"] for artifact in step["artifacts"]} for step in steps]
+    start: int = max((place for place, held in enumerate(names) if name in held), default=-1) + 1
+    return _reported([
+        step
+        for step, held in zip(steps[start:], names[start:], strict=True)
+        if held.isdisjoint({CODE_WORK, REFACTOR_WORK})
+    ])
+
+
+def reported_since_final_suite(run: StepRun) -> bool:
+    """Tell whether another session reported missing work that the final suite did not take.
+
+    Args:
+        run: The step that commits.
+
+    Returns:
+        True when the final suite must run again before the commit.
+
+    """
+    return bool(_others_since(run, FINAL_RUN))
 
 
 def rows(run: StepRun, again: str) -> list[dict[str, JsonValue]]:
@@ -73,8 +135,9 @@ def rows(run: StepRun, again: str) -> list[dict[str, JsonValue]]:
         again: The kind of report.
 
     Returns:
-        The prerequisites the latest implementers or the latest refactoring report, or the blocking
-        contract findings of the review. A finding that names exact wrong text is recorded without a diagnosis.
+        The prerequisites the latest implementers, the latest refactoring, or the other sessions whose
+        report is not taken yet report; or the blocking contract findings of the review. A finding
+        that names exact wrong text is recorded without a diagnosis.
 
     """
     review: str | None = REPORTS[again].review
@@ -87,23 +150,20 @@ def rows(run: StepRun, again: str) -> list[dict[str, JsonValue]]:
             for finding in found
             if finding["severity"] == "blocking" and finding.get("owner") == CONTRACT and SPECIFICATION not in finding
         ]
+    if again in OTHERS:
+        return _others_since(run, TAKEN)
     steps = accepted_steps(run)
     planned: int = max((place for place, step in enumerate(steps) if step.get("script") == PLAN_CODE), default=0)
-    refactored = [step for step in steps if any(artifact["name"] == REFACTOR_WORK for artifact in step["artifacts"])]
-    return [
-        json_object(row)
-        for step in (refactored[-1:] if again == REFACTOR else steps[planned:])
-        for artifact in step["artifacts"]
-        if artifact["kind"] == "value" and artifact["name"] == PREREQUISITES
-        for row in check_type(artifact["value"], list[JsonValue])
-    ]
+    name, start = (REFACTOR_WORK, 0) if again == REFACTOR else (CODE_WORK, planned)
+    made = [step for step in steps[start:] if any(artifact["name"] == name for artifact in step["artifacts"])]
+    return _reported(made[-1:] if again == REFACTOR else made)
 
 
 def identity(run: StepRun, again: str) -> tuple[str, list[str]]:
     """Tell one report from another, however it is worded and whatever its sessions change.
 
-    The implementers and the refactoring report the same things, so what one of them reported and
-    had diagnosed is not diagnosed again for the other.
+    All sessions that change files report the same things, so what one of them reported and had
+    diagnosed is not diagnosed again for another.
 
     Args:
         run: The current build step.

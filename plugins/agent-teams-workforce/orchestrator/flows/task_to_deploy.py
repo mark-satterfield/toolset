@@ -1139,7 +1139,7 @@ def _implement(run: StepRun) -> Completion:
     return reasoned(
         run,
         agent,
-        OutputContract(CONTRACTS / "build-implementation.schema.json", "codeWork"),
+        OutputContract(CONTRACTS / "build-implementation.schema.json", build_reported.CODE_WORK),
         "Implement and improve this Task's own behavior. Report a prerequisite that no code provides; never build it",
     )
 
@@ -1581,16 +1581,22 @@ def _final_suite(run: StepRun) -> Completion:
 
     The final review is left out when the final suite passes and the other deterministic checks
     that stand in for it pass too (``build_gate``); a failing final suite goes to its judgment.
+    Missing work that a session other than an implementer or the refactoring reports is taken
+    first, so what its diagnosis changes is reviewed and tested here.
 
     Returns:
-        Factual whole-suite evidence with the decision that no review was needed, the independent
-        final review it needs first, or, for a failing suite, its judgment, the correction by the
-        specialist that owns the failure and the final suite again (:func:`_judged`).
+        Factual whole-suite evidence with the decision that no review was needed, the diagnosis of
+        reported missing work, the independent final review it needs first, or, for a failing suite,
+        its judgment, the correction by the specialist that owns the failure and the final suite
+        again (:func:`_judged`).
 
     """
     integration: Completion | None = build_integrate.before(run, _again(run))
     if integration is not None:
         return integration
+    missing: Completion | None = build_prerequisites.reported(run, build_reported.FINAL_SUITE)
+    if missing is not None:
+        return missing
     if not _final_review_covers(run):
         unreviewed: Completion | None = _final_suite_unreviewed(run)
         if unreviewed is not None:
@@ -1730,17 +1736,20 @@ def _commit(run: StepRun) -> Completion:
 
     Returns:
         The actual resulting HEAD, the step that makes the matrix follow the committed code and, for
-        a release Task, the first step of its release; or the integration, final suite and commit of
-        a Task that still needs work it depends on.
+        a release Task, the first step of its release; or the final suite and the commit again,
+        after the integration of a Task that still needs work it depends on, or when a session
+        reported missing work since the final suite.
 
     """
-    integration: Completion | None = build_integrate.before(
-        run,
-        _new("build:final-suite", "Test the Task with the work it depends on"),
-        _new("build:commit", "Commit the Task with the work it depends on"),
+    again: tuple[NewStep, ...] = (
+        _new(build_reported.FINAL_SUITE, "Test the Task as it will be committed"),
+        _new("build:commit", "Commit the Task its final suite passed"),
     )
+    integration: Completion | None = build_integrate.before(run, *again)
     if integration is not None:
         return integration
+    if build_reported.reported_since_final_suite(run):
+        return Completion(add=(StepGroup(again),))
     packages: Completion = build_packages.planned(run)
     bead: dict[str, JsonValue] = _object(run, "bead")
     title: str = check_type(bead.get("title") or run.bead, str)
