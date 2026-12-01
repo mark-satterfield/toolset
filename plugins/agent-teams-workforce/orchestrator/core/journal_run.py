@@ -1302,6 +1302,7 @@ class JournalRunner:
                 io=io,
                 reason=held["purpose"],
                 decisions=_decisions(held),
+                journal=str(self.path),
             ),
         )
         overruns: list[str] = []

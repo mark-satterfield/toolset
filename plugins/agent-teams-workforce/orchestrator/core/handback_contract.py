@@ -509,7 +509,8 @@ class StepEvent(TypedDict):
     when it is an outermost step; ``key`` is its script key or its agent; ``status`` is its status
     in the journal after the run. ``tokens`` is null for a step that ran no session. ``io`` is
     what the step read and wrote (:class:`StepIO`). ``reason`` is the step's purpose: why it
-    exists. ``decisions`` are the stage decisions it recorded (:class:`StepDecision`).
+    exists. ``decisions`` are the stage decisions it recorded (:class:`StepDecision`). ``journal``
+    is the file of the journal: one dispatch can run several journals with the same steps.
     """
 
     event: Literal["step"]
@@ -525,6 +526,7 @@ class StepEvent(TypedDict):
     io: NotRequired[StepIO]
     reason: NotRequired[str]
     decisions: NotRequired[list[StepDecision]]
+    journal: NotRequired[str]
 
 
 type NoteEvent = WarningNote
@@ -1370,8 +1372,11 @@ def step_event(  # ruff: ignore[too-many-arguments] - The fields of one step eve
     io: StepIO | None = None,
     reason: str | None = None,
     decisions: list[StepDecision] | None = None,
+    journal: str | None = None,
 ) -> StepEvent:
-    """Build a validated ``step`` event; ``io`` and ``reason`` are omitted when None, ``decisions`` when empty.
+    """Build a validated ``step`` event; ``io``, ``reason`` and ``journal`` are omitted when None.
+
+    ``decisions`` is omitted when empty.
 
     Returns:
         The event. A violation raises ``HandbackValidationError``.
@@ -1395,6 +1400,8 @@ def step_event(  # ruff: ignore[too-many-arguments] - The fields of one step eve
         event["reason"] = reason
     if decisions:
         event["decisions"] = decisions
+    if journal is not None:
+        event["journal"] = journal
     validate_event(event)
     return event
 

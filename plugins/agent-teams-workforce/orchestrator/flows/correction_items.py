@@ -7,6 +7,10 @@ The driver runs this file as a command:
   something to run, oldest first, and why each record that could not be read or judged was left out.
 - ``correction_items.py release <runs>`` allows each failed record one more attempt and prints
   ``{"released": [...]}``.
+- ``correction_items.py overspent <runs>`` reads ``{"paths": [...], "detail": "..."}`` from standard
+  input: the records of a dispatch the driver stopped for spending without progress. It fails the
+  attempt that was running, with that detail, and prints ``{"failed": <its record's path>}``, or null
+  when no attempt was running.
 
 ``<runs>`` is the folder that holds the step journals' folder. ``select`` writes nothing there.
 """
@@ -29,7 +33,7 @@ from orchestrator.core import portfolio_bootstrap  # ruff: ignore[unused-import]
 import beadgraph
 from typeguard import CollectionCheckStrategy, TypeCheckError, check_type
 
-from orchestrator.core import corrections
+from orchestrator.core import corrections, step_journal
 from orchestrator.core.correction_owner import Owners, started_epic
 from orchestrator.core.io import JsonValue, json_object
 from orchestrator.core.tools import Tools
@@ -38,9 +42,12 @@ from orchestrator.flows.correction_state import facts_of
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from step_journal_contract import Step
+
 STAGE: Final = "correction:select"
 SELECT: Final = "select"
 RELEASE: Final = "release"
+OVERSPENT: Final = "overspent"
 RECORD_ERRORS: Final = (OSError, KeyError, ValueError, TypeError, TypeCheckError, beadgraph.GraphError)
 """What one record's facts can raise; it costs only that record."""
 
@@ -62,6 +69,13 @@ class Selected(TypedDict):
 
     rows: list[Row]
     problems: dict[str, str]
+
+
+class Overspent(TypedDict):
+    """What ``overspent`` reads."""
+
+    paths: list[str]
+    detail: str
 
 
 def _owner(owners: Owners, record: corrections.Correction, started: str | None) -> str | None:
@@ -131,6 +145,64 @@ def select(runs: Path, records: Sequence[dict[str, JsonValue]], tools: Tools) ->
     return {"rows": [found for found in judged.values() if isinstance(found, dict)], "problems": problems}
 
 
+def _last_started(record: corrections.Correction) -> str:
+    """Tell when a record's unfinished attempt last started a step.
+
+    Returns:
+        The time, in the journal's sortable format; empty when no attempt is unfinished or none of
+        its steps started.
+
+    """
+    journals: list[Path] = [Path(held["journal"]) for held in record["attempts"] if held["finishedAt"] is None]
+    journal: Path | None = next((path for path in journals if path.is_file()), None)
+    if journal is None:
+        return ""
+    steps: list[Step] = step_journal.steps_in_order(step_journal.read_journal(journal))
+    return max((step.get("started", "") for step in steps), default="")
+
+
+def overspent(runs: Path, paths: Sequence[str], detail: str) -> Path | None:
+    """Fail the attempt that was running when the driver stopped a dispatch for its spend.
+
+    A dispatch runs its records one after another, so the attempt that was running is the
+    unfinished one that started a step last.
+
+    Args:
+        runs: The folder that holds the step journals' folder.
+        paths: The records the dispatch named. One that cannot be read is left as it is.
+        detail: What the attempt spent.
+
+    Returns:
+        Its record's file; None when no attempt had started a step.
+
+    """
+    held: dict[Path, corrections.Correction] = {
+        corrections.path_of(runs, record): record for record in corrections.load(runs).records
+    }
+    started: dict[Path, str] = {path: _last_started(record) for path, record in held.items() if str(path) in paths}
+    running: Path | None = max(started, key=lambda path: started[path], default=None)
+    if running is None or not started[running]:
+        return None
+    corrections.finish(running, "failed", detail)
+    return running
+
+
+def _answer(command: str, runs: Path) -> object:
+    if command == RELEASE:
+        return {"released": [str(path) for path in corrections.release(runs)]}
+    if command == OVERSPENT:
+        stopped: Overspent = check_type(json.load(sys.stdin), Overspent)
+        failed: Path | None = overspent(runs, stopped["paths"], stopped["detail"])
+        return {"failed": None if failed is None else str(failed)}
+    records: list[dict[str, JsonValue]] = check_type(
+        json.load(sys.stdin),
+        list[dict[str, JsonValue]],
+        collection_check_strategy=CollectionCheckStrategy.FIRST_ITEM,
+    )
+    with tempfile.TemporaryDirectory() as evidence:
+        return select(runs, records, Tools(Path(evidence)))
+
+
 def main() -> int:
     """Run the command.
 
@@ -139,21 +211,11 @@ def main() -> int:
 
     """
     parser: argparse.ArgumentParser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=(SELECT, RELEASE))
+    parser.add_argument("command", choices=(SELECT, RELEASE, OVERSPENT))
     parser.add_argument("runs", type=Path)
     options: argparse.Namespace = parser.parse_args()
     runs: Path = check_type(options.runs, Path)
-    if options.command == RELEASE:
-        sys.stdout.write(json.dumps({"released": [str(path) for path in corrections.release(runs)]}) + "\n")
-        return 0
-    records: list[dict[str, JsonValue]] = check_type(
-        json.load(sys.stdin),
-        list[dict[str, JsonValue]],
-        collection_check_strategy=CollectionCheckStrategy.FIRST_ITEM,
-    )
-    with tempfile.TemporaryDirectory() as evidence:
-        found: Selected = select(runs, records, Tools(Path(evidence)))
-    sys.stdout.write(json.dumps(found) + "\n")
+    sys.stdout.write(json.dumps(_answer(check_type(options.command, str), runs)) + "\n")
     return 0
 
 

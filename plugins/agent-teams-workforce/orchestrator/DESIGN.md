@@ -408,7 +408,7 @@ on the `Wire` event values. How the driver routes each event:
 - a step event is kept in the run's `.out` file and announced nowhere.
 
 Each step the journal runner runs ends with a step event (`handback_contract.StepEvent`): the
-step's id, description, outermost container, script key or agent, status after the run, wall
+step's id, description, outermost container, script key or agent, journal file, status after the run, wall
 time in seconds and time budget, its tokens and its token budget. The tokens
 (`handback_contract.StepTokens`, measured by `core/step_tokens.py`) are what the step's sessions
 used while the step ran: the session the step holds and each writer's session continued to

@@ -370,7 +370,7 @@ def tasks_of(graph: beadgraph.Graph) -> list[TaskBead]:
     tasks: list[TaskBead] = []
     record: JsonObject
     for record in graph.records:
-        bead: beadgraph.Bead = beadgraph.bead_of(record)
+        bead: beadgraph.Bead = graph.beads[str(record["id"])]
         if bead.kind != TASK_TYPE:
             continue
         try:
