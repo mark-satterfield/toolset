@@ -311,7 +311,10 @@ diagnosed the same way before the build goes on (`build_reported.py`). A report 
 the latest implementers or the refactoring return in `prerequisites`, or a blocking contract finding, in a code, CDS or
 final review, that names no exact wrong text. `build:green-check`, `build:code-reviewed`,
 `build:audit-reviewed` and `build:final-review-checked` take the reports. The refactoring's is taken by
-a second `build:refactor-check` step, after the suite is judged and any restoration is done. What
+a second `build:refactor-check` step, after the suite is judged and any restoration is done. When
+the Task lacks work it depends on, that work is brought in first. The refactoring's report is then
+taken again, because the refactoring does not run again. After any other report, the implementers
+or the review that reported it run again. What
 the diagnosis records holds the Task at `build:correction-ready`. Afterwards the implementers
 continue, or the suite and the review that reported it run again; the suite, the code review and the
 final review follow a refactoring's report. A diagnosis says that nothing is missing with route

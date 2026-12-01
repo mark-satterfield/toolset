@@ -149,7 +149,9 @@ def diagnose(run: StepRun, again: str, observation: dict[str, JsonValue] | None 
 
     Returns:
         A genuine mapper session with fresh tracker and repository facts; or, when the Task lacks
-        finished work it depends on, its integration and a fresh verification; or, for a failure
+        finished work it depends on, its integration and a fresh verification, which for a
+        refactoring's report is the step that takes the report, since no later step makes it
+        again; or, for a failure
         on inputs already diagnosed, the failure handed to the implementers once when the
         diagnosis left them something to change, else the held suite.
 
@@ -157,6 +159,9 @@ def diagnose(run: StepRun, again: str, observation: dict[str, JsonValue] | None 
     integration: Completion | None = build_integrate.before(run)
     if integration is not None:
         steps: tuple[NewStep, ...] = tuple(step for group in integration.add for step in group.steps)
+        if again == build_reported.REFACTOR:
+            taken: tuple[NewStep, ...] = (*steps, build_reported.take_again(again))
+            return Completion(add=(build_prerequisite_round.round_group(run, taken, again),))
         return build_prerequisite_round.continuation(run, again, *steps)
     review: dict[str, JsonValue] = observation if observation is not None else _failure_observation(run, again)
     fingerprint: str

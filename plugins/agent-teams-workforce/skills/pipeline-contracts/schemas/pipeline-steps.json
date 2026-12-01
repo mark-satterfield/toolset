@@ -392,6 +392,7 @@
             {"kinds": ["build:refactor-restore"], "when": "the suite or a deterministic check fails after a refactoring session; restoration itself verifies Green"},
             {"kinds": ["build:cds-audit"], "when": "the recorded design source is bundle or cds, after any required restoration and the report the refactoring made"},
             {"kinds": ["build:refactor-check"], "when": "the latest refactoring reports a missing prerequisite: after any required restoration, this step takes that report (judged), so a restoration never takes later work out"},
+            {"kinds": ["build:integrate", "build:refactor-check"], "when": "with judged, the report would be diagnosed and the Task lacks work it depends on: that work is brought in and this step takes the report again (judged), with no diagnosis first"},
             {"kinds": ["build:prerequisites-diagnosed"], "when": "with judged, no diagnosis saw that report on the Task's current inputs, the implementers' included. When its diagnosis says work is missing that could not be recorded, the Task is held here until an input changes, with no failure"}
           ],
           "limit": "A suite still red after the tree was restored to the snapshot is judged and corrected by the specialist that owns the failure, within this dispatch's correction bound"
