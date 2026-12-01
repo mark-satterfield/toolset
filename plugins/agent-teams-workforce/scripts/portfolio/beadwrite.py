@@ -1916,6 +1916,51 @@ def write_story_task_edges(
     }
 
 
+@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
+def new_task_blockers(
+    repo: Path | None,
+    story_id: str,
+    files: StoryFiles,
+    *,
+    root: Path | None,
+    keys: list[str],
+) -> dict[str, list[str]]:
+    """Read the blockers that Tasks added to a Story lack; no other Task is looked at.
+
+    Args:
+        repo: The central repository, or None for the `CONTROL_REPO_ENV` repository.
+        story_id: The Story bead.
+        files: The Story's saved files, with the added Tasks.
+        root: The project root spec references are recorded relative to.
+        keys: The local keys of the added Tasks, each written as a bead.
+
+    Returns:
+        The blockers each added Task's bead lacks. A Task that has started lacks none.
+
+    Raises:
+        HierarchyError: An added Task, or a Task of the Story it depends on, has no bead.
+
+    """
+    tasks: list[Task] = plan_tasks(files, root)
+    _drop_foreign_built(repo, tasks)
+    added: list[Task] = [task for task in tasks if task.key in keys]
+    beads: list[Bead] = sorted((bead_of(r) for r in children(repo, story_id, "task")), key=lambda b: b.id)
+    keyed: dict[str, Bead] = _keyed(beads)
+    external: list[str] = sorted({bead_id for task in added for bead_id in task.blocked_by_external})
+    changes: _StoryEdges = _story_edge_changes(
+        story_id,
+        added,
+        beads,
+        {task.key: keyed[task.elab_key] for task in tasks if task.elab_key in keyed},
+        beadgraph.existing(repo, external),
+        waits={},
+    )
+    if changes.missing:
+        msg: str = f"{', '.join(dict.fromkeys(changes.missing))} are not written under {story_id}"
+        raise HierarchyError(msg)
+    return changes.added
+
+
 @dataclass(frozen=True)
 class _SpanStory:
     """One Story of a span with its saved Tasks, read once for everything that reasons over the span."""

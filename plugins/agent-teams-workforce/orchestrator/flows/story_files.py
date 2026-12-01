@@ -10,8 +10,10 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import hierarchy
 from bead_metadata import KEY_ELAB_KEY, KEY_REPO_PATH
 from step_journal_contract import BeadId, Journal
+from typeguard import check_type
 
 from orchestrator.core import step_journal
 from orchestrator.core.io import JsonValue, json_object
@@ -159,3 +161,25 @@ def story_source(
         "repoPath": story.metadata[KEY_REPO_PATH],
         "files": {name: files[name] for name in REQUIRED},
     }
+
+
+def writer_files(source: dict[str, JsonValue], tasks: Path) -> hierarchy.StoryFiles:
+    """Name the files the Task writer reads for a Story, with a Tasks file that adds to its own.
+
+    Args:
+        source: What :func:`story_source` returned.
+        tasks: The Tasks file.
+
+    Returns:
+        The writer's files.
+
+    """
+    files: dict[str, str] = check_type(source["files"], dict[str, str])
+    return hierarchy.StoryFiles(
+        slug=check_type(source["slug"], str),
+        repo=check_type(source["repoPath"], str),
+        scope=hierarchy.SpanFiles(Path(files["span"]), Path(files["elements"])),
+        story=Path(files["story document"]),
+        specs=tuple(Path(files[name]) for name in ("spec", "data model", "criteria")),
+        tasks=tasks,
+    )

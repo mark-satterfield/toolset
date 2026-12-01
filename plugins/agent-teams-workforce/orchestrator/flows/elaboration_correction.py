@@ -47,6 +47,7 @@ from orchestrator.flows import (
     correction_resolve,
     correction_review,
     correction_specification,
+    correction_tasks,
 )
 from orchestrator.flows.correction_state import APPLY, ATTEMPT, REGISTRY, RESOLVE, left_inputs, read_facts
 from orchestrator.flows.deploy_support import handback
@@ -80,6 +81,7 @@ correction_resolve.attach(REGISTRY)
 correction_design.attach(REGISTRY)
 correction_review.attach(REGISTRY)
 correction_specification.attach(REGISTRY)
+correction_tasks.attach(REGISTRY)
 correction_apply.attach(REGISTRY)
 
 

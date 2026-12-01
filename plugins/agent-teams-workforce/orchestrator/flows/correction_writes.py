@@ -31,6 +31,8 @@ if TYPE_CHECKING:
 
 WRITES: Final = "texts.json"
 WRITTEN: Final = "texts-written.json"
+EDGES: Final = "edges.json"
+"""The dependencies that one folder of writes added."""
 METADATA_PREFIX: Final = "metadata."
 FIELD_FLAGS: Final[dict[str, str]] = {"description": "--description", "acceptance_criteria": "--acceptance"}
 WRITE_ERRORS: Final = (StepError, OSError)

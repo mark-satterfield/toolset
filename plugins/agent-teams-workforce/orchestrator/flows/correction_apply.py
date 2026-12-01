@@ -26,14 +26,14 @@ from orchestrator.core.correction_owner import Owners
 from orchestrator.core.handback_contract import CONTENTION_CAUSE, OTHER_CAUSE
 from orchestrator.core.io import JsonValue, json_object, write_json
 from orchestrator.core.journal_steps import Completion, StepRun
-from orchestrator.core.models import PipelineDefectError, StepError
+from orchestrator.core.models import StepError
 from orchestrator.core.step_findings import record_for_run
 from orchestrator.core.tool_locks import LockTimeoutError, file_lock, seconds
 from orchestrator.flows.build_sessions import latest
 from orchestrator.flows.correction_copies import live_bead, live_document
 from orchestrator.flows.correction_design import is_home, read_decision
 from orchestrator.flows.correction_matrix import Element, add_elements
-from orchestrator.flows.correction_resolve import Plan
+from orchestrator.flows.correction_resolve import JOURNALS, Plan, own_tasks, provided
 from orchestrator.flows.correction_review import places_name, text_name
 from orchestrator.flows.correction_state import (
     APPLY,
@@ -48,7 +48,9 @@ from orchestrator.flows.correction_state import (
     work_folder,
 )
 from orchestrator.flows.correction_text import Place, proposed, read_places, read_text
+from orchestrator.flows.correction_work import SUFFIX, hold, unwritten_work, write_work
 from orchestrator.flows.correction_writes import (
+    EDGES,
     WRITTEN,
     Copies,
     Write,
@@ -65,9 +67,8 @@ if TYPE_CHECKING:
     from orchestrator.core.journal_registry import Registry
 
 APPLIED: Final = "applied"
-"""The folder, beside a correction's journal, that holds each attempt's backups and writes."""
+"""The folder, beside a correction's journal, of each attempt's backups and writes."""
 HASHES: Final = "hashes.json"
-EDGES: Final = "edges.json"
 LOCK: Final = ".apply.lock"
 LOCK_CALLS: Final = 4
 """How many tracker calls a waiter allows the process that holds the lock."""
@@ -93,11 +94,12 @@ class Texts:
 
 @dataclass(frozen=True)
 class Work:
-    """The Stories and the Tasks a correction wrote, and the Tasks its consumers depend on."""
+    """What a correction wrote, the Tasks its consumers depend on, and the Tasks finished now with their blockers."""
 
     stories: list[str] = field(default_factory=list)
     tasks: list[str] = field(default_factory=list)
     producers: list[str] = field(default_factory=list)
+    made: dict[str, list[str]] = field(default_factory=dict)
 
 
 def _attempt(run: StepRun) -> Attempt:
@@ -106,6 +108,11 @@ def _attempt(run: StepRun) -> Attempt:
 
 def _folder(run: StepRun) -> Path:
     return run.journal_path.parent / APPLIED / _attempt(run)["startedAt"].replace(":", "")
+
+
+def _tasks_folder(run: StepRun) -> Path:
+    folder: Path = _folder(run)
+    return folder.with_name(f"{folder.name}{SUFFIX}")
 
 
 def _refused(owners: Owners, record: Correction, texts: Texts) -> list[str]:
@@ -205,31 +212,26 @@ def _write_matrix(run: StepRun, added: list[Element], design: list[str], archite
     run.tools.portfolio(APPLY, update_matrix, matrix_path(None, os.environ), change)
 
 
-def _refuse_work(plan: Plan) -> None:
-    """Refuse a plan whose Story, Task and score stages have no code, before anything is written.
-
-    Raises:
-        PipelineDefectError: The plan writes a Task.
-
-    """
-    if plan["plan"] in WORK_PLANS:
-        raise PipelineDefectError(APPLY, NotImplementedError("a correction's Stories, Tasks and scores have no code"))
-
-
-def _write_work(plan: Plan) -> Work:
-    """Write the correction's Story, its Tasks and the scores of exactly those Tasks, in that order.
-
-    This is the one place that writes them; ``_refuse_work`` refuses the plans it has no code for.
-    A new Story's own journal (``create_child_journal``) holds every file that
-    ``story_files.REQUIRED`` names, its own ``span`` and ``elements`` included. The files are in
-    the Epic's ``corrections/<record id>`` folder. ``story_files`` reads the Story's journal last,
-    so they take the place of the Epic's. Its Task writes hold ``tool_locks.ownership_lock``.
+def _write_work(run: StepRun, record: Correction, plan: Plan, copies: Copies) -> Work:
+    """Write what is left of the record's Tasks, and name the Tasks its consumers depend on.
 
     Returns:
-        What was written, and the Tasks the consumers depend on.
+        What the record's attempts wrote, and the producers. The plan's producers were read before
+        the Tasks and their dependencies were finished, so finished Tasks name them again.
+
+    Raises:
+        StepError: No Task provides the missing work.
 
     """
-    return Work(producers=plan["producers"])
+    folder: Path = _folder(run)
+    made: dict[str, list[str]] = write_work(run, folder.parent, _tasks_folder(run), copies)
+    facts: Facts = read_facts(run.tools, APPLY)
+    producers: list[str] = plan["producers"]
+    if made or (plan["plan"] in WORK_PLANS and not producers):
+        producers = provided(facts, record, runs_folder(run) / JOURNALS)
+    if plan["plan"] in WORK_PLANS and not producers:
+        raise StepError(APPLY, OTHER_CAUSE, (f"no Task provides what {record['id']} needs",))
+    return Work(tasks=own_tasks(facts, record), producers=producers, made=made)
 
 
 def _open(facts: Facts, task: str) -> bool:
@@ -398,17 +400,20 @@ def _check_producers(facts: Facts, producers: list[str]) -> None:
         raise StepError(APPLY, OTHER_CAUSE, tuple(f"the producer {name} is no Task" for name in wrong))
 
 
-def _read_back(facts: Facts, added: list[Element], writes: list[Write], copies: Copies) -> None:
-    """Read back the texts and the matrix entries this attempt wrote.
+def _read_back(facts: Facts, work: Work, added: list[Element], writes: list[Write], copies: Copies) -> None:
+    """Read back the texts, the matrix entries and the Tasks this attempt wrote.
 
     Raises:
         StepError: One is not there.
 
     """
     refuse_unwritten(writes, copies)
-    absent: list[str] = [row["id"] for row in added if facts.matrix.find(EntryId(row["id"])) is None]
+    absent: list[str] = [
+        *(f"the matrix lacks {row['id']}" for row in added if facts.matrix.find(EntryId(row["id"])) is None),
+        *unwritten_work(facts, work.made, work.tasks),
+    ]
     if absent:
-        raise StepError(APPLY, OTHER_CAUSE, tuple(f"the matrix does not hold {name}" for name in absent))
+        raise StepError(APPLY, OTHER_CAUSE, tuple(absent))
 
 
 def _added(run: StepRun) -> list[Element]:
@@ -449,13 +454,13 @@ def _apply(run: StepRun) -> Completion:
     corrects: bool = _attempt(run)["action"] == "correct"
     texts: Texts = _texts(run) if corrects else Texts()
     added: list[Element] = _added(run) if corrects else []
-    if corrects:
-        _refuse_work(plan)
+    if corrects and plan["plan"] in WORK_PLANS:
+        hold(run, _tasks_folder(run), copies)
     before: Facts = read_facts(run.tools, APPLY)
     _check_producers(before, plan["producers"])
     writes: list[Write] = _write_texts(run, record, texts, added, copies) if texts.places else []
     _write_matrix(run, added, texts.design, before.architecture)
-    work: Work = _write_work(plan)
+    work: Work = _write_work(run, record, plan, copies)
     now: Facts = read_facts(run.tools, APPLY)
     missing: dict[str, list[str]] = _missing(now, _attempt(run)["consumers"], work.producers)
     skipped: list[beadgraph.SkippedCycle] = _write_edges(run, missing)
@@ -463,7 +468,7 @@ def _apply(run: StepRun) -> Completion:
     _commit(run, writes, before.architecture)
     done: Completion = Completion(artifacts=(attempt_artifact(run),))
     after: Facts = read_facts(run.tools, APPLY)
-    _read_back(after, added, writes, copies)
+    _read_back(after, work, added, writes, copies)
     _finish(run, work, _result(run, record, work, texts, after), skipped, after)
     return done
 

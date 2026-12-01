@@ -37,6 +37,7 @@ from orchestrator.flows.correction_state import (
     work_folder,
 )
 from orchestrator.flows.correction_story import (
+    NO_NEW_STORY,
     SPECIFICATIONS,
     STORY,
     StoryChoice,
@@ -140,8 +141,7 @@ def _missing_text(run: StepRun, record: Correction) -> Completion:
     choice: StoryChoice = choose_story(run, record, facts)
     source: dict[str, JsonValue] | None = choice["source"]
     if source is None:
-        unwritten: NotImplementedError = NotImplementedError("the documents of a new Story have no code yet")
-        raise PipelineDefectError(SPECIFICATION, unwritten)
+        raise PipelineDefectError(SPECIFICATION, NotImplementedError(NO_NEW_STORY))
     places: Path = save_places(work_folder(run) / "specification", additions(Owners(facts), source, runs_folder(run)))
     held: dict[str, JsonValue] = {name: latest(run, name) for name in (SCOPE, DECISION, text_name("design"))}
     files: dict[str, str] = {PROBLEM: str(problem_file(run, record))}

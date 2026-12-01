@@ -115,10 +115,17 @@ Python derives the Task's matrix ids from what it cites (its stack, the entries 
 shared capabilities the matrix guesses that work relies on) and writes them into the Task's text and its
 `matrix_elements` key, so state no matrix id yourself. Nothing is written in the matrix for a
 Task.
-When the build supplies validated saved authoring context for a real open producer Story,
-retain every original Task and score exactly and append only missing work its scope/spec already
-authorizes. Create no bead and change no spec. The normal writer appends new durable keys,
-preserves started and closed Tasks, and scores only new Tasks before identities are reassessed.
+When the brief asks for the missing Tasks of a correction, that is the whole assignment, and it
+has neither a TRD nor a spec pack. Read the problem, the missing work, the Story's files, its saved
+Tasks and any correction text: that text is approved and is not in the Story's documents yet. Write
+only new Tasks, in the shape of pipeline-contracts' `correction-tasks.schema.json` and no other
+fields, for exactly the output the problem needs. Saved Tasks, edges and scores stay exactly as
+they are, so repeat none. Each new Task builds one of the missing work's `entries` (any item of the
+Story when it names none), cited by item id, unless it only releases the package. `release` says what
+is released: for `none`, set `releasesPackage` on no Task; for `add`, add one last Task that releases
+`package` and sets it; for `only`, the finished `code` needs nothing but its release, so write that
+one release Task and no other work. A release Task's description names the Tasks whose code it
+releases. Python adds the edges that order releases.
 Write the result at the brief's output path. Its shape is artifact-handoff's `tasks.schema.json`:
 write exactly the shape that schema defines, and no other fields. Each field means what the `tasks` section of artifact-handoff's
 Epic contracts says it means: the local key series (T1...), the surface set and what an empty

@@ -412,6 +412,25 @@
       ]
     },
     {
+      "output": "correction Tasks",
+      "agents": [
+        "task-decomposer"
+      ],
+      "schema": "skills/pipeline-contracts/schemas/correction-tasks.schema.json",
+      "pointer": "file",
+      "code": "orchestrator/flows/correction_tasks.py",
+      "anchors": [
+        "TASKS_SCHEMA",
+        "registry.agent_step(DECOMPOSER)(decomposer)"
+      ],
+      "launches": [
+        "decomposer"
+      ],
+      "inputs": [
+        "skills/artifact-handoff/schemas/tasks.schema.json"
+      ]
+    },
+    {
       "output": "correction review",
       "agents": [
         "architecture-conformance-reviewer",

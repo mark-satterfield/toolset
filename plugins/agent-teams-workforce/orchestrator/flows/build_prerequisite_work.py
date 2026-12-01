@@ -11,13 +11,13 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from orchestrator.core import portfolio_bootstrap  # ruff: ignore[unused-import] - Install shared contract paths.
 
 # isort: split
 import beadgraph
 import beadwrite
-import hierarchy
 import scoring
 from bead_metadata import ELABORATION_DONE, KEY_ELAB_KEY, KEY_ELABORATION_STATE
 from typeguard import check_type
@@ -32,7 +32,10 @@ from orchestrator.flows.elaboration_files import (
     control_repository,
     project_root,
 )
-from orchestrator.flows.story_files import story_source
+from orchestrator.flows.story_files import story_source, writer_files
+
+if TYPE_CHECKING:
+    import hierarchy
 
 ELABORATION_STAGE = "build:prerequisite-elaboration"
 """The gate that holds a consumer while its producer Story's Epic finishes elaboration."""
@@ -191,24 +194,6 @@ def author(run: StepRun) -> Completion:
     )
 
 
-def _story_files(context: dict[str, JsonValue], tasks: Path) -> hierarchy.StoryFiles:
-    """Build the existing writer's exact source-file contract.
-
-    Returns:
-        The real Story's accepted scope and specs with the new append-only Tasks document.
-
-    """
-    files: dict[str, JsonValue] = json_object(context["files"])
-    return hierarchy.StoryFiles(
-        slug=check_type(context["slug"], str),
-        repo=check_type(context["repoPath"], str),
-        scope=hierarchy.SpanFiles(Path(check_type(files["span"], str)), Path(check_type(files["elements"], str))),
-        story=Path(check_type(files["story document"], str)),
-        specs=tuple(Path(check_type(files[name], str)) for name in ("spec", "data model", "criteria")),
-        tasks=tasks,
-    )
-
-
 def _new_keys(original: dict[str, JsonValue], candidate: dict[str, JsonValue]) -> set[str] | str:
     """Require exact retention before any append-only Task write.
 
@@ -257,7 +242,7 @@ def authored(run: StepRun) -> Completion:
     if isinstance(checked, str):
         return _missing(run, check_type(context["story"], str), checked, str(artifact_file(run, "prerequisiteTasks")))
     keys: set[str] = checked
-    story_files: hierarchy.StoryFiles = _story_files(context, artifact_file(run, "prerequisiteTasks"))
+    story_files: hierarchy.StoryFiles = writer_files(context, artifact_file(run, "prerequisiteTasks"))
     planned: list[hierarchy.Task] = run.tools.portfolio(
         run.step["script"],
         beadwrite.plan_tasks,

@@ -36,6 +36,8 @@ STORY: Final = "correction story"
 ARTIFACTS: Final = "artifacts"
 SPECIFICATIONS: Final = ("spec", "data model", "criteria")
 """A Story's specification documents, by their names among its files."""
+NO_NEW_STORY: Final = "the documents of a new Story have no code yet"
+"""Why missing work that needs a new Story stops."""
 
 
 class StoryChoice(TypedDict):
@@ -112,6 +114,29 @@ def _untouched(journals: Path, story: str) -> bool:
     return all(step["status"] == STATUS_PLANNED for step in steps)
 
 
+def takes_work(facts: Facts, story: str, runs: Path) -> bool:
+    """Tell whether a Story can still get a Task.
+
+    Args:
+        facts: The tracker.
+        story: The Story.
+        runs: The folder that holds the step journals' folder.
+
+    Returns:
+        True for an open Story with an open Task, when its deployment has not started.
+
+    """
+    beads: dict[str, beadgraph.Bead] = facts.graph.beads
+    found: beadgraph.Bead | None = beads.get(story)
+    return (
+        found is not None
+        and found.kind == "story"
+        and not found.closed
+        and any(held.kind == "task" and not held.closed and held.parent == story for held in beads.values())
+        and _untouched(runs / JOURNALS, story)
+    )
+
+
 def _built(source: dict[str, JsonValue]) -> set[str]:
     """Name the entries a Story builds, without those it only uses as built.
 
@@ -143,16 +168,12 @@ def open_story(facts: Facts, epic: str, repository: str, entries: Collection[str
 
     """
     beads: dict[str, beadgraph.Bead] = facts.graph.beads
-    working: set[str | None] = {held.parent for held in beads.values() if held.kind == "task" and not held.closed}
     candidates: list[beadgraph.Bead] = [
         beads[name]
         for name in sorted(beads)
-        if beads[name].kind == "story"
-        and not beads[name].closed
-        and beads[name].parent == epic
-        and name in working
+        if beads[name].parent == epic
         and Path(beads[name].metadata.get(KEY_REPO_PATH, "")).name.casefold() == repository.casefold()
-        and _untouched(runs / JOURNALS, name)
+        and takes_work(facts, name, runs)
     ]
     found: list[dict[str, JsonValue] | str] = [
         story_source(runs / JOURNALS, runs / ARTIFACTS, story, beads[epic]) for story in candidates

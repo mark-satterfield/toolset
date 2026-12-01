@@ -123,7 +123,8 @@ def releasing(
         consumers: The Tasks that need the code.
 
     Returns:
-        A release Task of its Story that follows it and whose release is proved, else an open one.
+        A release Task of its Story that follows it and whose release is proved, else an open one,
+        first one that follows it.
         When its Story has neither, one of another Story of its repository that follows it: one
         whose release is proved, else an open one that follows no consumer. None when no such Task
         exists. A release that does not follow the Task need not hold its code.
@@ -132,7 +133,8 @@ def releasing(
     found: list[beadgraph.Bead] = _release_tasks(graph, journals)
     story: list[beadgraph.Bead] = [bead for bead in found if bead.parent == task.parent]
     proved: list[str] = [bead.id for bead in story if _follows(graph, bead.id, task.id) and _proved(bead, journals)]
-    own: list[str] = [*proved, *(bead.id for bead in story if not bead.closed)]
+    planned_here: list[str] = [bead.id for bead in story if not bead.closed]
+    own: list[str] = [*proved, *sorted(planned_here, key=lambda name: not _follows(graph, name, task.id))]
     if own:
         return own[0]
     others: list[beadgraph.Bead] = _following_elsewhere(graph, task, found)

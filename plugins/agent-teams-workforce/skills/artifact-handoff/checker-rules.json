@@ -760,6 +760,81 @@
       ]
     },
     {
+      "checker": "correction Tasks",
+      "output": "the Tasks a correction adds to a Story",
+      "agents": [
+        "task-decomposer"
+      ],
+      "functions": [
+        "orchestrator/flows/correction_tasks.py#tasks_check",
+        "orchestrator/flows/correction_tasks.py#tasks_check.check",
+        "orchestrator/flows/correction_tasks.py#_new_problems",
+        "orchestrator/flows/correction_tasks.py#_planned_problems"
+      ],
+      "rules": [
+        {
+          "id": "new-keys",
+          "enforced": "is taken",
+          "home": "skills/pipeline-contracts/schemas/correction-tasks.schema.json",
+          "stated": "is in no saved Task"
+        },
+        {
+          "id": "new-edges",
+          "enforced": "does not run to a new Task from one that exists",
+          "home": "skills/pipeline-contracts/schemas/correction-tasks.schema.json",
+          "stated": "runs from a prerequisite, saved or new, to a new Task"
+        },
+        {
+          "id": "new-scores",
+          "enforced": "give each new Task one score, and no other Task one",
+          "home": "skills/pipeline-contracts/schemas/correction-tasks.schema.json",
+          "stated": "One valid score for each new Task, and for no other"
+        },
+        {
+          "id": "valid-size",
+          "enforced": "has no valid size",
+          "home": "skills/pipeline-contracts/schemas/correction-tasks.schema.json",
+          "stated": "One valid score for each new Task"
+        },
+        {
+          "id": "titles",
+          "enforced": "duplicate_title_problems(after)",
+          "home": "skills/pipeline-contracts/schemas/correction-tasks.schema.json",
+          "stated": "no title repeats a saved or a new one"
+        },
+        {
+          "id": "grouping",
+          "enforced": "hierarchy.task_grouping_problems(items, after",
+          "home": "skills/pipeline-contracts/schemas/correction-tasks.schema.json",
+          "stated": "keep one build order with the couplings of what they build"
+        },
+        {
+          "id": "release",
+          "enforced": "the added Tasks must release",
+          "home": "skills/pipeline-contracts/schemas/correction-tasks.schema.json",
+          "stated": "on no Task for none, on exactly one for add, on the single Task for only"
+        },
+        {
+          "id": "release-only",
+          "enforced": "add one Task, which releases the finished code",
+          "home": "skills/pipeline-contracts/schemas/correction-tasks.schema.json",
+          "stated": "on the single Task for only"
+        },
+        {
+          "id": "builds",
+          "enforced": "builds nothing of",
+          "home": "skills/pipeline-contracts/schemas/correction-tasks.schema.json",
+          "stated": "Each Task builds an entry that `entries` of the missing work names"
+        },
+        {
+          "id": "builds-some",
+          "enforced": "no added Task builds",
+          "home": "skills/pipeline-contracts/schemas/correction-tasks.schema.json",
+          "stated": "except one that only releases a package"
+        }
+      ]
+    },
+    {
       "checker": "correction review",
       "output": "the review of a correction's text",
       "agents": [

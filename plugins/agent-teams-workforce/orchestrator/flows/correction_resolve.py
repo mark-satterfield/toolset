@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal, TypedDict
 
 import strictschema
+from bead_metadata import KEY_ADDS_TO_ENTRIES, KEY_BUILDS_ENTRIES, KEY_ELAB_KEY, KEY_RELEASES_PACKAGE
 from driver_surface_types import ARCH_PATH_ENV
 from matrixsync import vault_root
 from regression import criteria_ids
@@ -99,8 +100,12 @@ class Cited(TypedDict):
     repository: str | None
 
 
-def _steps(plan: Plan, keys: Sequence[str]) -> Completion:
+def plan_steps(plan: Plan, keys: Sequence[str]) -> Completion:
     """Record a plan and plan its steps.
+
+    Args:
+        plan: The plan.
+        keys: The keys of its steps, in order.
 
     Returns:
         The completion, without the artifacts of the step that decided the plan.
@@ -116,7 +121,16 @@ def _steps(plan: Plan, keys: Sequence[str]) -> Completion:
     )
 
 
-def _stage(record: Correction) -> str:
+def required_stage(record: Correction) -> str:
+    """Read whether a record's output must be built or published.
+
+    Args:
+        record: The record.
+
+    Returns:
+        The stage; empty for a record that needs no output.
+
+    """
     return str(json_object(record["need"]).get("requiredStage", ""))
 
 
@@ -128,24 +142,69 @@ def _provider(facts: Facts, record: Correction, task: str, journals: Path) -> st
 
     """
     found: beadgraph.Bead = facts.graph.beads[task]
-    if _stage(record) != "published":
+    if required_stage(record) != "published":
         return task
     return producers.releasing(facts.graph, found, journals, [row["task"] for row in record["waiting"]])
 
 
-def _known(record: Correction) -> list[str]:
+def task_key(slug: str, record: str, key: str) -> str:
+    """Name a Task that a correction adds, so its bead is found again whatever its record holds.
+
+    Args:
+        slug: Its Story's slug.
+        record: The record's id.
+        key: Its key in the Story's Tasks file.
+
+    Returns:
+        Its elaboration key, which no other Task takes.
+
+    """
+    return f"task:{slug}:correction-{record}:{key}"
+
+
+def own_tasks(facts: Facts, record: Correction) -> list[str]:
+    """Find every Task a record's attempts wrote, even in an attempt that failed.
+
+    Args:
+        facts: The tracker.
+        record: The record.
+
+    Returns:
+        The Tasks, in id order.
+
+    """
+    part: str = f":correction-{record['id']}:"
+    return sorted(bead.id for bead in facts.graph.beads.values() if part in str(bead.metadata.get(KEY_ELAB_KEY, "")))
+
+
+def _known(facts: Facts, record: Correction) -> list[str]:
     """Name the Tasks already known to provide the output.
 
     Returns:
-        The Tasks an earlier attempt wrote, else those the build lane had already written.
+        The Tasks the attempts wrote, else those the build lane had already written. For a built
+        output, a Task that only releases a package is left out.
 
     """
-    written: list[str] = record["result"]["tasks"] if record["result"] else []
-    return written or (record["carried"]["producers"] if record["carried"] else [])
+    written: set[str] = {*(record["result"]["tasks"] if record["result"] else []), *own_tasks(facts, record)}
+    known: list[str] = sorted(written) or (record["carried"]["producers"] if record["carried"] else [])
+    if required_stage(record) == "published":
+        return known
+    return [task for task in known if not _only_releases(facts, task)]
 
 
-def _provided(facts: Facts, record: Correction, journals: Path) -> list[str]:
+def _only_releases(facts: Facts, task: str) -> bool:
+    held: dict[str, str] = facts.graph.beads[task].metadata if task in facts.graph.beads else {}
+    built: list[str] = [held.get(key, "") for key in (KEY_BUILDS_ENTRIES, KEY_ADDS_TO_ENTRIES)]
+    return bool(held.get(KEY_RELEASES_PACKAGE)) and all(entries in {"", "[]"} for entries in built)
+
+
+def provided(facts: Facts, record: Correction, journals: Path) -> list[str]:
     """Name the Tasks beads already shows to provide the output.
+
+    Args:
+        facts: The tracker.
+        record: The record.
+        journals: The step journals' folder.
 
     Returns:
         Each Task to depend on, once; empty when that takes reading the owner's documents or new work.
@@ -160,12 +219,12 @@ def _provided(facts: Facts, record: Correction, journals: Path) -> list[str]:
         if not _is_task(facts, producer):
             raise StepError(RESOLVE, OTHER_CAUSE, (f"the producer {producer} is no Task",))
         return [producer]
-    tasks: list[str] = check_type(named["tasks"], list[str]) if record["kind"] == "release" else _known(record)
+    tasks: list[str] = check_type(named["tasks"], list[str]) if record["kind"] == "release" else _known(facts, record)
     found: list[str | None] = [
         _provider(facts, record, task, journals) if _is_task(facts, task) else None for task in tasks
     ]
-    provided: list[str] = [task for task in found if task is not None]
-    return sorted(set(provided)) if len(provided) == len(found) else []
+    serving: list[str] = [task for task in found if task is not None]
+    return sorted(set(serving)) if len(serving) == len(found) else []
 
 
 def _is_task(facts: Facts, task: str) -> bool:
@@ -197,11 +256,11 @@ def resolve(run: StepRun) -> Completion:
         text: Plan = {"plan": "text", "producers": [], "builtBy": None, "scope": None}
         wrong: bool = still_wrong(Owners(facts), record, runs_folder(run), str(run.bead))
         writing: list[str] = [*([DESIGN] if design else []), SPECIFICATION] if wrong else []
-        planned: Completion = _steps(text, [*writing, APPLY])
+        planned: Completion = plan_steps(text, [*writing, APPLY])
         return Completion(artifacts=(attempt, *planned.artifacts), add=planned.add)
-    found: list[str] = _provided(facts, record, runs_folder(run) / JOURNALS)
+    found: list[str] = provided(facts, record, runs_folder(run) / JOURNALS)
     if found:
-        planned = _steps({"plan": "edge", "producers": found, "builtBy": None, "scope": None}, [APPLY])
+        planned = plan_steps({"plan": "edge", "producers": found, "builtBy": None, "scope": None}, [APPLY])
         return Completion(artifacts=(attempt, *planned.artifacts), add=planned.add)
     mapper: StepPlan = {
         "description": "Find what already exists for the missing output",
@@ -333,7 +392,7 @@ def mapper(run: StepRun) -> AgentLaunch:
         provider: str | None = (
             None if task is None else _provider(facts, record, task, runs_folder(accepted) / JOURNALS)
         )
-        planned: Completion = _steps(*planned_from(scope, provider, output))
+        planned: Completion = plan_steps(*planned_from(scope, provider, output))
         return Completion(artifacts=(file_artifact(SCOPE, output), *planned.artifacts), add=planned.add)
 
     return AgentLaunch(
