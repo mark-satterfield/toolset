@@ -102,6 +102,24 @@ def read_facts(tools: Tools, stage: str) -> corrections.Facts:
 
     """
     graph: beadgraph.Graph = tools.portfolio_read(stage, beadgraph.load, control_repository(), with_description=True)
+    return facts_of(tools, stage, graph)
+
+
+def facts_of(tools: Tools, stage: str, graph: beadgraph.Graph) -> corrections.Facts:
+    """Read the matrix now, beside a tracker read already made.
+
+    The driver's selection and the flow both build their facts here, so the same record has the
+    same relevant inputs in both.
+
+    Args:
+        tools: The command boundary.
+        stage: The stage a failure is reported at.
+        graph: The tracker, with descriptions.
+
+    Returns:
+        What owners and relevant inputs are read from.
+
+    """
     return corrections.Facts(
         graph=graph,
         builders=buildowner.builders(tasks_of(graph)),
