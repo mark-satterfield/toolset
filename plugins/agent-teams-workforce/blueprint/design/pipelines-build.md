@@ -304,8 +304,9 @@ the phase, the work tree digest and the tracker's Task and Story state, never th
 wording, as `prerequisiteFingerprint`; a hand-off records it as `prerequisiteHandoff`. A failure
 on inputs this dispatch already diagnosed is not diagnosed again: it is handed off, and once the
 implementers had it, the same failure fails the Task for this dispatch. No round count decides
-this. A new round is placed beside the round that started it, as the last child of the nearest
-ancestor outside every prerequisite round, so the journal never grows deeper round by round.
+this. A new round is placed directly after the round that started it, under the nearest ancestor
+outside every prerequisite round, so it runs before the steps already planned there and the journal
+never grows deeper round by round.
 
 A failure whose cause is the Task repository's own declarations (a dependency manifest, lock file,
 override, peer-dependency conflict, or a test configuration naming a package no manifest declares)

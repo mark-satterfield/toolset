@@ -396,7 +396,7 @@ class StepGroup:
 
     A ``ref`` of one plan can be named in the ``inputs`` of a later plan of the same group.
     ``follows`` places a group that goes after the completing step behind another sibling of it
-    instead.
+    instead, and a group that goes under a container behind one of the container's own steps.
     """
 
     steps: tuple[NewStep, ...]
@@ -409,15 +409,15 @@ class StepGroup:
 
         Raises:
             ValueError: The group is empty, ``container`` and ``where`` disagree, or ``follows``
-                is given for a group that does not go after the completing step.
+                is given for a group that goes under the completing step.
 
         """
         message: str
         if not self.steps:
             message = "a group of planned steps holds at least one step"
             raise ValueError(message)
-        if self.follows is not None and self.where != AFTER_THIS:
-            message = "a group names the sibling it follows only when it goes after the completing step"
+        if self.follows is not None and self.where not in {AFTER_THIS, UNDER_CONTAINER}:
+            message = "a group that goes under the completing step names no step it follows"
             raise ValueError(message)
         if (self.where == UNDER_CONTAINER) != (self.container is not None):
             message = "a group names a container exactly when its steps go under a container planned earlier"

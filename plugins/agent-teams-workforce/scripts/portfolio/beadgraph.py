@@ -48,7 +48,7 @@ from beadcontracts import PlannedWrite
 from contracts import JsonObject, JsonValue
 from orchestrator.core import handback_contract
 from orchestrator.core import tool_locks as locks
-from story_dependencies import STORIES_QUERY, refusal, story_refusal
+from story_dependencies import IDS_QUERY, STORIES_QUERY, full_ids, refusal, story_refusal
 from typeguard import CollectionCheckStrategy, TypeCheckError, check_type, typechecked
 
 _ARGUMENT_ERROR: str = "Arguments violate the beadgraph input contract"
@@ -336,15 +336,34 @@ def _stories_among(named: set[str], repo: Path | None) -> set[str]:
     Returns:
         The ones that are Stories.
 
+    """
+
+    def lookup(name: str) -> str:
+        rows: JsonValue = _bd_json(["--readonly", "show", name, "--json"], repo)
+        row: JsonValue = rows[0] if isinstance(rows, list) and rows else rows
+        if not isinstance(row, dict) or not isinstance(row.get("id"), str):
+            message: str = f"`bd` finds no bead {name}"
+            raise GraphError(message, OTHER_CAUSE)
+        return str(row["id"])
+
+    return full_ids(named, _ids(IDS_QUERY, repo), lookup) & _ids(STORIES_QUERY, repo)
+
+
+def _ids(query: str, repo: Path | None) -> set[str]:
+    """Run one read-only query that selects bead ids.
+
+    Returns:
+        The ids.
+
     Raises:
-        GraphError: The tracker's Stories could not be read.
+        GraphError: The tracker could not be read.
 
     """
-    rows: JsonValue = _bd_json(["--readonly", "sql", "--json", STORIES_QUERY], repo)
+    rows: JsonValue = _bd_json(["--readonly", "sql", "--json", query], repo)
     if not isinstance(rows, list):
-        message: str = f"{STORIES_QUERY} returned {type(rows).__name__}, not rows"
+        message: str = f"{query} returned {type(rows).__name__}, not rows"
         raise GraphError(message, OTHER_CAUSE)
-    return named & {str(row["id"]) for row in rows if isinstance(row, dict)}
+    return {str(row["id"]) for row in rows if isinstance(row, dict)}
 
 
 def _refuse_story_command(args: list[str], stdin: str | None, repo: Path | None) -> None:

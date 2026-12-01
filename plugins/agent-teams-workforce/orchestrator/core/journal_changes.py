@@ -118,7 +118,13 @@ def _add_groups(journal: Journal, step_id: StepId, groups: Sequence[StepGroup], 
         elif group.where == UNDER_THIS:
             added = step_journal.add_steps(journal, plans, moment, parent=step_id)
         elif group.where == UNDER_CONTAINER:
-            added = step_journal.add_steps(journal, plans, moment, parent=group.container)
+            added = step_journal.add_steps(
+                journal,
+                plans,
+                moment,
+                parent=group.container,
+                after=group.follows,
+            )
         else:
             assert_never(group.where)
         record: ValueArtifact

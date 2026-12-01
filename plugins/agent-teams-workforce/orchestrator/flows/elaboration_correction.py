@@ -10,6 +10,9 @@ from __future__ import annotations
 import logging
 from functools import partial
 from pathlib import Path
+from subprocess import (  # ruff: ignore[suspicious-subprocess-import] - exception classification only; no process is launched
+    SubprocessError,
+)
 from typing import TYPE_CHECKING, Final, TypedDict
 
 from orchestrator.core import portfolio_bootstrap  # ruff: ignore[unused-import] - Install shared contract paths.
@@ -25,7 +28,7 @@ from step_journal_contract import (
     Step,
     StepPlan,
 )
-from typeguard import check_type
+from typeguard import TypeCheckError, check_type
 
 from orchestrator.core import correction_owner, corrections, step_journal
 from orchestrator.core.agents import AgentRunner
@@ -50,6 +53,18 @@ LOGGER: Final = logging.getLogger(__name__)
 STAGE: Final = "elaboration-correction"
 FIRST_STEP: Final[dict[corrections.Action, str]] = {"correct": RESOLVE, "apply": APPLY}
 """The step each kind of attempt starts with."""
+RECORD_ERRORS: Final = (
+    StepError,
+    TypeCheckError,
+    SubprocessError,
+    OSError,
+    RuntimeError,
+    ValueError,
+    TypeError,
+    LookupError,
+    AttributeError,
+)
+"""What a correction step raises: the plugin's errors derive from these. It costs its record, never another's."""
 ACCOUNT_CAUSES: Final = frozenset({QUOTA_CAUSE, API_CAUSE})
 
 
@@ -216,7 +231,7 @@ def _attempt(context: RunContext, path: Path) -> Outcome:
     sessions: int = len(context.sessions)
     try:
         return _correct(context, path)
-    except Exception as exc:  # ruff: ignore[blind-except] - One record's failure never stops another's.
+    except RECORD_ERRORS as exc:
         return _failed(context, path, exc, sessions)
 
 

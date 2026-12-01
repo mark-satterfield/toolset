@@ -108,7 +108,7 @@ sys.path.append(str(pathlib.Path(__file__).resolve().parents[3]))
 from driver_surface_types import CONTROL_REPO_ENV
 from orchestrator.core.handback_contract import BD_TIMEOUT_CAUSE, CONTENTION_CAUSE, OTHER_CAUSE
 from release_closing import RELEASES_QUERY, close_refusal
-from story_dependencies import STORIES_QUERY, reads_stdin, refusal
+from story_dependencies import IDS_QUERY, STORIES_QUERY, full_ids, reads_stdin, refusal
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -1112,7 +1112,7 @@ class Reader:
             The Stories among them.
 
         """
-        return beads & self._ids(STORIES_QUERY)
+        return self._full_ids(beads) & self._ids(STORIES_QUERY)
 
     @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
     def releases_among(self, beads: set[str]) -> set[str]:
@@ -1125,7 +1125,32 @@ class Reader:
             The release Tasks among them.
 
         """
-        return beads & self._ids(RELEASES_QUERY)
+        return self._full_ids(beads) & self._ids(RELEASES_QUERY)
+
+    def _full_ids(self, named: set[str]) -> set[str]:
+        """Give the full id of each bead, resolved as `bd` resolves it.
+
+        Returns:
+            The full ids.
+
+        """
+        return full_ids(named, self._ids(IDS_QUERY), self._full_id)
+
+    def _full_id(self, name: str) -> str:
+        """Resolve one name with `bd`'s own lookup.
+
+        Returns:
+            The bead's full id.
+
+        Raises:
+            BeadsError: No one bead has that name.
+
+        """
+        found: JsonValue = self.get(name).get("id")
+        if not isinstance(found, str):
+            message: str = f"`bd` finds no bead {name}"
+            raise BeadsError(message)
+        return found
 
     def _ids(self, query: str) -> set[str]:
         """Run one read-only query that selects bead ids.

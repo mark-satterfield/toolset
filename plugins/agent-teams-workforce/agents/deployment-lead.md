@@ -41,7 +41,7 @@ This lead is the face of the following team; each member and what it does:
 - **cdk-stack-author** — Writes AWS CDK stacks, constructs and app wiring in Python for an infrastructure Task.
 - **github-actions-pipeline-implementer** — Writes and changes a repository's GitHub Actions workflows.
 - **dev-deployer** — Deploys one repository to AWS dev and runs its smoke tests or names the command that runs them.
-- **deploy-failure-fixer** — Diagnoses and fixes a failed publish, synth, deploy or verification in the Story's worktree.
+- **deploy-failure-fixer** — Diagnoses and fixes a failed integration, synth, deploy or verification in the Story's worktree.
 - **finops-analyst** — Analyzes pre-deployment feature cost posture — unit economics, scaling cost curves, budget impact — recommendations only, never decisions.
 - **deployment-strategy-decider** — Decides deployment strategy from received analyses — rollout, risk, FinOps — with recorded rationale; generates no analysis.
 - **cdk-infrastructure-drift-detector** — Detects drift between deployed infrastructure and its CDK stacks, reporting divergences with evidence.

@@ -144,7 +144,8 @@ def round_group(run: StepRun, steps: tuple[NewStep, ...], again: str) -> StepGro
     """Place a new round beside the round that started it, so rounds never nest.
 
     The container is the nearest ancestor of the current step outside every prerequisite round;
-    it is running, since the current step is under it, and the new steps become its last children.
+    it is running, since the current step is under it. The new steps go directly after its child
+    that holds the current step, so they run before the steps already planned behind that child.
     An outermost round has no such ancestor, and the steps follow the current step.
 
     Returns:
@@ -152,13 +153,14 @@ def round_group(run: StepRun, steps: tuple[NewStep, ...], again: str) -> StepGro
 
     """
     journal = run.journal()
-    holder: Step | None = step_journal.parent_step(journal, run.step["id"])
+    started: StepId = run.step["id"]
+    holder: Step | None = step_journal.parent_step(journal, started)
     while holder is not None and _in_round(holder, again):
-        holder = step_journal.parent_step(journal, holder["id"])
+        started = holder["id"]
+        holder = step_journal.parent_step(journal, started)
     if holder is None:
         return StepGroup(steps)
-    container: StepId = holder["id"]
-    return StepGroup(steps, where=UNDER_CONTAINER, container=container)
+    return StepGroup(steps, where=UNDER_CONTAINER, container=holder["id"], follows=started)
 
 
 def continuation(run: StepRun, again: str, *first: NewStep) -> Completion:

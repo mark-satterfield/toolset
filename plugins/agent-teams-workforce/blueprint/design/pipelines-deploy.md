@@ -154,8 +154,12 @@ holds the repository's deploy lock and puts into its branch (`orchestrator/flows
 The driver keeps those commits as refs of the repository: `refs/atw/deploying/<Story>` from before
 `cdk deploy` until the stacks are read, and `refs/atw/deployed/<Story>` once the deploy exited 0 or left
 a stack in a verified status. A run stopped in between leaves the first, and its commit counts as
-deployed, because AWS may still finish that deploy. A deploy that left nothing leaves the deployed
-commit as it was, so code that cannot deploy does not reach the other Stories. Closing a Story removes
+deployed, because AWS may still finish that deploy. A deploy that did not succeed removes the first ref
+only when every stack's status was read and proves nothing new is left: the stack does not exist, or it
+is `ROLLBACK_COMPLETE` or `UPDATE_ROLLBACK_COMPLETE`. The deployed commit then stays as it was, so code
+that cannot deploy does not reach the other Stories. Any other status, one that could not be read
+(`UNREAD`) included, keeps the first ref. When the Story's next deploy has a different commit, the kept
+one first becomes the deployed commit, because a failed deploy rolls back to it. Closing a Story removes
 its refs: develop holds its work.
 
 A conflict, a merge git refuses, or a merge commit the hooks reject is a failed `integrate` step. The
@@ -163,10 +167,13 @@ merge or pick stays in progress; the fix of section 4 resolves it in place, its 
 it, and the next synth step continues with what is left.
 
 A producer deploy, which the SSM check makes of another repository's develop, would remove what that
-repository's open Stories have in AWS dev. Its throwaway worktree first takes in each of their deployed
-commits exactly as deployed (`deploy_integration.join`, `--detached`). The worktree is on no branch and
+repository's open Stories have in AWS dev. Its throwaway worktree first takes in develop as it is now,
+so it holds the work of a Story that merged or closed meanwhile, and then each open Story's deployed
+commit exactly as deployed (`deploy_integration.join`, `--detached`). The worktree is on no branch and
 nothing of it is pushed, so no pull request can carry that code. A conflict no rule settles deploys
-nothing. A producer deploy is made once for the same develop head and deployed commits.
+nothing. A producer deploy is made once for the same develop head and deployed commits. One that waits
+for SSM parameters itself deployed nothing and is no failure: its record keeps those parameters
+(`waits`), and it is made again once AWS dev holds one of them or the deploy of one's producer is due.
 
 The lock is held from there through the synth, the SSM check, the deploy and the verification, so what
 is deployed is what was synthesized. The SSM check releases it while it deploys producers. When the

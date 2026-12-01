@@ -7,7 +7,9 @@ Epics included, and `beads-contract.py bd` (`atw-bd`) checks every command. Both
 that can add an edge: `dep add` (operands, flags and `--file`),
 `dep <blocker> --blocks <blocked>`, `link`, `create`/`new` (`--deps`, `--waits-for`, `--graph`
 and `--file`), `gate create --blocks`, `batch`, and `update --type story`. The forms whose edges
-cannot be read from the command are refused (UNREADABLE).
+cannot be read from the command are refused (UNREADABLE). `bd` takes a bead by its full id or any
+short form it can resolve, so the caller resolves each bead named with `bd`'s own lookup
+(`full_ids`), and one it cannot resolve refuses the command.
 """
 
 from __future__ import annotations
@@ -66,8 +68,27 @@ PLAN_EDGES: Final[frozenset[str]] = frozenset({
 })
 #: A dependency section of a `bd create --file` document.
 MARKDOWN_EDGES: Final = re.compile(r"^#+\s*(dep|block)", re.IGNORECASE | re.MULTILINE)
-#: A bead id, wherever it stands in a token.
-IDS: Final = re.compile(r"[A-Za-z][A-Za-z0-9_]*-[A-Za-z0-9]+(?:\.[0-9]+)*")
+#: Every bead id the tracker holds.
+IDS_QUERY: Final = "SELECT id FROM issues"
+#: What starts a reference to another project, which is no bead.
+EXTERNAL: Final = "external:"
+#: The options of each command whose value is not a bead.
+OTHER_VALUES: Final[dict[str, frozenset[str]]] = {
+    "dep": frozenset({"-t", "--type", "--file"}),
+    "link": frozenset({"-t", "--type"}),
+    "close": frozenset({"-r", "--reason", "--reason-file", "--session"}),
+    "done": frozenset({"-r", "--reason", "--reason-file", "--session"}),
+    "todo": frozenset({"--reason"}),
+    "update": frozenset({
+        *("-a", "-d", "-e", "-p", "-s", "-t", "--acceptance", "--add-label", "--append-notes", "--assignee"),
+        *("--await-id", "--body-file", "--defer", "--description", "--design", "--design-file", "--due"),
+        *("--estimate", "--external-ref", "--if-assignee", "--if-status", "--metadata", "--notes", "--parent"),
+        *("--priority", "--remove-label", "--session", "--set-labels", "--set-metadata", "--spec-id"),
+        *("--status", "--title", "--type", "--unset-metadata"),
+    }),
+}
+#: The options whose value is a bead, in the commands that add an edge or close a bead.
+BEAD_OPTIONS: Final = ("-b", "--blocks", "--blocked-by", "--depends-on", "--of", "--with")
 RULE: Final = "a Story has no dependencies: only Epics and Tasks do"
 SEPARATELY: Final = "write its beads without their edges, then add each edge with `dep add`"
 
@@ -96,6 +117,23 @@ class BdCommand:
             if word[:2] in short and not word.startswith("--") and len(word) > len("-t") and word[2] != "="
         )
         return found
+
+    def beads(self) -> set[str]:
+        """List the beads a command names, as it names them: its operands and BEAD_OPTIONS values.
+
+        Returns:
+            The names, a reference to another project left out.
+
+        """
+        others: frozenset[str] = OTHER_VALUES.get(self.operands[0], frozenset()) | GLOBAL_VALUES
+        before: tuple[str, ...] = ("", *self.args[:-1])
+        words: list[str] = [
+            word
+            for word, previous in zip(self.args, before, strict=True)
+            if not word.startswith("-") and previous not in others
+        ]
+        verbs: int = 2 if self.operands[:2] in {("dep", "add"), ("todo", "done")} else 1
+        return {word for word in (*words[verbs:], *self.values(*BEAD_OPTIONS)) if not word.startswith(EXTERNAL)}
 
     def text_of(self, named: str) -> str:
         """Read the file an option names, or the standard input for `-` or no file.
@@ -186,7 +224,7 @@ def _dep_ids(command: BdCommand) -> set[str]:
     if files:
         lines: list[str] = [line for name in files for line in command.text_of(name).splitlines() if line.strip()]
         return {bead for line in lines for bead in _row_ids(line, kinds)}
-    return {bead for word in command.args for bead in IDS.findall(word)} if _ordering(kinds) else set()
+    return command.beads() if _ordering(kinds) else set()
 
 
 def _holds_edges(plan: object) -> bool:
@@ -271,6 +309,17 @@ def _refused_form(command: BdCommand) -> str:
     return _bulk_create(command)
 
 
+def _created_end(entry: str) -> str:
+    """Read the bead, or the reference to another project, of one `--deps` entry or `--waits-for` value.
+
+    Returns:
+        The entry without its dependency type.
+
+    """
+    reference: int = entry.find(EXTERNAL)
+    return entry[reference:] if reference >= 0 else entry.rsplit(":", 1)[-1]
+
+
 def _named_ids(command: BdCommand) -> set[str]:
     """Read every bead a command would make an end of an ordering edge.
 
@@ -282,10 +331,26 @@ def _named_ids(command: BdCommand) -> set[str]:
     if name in {"dep", "link"}:
         return _dep_ids(command)
     if name in {"create", "new"}:
-        return {bead for entry in _created_edges(command) for bead in IDS.findall(entry)}
+        return {_created_end(entry) for entry in _created_edges(command)}
     if name == "gate":
-        return {bead for value in command.values("--blocks") for bead in IDS.findall(value)}
+        return set(command.values("--blocks"))
     return _batch_ids(command) if name == "batch" else set()
+
+
+@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
+def full_ids(named: set[str], known: set[str], lookup: Callable[[str], str]) -> set[str]:
+    """Give the full id of each bead a command names.
+
+    Args:
+        named: The beads as the command names them.
+        known: Every full id of the tracker (IDS_QUERY).
+        lookup: Returns the full id `bd` resolves a name to; it raises when `bd` resolves none.
+
+    Returns:
+        The full ids.
+
+    """
+    return {name if name in known else lookup(name) for name in named}
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
@@ -295,7 +360,8 @@ def refusal(args: list[str], stdin: str, stories: Callable[[set[str]], set[str]]
     Args:
         args: Arguments after `bd`.
         stdin: The text on its standard input.
-        stories: Returns which of the given beads are Stories.
+        stories: Returns which of the named beads are Stories, by their full ids; it raises when
+            a name cannot be resolved.
 
     Returns:
         Why the command is refused, or "" when it may run.
@@ -306,7 +372,7 @@ def refusal(args: list[str], stdin: str, stories: Callable[[set[str]], set[str]]
         return ""
     try:
         refused: str = _refused_form(command)
-        named: set[str] = set() if refused else _named_ids(command)
+        named: set[str] = set() if refused else {bead for bead in _named_ids(command) if not bead.startswith(EXTERNAL)}
     except (OSError, ValueError, TypeError) as exc:
         return f"its edges cannot be read: {exc}"
     return refused or story_refusal(stories(named) if named else set())

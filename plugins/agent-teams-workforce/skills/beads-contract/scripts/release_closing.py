@@ -11,23 +11,20 @@ from __future__ import annotations
 
 import shlex
 from collections.abc import Callable
+from string import Template
 from typing import Final
 
 from bead_metadata import KEY_RELEASES_PACKAGE
-from story_dependencies import IDS, BdCommand, parse_command
+from story_dependencies import BdCommand, parse_command
 from typeguard import CollectionCheckStrategy, typechecked
 
 #: Every bead that releases a package.
-RELEASES_QUERY: Final[str] = (
-    f"SELECT id FROM issues WHERE JSON_EXTRACT(metadata, '$.{KEY_RELEASES_PACKAGE}') IS NOT NULL"  # ruff: ignore[hardcoded-sql-expression] - The key is a generated constant.
-)
+RELEASES_QUERY: Final[str] = Template(
+    "SELECT id FROM issues WHERE JSON_EXTRACT(metadata, '$$.$key') IS NOT NULL",
+).substitute(key=KEY_RELEASES_PACKAGE)
 CLOSED: Final = "closed"
 #: The `bd` commands that close every bead they name first.
 CLOSING: Final[frozenset[str]] = frozenset({"close", "done", "duplicate", "supersede"})
-
-
-def _named(command: BdCommand) -> set[str]:
-    return {word for word in command.operands[1:] if IDS.fullmatch(word)}
 
 
 def _batch(command: BdCommand) -> set[str]:
@@ -56,11 +53,22 @@ def _closes(command: BdCommand) -> set[str]:
 
     """
     name: str = command.operands[0]
-    if name in CLOSING or command.operands[:2] == ("todo", "done"):
-        return _named(command)
-    if name == "update" and CLOSED in {status.strip().lower() for status in command.values("-s", "--status")}:
-        return _named(command)
+    if _closes_named(command):
+        return command.beads()
     return _batch(command) if name == "batch" else set()
+
+
+def _closes_named(command: BdCommand) -> bool:
+    """Tell whether a command closes the beads it names.
+
+    Returns:
+        True for a CLOSING command, `todo done`, and `update` to the closed status.
+
+    """
+    if command.operands[0] in CLOSING or command.operands[:2] == ("todo", "done"):
+        return True
+    statuses: list[str] = command.values("-s", "--status") if command.operands[0] == "update" else []
+    return CLOSED in {status.strip().lower() for status in statuses}
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
@@ -70,7 +78,8 @@ def close_refusal(args: list[str], stdin: str, releases: Callable[[set[str]], se
     Args:
         args: Arguments after `bd`.
         stdin: The text on its standard input.
-        releases: Returns which of the given beads release a package.
+        releases: Returns which of the named beads release a package, by their full ids; it
+            raises when a name cannot be resolved.
 
     Returns:
         Why the command is refused, or "" when it may run.
@@ -85,6 +94,8 @@ def close_refusal(args: list[str], stdin: str, releases: Callable[[set[str]], se
         closed: set[str] = _closes(command)
     except (OSError, ValueError) as exc:
         return f"what it closes cannot be read: {exc}"
+    if _closes_named(command) and not closed:
+        return "it closes the bead `bd` touched last; name the bead it closes"
     refused: set[str] = releases(closed) if closed else set()
     if not refused:
         return ""

@@ -7,8 +7,9 @@ deployed and has not merged, by the rules a Task's producers follow
 (``build_integration.bring_in``): only finished Tasks' work arrives, and nothing is discarded.
 
 With ``--detached`` the tree is the throwaway worktree another repository's deployment makes of the
-integration branch to deploy a resource it needs. Each open Story's exact deployed commit is joined
-there (:func:`join`), because AWS already holds what it defines. Its commits are on no branch and
+integration branch to deploy a resource it needs. The integration branch as it is now, then each
+open Story's exact deployed commit, is joined there (:func:`join`), because AWS already holds what
+it defines. Its commits are on no branch and
 are never pushed, so no pull request can carry them.
 
 It prints one JSON object. ``ok`` is false, with ``problem``, when a merge or pick conflicts, git
@@ -158,7 +159,11 @@ def join(
     deployed: Sequence[Deployed],
     graph: beadgraph.Graph,
 ) -> list[build_integration.Integrated]:
-    """Join every open Story's exact deployed commit into a throwaway worktree of the integration branch.
+    """Join the integration branch and every open Story's exact deployed commit into a throwaway worktree.
+
+    The tracker graph was read and each commit was looked up on the integration branch before that
+    branch is joined, so the worktree holds the work of every Story that is skipped, even when it
+    merged after the worktree was made or another process fetches meanwhile.
 
     Args:
         tools: The command boundary.
@@ -186,48 +191,78 @@ def join(
     if not on_branch.exit:
         raise StepError(STAGE, OTHER_CAUSE, (f"{tree} is on {on_branch.stdout.strip()}, not a throwaway worktree",))
     tools.git(tree, ["fetch", "origin"], stage=STAGE)
-    return [_joined(tools, deployment, other) for other in _open_others(deployment, deployed, graph)]
+    others: list[Deployed] = _open_others(deployment, deployed, graph)
+    merged: set[Deployed] = {
+        other
+        for other in others
+        if build_integration.landed(
+            tools,
+            tree,
+            build_integration.Producer(other.story, other.story, other.commit, story_done=True),
+            deployment.base,
+        )
+    }
+    onto: str = f"origin/{deployment.base}"
+    _join_commit(tools, tree, tools.git(tree, ["rev-parse", onto], stage=STAGE).stdout.strip(), onto)
+    return [_joined(tools, tree, other, landed=other in merged) for other in others]
 
 
-def _joined(tools: Tools, deployment: Deployment, other: Deployed) -> build_integration.Integrated:
-    """Join one deployed commit, unless the worktree or the integration branch already holds its work.
+def _joined(tools: Tools, tree: Path, other: Deployed, *, landed: bool) -> build_integration.Integrated:
+    """Join one deployed commit, unless its work came with the integration branch.
 
     Returns:
         How it reached the worktree.
+
+    """
+    method: build_integration.Method = "develop"
+    if not landed:
+        what: str = f"the deployed work of Story {other.story} ({other.commit})"
+        method = "merge" if _join_commit(tools, tree, other.commit, what) else "ancestor"
+    head: str = tools.git(tree, ["rev-parse", "HEAD"], stage=STAGE).stdout.strip()
+    return build_integration.Integrated(other.story, other.commit, method, (), head)
+
+
+def _join_commit(tools: Tools, tree: Path, wanted: str, what: str) -> bool:
+    """Merge one commit into the throwaway worktree, on no branch and through no commit hook.
+
+    Args:
+        tools: The command boundary.
+        tree: The throwaway worktree.
+        wanted: The commit.
+        what: What it holds, for the messages.
+
+    Returns:
+        False when the worktree already held the commit.
 
     Raises:
         IntegrationConflictError: A conflict is left that no rule settles.
         IntegrationRefusedError: Git refused the merge for another reason.
 
     """
-    tree: Path = deployment.tree
-    producer = build_integration.Producer(other.story, other.story, other.commit, story_done=True)
-    held: bool = build_tree.is_ancestor(tools, tree, other.commit, "HEAD")
-    if not held and not build_integration.landed(tools, tree, producer, deployment.base):
-        what: str = f"the deployed work of Story {other.story} ({other.commit})"
-        merged: CommandResult = tools.command(
-            ["git", "merge", "--no-ff", "--no-commit", other.commit],
-            stage=STAGE,
-            cwd=tree,
-            check=False,
-        )
-        notes: list[str] = conflict_rules.settle(tools, tree) if build_tree.unmerged(tools, tree) else []
-        left: list[str] = build_tree.unmerged(tools, tree)
-        if left:
-            raise build_integration.IntegrationConflictError(what, left, notes)
-        if not build_integration.in_progress(tools, tree):
-            reason: str = f"joining {what}: {(merged.stdout + merged.stderr)[-2000:]}"
-            raise build_integration.IntegrationRefusedError(STAGE, OTHER_CAUSE, (reason,))
-        content: str = tools.git(tree, ["write-tree"], stage=STAGE).stdout.strip()
-        commit: str = tools.git(
-            tree,
-            ["commit-tree", content, "-p", "HEAD", "-p", other.commit, "-m", f"Join {what}"],
-            stage=STAGE,
-        ).stdout.strip()
-        tools.git(tree, ["merge", "--quit"], stage=STAGE)
-        tools.git(tree, ["update-ref", "--no-deref", "HEAD", commit], stage=STAGE)
-    head: str = tools.git(tree, ["rev-parse", "HEAD"], stage=STAGE).stdout.strip()
-    return build_integration.Integrated(other.story, other.commit, "ancestor" if held else "merge", (), head)
+    if build_tree.is_ancestor(tools, tree, wanted, "HEAD"):
+        return False
+    merged: CommandResult = tools.command(
+        ["git", "merge", "--no-ff", "--no-commit", wanted],
+        stage=STAGE,
+        cwd=tree,
+        check=False,
+    )
+    notes: list[str] = conflict_rules.settle(tools, tree) if build_tree.unmerged(tools, tree) else []
+    left: list[str] = build_tree.unmerged(tools, tree)
+    if left:
+        raise build_integration.IntegrationConflictError(what, left, notes)
+    if not build_integration.in_progress(tools, tree):
+        reason: str = f"joining {what}: {(merged.stdout + merged.stderr)[-2000:]}"
+        raise build_integration.IntegrationRefusedError(STAGE, OTHER_CAUSE, (reason,))
+    content: str = tools.git(tree, ["write-tree"], stage=STAGE).stdout.strip()
+    commit: str = tools.git(
+        tree,
+        ["commit-tree", content, "-p", "HEAD", "-p", wanted, "-m", f"Join {what}"],
+        stage=STAGE,
+    ).stdout.strip()
+    tools.git(tree, ["merge", "--quit"], stage=STAGE)
+    tools.git(tree, ["update-ref", "--no-deref", "HEAD", commit], stage=STAGE)
+    return True
 
 
 def unfinished_lines(tools: Tools, tree: Path, base: str) -> list[build_integration.UnfinishedLine]:
