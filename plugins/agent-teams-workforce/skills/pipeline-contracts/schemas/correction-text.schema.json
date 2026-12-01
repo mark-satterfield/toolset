@@ -64,7 +64,7 @@
           }
         }
       },
-      "description": "One row for each place whose `before` is null. No other place takes one."
+      "description": "One row for each place whose `before` is null. No other place takes one. A new specification document passes its own check (atw-spec-check)."
     },
     "alreadyCorrect": {
       "type": "array",

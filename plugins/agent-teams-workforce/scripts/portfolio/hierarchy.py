@@ -2318,7 +2318,8 @@ def story_builds(scope: SpanFiles) -> dict[str, StoryBuild]:
     """List what each Story of the Epic builds: the span's items joined to the repository whose Story builds each.
 
     Returns:
-        Item id -> the item with the slug and the path of the repository whose Story builds it.
+        Item id -> the item with the slug and the path of the repository whose Story builds it. The slug is
+        the placement's own when it states one, else the repository's (:func:`repo_slugs`).
 
     Raises:
         TypeError: An argument violates the declared input contract.
@@ -2332,7 +2333,10 @@ def story_builds(scope: SpanFiles) -> dict[str, StoryBuild]:
         collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS,
     )
     repos: list[str] = list(dict.fromkeys(check_type(p["repoPath"], str) for p in placements))
-    slugs: dict[str, str] = repo_slugs(repos)
+    slugs: dict[str, str] = {
+        **repo_slugs(repos),
+        **{check_type(p["repoPath"], str): check_type(p["slug"], str) for p in placements if "slug" in p},
+    }
     items: dict[str, contracts.DeltaItem] = {
         check_type(i["id"], str): i
         for i in check_type(

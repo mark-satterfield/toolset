@@ -8,7 +8,7 @@ module does not follow fails the first import instead of drifting.
 
 import json
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, TypedDict, TypeIs
+from typing import TYPE_CHECKING, Final, NotRequired, TypedDict, TypeIs
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -27,6 +27,7 @@ KEY_REPO_NAME: Final = "repoName"
 KEY_ITEM_IDS: Final = "itemIds"
 KEY_FRONTEND: Final = "frontend"
 KEY_RATIONALE: Final = "rationale"
+KEY_SLUG: Final = "slug"
 
 KEY_NAME: Final = "name"
 KEY_PURPOSE: Final = "purpose"
@@ -38,6 +39,7 @@ RULING_KEYS: Final[frozenset[str]] = frozenset((KEY_PLACEMENTS, KEY_MISSING_REPO
 PLACEMENT_KEYS: Final[frozenset[str]] = frozenset(
     (KEY_REPO_PATH, KEY_REPO_NAME, KEY_ITEM_IDS, KEY_FRONTEND, KEY_RATIONALE),
 )
+PLACEMENT_OPTIONAL_KEYS: Final[frozenset[str]] = frozenset((KEY_SLUG,))
 MISSING_REPO_KEYS: Final[frozenset[str]] = frozenset((KEY_NAME, KEY_PURPOSE, KEY_ITEM_IDS))
 NO_CODE_KEYS: Final[frozenset[str]] = frozenset((KEY_ITEM_ID, KEY_REASON))
 
@@ -50,6 +52,7 @@ class Placement(TypedDict):
     itemIds: list[str]
     frontend: bool
     rationale: str
+    slug: NotRequired[str]
 
 
 class MissingRepo(TypedDict):
@@ -112,16 +115,22 @@ def load_placement_schema() -> dict[str, JsonValue]:
     return value
 
 
-def _declared(node: Mapping[str, object], where: str, expected: frozenset[str]) -> None:
+def _declared(
+    node: Mapping[str, object],
+    where: str,
+    expected: frozenset[str],
+    optional: frozenset[str] = frozenset(),
+) -> None:
     properties: frozenset[str] = frozenset(_member(node, "properties"))
     required: object = node.get("required")
     names: frozenset[str] = (
         frozenset(name for name in required if isinstance(name, str)) if isinstance(required, list) else frozenset()
     )
-    if properties != expected or names != expected or node.get("additionalProperties") is not False:
+    if properties != expected | optional or names != expected or node.get("additionalProperties") is not False:
         message: str = (
             f"{PLACEMENT_SCHEMA_PATH} {where}: the schema declares {sorted(properties)} "
-            f"(required {sorted(names)}); placement_contract.py names {sorted(expected)}"
+            f"(required {sorted(names)}); placement_contract.py names {sorted(expected)} "
+            f"(optional {sorted(optional)})"
         )
         raise TypeError(message)
 
@@ -131,12 +140,12 @@ def _check_schema() -> None:
     schema: dict[str, JsonValue] = load_placement_schema()
     _declared(schema, "root", RULING_KEYS)
     properties: dict[str, object] = _member(schema, "properties")
-    for key, expected in (
-        (KEY_PLACEMENTS, PLACEMENT_KEYS),
-        (KEY_MISSING_REPOS, MISSING_REPO_KEYS),
-        (KEY_NO_CODE, NO_CODE_KEYS),
+    for key, expected, optional in (
+        (KEY_PLACEMENTS, PLACEMENT_KEYS, PLACEMENT_OPTIONAL_KEYS),
+        (KEY_MISSING_REPOS, MISSING_REPO_KEYS, frozenset[str]()),
+        (KEY_NO_CODE, NO_CODE_KEYS, frozenset[str]()),
     ):
-        _declared(_member(_member(properties, key), "items"), key, expected)
+        _declared(_member(_member(properties, key), "items"), key, expected, optional)
 
 
 _check_schema()
@@ -156,12 +165,17 @@ def _text(value: object, where: str) -> str:
     return value
 
 
-def _closed(value: object, where: str, keys: frozenset[str]) -> dict[str, object]:
+def _closed(
+    value: object,
+    where: str,
+    keys: frozenset[str],
+    optional: frozenset[str] = frozenset(),
+) -> dict[str, object]:
     if not _is_object(value):
         message: str = f"{where}: expected an object"
         raise PlacementError(message)
-    if set(value) != keys:
-        message = f"{where}: keys must be exactly {sorted(keys)}, got {sorted(value)}"
+    if set(value) - optional != keys:
+        message = f"{where}: keys must be exactly {sorted(keys)} (optional {sorted(optional)}), got {sorted(value)}"
         raise PlacementError(message)
     return value
 
@@ -174,7 +188,7 @@ def _array(value: object, where: str) -> list[object]:
 
 
 def _placement(value: object, where: str) -> Placement:
-    entry: dict[str, object] = _closed(value, where, PLACEMENT_KEYS)
+    entry: dict[str, object] = _closed(value, where, PLACEMENT_KEYS, PLACEMENT_OPTIONAL_KEYS)
     path: object = entry[KEY_REPO_PATH]
     if path is not None and not isinstance(path, str):
         message: str = f"{where}.{KEY_REPO_PATH}: expected a string or null"
@@ -183,13 +197,16 @@ def _placement(value: object, where: str) -> Placement:
     if not isinstance(frontend, bool):
         message = f"{where}.{KEY_FRONTEND}: expected a boolean"
         raise PlacementError(message)
-    return {
+    placement: Placement = {
         KEY_REPO_PATH: path,
         KEY_REPO_NAME: _text(entry[KEY_REPO_NAME], f"{where}.{KEY_REPO_NAME}"),
         KEY_ITEM_IDS: _strings(entry[KEY_ITEM_IDS], f"{where}.{KEY_ITEM_IDS}"),
         KEY_FRONTEND: frontend,
         KEY_RATIONALE: _text(entry[KEY_RATIONALE], f"{where}.{KEY_RATIONALE}"),
     }
+    if KEY_SLUG in entry:
+        placement[KEY_SLUG] = _text(entry[KEY_SLUG], f"{where}.{KEY_SLUG}")
+    return placement
 
 
 def _missing_repo(value: object, where: str) -> MissingRepo:

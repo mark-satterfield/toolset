@@ -337,7 +337,8 @@ def _criteria_problems(place: Place, before: str, content: str, *, adds: bool) -
 def _broken(place: Place, content: str, facts: Facts, folder: Path, *, adds: bool) -> list[str]:
     """Find what an edit breaks in a place that was right before it.
 
-    A problem the original already has is no reason to refuse a correction of other text.
+    A problem the original already has is no reason to refuse a correction of other text. A
+    document that does not exist yet has no original, so its own check must pass.
 
     Returns:
         Each problem.
@@ -358,7 +359,7 @@ def _broken(place: Place, content: str, facts: Facts, folder: Path, *, adds: boo
     after: Path = folder / Path(place["place"]).name
     after.write_text(content, encoding="utf-8")
     refused: str | None = _accepted(name, after, facts)
-    if refused is not None and _accepted(name, original, facts) is None:
+    if refused is not None and (place["before"] is None or _accepted(name, original, facts) is None):
         problems.append(refused)
     return problems
 
