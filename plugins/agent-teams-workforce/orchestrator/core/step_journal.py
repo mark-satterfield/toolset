@@ -82,6 +82,7 @@ from step_journal_contract import (
     validate_artifact,
     validate_journal,
     validate_journal_change,
+    validate_step_plan,
     validate_step_plans,
 )
 
@@ -1467,6 +1468,45 @@ def remove_steps(journal: Journal, step_ids: Sequence[StepId], moment: str) -> I
     for step in _walk(journal["steps"]):
         step["artifacts"] = [artifact for artifact in step["artifacts"] if artifact["name"] not in records]
     return invalidation
+
+
+@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
+def change_planned_step(journal: Journal, step_id: StepId, plan: StepPlan, read: Artifact) -> Step:
+    """Change what a planned step runs, where it stands, and record what that code reads.
+
+    The step keeps its id, place, inputs and parameters. The step that planned it gains the
+    artifact, and nothing else about any other step changes.
+
+    Args:
+        journal: The journal; changed in place.
+        step_id: The planned step.
+        plan: The description, purpose and code the step takes; its inputs and reference are not read.
+        read: The artifact the step's new code reads, which its planner does not hold yet.
+
+    Returns:
+        The changed step.
+
+    Raises:
+        StepRefusedError: No such step, it is not a planned code step, or not exactly one done step
+            that does not hold the artifact planned it.
+
+    """
+    checked: Artifact = validate_artifact(read, "the artifact")
+    changed: StepPlan = validate_step_plan(plan)
+    step: Step = find_step(journal, step_id)
+    if step["status"] != STATUS_PLANNED or "script" not in step or "script" not in changed:
+        message: str = f"step {step_id} is {step['status']}; only a planned step that runs code is changed"
+        raise StepRefusedError(message)
+    planners: list[Step] = [held for held in _walk(journal["steps"]) if step_id in planned_by(held)]
+    names: list[str] = [held["name"] for planner in planners for held in planner["artifacts"]]
+    if [planner["status"] for planner in planners] != [STATUS_DONE] or checked["name"] in names:
+        message = f"step {step_id} needs one done step that planned it and holds no {checked['name']}"
+        raise StepRefusedError(message)
+    planners[0]["artifacts"].append(checked)
+    step["script"] = changed["script"]
+    step["description"] = changed["description"]
+    step["purpose"] = changed["purpose"]
+    return step
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)

@@ -7,13 +7,12 @@ step again. No Story or branch plays a part, and the build writes no dependency.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final, NoReturn
+from typing import TYPE_CHECKING, NoReturn
 
 from driver_surface_types import PROJECT_ROOT_ENV
 
 from orchestrator.core import corrections
 from orchestrator.core.handback_contract import OTHER_CAUSE
-from orchestrator.core.io import JsonValue, json_object
 from orchestrator.core.models import StepError
 from orchestrator.core.tools import env_path
 from orchestrator.flows import build_hooks
@@ -26,10 +25,8 @@ if TYPE_CHECKING:
     import beadgraph
 
     from orchestrator.core.handback_contract import HoldInputs
+    from orchestrator.core.io import JsonValue
     from orchestrator.core.journal_steps import StepRun
-    from orchestrator.core.models import RunContext
-
-WAIT_STAGE: Final = "waiting-for-prerequisites"
 
 
 def hold_inputs(
@@ -87,28 +84,3 @@ def wait_for(run: StepRun, graph: beadgraph.Graph, reasons: Mapping[str, str]) -
         {"worktree": str(tree), "refs": []},
         hold_inputs(graph, str(run.bead), tree, records, reasons),
     )
-
-
-def handback(context: RunContext, journal: Path, headline: str, wait: dict[str, JsonValue]) -> dict[str, JsonValue]:
-    """Give the build slot back while a Task waits, with no failure.
-
-    Args:
-        context: The dispatch context.
-        journal: The Task's journal file.
-        headline: What it waits for.
-        wait: The structured wait.
-
-    Returns:
-        The ``waiting-for-prerequisites`` handback.
-
-    """
-    return {
-        "ok": False,
-        "stage": WAIT_STAGE,
-        "beadId": context.bead,
-        "headline": headline,
-        "detailPath": str(journal),
-        "sessions": json_object({"sessions": context.sessions})["sessions"],
-        "lifecycleDone": False,
-        "waitingForPrerequisites": wait,
-    }

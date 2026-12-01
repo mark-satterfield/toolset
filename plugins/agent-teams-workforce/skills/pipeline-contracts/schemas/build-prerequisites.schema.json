@@ -22,13 +22,6 @@
       "type": "string",
       "minLength": 1
     },
-    "authoringStory": {
-      "type": [
-        "string",
-        "null"
-      ],
-      "description": "Only an earlier diagnosis names one; nothing reads it. Leave it out."
-    },
     "producers": {
       "type": "array",
       "description": "The producer Tasks this Task waits for. built: code of the same repository. published: a package, whose producer is the Task that releases it. A test of deployed resources runs at the Story's deployment and is never a prerequisite. Each row stands by itself, on any route.",

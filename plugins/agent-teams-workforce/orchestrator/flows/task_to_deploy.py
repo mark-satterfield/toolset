@@ -32,7 +32,7 @@ from orchestrator.core.journal_steps import (
 )
 from orchestrator.core.models import RunContext, StepError
 from orchestrator.core.step_findings import record_for_run
-from orchestrator.core.tool_locks import control_repo, seconds
+from orchestrator.core.tool_locks import seconds
 from orchestrator.core.tools import Tools
 from orchestrator.flows import (
     build_carried,
@@ -46,12 +46,10 @@ from orchestrator.flows import (
     build_integration,
     build_packages,
     build_policy,
-    build_prerequisite_work,
     build_prerequisites,
     build_release,
     build_repository_setup,
     build_tree,
-    build_waits,
     release_proof,
     release_publish,
 )
@@ -1307,24 +1305,6 @@ def _check_selection(run: StepRun, failed: dict[str, JsonValue]) -> Completion:
     )
 
 
-def _prerequisites_ready(run: StepRun) -> Completion:
-    """Bring the finished producers' work into the Task's worktree, then observe current readiness.
-
-    Returns:
-        The integration, then a fresh read-only observation.
-
-    """
-    params: dict[str, JsonValue] = {"again": check_type(run.params()["again"], str)}
-    return Completion(
-        add=(
-            StepGroup((
-                _new(build_integrate.STAGE, "Bring in the finished producers' work", params),
-                _new("build:environment-observe", "Observe the current environment", params),
-            )),
-        ),
-    )
-
-
 def _environment_observe(run: StepRun) -> Completion:
     """Observe the current environment before the suite runs again.
 
@@ -1336,7 +1316,7 @@ def _environment_observe(run: StepRun) -> Completion:
 
 
 def _prerequisites_rediagnose(run: StepRun) -> Completion:
-    """Reassess actual new producer identities within the persistent correction allowance.
+    """Diagnose once more a failure whose earlier diagnosis named no exact missing work or text.
 
     Returns:
         One diagnosis of the observably changed Task graph.
@@ -1776,12 +1756,8 @@ def _registry() -> Registry:
         "build:plan-code": _plan_code,
         "build:implementation-recheck": _implementation_recheck,
         "build:prerequisites-diagnosed": build_prerequisites.diagnosed,
-        "build:prerequisites-ready": _prerequisites_ready,
         **build_correction_wait.HANDLERS,
         "build:environment-observe": _environment_observe,
-        build_prerequisite_work.ELABORATION_STAGE: build_prerequisite_work.elaborated,
-        "build:prerequisite-author": build_prerequisite_work.author,
-        "build:prerequisite-authored": build_prerequisite_work.authored,
         "build:prerequisites-rediagnose": _prerequisites_rediagnose,
         "build:prerequisites-observed": build_prerequisites.observed,
         "build:prerequisites-suite": _prerequisites_suite,
@@ -1860,24 +1836,15 @@ def _waiting(
     """Give the build slot back while the journal's next step waits.
 
     Returns:
-        The handback of a wait for a correction, for producer Tasks, for an Epic's elaboration or
-        for a release pull request; None when the next step can run.
+        The handback of a wait for what the Task needs, or for a release pull request; None when the
+        next step can run.
 
     """
-    next_step: Step | None = step_journal.next_step(journal)
-    if next_step is not None and next_step.get("script") == "build:prerequisites-ready":
-        wait: dict[str, JsonValue] = _prerequisite_wait(journal)
-        if tools.portfolio("build:prerequisites-ready", build_prerequisites.pending, wait, control_repo()):
-            return build_waits.handback(
-                context,
-                path,
-                f"{context.bead} waits for its verified producer work",
-                wait,
-            )
-    return (
-        build_correction_wait.waiting(context, path, journal, tools)
-        or _elaboration_handback(context, path, journal, next_step, tools)
-        or build_release.waiting(context, path, journal, tools)
+    return build_correction_wait.waiting(context, path, journal, tools) or build_release.waiting(
+        context,
+        path,
+        journal,
+        tools,
     )
 
 
@@ -2006,66 +1973,3 @@ def _run_next(runner: JournalRunner, context: RunContext, path: Path) -> dict[st
         return runner.run_next()
     except build_hooks.TaskHeldError as stopped:
         return build_hooks.held_handback(context, path, stopped)
-
-
-def _elaboration_handback(
-    context: RunContext,
-    path: Path,
-    journal: Journal,
-    next_step: Step | None,
-    tools: Tools,
-) -> dict[str, JsonValue] | None:
-    """Release the build slot while the build stands at its gate and the Epic still elaborates.
-
-    Returns:
-        The slot-releasing wait handback naming the Epic, else None.
-
-    """
-    if next_step is None or next_step.get("script") != build_prerequisite_work.ELABORATION_STAGE:
-        return None
-    waiting: dict[str, JsonValue] | None = _elaboration_wait(journal, tools)
-    if waiting is None:
-        return None
-    elaboration: dict[str, JsonValue] = json_object(waiting["elaboration"])
-    headline: str = (
-        f"{context.bead} waits for Epic {elaboration['epic']} to finish elaboration, "
-        f"which writes producer Story {elaboration['story']}'s specs and Tasks"
-    )
-    return build_waits.handback(context, path, headline, waiting)
-
-
-def _elaboration_wait(journal: Journal, tools: Tools) -> dict[str, JsonValue] | None:
-    """Read the accepted elaboration wait and check its Epic without a session.
-
-    Returns:
-        The accepted wait while its Epic has not finished elaboration, else None.
-
-    """
-    waits: list[JsonValue] = [
-        artifact["value"]
-        for step in step_journal.steps_in_order(journal)
-        if step["status"] == "done"
-        for artifact in step["artifacts"]
-        if artifact["name"] == build_prerequisite_work.ELABORATION_WAIT and artifact["kind"] == "value"
-    ]
-    wait: dict[str, JsonValue] = json_object(waits[-1])
-    stage: str = build_prerequisite_work.ELABORATION_STAGE
-    pending: bool = tools.portfolio_read(stage, build_prerequisite_work.elaboration_pending, wait, control_repo())
-    return wait if pending else None
-
-
-def _prerequisite_wait(journal: Journal) -> dict[str, JsonValue]:
-    """Read the latest accepted wait while leaving all previous journal evidence intact.
-
-    Returns:
-        The structured wait written by the validated additive edge step.
-
-    """
-    waits: list[JsonValue] = [
-        artifact["value"]
-        for step in step_journal.steps_in_order(journal)
-        if step["status"] == "done"
-        for artifact in step["artifacts"]
-        if artifact["name"] == "prerequisiteWait" and artifact["kind"] == "value"
-    ]
-    return json_object(waits[-1])

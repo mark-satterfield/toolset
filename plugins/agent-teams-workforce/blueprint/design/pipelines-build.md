@@ -280,33 +280,49 @@ An upstream judgment cites the actual failed execution and missing producer outp
 owning component or repository, and says whether it must be built or its package published.
 It does not invent producer Task IDs or send the consumer implementers work owned by a producer.
 
-An upstream or environment judgment appends one targeted `task-dependency-mapper` diagnosis using current
-tracker, repository and readiness evidence. The result names real producer Tasks, their actual
-parent Stories and whether their output must be built or its package published. A real producer is
-named even when waiting for it would close a cycle, so the cycle check below decides that case.
-The build validates those identities and adds only missing consumer blockers through the normal
-cycle-checked writer; normal elaboration protections for already started Tasks remain intact. A
-diagnosis the tracker contradicts adds no wait: it is a `prerequisite-carried` finding for the
-Task's Story. A missing producer or missing authoring context is a `producer-missing` finding,
-never an owner SSM task or permission to create shared resources as test fixtures.
+An upstream or environment judgment appends one targeted `task-dependency-mapper` diagnosis using
+current tracker, repository and readiness evidence. The result names, each by itself and on any
+route, every real producer Task with its parent Story and whether its output must be built or its
+package published, every consumed output no Task builds (`missing`), and every exact specification
+text that is wrong (`wrongSpecs`). A real producer is named even when depending on it would close a
+cycle; the elaboration lane decides that case.
 
-The suite runs again after a diagnosis only when the diagnosis changed something the failing
-tests depend on: the repository's declarations corrected, a prerequisite Task or Story finished,
-producer work authored, or the diagnosed environment cause observed cleared. A diagnosis that
-changes nothing (a contradicted or refused producer wait, a completion cycle, missing work no open
-Story can author, authoring that adds nothing, an environment still unready, a repository
-correction that changed no file) records its finding and hands the failure once to the
-implementers with the diagnosis as feedback: the implementers already selected, or the
-implementation lead's selection; in Red, before any implementer is selected, the build continues
-to its own selection; at the baseline, the baseline is measured without the failing setup.
-`build:prerequisites-diagnosed` records each applied diagnosis's inputs fingerprint, the hash of
-the phase, the work tree digest and the tracker's Task and Story state, never the judgment's
-wording, as `prerequisiteFingerprint`; a hand-off records it as `prerequisiteHandoff`. A failure
-on inputs this dispatch already diagnosed is not diagnosed again: it is handed off, and once the
-implementers had it, the same failure fails the Task for this dispatch. No round count decides
-this. A new round is placed directly after the round that started it, under the nearest ancestor
-outside every prerequisite round, so it runs before the steps already planned there and the journal
-never grows deeper round by round.
+The build only records. `build:prerequisites-diagnosed` writes each problem as a correction record
+(`build_corrections.py`, one file in `.claude/workflow-runs/corrections/`) with the Task that needs
+it. It writes no dependency, Task, score, design or specification: only the elaboration lane does,
+as a small addition to the owning Epic, which stays done. An entry the tracker, the matrix or the
+files contradict is refused alone, as a `prerequisite-carried` or `contract-finding` finding, and
+the others stand. A `missing-work` diagnosis that names no exact work or text is made once more.
+
+While a record is not settled for the Task, or a Task it needs is open, the Task stands at
+`build:correction-ready` (`build_correction_wait.py`), which starts no agent. The dispatch hands
+back `stopped-until-changed` with no failure and gives its slot back, and the step stays planned.
+The Task keeps its bead, journal, branch and work. Once what it waits for is there, the same step
+brings in the finished work, plans the upgrade to a released package, and continues at the step
+that failed. Text the elaboration lane corrected is recorded as `correctedText`, so the next
+judgment sends a test that holds the old text to its author. Wrong text the suite does not depend
+on holds nothing. A record whose owning Epic is ready or in progress waits for that Epic's
+elaboration, which may write the missing work itself.
+
+The suite runs again after a diagnosis only when something the failing tests depend on changed: the
+repository's declarations or specification text corrected, a prerequisite Task finished, or the
+diagnosed environment cause observed cleared. When a diagnosis leaves nothing to wait for and
+something this Task can change (a `prerequisites` or `repository` route), the failure goes once to
+the implementers with the diagnosis as feedback, recorded as `prerequisiteHandoff`: the implementers
+already selected, or the implementation lead's selection; in Red, before any implementer is
+selected, the build continues to its own selection. When it leaves nothing this Task can change,
+the finding is recorded and the Task is held at `build:prerequisites-suite`: each later dispatch
+runs the suite again, and an agent judges it only when its result or the Task's inputs changed. A
+failing setup with nothing left to correct does not stop the build: the baseline is measured
+without it.
+
+`build:prerequisites-diagnosed` records each applied diagnosis's inputs fingerprint as
+`prerequisiteFingerprint`: the hash of the phase, the work tree, the Task's content, blockers and
+specification files, and the settled records it waited for, never the judgment's wording. A failure
+on inputs already diagnosed, in any dispatch, is not diagnosed again, and an unrelated bead change
+is no new input. A new round is placed directly after the round that started it, under the nearest
+ancestor outside every prerequisite round, so it runs before the steps already planned there and
+the journal never grows deeper round by round.
 
 A failure whose cause is the Task repository's own declarations (a dependency manifest, lock file,
 override, peer-dependency conflict, or a test configuration naming a package no manifest declares)
@@ -320,29 +336,16 @@ baseline; a failure a suite judgment routed reruns and reassesses the suite when
 changed the work tree, and is handed to the implementers when it changed no file. An empty
 selection stops the Task. `environment` remains for a cause outside the repository (a missing tool
 or runtime, credentials, network or service availability); fresh readiness evidence that shows it
-unready is a `prerequisite-carried` finding and the failure is handed to the implementers. A
-regression setup failure at the baseline on inputs this dispatch already diagnosed is a
-`prerequisite-carried` finding, and the baseline is measured without it.
+unready is a `prerequisite-carried` finding and the Task is held, with no implementer. A
+regression setup failure at the baseline on inputs already diagnosed is a `prerequisite-carried`
+finding, and the baseline is measured without it.
 
-A `missing-work` diagnosis whose producer Story's Epic has not finished elaboration is a wait, not a
-failure: the Story has no specs or Tasks yet. `build:prerequisite-elaboration` remains planned until
-the Epic is marked elaborated; its dispatch returns the typed `waitingForPrerequisites` handback with
-no producers and an `elaboration` naming the Epic and the Story, and releases its slot. Elaboration
-never waits on a build, so this wait closes no completion cycle. Once the Epic is elaborated the
-build diagnoses again against the Tasks it wrote. The producer Story's files are taken from the
-done steps of its Story and Epic journals, and, for any they do not record, from the Epic's work
-folder where its elaboration wrote them; a Story whose files are found nowhere is a
-`producer-missing` finding and the failure is handed to the implementers.
-
-`build:prerequisites-ready` remains planned while producer stages are pending. Its dispatch
-returns the typed `waitingForPrerequisites` handback without a failure and releases its slot.
-A `built` or `published` producer holds the Task only while the producer Task is open: a release Task
-closes only on the proof of what its published version holds ("Releasing a package"). A `deployed`
-producer holds nothing, because tests that need deployed resources run at the Story's deployment.
-Nothing reads a Story's status or its deploy. After progression,
-a read-only `test-environment-provisioner` observation precedes the exact original suite and a
-fresh independent assessment in the original phase. The inputs fingerprints of the current
-dispatch bound diagnosis; accepted history is retained.
+A `built` or `published` producer holds the Task only while the producer Task is open: a release
+Task closes only on the proof of what its published version holds ("Releasing a package"). Tests
+that need deployed resources run at the Story's deployment, so they hold nothing. Nothing reads a
+Story's status or its deploy. For the `environment` route, a read-only
+`test-environment-provisioner` observation precedes the exact original suite and a fresh
+independent assessment in the original phase. Accepted history is retained.
 
 An empty implementer selection is reassessed only after its recorded test/tree fingerprint
 changes. One appended whole-suite run and independent code review then use the normal selector.
@@ -351,23 +354,11 @@ trees. This refreshes a decision made before a repository repair without resetti
 journal steps.
 
 Structured `buildPrerequisites.producers` from decomposition is stored as the canonical
-`build_prerequisites` metadata object and gates selection before the first consumer suite.
-Older Tasks without that field are not retroactively assigned guessed dependencies; the bounded
-current-Task diagnosis repairs their actual prerequisites when discovered. Task dependencies and
-waits for Tasks are checked together for cycles; unschedulable waits are explicit workflow gaps
-rather than indefinite holds.
-A cycle that the diagnosed Task's proposed wait closes is a `completion-cycle` finding, and a
-proposed producer row without an absolute existing evidence artifact a `prerequisite-carried`
-finding, each for the Task's Story: the wait is not added and the failure is handed to the
-implementers.
-
-When missing producer work has an actual open Story and completed saved authoring context,
-the normal task decomposer appends only work that scope/spec already authorizes. Existing Task
-and score objects remain exact, normal append-only durable-key writes make uncertain retries
-idempotent, and only new Task ids receive normal Task scoring. No architecture or Epic assessment
-runs. The changed tracker facts receive a bounded new diagnosis before consumer edges are added.
-An authoring result that adds nothing or would change existing Tasks or scores is not written; it
-is a `producer-missing` finding and the failure is handed to the implementers.
+`build_prerequisites` metadata object, the evidence of the dependencies elaboration writes for the
+Task. The dependencies alone decide when the Task can be selected. Older Tasks without that field
+are not retroactively assigned guessed dependencies; a diagnosis of the Task that needs one records
+it, and the elaboration lane writes it, or records a `completion-cycle` finding for one that would
+close a cycle.
 
 Build artifact readers expose recorded facts from completed steps and running structural
 ancestors only, through one accepted view per journal revision and step
@@ -511,8 +502,8 @@ deploy fix and the built-version comparison all take its lock (`build_tree.Workt
   work of every Task it depends on.
 - **Waiting.** Nothing is brought in while a Task it depends on is open, or while a producer's work shares
   a commit with an open Task's work (a commit names every owner in `Atw-Task` trailers). The Task hands
-  back `waiting-for-prerequisites` naming those Tasks (`build_waits.py`), with no failure and no build
-  slot, and the driver holds it while one of them is open.
+  back `stopped-until-changed`, with hold inputs that name those Tasks (`build_waits.py`), no failure and
+  no build slot, and the driver holds it while none of them changes.
 - **Only finished work.** A commit is merged when everything it brings is finished Tasks' work. Otherwise
   only the finished commits are picked. A finished merge commit that holds more than git's own merge of its
   parents is picked whole, so the resolution its Task tested arrives with it. The result is read back.

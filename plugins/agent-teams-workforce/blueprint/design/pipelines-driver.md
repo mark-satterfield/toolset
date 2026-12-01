@@ -447,7 +447,7 @@ Notes on the diagram:
   the limit's reported reset is ahead the driver runs the probe at a fixed interval, so a limit
   lifted early resumes the pipeline; a restart keeps the hold.
 - A failure record clears itself: an item's open failure records and its failed workflow attempts
-  clear when the item next succeeds, when it waits for a prerequisite, when it is re-queued, or when
+  clear when the item next succeeds, when it is held with no failure, when it is re-queued, or when
   a later dispatch of it supersedes the failed attempt. The dashboard lists only the open attempts and counts the cleared ones.
 - An item whose latest handback failed (classified item or pipeline-code defect) under an older
   plugin version is re-queued once when the supervisor starts (`requeue.py`, event
