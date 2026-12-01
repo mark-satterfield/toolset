@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "agent-teams-workforce/skills/pipeline-contracts/schemas/correction-tasks.schema.json",
   "title": "Correction Tasks",
   "description": "Only the Tasks that one correction adds to a Story. The task-decomposer writes it for the elaboration-correction flow; orchestrator/flows/correction_tasks.py checks it and adds it to the Story's Tasks file, whose Tasks, edges and scores stay exactly as they are. Never repeat a saved Task, edge or score.",
   "type": "object",
