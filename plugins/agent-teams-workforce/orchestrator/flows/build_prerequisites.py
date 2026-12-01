@@ -25,7 +25,6 @@ from orchestrator.core.journal_steps import Completion, StepGroup, StepRun, valu
 from orchestrator.flows import (
     build_correction_wait,
     build_corrections,
-    build_hooks,
     build_integrate,
     build_prerequisite_round,
     build_reported,
@@ -39,10 +38,8 @@ from orchestrator.flows.build_state import (
     artifact_file,
     new_step,
 )
-from orchestrator.flows.build_workspace import HookRejectionError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
     from pathlib import Path
 
     import beadgraph
@@ -142,32 +139,6 @@ def reported(run: StepRun, again: str) -> Completion | None:
     return diagnose(run, again)
 
 
-def integrating(step: Callable[[StepRun], Completion]) -> Callable[[StepRun], Completion]:
-    """Follow the hooks' rejection of a merge or pick: take what is reported before the Task is held.
-
-    Args:
-        step: The step that commits it; ``HookRejectionError`` leaves the operation in progress.
-
-    Returns:
-        The step with its one correction round, and the diagnosis of reported missing work when the
-        hooks reject it after that round. The step that concludes a conflict hands its report to the
-        step that conflict interrupted, which concludes the operation itself.
-
-    """
-
-    def committed(run: StepRun) -> Completion:
-        try:
-            return step(run)
-        except HookRejectionError as rejection:
-            again: str = check_type(run.step["script"], str)
-            if again == build_integrate.FINISH_STAGE:
-                again = check_type(run.params().get(build_integrate.RESUME, build_integrate.STAGE), str)
-            missing: Completion | None = reported(run, again) if build_hooks.corrected(run) else None
-            return build_hooks.correction(run, rejection) if missing is None else missing
-
-    return committed
-
-
 def diagnose(run: StepRun, again: str, observation: dict[str, JsonValue] | None = None) -> Completion:
     """Append one evidence-based diagnosis of a failure on inputs no diagnosis saw.
 
@@ -180,12 +151,12 @@ def diagnose(run: StepRun, again: str, observation: dict[str, JsonValue] | None 
         A genuine mapper session with fresh tracker and repository facts; or, when the Task lacks
         finished work it depends on, its integration and a fresh verification, which for a
         refactoring's report is the step that takes the report, since no later step makes it
-        again (none for the reports in ``build_reported.INTEGRATING``); or, for a failure
+        again; or, for a failure
         on inputs already diagnosed, the failure handed to the implementers once when the
         diagnosis left them something to change, else the held suite.
 
     """
-    integration: Completion | None = None if again in build_reported.INTEGRATING else build_integrate.before(run)
+    integration: Completion | None = build_integrate.before(run)
     if integration is not None:
         steps: tuple[NewStep, ...] = tuple(step for group in integration.add for step in group.steps)
         if again == build_reported.REFACTOR:
@@ -328,11 +299,10 @@ def _apply(run: StepRun, diagnosis: dict[str, JsonValue], again: str) -> Complet
     """Follow the diagnosis's route.
 
     Returns:
-        What the route plans (:func:`diagnosed`). Before the Task waits, a merge or pick in progress
-        is left (``build_integrate.leave``), so what it waits for can be brought in. A ``missing-work``
-        diagnosis that names no exact work or text is an earlier one, and is made once more, unless
-        it answers a report. With nothing left to wait for, a ``prerequisites`` failure goes once to
-        the implementers and a ``missing-work`` one is held.
+        What the route plans (:func:`diagnosed`). A ``missing-work`` diagnosis that names no exact
+        work or text is an earlier one, and is made once more, unless it answers a report. With
+        nothing left to wait for, a ``prerequisites`` failure goes once to the implementers and a
+        ``missing-work`` one is held.
 
     """
     missing: bool = diagnosis["route"] == "missing-work"
@@ -344,10 +314,7 @@ def _apply(run: StepRun, diagnosis: dict[str, JsonValue], again: str) -> Complet
     if wait.records or wait.producers:
         gate = new_step(build_correction_wait.GATE, "Wait for what the elaboration lane corrects", {"again": again})
         return Completion(
-            artifacts=(
-                value_artifact(build_correction_wait.WAIT, wait.artifact()),
-                *build_integrate.leave(run),
-            ),
+            artifacts=(value_artifact(build_correction_wait.WAIT, wait.artifact()),),
             add=(StepGroup((gate,)),),
         )
     if diagnosis["route"] == "repository":

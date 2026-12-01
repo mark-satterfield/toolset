@@ -41,6 +41,7 @@ from orchestrator.core.tool_locks import control_repo
 from orchestrator.flows import build_hooks, build_integration, build_packages, build_tree, build_waits
 from orchestrator.flows.build_sessions import OutputContract, accepted_steps, latest, reasoned
 from orchestrator.flows.build_state import CONTRACTS, artifact_document, new_step, workspace_of
+from orchestrator.flows.build_workspace import HookRejectionError, Workspace
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -51,7 +52,6 @@ if TYPE_CHECKING:
     from orchestrator.core.journal_steps import NewStep
     from orchestrator.core.tools import Tools
     from orchestrator.flows.build_integration import Commit, Integrated, Producer, UnfinishedLine
-    from orchestrator.flows.build_workspace import Workspace
 
 STAGE: Final = build_integration.STAGE
 FINISH_STAGE: Final = "build:integrate-finish"
@@ -62,8 +62,6 @@ INTEGRATED: Final = "producersIntegrated"
 WORK: Final = "integrationWork"
 UNFINISHED: Final = "unfinishedLines"
 """The picked commit whose resolution held unfinished work and was given back once."""
-LEFT: Final = "integrationLeft"
-"""The commit whose integration was left to wait for missing work, and the ref that keeps its product work."""
 RESOLVER: Final = "code-refactoring-specialist"
 RESOLUTION: Final = OutputContract(CONTRACTS / "build-integration.schema.json", WORK)
 
@@ -309,8 +307,7 @@ def bring_in(run: StepRun, workspace: Workspace, *, released: bool = False) -> l
     found, none = _producers(run, graph, consumer, released=released)
     _wait_if_needed(run, graph, consumer, found)
     rows: list[JsonValue] = _without_commit(run, consumer, none)
-    ordered: list[Producer] = _left_last(run, workspace.tree, found)
-    return [*rows, *(_row(build_integration.bring_in(run.tools, consumer, producer)) for producer in ordered)]
+    return [*rows, *(_row(build_integration.bring_in(run.tools, consumer, producer)) for producer in found)]
 
 
 def _consumer(run: StepRun, workspace: Workspace, graph: beadgraph.Graph) -> build_integration.Consumer:
@@ -642,8 +639,6 @@ def integrate(run: StepRun) -> Completion:
     Returns:
         What each producer brought in, or a conflict and the work that resolves it.
 
-    ``HookRejectionError`` propagates with the operation in progress.
-
     """
     workspace: Workspace = workspace_of(run)
     tree: Path = workspace.tree
@@ -663,6 +658,8 @@ def integrate(run: StepRun) -> Completion:
         rows: list[JsonValue] = _settled(run, workspace)
     except build_integration.IntegrationConflictError as stopped:
         return conflict(run, str(stopped), list(stopped.paths))
+    except HookRejectionError as rejection:
+        return build_hooks.correction(run, rejection)
     conflicts: list[str] = build_tree.enter(run.tools, workspace, task)
     return conflict(run, own, conflicts) if conflicts else _recorded(run, rows)
 
@@ -676,40 +673,6 @@ def _recorded(run: StepRun, rows: list[JsonValue]) -> Completion:
     """
     planned: Completion = build_packages.planned(run) if _brings_producers(run) else Completion()
     return Completion(artifacts=(value_artifact(INTEGRATED, rows), *planned.artifacts), add=planned.add)
-
-
-def leave(run: StepRun) -> tuple[ValueArtifact, ...]:
-    """Leave the merge or pick in progress, with its product work kept under a ref, so other work can come in.
-
-    Args:
-        run: The step after which the Task waits for that work.
-
-    Returns:
-        The commit whose integration was left, which :func:`bring_in` then takes last; empty when
-        nothing is in progress.
-
-    """
-    tree: Path = workspace_of(run).tree
-    source: str | None = build_integration.operation(run.tools, tree)
-    if source is None:
-        return ()
-    ref: str = build_tree.set_aside(run.tools, tree, str(run.bead), f"integrating {source} waits for missing work")
-    build_integration.leave(run.tools, tree)
-    return (value_artifact(LEFT, {"commit": source, "ref": ref}),)
-
-
-def _left_last(run: StepRun, tree: Path, found: Sequence[Producer]) -> list[Producer]:
-    """Order the producers so that the work the Task waited for comes before the integration it left.
-
-    Returns:
-        The producers in their order, with those that hold the commit of that integration last.
-
-    """
-    left: JsonValue = latest(run, LEFT)
-    if left is None:
-        return list(found)
-    commit: str = str(json_object(left)["commit"])
-    return sorted(found, key=lambda producer: build_tree.is_ancestor(run.tools, tree, commit, producer.commit))
 
 
 def _hold(run: StepRun, paths: list[str]) -> NoReturn:
@@ -730,11 +693,12 @@ def finish(run: StepRun) -> Completion:
         The step whose operation conflicted, which continues, or the correction of a resolution
         that holds unfinished work.
 
-    ``HookRejectionError`` propagates with the operation in progress.
-
     """
     workspace: Workspace = workspace_of(run)
-    corrected: Completion | None = conclude(run, workspace)
+    try:
+        corrected: Completion | None = conclude(run, workspace)
+    except HookRejectionError as rejection:
+        return build_hooks.correction(run, rejection)
     if corrected is not None:
         return corrected
     left: list[str] = build_integration.unresolved(run.tools, workspace.tree)

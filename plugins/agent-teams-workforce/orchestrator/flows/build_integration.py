@@ -356,23 +356,6 @@ def picking(tools: Tools, tree: Path) -> str | None:
     return found.strip() or None
 
 
-def operation(tools: Tools, tree: Path) -> str | None:
-    """Read the commit whose merge or pick waits to be concluded in a worktree.
-
-    Returns:
-        The commit, or None when nothing is in progress.
-
-    """
-    if not in_progress(tools, tree):
-        return None
-    return picking(tools, tree) or _git(tools, tree, "rev-parse", "MERGE_HEAD")
-
-
-def leave(tools: Tools, tree: Path) -> None:
-    """Leave the merge or pick in progress, whose product work is already kept, with its other staged paths undone."""
-    tools.git(tree, ["reset", "--merge"], stage=STAGE)
-
-
 def unresolved(tools: Tools, tree: Path) -> list[str]:
     """Name the unmerged paths of a worktree that still hold a conflict marker.
 

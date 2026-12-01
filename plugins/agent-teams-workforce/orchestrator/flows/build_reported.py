@@ -4,9 +4,8 @@ A passing suite does not prove that a Task has what it needs. Before the build g
 step that takes a report, the report is diagnosed as a failing suite is (``build_prerequisites``).
 Each kind of report is named by the step its Task continues at once the missing work is there,
 except two: the refactoring's is named by the step that plans its session, and that of every
-session that is neither an implementer's nor the refactoring's by the step that takes it. That is
-the final suite, the release checks once the Task is being released, or an earlier step that could
-hold the Task before either of them runs.
+session that is neither an implementer's nor the refactoring's by the step that takes it, which is
+the final suite, or the release checks once the Task is being released.
 """
 
 from __future__ import annotations
@@ -35,19 +34,7 @@ FINAL_SUITE: Final = "build:final-suite"
 """The report of the other sessions: every one that is neither an implementer nor the refactoring."""
 RELEASE_CHECKS: Final = "build:release-checks"
 """The report of the other sessions once the Task is being released."""
-SNAPSHOT: Final = "build:refactor-snapshot"
-PACKAGE_UPGRADE: Final = "build:package-upgrade"
-RELEASE_VERSION_CHECKED: Final = "build:release-version-checked"
-INTEGRATE: Final = "build:integrate"
-RELEASE_INTEGRATE: Final = "build:release-integrate"
-INTEGRATING: Final = frozenset({PACKAGE_UPGRADE, RELEASE_VERSION_CHECKED, INTEGRATE, RELEASE_INTEGRATE})
-"""The reports whose diagnosis plans no integration first.
-
-A merge or pick can be in progress, the package upgrade is itself what an integration plans, and the
-release version is checked against the commit it was set on.
-"""
-OTHERS: Final = frozenset({FINAL_SUITE, RELEASE_CHECKS, SNAPSHOT}) | INTEGRATING
-"""The kinds that read the other sessions' report."""
+OTHERS: Final = frozenset({FINAL_SUITE, RELEASE_CHECKS})
 TAKEN: Final = "reportTaken"
 """Recorded by a diagnosis of the other sessions' report that does not hold the Task: what it read is done."""
 FINAL_RUN: Final = "finalRun"
@@ -68,7 +55,7 @@ class Report:
         review: The artifact of the review that reports; None when sessions that change files report.
         taken_by: The step that takes the report.
         resume: The steps the Task continues with once the missing work is there.
-        params: The parameters of ``taken_by``, also where ``resume`` names it.
+        params: The parameters of ``taken_by``.
 
     """
 
@@ -91,11 +78,6 @@ REPORTS: Final[dict[str, Report]] = {
     FINAL_REVIEW: Report("finalCodeReview", "build:final-review-checked", (RECHECK, FINAL_REVIEW)),
     FINAL_SUITE: Report(None, FINAL_SUITE, (RECHECK, FINAL_REVIEW, FINAL_SUITE)),
     RELEASE_CHECKS: Report(None, RELEASE_CHECKS, (RELEASE_CHECKS,)),
-    SNAPSHOT: Report(None, SNAPSHOT, (RECHECK, SNAPSHOT)),
-    PACKAGE_UPGRADE: Report(None, PACKAGE_UPGRADE, (PACKAGE_UPGRADE,)),
-    RELEASE_VERSION_CHECKED: Report(None, RELEASE_VERSION_CHECKED, (RELEASE_INTEGRATE,)),
-    INTEGRATE: Report(None, INTEGRATE, (INTEGRATE,), {"again": INTEGRATE}),
-    RELEASE_INTEGRATE: Report(None, RELEASE_INTEGRATE, (RELEASE_INTEGRATE,)),
 }
 
 
@@ -221,8 +203,4 @@ def resumed(again: str) -> tuple[NewStep, ...]:
         The steps.
 
     """
-    report: Report = REPORTS[again]
-    return tuple(
-        new_step(key, "Build what needed the missing work", dict(report.params) if key == report.taken_by else {})
-        for key in report.resume
-    )
+    return tuple(new_step(key, "Build what needed the missing work") for key in REPORTS[again].resume)
