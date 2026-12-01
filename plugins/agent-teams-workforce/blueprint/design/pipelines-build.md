@@ -308,15 +308,19 @@ elaboration, which may write the missing work itself.
 
 A passing suite does not prove that a Task has what it needs, so missing work that is reported is
 diagnosed the same way before the build goes on (`build_reported.py`). A report is a prerequisite
-the latest implementers return in `prerequisites`, or a blocking contract finding, in a code, CDS or
+the latest implementers or the refactoring return in `prerequisites`, or a blocking contract finding, in a code, CDS or
 final review, that names no exact wrong text. `build:green-check`, `build:code-reviewed`,
-`build:audit-reviewed` and `build:final-review-checked` take the reports. What the diagnosis records
-holds the Task at `build:correction-ready`. Afterwards the implementers continue, or the suite and
-the review that reported it run again. A diagnosis that finds nothing missing goes once to the
-implementers who reported it, and a review's finding is carried. One that says work is missing but
+`build:audit-reviewed` and `build:final-review-checked` take the reports. The refactoring's is taken by
+a second `build:refactor-check` step, after the suite is judged and any restoration is done. What
+the diagnosis records holds the Task at `build:correction-ready`. Afterwards the implementers
+continue, or the suite and the review that reported it run again; the suite, the code review and the
+final review follow a refactoring's report. A diagnosis says that nothing is missing with route
+`prerequisites` and no producers. It goes once to the implementers who reported; after a
+refactoring's report the build goes on, and a review's finding is carried. One that says work is missing but
 leaves nothing to wait for is a finding and holds the Task until an input changes. A report is
 diagnosed once for the Task's inputs and what it names (the repositories, or the review's
-findings), not for each work tree.
+findings), not for each work tree. What the implementers had diagnosed is not diagnosed again
+when the refactoring reports it.
 
 The suite runs again after a diagnosis only when something the failing tests depend on changed: the
 repository's declarations or specification text corrected, a prerequisite Task finished, or the
@@ -347,7 +351,11 @@ each corrects only those declarations in a `build:repository-setup-work` step, a
 baseline then reassesses, reviews and validates the regression scope, so each run's setup installs
 the declared dependencies with its locked install, re-derives the execution policy and reruns the
 baseline; a failure a suite judgment routed reruns and reassesses the suite when the correction
-changed the work tree, and is handed to the implementers when it changed no file. An empty
+changed the work tree, and is handed to the implementers when it changed no file. For a report,
+`build:repository-setup` records the work tree's content before the correction
+(`repositorySetupTree`). When the content changed, or a journal recorded none, the Task continues as
+it does when missing work has arrived, so the changed tree is reviewed and its suite is run before
+it counts as reviewed. Unchanged content is handed off as when nothing is missing. An empty
 selection stops the Task. `environment` remains for a cause outside the repository (a missing tool
 or runtime, credentials, network or service availability); fresh readiness evidence that shows it
 unready is a `prerequisite-carried` finding and the Task is held, with no implementer. A

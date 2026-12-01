@@ -6,8 +6,8 @@ the elaboration lane (``build_corrections``), and the Task waits for them at
 ``build:correction-ready`` (``build_correction_wait``). A failure goes to the implementers, once,
 only when its diagnosis leaves something this Task can change. Otherwise the Task is held, with no
 failure. The same failure on unchanged inputs is never diagnosed again. Missing work that
-implementers or reviewers report (``build_reported``) is diagnosed the same way, also when the
-suite passes (:func:`reported`).
+implementers, the refactoring or reviewers report (``build_reported``) is diagnosed the same way,
+also when the suite passes (:func:`reported`).
 """
 
 from __future__ import annotations

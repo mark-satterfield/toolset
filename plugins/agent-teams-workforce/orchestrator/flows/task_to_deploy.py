@@ -1476,7 +1476,7 @@ def _refactor(run: StepRun) -> Completion:
     return reasoned(
         run,
         "code-refactoring-specialist",
-        OutputContract(CONTRACTS / "build-implementation.schema.json", "refactorWork"),
+        OutputContract(CONTRACTS / "build-implementation.schema.json", build_reported.REFACTOR_WORK),
         "Review and improve architecture conformance, code quality and tests while preserving required behavior",
     )
 
@@ -1484,14 +1484,20 @@ def _refactor(run: StepRun) -> Completion:
 def _refactor_check(run: StepRun) -> Completion:
     """Keep successful refactoring and restore a regressing refactor to its Green snapshot.
 
+    Missing work the refactoring reports is taken by this step again, after the suite is judged and
+    any restoration is done, so the restoration never takes later work out.
+
     Returns:
         Suite evidence, or reused identical evidence when the refactoring changed nothing, and a
-        restoration step when needed; no suite when no refactoring session ran.
+        restoration step when needed; no suite when no refactoring session ran. For a judged
+        refactoring, the diagnosis of the missing work it reports.
 
     """
+    if run.params().get(build_reported.JUDGED_PARAM) is True:
+        return build_prerequisites.reported(run, build_reported.REFACTOR) or Completion()
     recorded: tuple[ValueArtifact, ...]
     additions: tuple[StepGroup, ...] = ()
-    if latest(run, "refactorSnapshot") is None or latest(run, "refactorWork") is None:
+    if latest(run, "refactorSnapshot") is None or latest(run, build_reported.REFACTOR_WORK) is None:
         recorded = (_refactoring(run).artifact(),)
     else:
         executed: dict[str, JsonValue] = _suite(run, "refactor")
@@ -1505,6 +1511,8 @@ def _refactor_check(run: StepRun) -> Completion:
             additions = (
                 StepGroup((_new("build:refactor-restore", "Restore the Green snapshot after regressing refactor"),)),
             )
+        if build_reported.rows(run, build_reported.REFACTOR):
+            additions = (*additions, StepGroup((build_reported.take_again(build_reported.REFACTOR),)))
     design: JsonValue = latest(run, "design")
     if isinstance(design, dict) and design.get("designSource") in {"bundle", "cds"}:
         additions = (

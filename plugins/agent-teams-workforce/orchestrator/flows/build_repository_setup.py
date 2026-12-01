@@ -7,10 +7,10 @@ from typing import TYPE_CHECKING, Final
 from typeguard import check_type
 
 from orchestrator.core.handback_contract import OTHER_CAUSE
-from orchestrator.core.journal_steps import Completion, StepGroup, StepRun
+from orchestrator.core.journal_steps import Completion, StepGroup, StepRun, value_artifact
 from orchestrator.core.models import StepError
-from orchestrator.flows import build_prerequisite_round
-from orchestrator.flows.build_sessions import OutputContract, reasoned
+from orchestrator.flows import build_policy, build_prerequisite_round, build_reported
+from orchestrator.flows.build_sessions import OutputContract, latest, reasoned
 from orchestrator.flows.build_state import CONTRACTS, artifact_document, new_step
 
 if TYPE_CHECKING:
@@ -20,6 +20,8 @@ REPOSITORY_SETUP_WORK: Final = "repositorySetupWork"
 """One selected specialist's correction of the repository's declarations: the artifact that marks its step."""
 SELECTION: Final = "repositorySetupSelection"
 """The implementation lead's selection of the specialists that correct the repository's declarations."""
+TREE: Final = "repositorySetupTree"
+"""The work tree's content before the correction: what a report's review or implementers saw."""
 BASELINE: Final = "build:baseline"
 """The continuation of a setup failure found while measuring the baseline."""
 VALIDATE: Final = "build:regression-validate"
@@ -57,11 +59,12 @@ def _select(run: StepRun) -> Completion:
     """Have the implementation lead select the specialists that correct the repository's declarations.
 
     Returns:
-        The lead's selection session and the step that plans the selected work.
+        The work tree before the correction, the lead's selection session and the step that plans
+        the selected work.
 
     """
     again: str = check_type(run.params()["again"], str)
-    return reasoned(
+    planned: Completion = reasoned(
         run,
         "implementation-lead",
         OutputContract(CONTRACTS / "build-selection.schema.json", SELECTION),
@@ -73,6 +76,8 @@ def _select(run: StepRun) -> Completion:
             new_step("build:repository-setup-plan", "Plan the selected declaration corrections", {"again": again}),
         ),
     )
+    before = value_artifact(TREE, build_policy.content_tree(run))
+    return Completion(artifacts=(*planned.artifacts, before), add=planned.add)
 
 
 def _plan(run: StepRun) -> Completion:
@@ -126,6 +131,22 @@ def _work(run: StepRun) -> Completion:
     )
 
 
+def _unchanged(run: StepRun, again: str, diagnosed: str) -> bool:
+    """Tell whether the correction changed nothing of what was diagnosed.
+
+    A report's fingerprint leaves the work tree out, so its work tree is compared with the one
+    recorded before the correction. With none recorded, the tree is taken as changed, so it is
+    reviewed and its suite is run.
+
+    Returns:
+        True when the same report or failure is left on the same work tree.
+
+    """
+    if again in build_reported.REPORTS:
+        return latest(run, TREE) == build_policy.content_tree(run)
+    return build_prerequisite_round.problem_fingerprint(run, again)[0] == diagnosed
+
+
 def _done(run: StepRun) -> Completion:
     """Resume the build where the setup failed, on the corrected declarations.
 
@@ -133,10 +154,12 @@ def _done(run: StepRun) -> Completion:
     now-declared dependencies, re-derives the execution policy bound to that scope and reruns the baseline.
     Undeclared packages found by scope validation reassess the scope, whose policy and baseline steps still
     follow. A failure found by a suite judgment reruns the suite and reassesses it, when the correction
-    changed the suite's inputs; a correction that changed nothing hands the failure to the implementers.
+    changed the suite's inputs. A report continues at its own steps (``build_reported``), which run the
+    suite and review the tree, when the correction changed the work tree. A correction that changed
+    nothing hands the failure or the report off (``build_prerequisite_round.hand_off``).
 
     Returns:
-        The resuming steps, or the failure handed to the implementers.
+        The resuming steps, or what the handoff plans.
 
     """
     again: str = check_type(run.params()["again"], str)
@@ -145,7 +168,7 @@ def _done(run: StepRun) -> Completion:
     if again in resumed:
         return Completion(add=(StepGroup(tuple(new_step(key, purpose) for key in resumed[again])),))
     diagnosed: str = build_prerequisite_round.diagnosis_fingerprint(run)
-    if build_prerequisite_round.problem_fingerprint(run, again)[0] == diagnosed:
+    if _unchanged(run, again, diagnosed):
         finding: tuple[str, FindingKind, str] = (
             build_prerequisite_round.story_of(run),
             "prerequisite-carried",

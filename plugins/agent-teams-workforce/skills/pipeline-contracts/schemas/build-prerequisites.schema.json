@@ -10,7 +10,7 @@
   ],
   "properties": {
     "route": {
-      "description": "prerequisites: only actual producer Tasks hold the suite. missing-work: no actual Task builds a consumed output, or wrong specification text affects the suite; producers can be named as well. repository: the failure comes from the Task repository's own declarations or configuration (a dependency manifest, lock file, overrides, a peer-dependency conflict, a test or build configuration naming a package no manifest declares), which the build corrects in its worktree. environment: a cause outside the repository (a missing tool or runtime, credentials, network or service availability).",
+      "description": "prerequisites: only actual producer Tasks hold the suite, or nothing the Task needs is missing. missing-work: no actual Task builds a consumed output, or wrong specification text affects the suite; producers can be named as well. repository: the failure comes from the Task repository's own declarations or configuration (a dependency manifest, lock file, overrides, a peer-dependency conflict, a test or build configuration naming a package no manifest declares), which the build corrects in its worktree. environment: a cause outside the repository (a missing tool or runtime, credentials, network or service availability).",
       "enum": [
         "prerequisites",
         "environment",
@@ -24,7 +24,7 @@
     },
     "producers": {
       "type": "array",
-      "description": "The producer Tasks this Task waits for. built: code of the same repository. published: a package, whose producer is the Task that releases it. A test of deployed resources runs at the Story's deployment and is never a prerequisite. Each row stands by itself, on any route.",
+      "description": "The producer Tasks this Task waits for. built: code of the same repository. published: a package, whose producer is the Task that releases it. A test of deployed resources runs at the Story's deployment and is never a prerequisite. Each row stands by itself, on any route. Empty on the prerequisites route when nothing the Task needs is missing.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -259,11 +259,31 @@
         }
       },
       "then": {
-        "properties": {
-          "producers": {
-            "minItems": 1
+        "anyOf": [
+          {
+            "properties": {
+              "producers": {
+                "minItems": 1
+              }
+            }
+          },
+          {
+            "properties": {
+              "missing": {
+                "maxItems": 0
+              },
+              "wrongSpecs": {
+                "items": {
+                  "properties": {
+                    "affectsSuite": {
+                      "const": false
+                    }
+                  }
+                }
+              }
+            }
           }
-        }
+        ]
       }
     },
     {

@@ -94,10 +94,10 @@ def problem_fingerprint(run: StepRun, again: str) -> tuple[str, dict[str, JsonVa
         run.journal_path.parent.parent,
         env_path(PROJECT_ROOT_ENV),
     )
-    subject: JsonValue = tree["treeDigest"]
+    subject: tuple[str, JsonValue | list[str]] = (again, tree["treeDigest"])
     if again in build_reported.REPORTS:
-        subject = [*build_reported.identity(run, again)]
-    fingerprint: str = hashlib.sha256(json.dumps([again, subject, inputs]).encode()).hexdigest()
+        subject = build_reported.identity(run, again)
+    fingerprint: str = hashlib.sha256(json.dumps([*subject, inputs]).encode()).hexdigest()
     return fingerprint, tree, graph
 
 
@@ -209,7 +209,8 @@ def hand_off(
     it; with none selected yet, the implementation lead selects them first. In the Red phase
     (before any implementer is selected) the build continues to its own implementer selection.
     A failing baseline setup goes back to the baseline, which measures the baseline without it.
-    Implementers who reported missing work continue with the diagnosis; a review's finding is carried.
+    Implementers who reported missing work continue with the diagnosis; after a refactoring's report the
+    build goes on, and a review's finding is carried.
 
     Args:
         run: The current build step.
