@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 import beadgraph
-from bead_metadata import KEY_SEQ_CONTENT_HASH, KEY_WSJF_CONTENT_HASH
+from bead_metadata import ARTIFACT_KINDS, KEY_SEQ_CONTENT_HASH, KEY_WSJF_CONTENT_HASH, artifact_key
 from beads_contract import content_hash
 from matrix_contract import EntryId
 from matrixstore import Matrix, matrix_path, update_matrix
@@ -280,12 +280,37 @@ def _write_edges(run: StepRun, missing: dict[str, list[str]]) -> list[beadgraph.
     return writer.skipped_cycles
 
 
-def _refresh_hashes(run: StepRun, facts: Facts) -> None:
-    """Give each changed bead the content hash of its new text, where its old hash was current."""
+def _story_hashes(facts: Facts, writes: list[Write]) -> list[tuple[str, str, str]]:
+    """Find the open Stories that record the hash a changed file had before.
+
+    Returns:
+        Each Story, its metadata key and the file's new hash. A hash that was not current stays.
+
+    """
+    changed: dict[Path, Write] = {Path(row["target"]): row for row in writes if not bead_field(row["target"])[0]}
+    stated: list[tuple[str, str, Path, str | None]] = [
+        (bead.id, sha, (facts.project / path).resolve(), bead.metadata.get(sha))
+        for bead in facts.graph.beads.values()
+        if bead.kind == "story" and not bead.closed
+        for kind in ARTIFACT_KINDS
+        if (path := bead.metadata.get(artifact_key(kind, "path")))
+        for sha in (artifact_key(kind, "sha256"),)
+    ]
+    return [
+        (story, key, changed[path]["after"])
+        for story, key, path, held in stated
+        if path in changed and held == changed[path]["before"]
+    ]
+
+
+def _refresh_hashes(run: StepRun, facts: Facts, writes: list[Write]) -> None:
+    """Refresh the content hash of each changed bead, and the file hashes of open Stories, that were current."""
     path: Path = _folder(run) / HASHES
     current: list[list[str]] = check_type(strict_json(path)["current"], list[list[str]]) if path.is_file() else []
+    owners: Owners = Owners(facts)
     wanted: list[tuple[str, str, str]] = [
-        (bead, key, content_hash(facts.records[bead])) for bead, key in current if live_bead(Owners(facts), bead)
+        *((bead, key, content_hash(facts.records[bead])) for bead, key in current if live_bead(owners, bead)),
+        *_story_hashes(facts, writes),
     ]
     writer: beadgraph.Writer = beadgraph.Writer(control_repository())
     for bead, key, value in wanted:
@@ -434,7 +459,7 @@ def _apply(run: StepRun) -> Completion:
     now: Facts = read_facts(run.tools, APPLY)
     missing: dict[str, list[str]] = _missing(now, _attempt(run)["consumers"], work.producers)
     skipped: list[beadgraph.SkippedCycle] = _write_edges(run, missing)
-    _refresh_hashes(run, now)
+    _refresh_hashes(run, now, writes)
     _commit(run, writes, before.architecture)
     done: Completion = Completion(artifacts=(attempt_artifact(run),))
     after: Facts = read_facts(run.tools, APPLY)
