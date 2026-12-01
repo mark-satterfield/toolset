@@ -19,6 +19,7 @@ from typeguard import check_type
 
 from orchestrator.core import corrections
 from orchestrator.core.agents import strict_json
+from orchestrator.core.correction_owner import Owners
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.io import JsonValue, json_object
 from orchestrator.core.journal_steps import (
@@ -33,8 +34,11 @@ from orchestrator.core.journal_steps import (
 from orchestrator.core.models import StepError
 from orchestrator.core.tools import env_path
 from orchestrator.flows import producers, repository_creation
+from orchestrator.flows.correction_copies import still_wrong
 from orchestrator.flows.correction_state import (
     APPLY,
+    CYCLES,
+    CYCLES_FILE,
     DESIGN,
     PLAN,
     PROBLEM,
@@ -191,7 +195,9 @@ def resolve(run: StepRun) -> Completion:
     if record["kind"] == "wrong-spec":
         design: bool = Path(str(json_object(record["need"])["file"])).is_relative_to(facts.architecture)
         text: Plan = {"plan": "text", "producers": [], "builtBy": None, "scope": None}
-        planned: Completion = _steps(text, [*([DESIGN] if design else []), SPECIFICATION, APPLY])
+        wrong: bool = still_wrong(Owners(facts), record, runs_folder(run), str(run.bead))
+        writing: list[str] = [*([DESIGN] if design else []), SPECIFICATION] if wrong else []
+        planned: Completion = _steps(text, [*writing, APPLY])
         return Completion(artifacts=(attempt, *planned.artifacts), add=planned.add)
     found: list[str] = _provided(facts, record, runs_folder(run) / JOURNALS)
     if found:
@@ -319,6 +325,8 @@ def mapper(run: StepRun) -> AgentLaunch:
         runs_folder(run).resolve(),
     )
 
+    cycles: Path = work_folder(run) / CYCLES_FILE
+
     def accept(accepted: StepRun, output: Path) -> Completion:
         scope: Cited = _scope(strict_json(output))
         task: str | None = scope["existingTask"]
@@ -333,8 +341,12 @@ def mapper(run: StepRun) -> AgentLaunch:
         validate=scope_check(record, facts, roots),
         outcome="What already exists for the output this correction record needs.",
         accept=accept,
-        request=f"Find what already exists for the missing output. The whole record, with its evidence, is {path}",
-        files=((PROBLEM, problem_file(run, record)),),
+        request=(
+            f"Find what already exists for the missing output. The whole record, with its evidence, is {path}. "
+            f"When you are given {CYCLES}, its edges closed those loops when last tried, so look for another Task "
+            "that really builds the output"
+        ),
+        files=((PROBLEM, problem_file(run, record)), *(((CYCLES, cycles),) if cycles.is_file() else ())),
     )
 
 

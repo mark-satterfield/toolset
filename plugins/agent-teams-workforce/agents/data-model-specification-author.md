@@ -160,6 +160,8 @@ document, a bead or any other file: the flow applies your edits.
 
 - Read each place's `original` on its own: its numbering and wording can differ from another's.
 - A place named `<bead id>#<field>` is a quote in an open Task or Story.
+  A waiting Task's description is a place even when its words differ. Correct it only where it
+  states the same wrong fact; otherwise its proof is its text on the subject, or its first line.
 - When you are also handed a review, return all the edits, corrected for every finding: the text a
   finding quotes must be gone. An earlier rejected text shows what must not be repeated.
 

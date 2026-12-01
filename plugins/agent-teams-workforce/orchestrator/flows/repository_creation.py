@@ -20,7 +20,7 @@ from matrix_contract import KIND_STACK, LOCK_DIRECTORY, LOCK_SUFFIX, SIDE_REPOSI
 from matrixstore import Matrix, matrix_path, read_matrix, update_matrix
 from matrixtraverse import ATTR_APP, ATTR_REPOSITORY
 from matrixwrite import put
-from naming_command import check_repository
+from naming_command import NamingCommandError, check_repository
 from typeguard import CollectionCheckStrategy, check_type, typechecked
 
 from orchestrator.core import correction_owner, corrections
@@ -311,6 +311,7 @@ def _ensure(name: str, tools: Tools, entries: Sequence[Entry | None]) -> Made:
         The repository.
 
     Raises:
+        SessionSetupError: The naming command did not answer.
         StepError: The naming command refuses its name, its stacks name no app, or a step of its
             creation fails.
 
@@ -318,7 +319,10 @@ def _ensure(name: str, tools: Tools, entries: Sequence[Entry | None]) -> Made:
     existing: str | None = existing_path(inventory_row(tools, name))
     if existing is not None:
         return Made(existing, existed=True, problems=())
-    check = check_repository(name)
+    try:
+        check = check_repository(name)
+    except NamingCommandError as exc:
+        raise SessionSetupError(str(exc)) from exc
     if not check.valid:
         refused: str = (
             f"The naming command refuses {name} ({check.problem}). Correct each stack's repository attribute "

@@ -59,16 +59,23 @@ def _git(directory: Path, arguments: Sequence[str]) -> bytes | None:
         Its standard output, or None when git is absent or the command fails (not a work tree,
         no commit yet).
 
+    Raises:
+        TimeoutError: Git did not answer in time, so the state of the directory is unknown.
+
     """
     executable: str | None = shutil.which("git")
     if executable is None:
         return None
-    done: subprocess.CompletedProcess[bytes] = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - Resolved argv; no shell.
-        [executable, "-C", str(directory), *arguments],
-        capture_output=True,
-        timeout=GIT_TIMEOUT_SECONDS,
-        check=False,
-    )
+    try:
+        done: subprocess.CompletedProcess[bytes] = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - Resolved argv; no shell.
+            [executable, "-C", str(directory), *arguments],
+            capture_output=True,
+            timeout=GIT_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        message: str = f"git {' '.join(arguments)} in {directory} did not answer in {GIT_TIMEOUT_SECONDS} s"
+        raise TimeoutError(message) from exc
     return done.stdout if done.returncode == 0 else None
 
 

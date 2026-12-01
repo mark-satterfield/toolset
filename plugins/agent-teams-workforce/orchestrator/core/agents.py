@@ -799,7 +799,7 @@ class AgentRunner:
         """
         try:
             self._version()
-        except (OSError, ValueError, StepError) as exc:
+        except (OSError, ValueError, StepError, subprocess.TimeoutExpired) as exc:
             raise SessionSetupError(str(exc)) from exc
         with wait_meter(self.context.work).session_slot(self.context.session_slots):
             directory: Path = Path(tempfile.gettempdir()) / f"{SESSION_DIRECTORY_PREFIX}{session_id}"

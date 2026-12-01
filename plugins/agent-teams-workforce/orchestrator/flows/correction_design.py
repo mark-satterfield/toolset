@@ -18,10 +18,11 @@ from typeguard import check_type
 from orchestrator.core import corrections
 from orchestrator.core.agents import strict_json
 from orchestrator.core.handback_contract import OTHER_CAUSE
-from orchestrator.core.io import JsonValue, json_object
+from orchestrator.core.io import JsonValue
 from orchestrator.core.journal_steps import AgentLaunch, Completion, NewStep, StepGroup, StepRun, file_artifact
 from orchestrator.core.models import StepError
 from orchestrator.flows.architecture_files import ARCHITECT, MAINTAINER
+from orchestrator.flows.correction_copies import wrong_text
 from orchestrator.flows.correction_matrix import Element, add_elements
 from orchestrator.flows.correction_resolve import SCOPE
 from orchestrator.flows.correction_review import first_text
@@ -39,7 +40,7 @@ from orchestrator.flows.correction_text import SCHEMAS, Draft, documents, save_p
 if TYPE_CHECKING:
     from step_journal_contract import StepPlan
 
-    from orchestrator.core.corrections import Correction, Facts
+    from orchestrator.core.corrections import Facts
     from orchestrator.core.journal_registry import Registry
     from orchestrator.core.models import OutputValidator
 
@@ -89,22 +90,6 @@ def is_home(file: Path, architecture: Path) -> bool:
     found: Path = file.resolve()
     inside: bool = any(found.is_relative_to(root / name) for name in HOME_FOLDERS)
     return inside and found.suffix == DOCUMENT_SUFFIX and not found.is_relative_to(root.joinpath(*CONSTRAINTS))
-
-
-def wrong_text(record: Correction) -> tuple[Path, str] | None:
-    """Read the document and the text a record says is wrong.
-
-    Args:
-        record: The record.
-
-    Returns:
-        Both; None when the record is of missing work.
-
-    """
-    if record["kind"] != "wrong-spec":
-        return None
-    need: dict[str, JsonValue] = json_object(record["need"])
-    return Path(str(need["file"])).resolve(), str(need["wrongText"])
 
 
 def design(run: StepRun) -> Completion:

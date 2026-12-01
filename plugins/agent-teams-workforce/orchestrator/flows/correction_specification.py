@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING
 
 from typeguard import check_type
 
@@ -22,7 +22,8 @@ from orchestrator.core.io import json_object
 from orchestrator.core.journal_steps import Completion, StepGroup, StepRun, value_artifact
 from orchestrator.core.models import PipelineDefectError, StepError
 from orchestrator.flows.build_sessions import latest
-from orchestrator.flows.correction_design import read_decision, wrong_text
+from orchestrator.flows.correction_copies import places_of, wrong_text
+from orchestrator.flows.correction_design import read_decision
 from orchestrator.flows.correction_resolve import SCOPE
 from orchestrator.flows.correction_review import first_text, text_name
 from orchestrator.flows.correction_state import (
@@ -53,89 +54,10 @@ from orchestrator.flows.correction_text import (
 from orchestrator.flows.elaboration_files import AUTHOR_CONTRACTS, AUTHOR_DATA_MODEL
 
 if TYPE_CHECKING:
-    from collections.abc import Collection
-
     from orchestrator.core.corrections import Correction, Facts
     from orchestrator.core.io import JsonValue
     from orchestrator.core.journal_registry import Registry
     from orchestrator.flows.correction_matrix import Element
-
-QUOTING_FIELDS: Final = ("description", "acceptance_criteria")
-QUOTING_METADATA: Final = ("definition_of_done",)
-FIELD_SEPARATOR: Final = "#"
-
-
-def quotes(owners: Owners, epics: Collection[str], wrong: str) -> list[Draft]:
-    """Find the fields of open Tasks and their open Stories that quote a wrong text.
-
-    Args:
-        owners: The tracker.
-        epics: The Epics whose Tasks are read.
-        wrong: The wrong text.
-
-    Returns:
-        One place for each field, named ``<bead id>#<field>``, or ``<bead id>#metadata.<key>``.
-
-    """
-    beads = owners.facts.graph.beads
-    tasks: list[str] = owners.open_tasks(epics)
-    stories: set[str] = {parent for task in tasks if (parent := beads[task].parent) is not None}
-    open_stories: list[str] = sorted(story for story in stories if story in beads and not beads[story].closed)
-    texts: dict[str, JsonValue] = {}
-    for bead in (*tasks, *open_stories):
-        held: dict[str, JsonValue] = owners.facts.records.get(bead, {})
-        stated: JsonValue = held.get("metadata")
-        metadata: dict[str, JsonValue] = stated if isinstance(stated, dict) else {}
-        texts.update({f"{bead}{FIELD_SEPARATOR}{name}": held.get(name) for name in QUOTING_FIELDS})
-        texts.update({f"{bead}{FIELD_SEPARATOR}metadata.{name}": metadata.get(name) for name in QUOTING_METADATA})
-    return [
-        Draft(place, (), content, must_change=False)
-        for place, content in texts.items()
-        if isinstance(content, str) and wrong in content
-    ]
-
-
-def places_of(owners: Owners, record: Correction, runs: Path, epic: str) -> list[Draft]:
-    """Find every place a wrong text may have to be corrected in.
-
-    Args:
-        owners: The tracker, the matrix and the roots.
-        record: The record of the wrong text.
-        runs: The folder that holds the step journals' folder.
-        epic: The Epic whose correction this is.
-
-    Returns:
-        The copies of the record's own document, when it is a specification document, then the
-        other specification documents and the bead fields that hold the same words, in the Epics
-        concerned.
-
-    Raises:
-        StepError: The record names no document a correction may change, or one that is missing.
-
-    """
-    stated: tuple[Path, str] | None = wrong_text(record)
-    if stated is None:
-        message: str = f"{record['id']} is of no wrong text"
-        raise StepError(SPECIFICATION, OTHER_CAUSE, (message,))
-    file, wrong = stated
-    in_design: bool = file.is_relative_to(owners.facts.architecture.resolve())
-    copies: list[Path] = [] if in_design else owners.copies(file, runs)
-    if not in_design and not copies:
-        raise StepError(SPECIFICATION, OTHER_CAUSE, (f"{file} is no specification document that exists",))
-    waiting: set[str | None] = {
-        None if found is None else found.id
-        for row in record["waiting"]
-        if (found := owners.facts.graph.epic_of(row["task"])) is not None
-    }
-    epics: set[str] = {name for name in (epic, owners.specification_epic(file), *waiting) if name is not None}
-    others: set[Path] = {
-        copy
-        for found in owners.open_specifications(epics)
-        if found.is_file() and wrong in found.read_text(encoding="utf-8")
-        for copy in owners.copies(found, runs)
-    }
-    files: list[Path] = [*copies, *sorted(others - set(copies))]
-    return [*documents(files, wrong, frozenset(copies)), *quotes(owners, epics, wrong)]
 
 
 def choose_story(run: StepRun, record: Correction, facts: Facts) -> StoryChoice:

@@ -1,0 +1,471 @@
+"""``correction.apply``: write everything a correction prepared, read it back, and finish its record.
+
+Each stage finds what it already wrote, by its hash or in the tracker, so a stopped apply goes on
+and repeats nothing. No closed bead, accepted review or finished step is changed.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING, Final
+
+import beadgraph
+from bead_metadata import KEY_SEQ_CONTENT_HASH, KEY_WSJF_CONTENT_HASH
+from beads_contract import content_hash
+from matrix_contract import EntryId
+from matrixstore import Matrix, matrix_path, update_matrix
+from matrixsync import sync_documents, vault_root
+from typeguard import check_type
+from vaultgit import commit_paths
+
+from orchestrator.core import corrections
+from orchestrator.core.agents import strict_json
+from orchestrator.core.correction_owner import Owners
+from orchestrator.core.handback_contract import CONTENTION_CAUSE, OTHER_CAUSE
+from orchestrator.core.io import JsonValue, json_object, write_json
+from orchestrator.core.journal_steps import Completion, StepRun
+from orchestrator.core.models import PipelineDefectError, StepError
+from orchestrator.core.step_findings import record_for_run
+from orchestrator.core.tool_locks import LockTimeoutError, file_lock, seconds
+from orchestrator.flows.build_sessions import latest
+from orchestrator.flows.correction_copies import live_bead, live_document
+from orchestrator.flows.correction_design import is_home, read_decision
+from orchestrator.flows.correction_matrix import Element, add_elements
+from orchestrator.flows.correction_resolve import Plan
+from orchestrator.flows.correction_review import places_name, text_name
+from orchestrator.flows.correction_state import (
+    APPLY,
+    CYCLES,
+    CYCLES_FILE,
+    DECISION,
+    attempt_artifact,
+    read_facts,
+    record_file,
+    runs_folder,
+    starts_writing,
+    work_folder,
+)
+from orchestrator.flows.correction_text import Place, proposed, read_places, read_text
+from orchestrator.flows.correction_writes import (
+    WRITTEN,
+    Copies,
+    Write,
+    bead_field,
+    prepare,
+    read_writes,
+    refuse_unwritten,
+    write_all,
+)
+from orchestrator.flows.elaboration_files import control_repository
+
+if TYPE_CHECKING:
+    from orchestrator.core.corrections import Attempt, ChangedFile, Correction, EdgeKey, Facts, Result
+    from orchestrator.core.journal_registry import Registry
+
+APPLIED: Final = "applied"
+"""The folder, beside a correction's journal, that holds each attempt's backups and writes."""
+HASHES: Final = "hashes.json"
+EDGES: Final = "edges.json"
+LOCK: Final = ".apply.lock"
+LOCK_CALLS: Final = 4
+"""How many tracker calls a waiter allows the process that holds the lock."""
+WORK_PLANS: Final = frozenset({"specified", "unspecified"})
+HASH_KEYS: Final = (KEY_WSJF_CONTENT_HASH, KEY_SEQ_CONTENT_HASH)
+
+
+@dataclass(frozen=True)
+class Texts:
+    """What a correction's settled texts say.
+
+    Attributes:
+        contents: What each place says after the correction.
+        places: The places.
+        design: The design documents.
+
+    """
+
+    contents: dict[str, str] = field(default_factory=dict)
+    places: dict[str, Place] = field(default_factory=dict)
+    design: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class Work:
+    """The Stories and the Tasks a correction wrote, and the Tasks its consumers depend on."""
+
+    stories: list[str] = field(default_factory=list)
+    tasks: list[str] = field(default_factory=list)
+    producers: list[str] = field(default_factory=list)
+
+
+def _attempt(run: StepRun) -> Attempt:
+    return corrections.read(record_file(run))["attempts"][-1]
+
+
+def _folder(run: StepRun) -> Path:
+    return run.journal_path.parent / APPLIED / _attempt(run)["startedAt"].replace(":", "")
+
+
+def _refused(owners: Owners, record: Correction, texts: Texts) -> list[str]:
+    """Check again that a correction may write each copy of its texts.
+
+    Returns:
+        Each copy it may not write: an owner's document, a document or a saved revision that is
+        no longer live, and a closed bead.
+
+    """
+    changed: set[str] = {target for place in texts.places.values() for target in (place["paths"] or [place["place"]])}
+    beads: set[str] = {target for target in changed if bead_field(target)[0]}
+    return sorted(
+        target
+        for target in changed
+        if not (
+            live_bead(owners, bead_field(target)[0])
+            if target in beads
+            else is_home(Path(target), owners.facts.architecture)
+            if target in texts.design
+            else live_document(owners, record, Path(target))
+        )
+    )
+
+
+def _texts(run: StepRun) -> Texts:
+    """Read a correction's settled texts.
+
+    Returns:
+        The design's and the specification's texts together; either can be absent.
+
+    Raises:
+        StepError: Both parts change the same place.
+
+    """
+    found: Texts = Texts()
+    for part in ("design", "specification"):
+        text, held = latest(run, text_name(part)), latest(run, places_name(part))
+        places: dict[str, Place] = read_places(Path(held)) if isinstance(held, str) else {}
+        if set(places) & set(found.places):
+            raise StepError(APPLY, OTHER_CAUSE, tuple(sorted(set(places) & set(found.places))))
+        found.contents.update(proposed(read_text(Path(text)), places) if isinstance(text, str) else {})
+        found.places.update(places)
+        found.design.extend(path for place in places.values() if part == "design" for path in place["paths"])
+    return found
+
+
+def _save_hashes(folder: Path, writes: list[Write], facts: Facts) -> None:
+    """Save which content hashes matched their bead before its text changes; one that did not stays stale."""
+    beads: list[str] = sorted({bead for row in writes if (bead := bead_field(row["target"])[0])})
+    current: list[list[str]] = [
+        [bead, key]
+        for bead in beads
+        for key in HASH_KEYS
+        if facts.graph.beads[bead].metadata.get(key) == content_hash(facts.records[bead])
+    ]
+    write_json(folder / HASHES, json_object({"current": current}))
+
+
+def _write_texts(run: StepRun, record: Correction, texts: Texts, added: list[Element], copies: Copies) -> list[Write]:
+    """Write every copy of the texts, or none.
+
+    Returns:
+        The writes this attempt made.
+
+    Raises:
+        StepError: A copy may not be written, or is not as its correction expects.
+
+    """
+    folder: Path = _folder(run)
+    writes: list[Write] | None = read_writes(folder)
+    if writes is None or not (folder / HASHES).is_file():
+        facts: Facts = read_facts(run.tools, APPLY)
+        refused: list[str] = _refused(Owners(facts), record, texts)
+        if refused:
+            raise StepError(APPLY, OTHER_CAUSE, tuple(f"no correction may write {target}" for target in refused))
+        run.tools.portfolio_read(APPLY, add_elements, Matrix(facts.matrix.document()), added)
+        writes = prepare(folder, texts.contents, texts.places, copies)
+        _save_hashes(folder, writes, facts)
+    if writes:
+        starts_writing(run)
+        write_all(folder, writes, copies)
+    return writes
+
+
+def _write_matrix(run: StepRun, added: list[Element], design: list[str], architecture: Path) -> None:
+    """Add the design's elements, and record the new hashes and headings of exactly its documents."""
+    if not added and not design:
+        return
+
+    def change(matrix: Matrix) -> None:
+        add_elements(matrix, added)
+        if design:
+            sync_documents(matrix, architecture, paths=design)
+
+    starts_writing(run)
+    run.tools.portfolio(APPLY, update_matrix, matrix_path(None, os.environ), change)
+
+
+def _refuse_work(plan: Plan) -> None:
+    """Refuse a plan whose Story, Task and score stages have no code, before anything is written.
+
+    Raises:
+        PipelineDefectError: The plan writes a Task.
+
+    """
+    if plan["plan"] in WORK_PLANS:
+        raise PipelineDefectError(APPLY, NotImplementedError("a correction's Stories, Tasks and scores have no code"))
+
+
+def _write_work(plan: Plan) -> Work:
+    """Write the correction's Story, its Tasks and the scores of exactly those Tasks, in that order.
+
+    This is the one place that writes them; ``_refuse_work`` refuses the plans it has no code for.
+    A new Story's own journal (``create_child_journal``) holds every file that
+    ``story_files.REQUIRED`` names, its own ``span`` and ``elements`` included. The files are in
+    the Epic's ``corrections/<record id>`` folder. ``story_files`` reads the Story's journal last,
+    so they take the place of the Epic's. Its Task writes hold ``tool_locks.ownership_lock``.
+
+    Returns:
+        What was written, and the Tasks the consumers depend on.
+
+    """
+    return Work(producers=plan["producers"])
+
+
+def _open(facts: Facts, task: str) -> bool:
+    return task in facts.graph.beads and not facts.graph.beads[task].closed
+
+
+def _missing(facts: Facts, consumers: list[str], producers: list[str]) -> dict[str, list[str]]:
+    """Find the dependencies that open consumers still lack.
+
+    Returns:
+        The producers each needs; a closed Task needs none.
+
+    """
+    lacking: dict[str, list[str]] = {
+        task: [name for name in producers if name not in facts.graph.beads[task].blockers]
+        for task in consumers
+        if _open(facts, task)
+    }
+    return {task: names for task, names in lacking.items() if names}
+
+
+def _write_edges(run: StepRun, missing: dict[str, list[str]]) -> list[beadgraph.SkippedCycle]:
+    """Add the missing dependencies, and leave out only one that would close a cycle.
+
+    Returns:
+        Each dependency left out, with its loop. Its consumer is not served.
+
+    """
+    planned: Path = _folder(run) / EDGES
+    if not planned.is_file():
+        rows: list[dict[str, str]] = [
+            {"consumer": task, "producer": name} for task, names in missing.items() for name in names
+        ]
+        write_json(planned, json_object({"edges": rows}))
+    if not missing:
+        return []
+    starts_writing(run)
+    writer: beadgraph.Writer = beadgraph.Writer(control_repository(), skip_cycles=True)
+    run.tools.portfolio(APPLY, writer.write_blocks, missing)
+    for row in writer.skipped_cycles:
+        record_for_run(
+            run,
+            str(run.bead),
+            kind="completion-cycle",
+            detail=f"{row['dependent']} cannot wait for {row['blocker']}: {' -> '.join(row['cycle'])}",
+            evidence=(str(record_file(run)),),
+        )
+    return writer.skipped_cycles
+
+
+def _refresh_hashes(run: StepRun, facts: Facts) -> None:
+    """Give each changed bead the content hash of its new text, where its old hash was current."""
+    path: Path = _folder(run) / HASHES
+    current: list[list[str]] = check_type(strict_json(path)["current"], list[list[str]]) if path.is_file() else []
+    wanted: list[tuple[str, str, str]] = [
+        (bead, key, content_hash(facts.records[bead])) for bead, key in current if live_bead(Owners(facts), bead)
+    ]
+    writer: beadgraph.Writer = beadgraph.Writer(control_repository())
+    for bead, key, value in wanted:
+        if facts.graph.beads[bead].metadata.get(key) != value:
+            run.tools.portfolio(APPLY, writer.metadata, bead, {key: value})
+
+
+def _commit(run: StepRun, writes: list[Write], architecture: Path) -> None:
+    """Commit and push the vault documents this attempt changed, and nothing else in the vault."""
+    vault: Path = run.tools.portfolio_read(APPLY, vault_root, architecture).resolve()
+    targets: list[Path] = [Path(row["target"]) for row in writes if not bead_field(row["target"])[0]]
+    files: list[Path] = [target for target in targets if target.is_relative_to(vault)]
+    if files:
+        message: str = f"docs(corrections): apply correction {record_file(run).stem}"
+        run.tools.portfolio(APPLY, commit_paths, vault, files, message)
+
+
+def _changed_files(applied: Path) -> list[ChangedFile]:
+    """List every file the record's attempts changed, from before the first to after the last.
+
+    Returns:
+        One row for each file.
+
+    """
+    found: dict[str, ChangedFile] = {}
+    rows: list[Write] = [
+        row
+        for folder in sorted(applied.iterdir() if applied.is_dir() else ())
+        if (folder / WRITTEN).is_file()
+        for row in read_writes(folder) or []
+        if not bead_field(row["target"])[0]
+    ]
+    for row in rows:
+        before: str | None = found[row["target"]]["before"] if row["target"] in found else row["before"]
+        found[row["target"]] = {"file": row["target"], "before": before, "after": row["after"]}
+    return list(found.values())
+
+
+def _result(run: StepRun, record: Correction, work: Work, texts: Texts, facts: Facts) -> Result:
+    """State everything the record's attempts wrote, from what is there now.
+
+    Returns:
+        The result; a consumer that lacks a dependency is not served.
+
+    """
+    earlier: Result = record["result"] or {
+        "tasks": [],
+        "stories": [],
+        "edges": [],
+        "files": [],
+        "documents": [],
+        "served": [],
+    }
+    consumers: list[str] = _attempt(run)["consumers"]
+    missing: dict[str, list[str]] = _missing(facts, consumers, work.producers)
+    folder: Path = run.journal_path.parent / APPLIED
+    rows: list[EdgeKey] = [
+        row
+        for path in sorted(folder.glob(f"*/{EDGES}"))
+        for row in check_type(strict_json(path)["edges"], list[corrections.EdgeKey])
+        if row["consumer"] in facts.graph.beads and row["producer"] in facts.graph.beads[row["consumer"]].blockers
+    ]
+    edges: list[EdgeKey] = [row for number, row in enumerate(rows) if row not in rows[:number]]
+    documents: list[str] = [path for place in texts.places.values() for path in place["paths"]]
+    return {
+        "tasks": sorted({*earlier["tasks"], *work.tasks}),
+        "stories": sorted({*earlier["stories"], *work.stories}),
+        "edges": [*(row for row in earlier["edges"] if row not in edges), *edges],
+        "files": _changed_files(folder),
+        "documents": sorted({*earlier["documents"], *documents}),
+        "served": sorted({*earlier["served"], *(task for task in consumers if task not in missing)}),
+    }
+
+
+def _check_producers(facts: Facts, producers: list[str]) -> None:
+    """Check the Tasks the consumers come to depend on.
+
+    Raises:
+        StepError: One is no Task.
+
+    """
+    beads = facts.graph.beads
+    wrong: list[str] = [name for name in producers if name not in beads or beads[name].kind != "task"]
+    if wrong:
+        raise StepError(APPLY, OTHER_CAUSE, tuple(f"the producer {name} is no Task" for name in wrong))
+
+
+def _read_back(facts: Facts, added: list[Element], writes: list[Write], copies: Copies) -> None:
+    """Read back the texts and the matrix entries this attempt wrote.
+
+    Raises:
+        StepError: One is not there.
+
+    """
+    refuse_unwritten(writes, copies)
+    absent: list[str] = [row["id"] for row in added if facts.matrix.find(EntryId(row["id"])) is None]
+    if absent:
+        raise StepError(APPLY, OTHER_CAUSE, tuple(f"the matrix does not hold {name}" for name in absent))
+
+
+def _added(run: StepRun) -> list[Element]:
+    decided: JsonValue = latest(run, DECISION)
+    return read_decision(strict_json(Path(decided)))["addedElements"] if isinstance(decided, str) else []
+
+
+def _finish(run: StepRun, work: Work, result: Result, skipped: list[beadgraph.SkippedCycle], after: Facts) -> None:
+    """Finish the record: done when every consumer is served, else failed for the others alone.
+
+    Raises:
+        StepError: A dependency would close a cycle. The result still serves every other consumer.
+
+    """
+    unserved: list[str] = sorted(set(_attempt(run)["consumers"]) - set(result["served"]))
+    if not unserved:
+        detail: str = f"{len(result['files'])} files corrected; {len(result['served'])} Tasks served"
+        corrections.finish(record_file(run), "done", detail, result)
+        return
+    write_json(work_folder(run) / CYCLES_FILE, json_object({CYCLES: skipped}))
+    detail = f"{', '.join(unserved)} cannot wait for {', '.join(work.producers)} without a cycle"
+    corrections.finish(record_file(run), "failed", detail, result, left=after)
+    raise StepError(APPLY, OTHER_CAUSE, (detail,))
+
+
+def _apply(run: StepRun) -> Completion:
+    """Write each stage, read it back and finish the record. The caller holds the correction lock.
+
+    An attempt that serves only later consumers writes their dependencies and nothing else.
+
+    Returns:
+        The attempt.
+
+    """
+    record: Correction = corrections.read(record_file(run))
+    plan: Plan = check_type(dict(run.params()), Plan)
+    copies: Copies = Copies(run.tools, control_repository())
+    corrects: bool = _attempt(run)["action"] == "correct"
+    texts: Texts = _texts(run) if corrects else Texts()
+    added: list[Element] = _added(run) if corrects else []
+    if corrects:
+        _refuse_work(plan)
+    before: Facts = read_facts(run.tools, APPLY)
+    _check_producers(before, plan["producers"])
+    writes: list[Write] = _write_texts(run, record, texts, added, copies) if texts.places else []
+    _write_matrix(run, added, texts.design, before.architecture)
+    work: Work = _write_work(plan)
+    now: Facts = read_facts(run.tools, APPLY)
+    missing: dict[str, list[str]] = _missing(now, _attempt(run)["consumers"], work.producers)
+    skipped: list[beadgraph.SkippedCycle] = _write_edges(run, missing)
+    _refresh_hashes(run, now)
+    _commit(run, writes, before.architecture)
+    done: Completion = Completion(artifacts=(attempt_artifact(run),))
+    after: Facts = read_facts(run.tools, APPLY)
+    _read_back(after, added, writes, copies)
+    _finish(run, work, _result(run, record, work, texts, after), skipped, after)
+    return done
+
+
+def apply(run: StepRun) -> Completion:
+    """Apply one correction at a time, since two Epics' corrections can change the same copy.
+
+    Returns:
+        The attempt, once its record is done.
+
+    Raises:
+        StepError: Another correction held the lock too long, or this one could not be applied.
+
+    """
+    lock: Path = runs_folder(run) / corrections.FOLDER / LOCK
+    try:
+        with file_lock(lock, LOCK_CALLS * seconds("ATW_BD_TIMEOUT", 180), f"{APPLY} {record_file(run).stem}"):
+            return _apply(run)
+    except LockTimeoutError as error:
+        raise StepError(APPLY, CONTENTION_CAUSE, (str(error),)) from error
+
+
+def attach(registry: Registry) -> None:
+    """Register the step that applies a correction.
+
+    Args:
+        registry: The correction flow's registry.
+
+    """
+    registry.script_step(APPLY)(apply)

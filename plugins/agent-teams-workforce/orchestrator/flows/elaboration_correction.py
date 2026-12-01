@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Final, TypedDict
 from beads_contract import BdTimeoutError
 from gitutils import GitError
 from jsonschema import ValidationError
+from naming_command import NamingCommandError
 from specui import SpecUiError
 from step_journal_contract import (
     BEAD_TYPE_EPIC,
@@ -40,7 +41,13 @@ from orchestrator.core.journal_run import JournalRunner, open_journal, unhandled
 from orchestrator.core.journal_steps import stage_of
 from orchestrator.core.models import StepError
 from orchestrator.core.tools import Tools
-from orchestrator.flows import correction_design, correction_resolve, correction_review, correction_specification
+from orchestrator.flows import (
+    correction_apply,
+    correction_design,
+    correction_resolve,
+    correction_review,
+    correction_specification,
+)
 from orchestrator.flows.correction_state import APPLY, ATTEMPT, REGISTRY, RESOLVE, left_inputs, read_facts
 from orchestrator.flows.deploy_support import handback
 
@@ -64,6 +71,7 @@ RECORD_ERRORS: Final = (
     GitError,
     SpecUiError,
     ValidationError,
+    NamingCommandError,
 )
 """What a correction step raises, its error or the type it derives from. It costs its record, never another's."""
 ACCOUNT_CAUSES: Final = frozenset({QUOTA_CAUSE, API_CAUSE})
@@ -72,6 +80,7 @@ correction_resolve.attach(REGISTRY)
 correction_design.attach(REGISTRY)
 correction_review.attach(REGISTRY)
 correction_specification.attach(REGISTRY)
+correction_apply.attach(REGISTRY)
 
 
 class Outcome(TypedDict):
@@ -203,11 +212,11 @@ def _journal(context: RunContext, path: Path) -> Path:
     return correction_owner.journal_file(path.parent.parent, path.stem, context.bead)
 
 
-def _failed(context: RunContext, path: Path, exc: Exception, sessions: int) -> Outcome:
-    """Record one record's failure, and finish its attempt as failed only when it used it.
+def _classified(context: RunContext, path: Path, exc: Exception, sessions: int) -> Failure:
+    """Classify one record's error, and raise it again when it ends the dispatch.
 
     Returns:
-        The outcome, with the failure when the attempt goes on at the next dispatch.
+        The failure, when it is this record's alone.
 
     """
     started: bool = any(row.get("startedAt") for row in context.sessions[sessions:])
@@ -215,9 +224,28 @@ def _failed(context: RunContext, path: Path, exc: Exception, sessions: int) -> O
     if failure["classification"] == "interrupted" or failure["cause"] in ACCOUNT_CAUSES:
         raise exc
     LOGGER.error("The correction of %s failed", path, exc_info=exc)
+    return failure
+
+
+def _unfinished(path: Path, failure: Failure, exc: Exception) -> Outcome:
+    return {
+        "record": path.stem,
+        "outcome": "unfinished",
+        "detail": f"{failure['stage']}: {exc}",
+        "failure": failure,
+    }
+
+
+def _failed(context: RunContext, path: Path, exc: Exception, failure: Failure) -> Outcome:
+    """Finish one record's attempt as failed, with its finding, only when the failure used it.
+
+    Returns:
+        The outcome, with the failure when the attempt goes on at the next dispatch.
+
+    """
     detail: str = f"{failure['stage']}: {exc}"
     if not uses_attempt(failure, _journal(context, path)):
-        return {"record": path.stem, "outcome": "unfinished", "detail": detail, "failure": failure}
+        return _unfinished(path, failure, exc)
     tools: Tools = Tools(_journal(context, path).parent / correction_owner.WORK_FOLDER / "evidence" / "failed")
     corrections.finish(path, "failed", detail, left=left_inputs(path, tools, STAGE))
     entry = finding(
@@ -237,7 +265,11 @@ def _attempt(context: RunContext, path: Path) -> Outcome:
     try:
         return _correct(context, path)
     except RECORD_ERRORS as exc:
-        return _failed(context, path, exc, sessions)
+        failure: Failure = _classified(context, path, exc, sessions)
+        try:
+            return _failed(context, path, exc, failure)
+        except RECORD_ERRORS as later:
+            return _unfinished(path, _classified(context, path, later, sessions), later)
 
 
 def run(context: RunContext) -> dict[str, JsonValue]:
