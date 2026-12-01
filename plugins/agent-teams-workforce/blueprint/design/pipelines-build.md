@@ -306,6 +306,18 @@ judgment sends a test that holds the old text to its author. Wrong text the suit
 on holds nothing. A record whose owning Epic is ready or in progress waits for that Epic's
 elaboration, which may write the missing work itself.
 
+A passing suite does not prove that a Task has what it needs, so missing work that is reported is
+diagnosed the same way before the build goes on (`build_reported.py`). A report is a prerequisite
+the latest implementers return in `prerequisites`, or a blocking contract finding, in a code, CDS or
+final review, that names no exact wrong text. `build:green-check`, `build:code-reviewed`,
+`build:audit-reviewed` and `build:final-review-checked` take the reports. What the diagnosis records
+holds the Task at `build:correction-ready`. Afterwards the implementers continue, or the suite and
+the review that reported it run again. A diagnosis that finds nothing missing goes once to the
+implementers who reported it, and a review's finding is carried. One that says work is missing but
+leaves nothing to wait for is a finding and holds the Task until an input changes. A report is
+diagnosed once for the Task's inputs and what it names (the repositories, or the review's
+findings), not for each work tree.
+
 The suite runs again after a diagnosis only when something the failing tests depend on changed: the
 repository's declarations or specification text corrected, a prerequisite Task finished, or the
 diagnosed environment cause observed cleared. When a diagnosis leaves nothing to wait for and

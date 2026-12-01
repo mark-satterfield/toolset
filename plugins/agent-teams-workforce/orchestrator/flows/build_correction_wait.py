@@ -32,6 +32,7 @@ from orchestrator.flows import (
     build_hooks,
     build_integrate,
     build_prerequisite_round,
+    build_reported,
     build_waits,
     build_workspace,
     repository_creation,
@@ -56,6 +57,7 @@ WAIT: Final = "correctionWait"
 CORRECTED: Final = "correctedText"
 HELD_PARAM: Final = "held"
 """The parameter of ``build:prerequisites-suite`` that names the held failure's inputs fingerprint."""
+SUITE_HELD: Final = "its suite fails for a cause this Task cannot change"
 SUITES: Final = frozenset({"redRun", "greenRun"})
 
 
@@ -191,13 +193,17 @@ def stop(
         fingerprint: The inputs fingerprint of the failure.
 
     Returns:
-        The suite step that holds the Task; for a failing setup, the baseline, which measures without it.
+        The suite step that holds the Task; for a failing setup, the baseline, which measures
+        without it; for a report, the step that takes it.
 
     """
     owner, kind, detail = finding
     record_for_run(run, owner, kind=kind, detail=detail, evidence=tuple(evidence))
     if again == build_prerequisite_round.BASELINE:
         return build_prerequisite_round.continuation(run, again)
+    if again in build_reported.REPORTS:
+        taken: NewStep = build_reported.take_again(again)
+        return Completion(add=(build_prerequisite_round.round_group(run, (taken,), again),))
     held: NewStep = new_step(
         build_prerequisite_round.SUITE,
         "Run the suite again when something the failing tests depend on changes",
@@ -230,7 +236,7 @@ def before_suite(run: StepRun, again: str) -> Completion | None:
         for step in accepted_steps(run)
     )
     if measured:
-        _hold_if_same_inputs(run, again)
+        hold_if_same_inputs(run, again, run.params()[HELD_PARAM], SUITE_HELD)
     return None
 
 
@@ -246,7 +252,7 @@ def hold_if_unchanged(run: StepRun, again: str, suite: dict[str, JsonValue], pre
     """
     same: bool = all(suite.get(name) == previous.get(name) for name in ("exitCode", "failing"))
     if HELD_PARAM in run.params() and suite.get("exitCode") != 0 and same:
-        _hold_if_same_inputs(run, again)
+        hold_if_same_inputs(run, again, run.params()[HELD_PARAM], SUITE_HELD)
 
 
 def hold_for_repository(run: StepRun, repository: Path, story: str) -> None:
@@ -291,13 +297,19 @@ def hold_for_repository(run: StepRun, repository: Path, story: str) -> None:
     raise build_hooks.TaskHeldError(headline, cause, {"worktree": str(tree), "refs": []}, inputs)
 
 
-def _hold_if_same_inputs(run: StepRun, again: str) -> None:
-    """Hold the Task until something its failing tests depend on changes, if nothing has.
+def hold_if_same_inputs(run: StepRun, again: str, held: JsonValue, reason: str) -> None:
+    """Hold the Task until one of its inputs changes, if none has.
 
     What ends the hold is read before the inputs are compared, so no change falls between the two.
 
+    Args:
+        run: The step that cannot go on.
+        again: The phase its diagnosis resumes.
+        held: The inputs fingerprint of that diagnosis.
+        reason: Why the Task cannot go on.
+
     Raises:
-        TaskHeldError: The failure's inputs are unchanged.
+        TaskHeldError: The inputs are unchanged.
 
     """
     tree: Path = workspace_of(run).tree
@@ -309,9 +321,9 @@ def _hold_if_same_inputs(run: StepRun, again: str) -> None:
     )
     records = corrections.blocking_records(run.journal_path.parent.parent, str(run.bead))
     inputs: HoldInputs = build_waits.hold_inputs(graph, str(run.bead), tree, records)
-    if build_prerequisite_round.problem_fingerprint(run, again)[0] != run.params()[HELD_PARAM]:
+    if build_prerequisite_round.problem_fingerprint(run, again)[0] != held:
         return
-    headline: str = f"{run.bead} waits: its suite fails for a cause this Task cannot change, and nothing changed"
+    headline: str = f"{run.bead} waits: {reason}, and nothing changed"
     cause: StepError = StepError(run.step["script"], OTHER_CAUSE, (headline, str(latest(run, "prerequisiteDiagnosis"))))
     raise build_hooks.TaskHeldError(
         headline,

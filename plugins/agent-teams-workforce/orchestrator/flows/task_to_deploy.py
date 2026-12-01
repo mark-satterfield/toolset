@@ -48,6 +48,7 @@ from orchestrator.flows import (
     build_policy,
     build_prerequisites,
     build_release,
+    build_reported,
     build_repository_setup,
     build_tree,
     release_proof,
@@ -55,6 +56,7 @@ from orchestrator.flows import (
 )
 from orchestrator.flows.build_reviews import (
     attach_reviews,
+    audit_reviewed,
     correct_documents,
     refresh_sources,
     regression_document,
@@ -786,6 +788,17 @@ def _review_ownership(run: StepRun, findings: list[JsonValue]) -> Completion | N
     )
 
 
+def _review_reported(run: StepRun, required: list[JsonValue]) -> Completion | None:
+    """Record the wrong text a code review names, and diagnose the missing work it reports.
+
+    Returns:
+        The diagnosis; None when the review can be acted on.
+
+    """
+    build_corrections.record_findings(run, "codeReview", required)
+    return build_prerequisites.reported(run, build_reported.RECHECK)
+
+
 def _code_reviewed(run: StepRun) -> Completion:
     """Keep working on review findings even when the tests pass, and never stop on a finding.
 
@@ -794,8 +807,8 @@ def _code_reviewed(run: StepRun) -> Completion:
     spent, are carried: recorded on this step and in the handback while the build continues.
 
     Returns:
-        Test correction, specialist selection when the suite or implementation findings require
-        code work, or Green with the carried findings recorded.
+        The diagnosis of missing work the review reports, test correction, specialist selection
+        when the suite or implementation findings require code work, or Green with the carried findings recorded.
 
     """
     refreshed: Completion | None = refresh_sources(run)
@@ -804,10 +817,9 @@ def _code_reviewed(run: StepRun) -> Completion:
     review: dict[str, JsonValue] = _document(run, "codeReview")
     suite: dict[str, JsonValue] = _latest_suite(run)
     required: list[JsonValue] = build_carried.required(check_type(review["findings"], list[JsonValue]))
-    ownership: Completion | None = _review_ownership(run, required)
-    if ownership is not None:
-        return ownership
-    build_corrections.record_findings(run, "codeReview", required)
+    first: Completion | None = _review_ownership(run, required) or _review_reported(run, required)
+    if first is not None:
+        return first
     required = build_carried.contract_unless_owned(required)
     tree: str = build_policy.content_tree(run)
     reviewed: ValueArtifact = value_artifact(CODE_REVIEW_TREE, tree)
@@ -1132,18 +1144,34 @@ def _implement(run: StepRun) -> Completion:
     )
 
 
+def _audit_reviewed(run: StepRun) -> Completion:
+    """Take an audit once the missing work it reports is diagnosed.
+
+    Returns:
+        The diagnosis, or what the audit's findings need (``build_reviews``).
+
+    """
+    again: str = check_type(run.params()["again"], str)
+    missing: Completion | None = build_prerequisites.reported(run, again) if again in build_reported.REPORTS else None
+    return audit_reviewed(run) if missing is None else missing
+
+
 def _green_check(run: StepRun) -> Completion:
     """Use actual suite and deterministic check exits and bounded correction work, not an agent's success assertion.
 
     Returns:
-        Accepted suite evidence, another selected implementation round, or the test author's
-        ruling on test-author files the implementation changed.
+        Accepted suite evidence, another selected implementation round, the diagnosis of a
+        prerequisite the implementers report missing, or the test author's ruling on test-author
+        files the implementation changed.
 
     """
     fingerprint: dict[str, JsonValue] = _test_fingerprint(run)
     previous: JsonValue = latest(run, "testPrint")
     if isinstance(previous, dict) and previous.get("files") != fingerprint["files"]:
         return _rule_changed_tests(run, previous, fingerprint)
+    missing: Completion | None = build_prerequisites.reported(run, build_reported.PLAN_CODE)
+    if missing is not None:
+        return missing
     executed: dict[str, JsonValue] = _suite(run, "green")
     suite, checks = _verified(run, executed, "green-check")
     artifacts = (
@@ -1647,6 +1675,9 @@ def _final_review_checked(run: StepRun) -> Completion:
     required: list[JsonValue] = build_carried.required(check_type(review["findings"], list[JsonValue]))
     work: list[JsonValue] = build_carried.owned_here(required)
     build_corrections.record_findings(run, "finalCodeReview", required)
+    missing: Completion | None = build_prerequisites.reported(run, build_reported.FINAL_REVIEW)
+    if missing is not None:
+        return missing
     covered: ValueArtifact = value_artifact(FINAL_REVIEW_TREE, build_policy.content_tree(run))
     if not work and (review["approved"] is True or required):
         recorded: tuple[ValueArtifact, ...] = (
@@ -1753,6 +1784,7 @@ def _registry() -> Registry:
         "build:test-ruling": _tests,
         "build:select-implementers": _select_implementers,
         "build:code-reviewed": _code_reviewed,
+        "build:audit-reviewed": _audit_reviewed,
         "build:plan-code": _plan_code,
         "build:implementation-recheck": _implementation_recheck,
         "build:prerequisites-diagnosed": build_prerequisites.diagnosed,

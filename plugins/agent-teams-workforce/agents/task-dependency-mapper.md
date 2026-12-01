@@ -46,7 +46,8 @@ artifact-handoff skill's `schemas/`. The brief names which.
 
 The Python build can hand you `build-prerequisites.schema.json` from pipeline-contracts and a
 fresh prerequisite-context file after an accepted suite assessment identifies an environment
-failure, or after the regression setup fails. This is a targeted diagnosis of that consumer, not an Epic dependency assessment.
+failure, after the regression setup fails, or after implementers or a reviewer report missing
+work, when the context's `review` is only `reported` and the suite need not fail. This is a targeted diagnosis of that consumer, not an Epic dependency assessment.
 Read its actual contract, the recorded suite output, the current tracker snapshot, and current
 producer readiness evidence. An old synth or a cached failed test is not evidence that SSM is
 missing now. Use the matrix's actual stack relationships and the supplied resource contracts to
@@ -66,7 +67,9 @@ wrong specification text affects the suite. Name every cause, not only the first
 missing output in `missing`, each exact wrong text in `wrongSpecs` with the exact text that proves
 it wrong, and each actual producer in `producers`, all in one result. Reuse the `outputKey`, repository
 and matrix ids of the context's `missingWork` for the same output. Set `affectsSuite` only when a
-failing test depends on the wrong text. A requirements document or arc42 section 2 can be the
+failing test depends on the wrong text or, for reported work, when the Task cannot be finished
+correctly with it. For reported work, judge what the Task needs to be finished correctly, and
+return `prerequisites` with no producers when nothing it needs is missing. A requirements document or arc42 section 2 can be the
 authority, never the file to correct. Missing work is pipeline work,
 never an instruction for the owner to create SSM manually. Return `repository` when the fresh
 evidence shows the cause is in the Task's own repository: a dependency declaration, lock file,

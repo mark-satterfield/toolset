@@ -28,6 +28,7 @@ from orchestrator.core.journal_steps import UNDER_CONTAINER, Completion, NewStep
 from orchestrator.core.step_findings import record_for_run
 from orchestrator.core.tool_locks import control_repo
 from orchestrator.core.tools import env_path
+from orchestrator.flows import build_reported
 from orchestrator.flows.build_sessions import OutputContract, accepted_steps, latest, reasoned
 from orchestrator.flows.build_state import CONTRACTS, new_step, workspace_of
 from orchestrator.flows.build_workspace import git_operation
@@ -46,6 +47,8 @@ SUITE_REVIEWED: Final = "build:suite-reviewed"
 """The red-phase suite judgment a diagnosis can resume."""
 FINGERPRINT: Final = "prerequisiteFingerprint"
 """The inputs fingerprint each accepted diagnosis records, once, on its ``build:prerequisites-diagnosed`` step."""
+HELD: Final = "prerequisiteHeld"
+"""The inputs fingerprint of a report whose diagnosis says work is missing that could not be recorded."""
 HANDOFF: Final = "prerequisiteHandoff"
 """The inputs fingerprint whose failure was handed to the implementers because its diagnosis changed nothing."""
 ROUND_SCRIPTS: Final = (
@@ -59,6 +62,9 @@ ROUND_SCRIPTS: Final = (
 
 def problem_fingerprint(run: StepRun, again: str) -> tuple[str, dict[str, JsonValue], beadgraph.Graph]:
     """Identify a failure by what can change it: the phase, the work tree and the Task's own inputs.
+
+    A report (``build_reported``) is identified by what it names instead of the work tree, so it is
+    diagnosed once whatever the implementers change.
 
     The suite judgment's wording is left out, so the same failure on unchanged inputs always yields
     the same fingerprint, and so is every other bead, so none of their changes is a new input.
@@ -88,7 +94,10 @@ def problem_fingerprint(run: StepRun, again: str) -> tuple[str, dict[str, JsonVa
         run.journal_path.parent.parent,
         env_path(PROJECT_ROOT_ENV),
     )
-    fingerprint: str = hashlib.sha256(json.dumps([again, tree["treeDigest"], inputs]).encode()).hexdigest()
+    subject: JsonValue = tree["treeDigest"]
+    if again in build_reported.REPORTS:
+        subject = [*build_reported.identity(run, again)]
+    fingerprint: str = hashlib.sha256(json.dumps([again, subject, inputs]).encode()).hexdigest()
     return fingerprint, tree, graph
 
 
@@ -172,9 +181,12 @@ def continuation(run: StepRun, again: str, *first: NewStep) -> Completion:
         first: Steps that run before it.
 
     Returns:
-        The baseline setup again, or the original suite run and its assessment, beside the round.
+        The baseline setup again, how a report resumes, or the original suite run and its
+        assessment, beside the round.
 
     """
+    if again in build_reported.REPORTS:
+        return Completion(add=(round_group(run, (*first, *build_reported.resumed(again)), again),))
     step: NewStep = new_step(
         BASELINE if again == BASELINE else SUITE,
         "Resume the baseline setup" if again == BASELINE else "Run and reassess the original suite",
@@ -197,6 +209,7 @@ def hand_off(
     it; with none selected yet, the implementation lead selects them first. In the Red phase
     (before any implementer is selected) the build continues to its own implementer selection.
     A failing baseline setup goes back to the baseline, which measures the baseline without it.
+    Implementers who reported missing work continue with the diagnosis; a review's finding is carried.
 
     Args:
         run: The current build step.
@@ -214,8 +227,10 @@ def hand_off(
     diagnosis: str = str(latest(run, "prerequisiteDiagnosis"))
     record_for_run(run, owner, kind=kind, detail=stated, evidence=(*evidence, diagnosis))
     handed: tuple[ValueArtifact, ...] = (value_artifact(HANDOFF, fingerprint),)
-    if again == BASELINE:
+    if again in {BASELINE, build_reported.PLAN_CODE}:
         return Completion(artifacts=handed, add=continuation(run, again).add)
+    if again in build_reported.REPORTS:
+        return Completion(artifacts=handed, add=(round_group(run, (build_reported.take_again(again),), again),))
     if latest(run, "implementationSelection") is not None or latest(run, "implementers") is not None:
         correct: NewStep = new_step("build:plan-code", "Correct the failing suite with the latest diagnosis")
         return Completion(artifacts=handed, add=(StepGroup((correct,)),))

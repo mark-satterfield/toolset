@@ -952,13 +952,16 @@ def _infrastructure(run: StepRun) -> Completion:
     )
 
 
-def _audit_reviewed(run: StepRun) -> Completion:
+def audit_reviewed(run: StepRun) -> Completion:
     """Correct the review's findings within the allowance, and never stop on a finding.
 
     Findings owned by the contract or the tooling are carried at once; findings still open when
     the correction allowance is spent are carried too, and the build continues. Every finding of
     the shared-capability review is a note, whatever severity it was recorded with: divergence from
     the matrix's guess is corrected in the matrix by ``build:matrix-follow``, never in the code.
+
+    Args:
+        run: The ``build:audit-reviewed`` step.
 
     Returns:
         A clean review, the carried findings recorded, or implementation and repeat-review work.
@@ -1146,7 +1149,6 @@ def attach_reviews(registry: Registry) -> None:
         "build:cds-audit": _cds,
         "build:design-source": _design,
         "build:infra-intent": _infrastructure,
-        "build:audit-reviewed": _audit_reviewed,
         "build:correct-findings": _correct,
         "build:correct-documents": _correct_documents,
         "build:docs-audit": _docs,

@@ -88,8 +88,10 @@ work needs such a change, leave the file as it is and name the change in `toolin
 A prerequisite is a package, stack, parameter, table, service or shared capability that the assigned
 behavior needs and this Task does not build. When no code provides it, never build it, in this
 repository or another, and invent no local substitute. Report it in `prerequisites`, finish
-everything that does not need it, and report the real suite result. The build's diagnosis records
-it, and the elaboration lane adds the Task that builds it. An unavailable external authority or
+everything that does not need it, and report the real suite result. The build diagnoses each report
+even when the suite passes. When work is missing, the elaboration lane adds the Task that builds
+it, this Task waits, and its implementers then build what needed it, so report it again in each
+later result while it is still missing. An unavailable external authority or
 library publication is an explicit blocking fact too.
 
 ## An assigned repair scope
