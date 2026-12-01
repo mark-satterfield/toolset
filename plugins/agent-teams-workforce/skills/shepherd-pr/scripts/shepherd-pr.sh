@@ -2,8 +2,8 @@
 # shepherd-pr.sh — the shepherd-pr skill's loop.
 #
 # Works through the issues on ONE pull request until the PR qualifies for
-# merging, or until it cannot fix what is left. Every iteration re-reads the
-# PR from GitHub and decides from that alone:
+# merging, it cannot fix what is left, or something other than the PR blocks
+# it. Every iteration re-reads the PR from GitHub and decides from that alone:
 #
 #   MERGED or CLOSED            -> ends, exit 0
 #   something to fix            -> start one headless pass session (/agent-teams-workforce:fix-pr)

@@ -334,8 +334,8 @@ nothing is missing with route `prerequisites` and no producers. It goes once to 
 the refactoring or another session the build goes on, and a review's finding is carried. One that
 says work is missing but leaves nothing to wait for is a finding and holds the Task until an input changes. A report is
 diagnosed once for the Task's inputs and what it names (the repositories, or the review's
-findings), not for each work tree. What one session had diagnosed is not diagnosed again
-when another session reports it.
+findings), not for each work tree. While the Task's inputs stay the same, what one session had
+diagnosed is not diagnosed again when another session reports it.
 
 The suite runs again after a diagnosis only when something the failing tests depend on changed: the
 repository's declarations or specification text corrected, a prerequisite Task finished, or the
