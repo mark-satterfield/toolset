@@ -23,9 +23,11 @@ from driver_surface_types import EXECUTION_ID_ENV
 
 P = ParamSpec("P")
 R = TypeVar("R")
-GIT_ATTEMPTS: int = 3
-GIT_RETRY_DELAY: float = 5.0
-"""Attempts at a git command another git process blocks with the index lock, and the pause before the next."""
+GIT_LOCK_WAIT_ENV: str = "ATW_GIT_LOCK_WAIT"
+GIT_LOCK_WAIT_DEFAULT: str = "120"
+"""Environment variable, and its default in seconds, for the total wait for another process's index lock."""
+GIT_LOCK_POLL: float = 2.0
+"""Seconds between checks of whether the index lock is gone."""
 
 
 class ArchitectureGitError(RuntimeError):
@@ -116,9 +118,11 @@ def _commit_message(arguments: list[str], execution_id: str) -> None:
 def run_git(root: str | Path, *argv: str, execution_id: str = "") -> subprocess.CompletedProcess[str]:
     """Run one checked command with a timeout and a pipeline commit trailer.
 
-    A command that fails while another git process holds the repository's index lock (a
-    promotion's commit in the same vault, for one) runs again after a pause, up to
-    ``GIT_ATTEMPTS`` times.
+    A command that fails while another process holds the repository's index lock (a
+    promotion's commit in the same vault, or a sync client on a synced folder, for two)
+    waits until the lock file is gone, checking every ``GIT_LOCK_POLL`` seconds, and then
+    runs again. The waits share one budget of ``ATW_GIT_LOCK_WAIT`` seconds (default 120);
+    the command fails once the budget is spent with the lock still held.
 
     Returns:
         The completed successful Git command.
@@ -145,12 +149,7 @@ def run_git(root: str | Path, *argv: str, execution_id: str = "") -> subprocess.
     if executable is None:
         message: str = "Git executable is unavailable"
         raise ArchitectureGitError(arguments[0], None, False, message)
-    result: subprocess.CompletedProcess[str] = _attempt(executable, root, arguments)
-    attempt: int = 1
-    while result.returncode and attempt < GIT_ATTEMPTS and _index_locked(executable, root):
-        time.sleep(GIT_RETRY_DELAY * attempt)
-        attempt += 1
-        result = _attempt(executable, root, arguments)
+    result: subprocess.CompletedProcess[str] = _run_through_index_lock(executable, root, arguments)
     if result.returncode:
         raise ArchitectureGitError(
             arguments[0],
@@ -159,6 +158,51 @@ def run_git(root: str | Path, *argv: str, execution_id: str = "") -> subprocess.
             (result.stderr or result.stdout).strip(),
         )
     return result
+
+
+def _run_through_index_lock(
+    executable: str,
+    root: str | Path,
+    arguments: list[str],
+) -> subprocess.CompletedProcess[str]:
+    """Run one git command, running it again each time another process releases the index lock.
+
+    Returns:
+        The last completed command, whatever its exit status.
+
+    Raises:
+        ArchitectureGitError: The index lock was still held when the wait budget was spent.
+
+    """
+    budget: float = float(os.environ.get(GIT_LOCK_WAIT_ENV, GIT_LOCK_WAIT_DEFAULT))
+    deadline: float = time.monotonic() + budget
+    result: subprocess.CompletedProcess[str] = _attempt(executable, root, arguments)
+    while result.returncode and _index_locked(executable, root):
+        if not _wait_for_index_lock(executable, root, deadline):
+            detail: str = (result.stderr or result.stdout).strip()
+            raise ArchitectureGitError(
+                arguments[0],
+                result.returncode,
+                False,
+                f"{detail}; the index lock was still held after waiting {budget:g} seconds",
+            )
+        result = _attempt(executable, root, arguments)
+    return result
+
+
+def _wait_for_index_lock(executable: str, root: str | Path, deadline: float) -> bool:
+    """Wait until the repository's index lock is gone or the deadline passes.
+
+    Returns:
+        True when the lock is gone, False when the deadline passed with it still held.
+
+    """
+    while _index_locked(executable, root):
+        remaining: float = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        time.sleep(min(GIT_LOCK_POLL, remaining))
+    return True
 
 
 def _index_locked(executable: str, root: str | Path) -> bool:

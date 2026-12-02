@@ -180,7 +180,8 @@ that step, before the step is done, 100% of the time. The step names exactly the
 that git tracks; a deleted one is committed as deleted), commits them on the vault's `main` with
 the `Pipeline-Run:` trailer, and pushes; a rejected push is rebased onto `origin/main`
 (`--autostash`) and pushed again, and a git command another process blocks with the index lock
-runs again (`archgit.run_git`). Another session's uncommitted edits elsewhere in the vault stay out
+waits for the lock file to go, checking every 2 seconds within a total budget of
+`ATW_GIT_LOCK_WAIT` seconds (default 120), and runs again (`archgit.run_git`). Another session's uncommitted edits elsewhere in the vault stay out
 of the commit. A commit or push that still fails fails the step. The writers:
 
 | Step | What it writes | Where the commit is made |
