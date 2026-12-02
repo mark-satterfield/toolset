@@ -5,6 +5,8 @@ The driver runs this file as a command:
 - ``correction_items.py select <runs>`` reads the driver's tracker records, a JSON array, from
   standard input. It prints ``{"rows": [...], "problems": {...}}``: one row for each record with
   something to run, oldest first, and why each record that could not be read or judged was left out.
+  It removes each defunct record: every Task it waits for is gone from the tracker, and no Epic can
+  own it. Such a record is neither a row nor a problem.
 - ``correction_items.py release <runs>`` allows each failed record one more attempt and prints
   ``{"released": [...]}``.
 - ``correction_items.py overspent <runs>`` reads ``{"paths": [...], "detail": "..."}`` from standard
@@ -12,7 +14,8 @@ The driver runs this file as a command:
   attempt that was running, with that detail, and prints ``{"failed": <its record's path>}``, or null
   when no attempt was running.
 
-``<runs>`` is the folder that holds the step journals' folder. ``select`` writes nothing there.
+``<runs>`` is the folder that holds the step journals' folder. ``select`` writes nothing there but
+the removal of defunct records.
 """
 
 from __future__ import annotations
@@ -22,6 +25,7 @@ import importlib
 import json
 import sys
 import tempfile
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, TypedDict
 
@@ -120,26 +124,57 @@ def _judged(owners: Owners, runs: Path, record: corrections.Correction) -> Row |
         return f"{type(error).__name__}: {error}"
 
 
+def _defunct(owners: Owners, record: corrections.Correction) -> bool:
+    """Tell whether every Task a record waits for is gone from the tracker and no Epic can own it.
+
+    Returns:
+        True when nothing can run the record and nothing waits for it.
+
+    """
+    return corrections.tasks_gone(record, owners.facts.graph) and owners.owner(record) is None
+
+
+def _removed(owners: Owners, runs: Path, record: corrections.Correction) -> bool | str:
+    """Remove a defunct record.
+
+    Returns:
+        True when it was removed, False when it is not defunct, or why it could not be judged.
+
+    """
+    try:
+        if not _defunct(owners, record):
+            return False
+        return corrections.remove_defunct(corrections.path_of(runs, record), partial(_defunct, owners))
+    except RECORD_ERRORS as error:
+        return f"{type(error).__name__}: {error}"
+
+
 def select(runs: Path, records: Sequence[dict[str, JsonValue]], tools: Tools) -> Selected:
-    """Choose the records that have something to run.
+    """Choose the records that have something to run, and remove the defunct ones.
 
     Args:
         runs: The folder that holds the step journals' folder.
-        records: Every tracker record, with its description.
+        records: Every tracker record, closed ones included, with its description.
         tools: The command boundary.
 
     Returns:
-        A row for each, oldest first, and the problem of each record that gave none.
+        A row for each, oldest first, and the problem of each record that gave none. A removed
+        record has neither.
 
     """
     loaded: corrections.Loaded = corrections.load(runs)
     beads: dict[str, beadgraph.Bead] = {str(held["id"]): beadgraph.bead_of(held) for held in records}
     graph: beadgraph.Graph = beadgraph.Graph(beads=beads, source="the driver", records=list(records))
     owners: Owners = Owners(facts_of(tools, STAGE, graph))
+    held: dict[str, corrections.Correction] = {
+        str(corrections.path_of(runs, record)): record for record in loaded.records
+    }
+    removed: dict[str, bool | str] = {path: _removed(owners, runs, record) for path, record in held.items()}
     judged: dict[str, Row | str | None] = {
-        str(corrections.path_of(runs, record)): _judged(owners, runs, record) for record in loaded.records
+        path: _judged(owners, runs, record) for path, record in held.items() if removed[path] is False
     }
     problems: dict[str, str] = {str(path): error for path, error in loaded.unreadable.items()}
+    problems.update({path: found for path, found in removed.items() if isinstance(found, str)})
     problems.update({path: found for path, found in judged.items() if isinstance(found, str)})
     return {"rows": [found for found in judged.values() if isinstance(found, dict)], "problems": problems}
 

@@ -47,7 +47,8 @@ record, `corrections/<id>.json` beside the step journals' folder, and only the e
   (nothing builds it), `wrong-spec` (text is wrong), `release` (finished code needs a release Task)
   and `repository` (a repository's creation is unfinished; it may concern no Task).
 - **Identity:** the id comes from the kind and the key, so finding the same problem again adds to
-  its record. Nothing deletes a record.
+  its record. Only a defunct record is deleted: every Task it waits for is gone from the tracker and
+  no Epic can own it.
 - **Attempts:** one for each set of relevant inputs, and one more for a failed record at each
   supervisor start. An interrupted attempt is the same attempt when it goes on.
 - **Journal:** each record has its own, `correction-journals/<record id>/<Epic>.step-journal.json`,

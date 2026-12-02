@@ -3,7 +3,8 @@
 The build lane never writes a Task, a specification or a dependency. What it finds missing or wrong
 is a correction record, ``corrections/<id>.json`` beside the step journals' folder, and only the
 elaboration lane acts on it. The id comes from the record's kind and key, so finding the same
-problem again adds to its record and never makes a second one. Nothing deletes a record. The shape
+problem again adds to its record and never makes a second one. Only :func:`remove_defunct` deletes
+a record: one whose every waiting Task is gone from the tracker and that no Epic can own. The shape
 is ``correction-request.schema.json``; every read checks it and that its parts agree.
 
 Every change reads the record again under the folder's lock and replaces the file in one move, so
@@ -44,7 +45,7 @@ from typeguard import CollectionCheckStrategy, check_type
 from .io import JsonValue, json_object, write_json
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Iterable, Sequence
+    from collections.abc import Callable, Generator, Iterable, Sequence
 
     import beadgraph
     from bead_metadata import BuildContract
@@ -1032,6 +1033,46 @@ def release(runs: Path) -> list[Path]:
             _save(path, record)
             released.append(path)
     return released
+
+
+def tasks_gone(record: Correction, graph: beadgraph.Graph) -> bool:
+    """Tell whether every Task a record waits for is gone from the tracker.
+
+    The graph must hold every tracker record, closed ones included, read by a listing that
+    succeeded: a Task it does not hold was not found, which a failed read never says.
+
+    Args:
+        record: The record.
+        graph: The whole tracker.
+
+    Returns:
+        True when the record waits for at least one Task and the tracker holds none of them.
+
+    """
+    return bool(record["waiting"]) and all(row["task"] not in graph.beads for row in record["waiting"])
+
+
+def remove_defunct(path: Path, defunct: Callable[[Correction], bool]) -> bool:
+    """Remove a record that nothing can run or wait for, judged again under the folder's lock.
+
+    A record with an unfinished attempt is never removed: going on with it is that attempt.
+
+    Args:
+        path: The record's file.
+        defunct: Tells whether the record, as read under the lock, is defunct.
+
+    Returns:
+        True when the file was removed.
+
+    A ``CorrectionError`` means: the record cannot be read.
+
+    """
+    with _locked(path.parent):
+        record: Correction = read(path)
+        if _unfinished(record) is not None or not defunct(record):
+            return False
+        path.unlink()
+        return True
 
 
 def settled(record: Correction, task: str) -> bool:

@@ -485,6 +485,11 @@ Notes on the diagram:
   and the waiting Tasks' Epics. Records of an Epic that is ready or being elaborated wait for that
   elaboration. A correction stopped for spending without progress fails the attempt that was
   running and holds nothing else. Every supervisor start releases each failed record once.
+- A record whose every waiting Task is gone from the tracker (not found in the whole listing the
+  driver read, closed beads included; a failed `bd` read gives no listing and judges nothing), and
+  that no Epic can own, is defunct: `correction_items.py select` removes its file under the
+  records' lock, unless an attempt is unfinished. It is neither a row nor a problem, so nothing
+  waits for it and no error is reported for it.
 - The dashboard calls each one a specification correction (`correctionview.py`). It lists every
   record with its kind, output, Tasks and state, and shows a running one at its own journal's step.
 - `atw-preflight` fails on a correction record that cannot be read and checks each correction's
