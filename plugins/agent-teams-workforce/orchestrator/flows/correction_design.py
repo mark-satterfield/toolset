@@ -255,7 +255,7 @@ def read_decision(document: dict[str, JsonValue]) -> Decision:
 
     def only(name: str, kind: type[Fact | Element]) -> list[dict[str, JsonValue]]:
         rows: list[dict[str, JsonValue]] = check_type(document[name], list[dict[str, JsonValue]])
-        return [{key: row[key] for key in kind.__annotations__} for row in rows]
+        return [{key: row[key] for key in kind.__annotations__ if key in row} for row in rows]
 
     return check_type(
         {
