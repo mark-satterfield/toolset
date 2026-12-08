@@ -638,7 +638,8 @@
         "orchestrator/flows/correction_design.py#design_check",
         "orchestrator/flows/correction_design.py#design_check.check",
         "orchestrator/flows/correction_design.py#_unquoted",
-        "orchestrator/flows/correction_design.py#_unknown"
+        "orchestrator/flows/correction_design.py#_unknown",
+        "orchestrator/flows/correction_design.py#_appless"
       ],
       "rules": [
         {
@@ -664,6 +665,12 @@
           "enforced": "is in neither the matrix nor addedElements",
           "home": "agents/aws-solutions-architect.md",
           "stated": "entry or one of `addedElements`"
+        },
+        {
+          "id": "new-stack-app",
+          "enforced": "is a new stack whose repository does not exist: state the app it is created in",
+          "home": "agents/aws-solutions-architect.md",
+          "stated": "A new stack in a repository that does not exist yet also names the"
         },
         {
           "id": "decided-or-refused",

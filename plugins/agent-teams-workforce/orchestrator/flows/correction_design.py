@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final, TypedDict
 
 import strictschema
-from matrix_contract import EntryId, MatrixError
-from matrixstore import Matrix
+from matrix_contract import KIND_STACK, EntryId, MatrixError
+from matrixstore import Matrix, as_entry_id, kind_of
 from typeguard import check_type
 
 from orchestrator.core import corrections
@@ -37,6 +37,8 @@ from orchestrator.flows.correction_state import (
     work_folder,
 )
 from orchestrator.flows.correction_text import SCHEMAS, Draft, documents, save_places
+from orchestrator.flows.repo_scoping import repository_name
+from orchestrator.flows.repository_creation import existing_path, inventory_row
 
 if TYPE_CHECKING:
     from step_journal_contract import StepPlan
@@ -44,6 +46,7 @@ if TYPE_CHECKING:
     from orchestrator.core.corrections import Correction, Facts
     from orchestrator.core.journal_registry import Registry
     from orchestrator.core.models import OutputValidator
+    from orchestrator.core.tools import Tools
 
 DESIGN_SCHEMA: Final[Path] = SCHEMAS / "correction-design.schema.json"
 HOMES: Final = "correction.homes"
@@ -158,18 +161,48 @@ def _unknown(decision: Decision, facts: Facts) -> list[str]:
     ]
 
 
-def _refused(elements: list[Element], facts: Facts) -> list[str]:
+def _planned(elements: list[Element], facts: Facts) -> Matrix | MatrixError:
     """Add a design's elements to a copy of the matrix.
 
     Returns:
-        Why the matrix refuses them; empty when it does not.
+        The copy; why the matrix refuses them when it does.
 
     """
+    planned: Matrix = Matrix(facts.matrix.document())
     try:
-        add_elements(Matrix(facts.matrix.document()), elements)
+        add_elements(planned, elements)
     except MatrixError as error:
-        return [str(error)]
-    return []
+        return error
+    return planned
+
+
+def _appless(elements: list[Element], planned: Matrix, tools: Tools) -> list[str]:
+    """Check that each added stack whose repository does not exist states the app it is created in.
+
+    Args:
+        elements: The elements the design adds.
+        planned: The matrix with them added (:func:`_planned`).
+        tools: The command boundary, which reads the repository inventory.
+
+    Returns:
+        Each such stack that states no app, and why the repository of one cannot be named.
+
+    """
+    stacks: list[str] = [
+        row["id"]
+        for row in elements
+        if kind_of(as_entry_id(row["id"])) == KIND_STACK and not str(row.get("app", "")).strip()
+    ]
+    problems: list[str] = []
+    for stack in stacks:
+        try:
+            name: str = repository_name(planned, as_entry_id(stack))
+        except ValueError as error:
+            problems.append(str(error))
+            continue
+        if existing_path(inventory_row(tools, name)) is None:
+            problems.append(f"{stack} is a new stack whose repository does not exist: state the app it is created in")
+    return problems
 
 
 def _unfounded(decision: Decision, record: Correction, facts: Facts) -> list[str]:
@@ -203,12 +236,13 @@ def _unfounded(decision: Decision, record: Correction, facts: Facts) -> list[str
     ]
 
 
-def design_check(facts: Facts, record: Correction) -> OutputValidator:
+def design_check(facts: Facts, record: Correction, tools: Tools) -> OutputValidator:
     """Build the check of a correction's design: its contract, homes, sources, matrix entries and replaced texts.
 
     Args:
         facts: The matrix and the architecture.
         record: The record the design is for.
+        tools: The command boundary, which reads whether a new stack's repository exists.
 
     Returns:
         A check that raises ``ValueError``, or ``jsonschema.ValidationError``; both send the
@@ -231,7 +265,11 @@ def design_check(facts: Facts, record: Correction) -> OutputValidator:
         )
         problems.extend(_unfounded(decision, record, facts))
         unknown: list[str] = _unknown(decision, facts)
-        problems.extend(unknown or _refused(decision["addedElements"], facts))
+        planned: Matrix | MatrixError = _planned(decision["addedElements"], facts)
+        if isinstance(planned, MatrixError):
+            problems.extend(unknown or [str(planned)])
+        else:
+            problems.extend([*unknown, *_appless(decision["addedElements"], planned, tools)])
         if stated == (decision["refused"] is not None):
             problems.append("state the facts or where they are already stated, or else why you refuse")
         if problems:
@@ -294,7 +332,7 @@ def architect(run: StepRun) -> AgentLaunch:
 
     return AgentLaunch(
         output=work_folder(run) / "design" / "decision.json",
-        validate=design_check(facts, record),
+        validate=design_check(facts, record, run.tools),
         outcome="The decided design facts this correction needs, each with its one home.",
         accept=accept,
         request="Correct one design fact: decide only what this correction record needs",
