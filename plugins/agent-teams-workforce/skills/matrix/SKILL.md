@@ -229,12 +229,11 @@ are validated before the locked write; existing verified marks are preserved.
   `atw-matrix` takes a lock, checks every write against the kinds registry and keeps the two
   sides apart.
 - Writing needs a role in `ATW_MATRIX_ROLE` (unset means `operator`). `put`, `link` and `unlink`:
-  `solutions-architect`, `repository-steward`, `script`. `settle`: `solutions-architect`,
-  `decider`. `rename` and `remove`: `solutions-architect`, `repository-steward`, `operator`
+  `solutions-architect`, `script`. `settle`: `solutions-architect`,
+  `decider`. `rename` and `remove`: `solutions-architect`, `operator`
   (`remove` also `script`). `record-judgments`: `script`, `operator`. `follow-code`:
-  `build-workflow`. `move-repository`:
-  `repository-steward`, `operator`. `apply`: `solutions-architect`,
-  `repository-steward`, `script`, `decider`, and each operation of the file needs the role its
+  `build-workflow`. `move-repository`: `operator`. `apply`: `solutions-architect`,
+  `script`, `decider`, and each operation of the file needs the role its
   own sub-command needs. Reads need none.
 - Record a new fact:
   `atw-matrix put <kind> --side architecture --name "<name>" --purpose "<one or two sentences>" [kind options]`,
@@ -324,7 +323,6 @@ divergence as notes only. A changed relationship clears the start feature's `ver
 | Epics and requirements from beads and the PRDs | `atw-matrix sync-epics [--bead <id> --prd <path>]` |
 | Document entries, headings, lifecycle and `describedBy` from the vault | `atw-matrix sync-documents [--paths <files>] [--bead <id>]` |
 | Events, purposes and publishers from the event catalog (arc42 section 6) | `atw-matrix sync-events` |
-| Stacks against the repositories | the `polyrepo-doctor` `matrix` check (`atw-matrix stacks`, `check`) |
 | Validate the file | `atw-matrix check` |
 | Remove an alias from an entry | `atw-matrix put <kind> --id <id> --side <side> --remove-aliases "<alias>"` |
 

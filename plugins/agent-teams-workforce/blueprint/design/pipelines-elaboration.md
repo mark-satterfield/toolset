@@ -790,7 +790,7 @@ flowchart TD
   planned. The work is planned as built work: the added Tasks make the repository declare the package
   the design names, and the consumers wait for them. The release follows through a `release` record,
   which the consumer's build records when it finds the package unpublished, once the matrix records the
-  repository's publish command (the `polyrepo-steward` records it from what the repository declares).
+  repository's publish command.
 - **The Story** (`correction_story.py`): the owner Epic's open Story for the repository takes the
   work when nothing of it has been deployed, its files are found, it builds every entry the work
   needs and it has an open Task. Otherwise the work gets a Story of its own

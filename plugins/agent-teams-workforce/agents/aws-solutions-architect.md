@@ -341,6 +341,12 @@ prints it. For a repository that does not exist yet, leave the repository out an
 name for it: the elaboration's `span` step names it with the project's naming command and
 creates it. The placement is yours; creating the repository is not.
 
+The matrix does not follow a repository that was renamed, deprecated or archived. For each stack
+a Story of this Epic builds in, whose `repository` the repository inventory does not list as
+active, ask `polyrepo-steward` which repository that name refers to now. For a rename, record the
+current name with `put stack --side architecture --id stack:<id> --repository <current name>`; for
+a deprecated or archived repository, decide the stack's placement again.
+
 ## Delegating to specialists
 
 You hold the decisions; the specialists do the design work inside their specialties. No agent,

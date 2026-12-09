@@ -71,7 +71,7 @@ class NoCodeEntry(TypedDict):
 
 
 class PlacementRuling(TypedDict):
-    """The polyrepo-steward's placement ruling (repo-scoping.json)."""
+    """The span step's placement ruling (repo-scoping.json)."""
 
     placements: list[Placement]
     missingRepos: list[MissingRepo]

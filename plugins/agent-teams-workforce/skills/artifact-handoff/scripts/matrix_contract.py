@@ -41,15 +41,7 @@ type EntryKind = Literal[
     "file",
     "disagreement",
 ]
-type Role = Literal[
-    "operator",
-    "script",
-    "solutions-architect",
-    "repository-steward",
-    "decider",
-    "build-driver",
-    "build-workflow",
-]
+type Role = Literal["operator", "script", "solutions-architect", "decider", "build-driver", "build-workflow"]
 type Side = Literal["architecture", "repository"]
 RelationshipKind = NewType("RelationshipKind", str)
 
@@ -88,7 +80,6 @@ ENTRY_KINDS: Final[tuple[EntryKind, ...]] = (
 ROLE_OPERATOR: Final[Literal["operator"]] = "operator"
 ROLE_SCRIPT: Final[Literal["script"]] = "script"
 ROLE_SOLUTIONS_ARCHITECT: Final[Literal["solutions-architect"]] = "solutions-architect"
-ROLE_REPOSITORY_STEWARD: Final[Literal["repository-steward"]] = "repository-steward"
 ROLE_DECIDER: Final[Literal["decider"]] = "decider"
 ROLE_BUILD_DRIVER: Final[Literal["build-driver"]] = "build-driver"
 ROLE_BUILD_WORKFLOW: Final[Literal["build-workflow"]] = "build-workflow"
@@ -96,7 +87,6 @@ ROLES: Final[tuple[Role, ...]] = (
     ROLE_OPERATOR,
     ROLE_SCRIPT,
     ROLE_SOLUTIONS_ARCHITECT,
-    ROLE_REPOSITORY_STEWARD,
     ROLE_DECIDER,
     ROLE_BUILD_DRIVER,
     ROLE_BUILD_WORKFLOW,

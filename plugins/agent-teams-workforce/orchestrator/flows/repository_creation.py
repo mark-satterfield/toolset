@@ -51,7 +51,6 @@ PRESENT_WHERE: Final[tuple[str, ...]] = ("disk", "github", "manifest")
 """Where a repository that exists is present: its clone, GitHub and the manifest."""
 CREATE_PROBLEMS: Final[tuple[str, ...]] = (
     "format_error",
-    "matrix_error",
     "beads_error",
     "gitnexus_error",
 )
