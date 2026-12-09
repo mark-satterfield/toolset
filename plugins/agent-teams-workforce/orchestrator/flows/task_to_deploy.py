@@ -41,6 +41,7 @@ from orchestrator.flows import (
     build_corrections,
     build_follow,
     build_gate,
+    build_hook_spec,
     build_hooks,
     build_integrate,
     build_integration,
@@ -90,7 +91,7 @@ from orchestrator.flows.build_state import (
 from orchestrator.flows.build_suite import declared_command, run_suite
 from orchestrator.flows.build_workspace import (
     HookConfigurationError,
-    HookRejectionError,
+    HookFailureError,
     Workspace,
     checkpoint,
     git_operation,
@@ -1453,8 +1454,8 @@ def _snapshot(run: StepRun) -> Completion:
         checkpoint(run.tools, workspace, _message(run, f"feat(build): checkpoint {run.bead}"))
     except HookConfigurationError as blocked:
         build_hooks.configuration_held(run, blocked)
-    except HookRejectionError as rejection:
-        return build_hooks.correction(run, rejection)
+    except HookFailureError as failure:
+        return build_hooks.correction(run, failure)
     snapshot: dict[str, JsonValue] = git_operation(
         run.tools,
         "build:refactor-snapshot",
@@ -1758,8 +1759,8 @@ def _commit(run: StepRun) -> Completion:
         commit: str = checkpoint(run.tools, _workspace(run), _message(run, f"feat(build): {run.bead} {title}"))
     except HookConfigurationError as blocked:
         build_hooks.configuration_held(run, blocked)
-    except HookRejectionError as rejection:
-        return build_hooks.correction(run, rejection)
+    except HookFailureError as failure:
+        return build_hooks.correction(run, failure)
     tree: Path = _workspace(run).tree
     build_integration.keep(run.tools, tree, str(run.bead), commit)
     build_tree.record_owners(run.tools, tree, [])
@@ -1825,6 +1826,7 @@ def _registry() -> Registry:
         "build:final-review-checked": _final_review_checked,
         "build:commit": _commit,
         build_hooks.FIX_STAGE: build_hooks.fix,
+        **build_hook_spec.HANDLERS,
         build_follow.STAGE: build_follow.follow,
         **build_integrate.HANDLERS,
         **build_packages.HANDLERS,

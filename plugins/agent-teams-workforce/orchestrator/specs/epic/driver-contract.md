@@ -36,7 +36,7 @@ first `.`), appended under an exclusive `fcntl.flock` on the file, with exactly 
 `contract-finding`, `producer-missing`, `completion-cycle`, `prerequisite-unscheduled`,
 `regression-carried`, `prerequisite-carried`, `respec-request-converted`,
 `producer-epic-unordered`, `deploy-stopped`, `commit-hook-rejected`, `release-held`,
-`correction-failed`, `tooling-change-needed`,
+`correction-failed`,
 `dependency-cycle` and `spend-without-progress`. The plugin writes them with
 `orchestrator/core/findings.py` and emits,
 for each, the warning note `finding for <owner> (<kind>): <detail>` with the finding's stage as

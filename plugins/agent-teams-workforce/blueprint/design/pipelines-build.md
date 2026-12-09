@@ -499,15 +499,38 @@ mapped test that passed in it, so what a Task builds binds every later Task. Rep
 records `commitHookRejection` (the failing hook ids and their trimmed output), `build:hook-fix` hands those
 findings to `lint-finding-fixer` (smallest change, suite kept green, no rule suppressed or reconfigured) and the
 step commits again. That is the step's one correction round in the Task's journal (`build_hooks.py`); a
-recorded rejection whose `build:hook-fix` step is not done is no round. When the
-hooks reject it again, nothing is committed: the step records a `commit-hook-rejected` finding naming the
-remaining hook findings and the Task hands back `stopped-until-changed`, no failure, with its `hold`: the
-worktree the step uses and any refs that also matter. The driver holds it until one of them changes, and the
-next dispatch runs the step again. An uncommitted change to a tracked
+recorded rejection whose `build:hook-fix` step is not done is no round, and a round before the Task last
+waited for a correction of its specification no longer counts. The fixer never suppresses, reconfigures or
+asks for a change to a rule or to the checks' configuration: loosening the checks is never a resolution.
+When the only code that fixes a finding departs from the Task's approved specification, the fixer leaves the
+code as the specification requires and reports the finding in `specConflicts` of its `hookFixWork` (the
+finding's line of the hooks' output, the specification document, its exact text and why no code that meets
+that text passes the rule, with the change to the text that would let it). When the hooks reject the commit
+again and the fixer reported such a conflict, the step records the rejection again and plans
+`build:hook-spec` (`build_hook_spec.py`) and itself: each conflict whose finding the hooks still report becomes
+a `wrong-spec` correction record in `.claude/workflow-runs/corrections/`, whose authority is a plain-text copy
+of the hooks' output and whose reason asks the elaboration lane to correct the text so that the code it
+requires passes the hooks. The Task waits at `build:correction-ready` with `holdInputs`, like every
+correction wait, and resumes at `build:green-reviewed`: the suite is judged against the corrected text, the
+implementers correct the code, and the step commits again with a fresh round. When the hooks reject it again
+and the fixer reported no conflict, or no conflict could be recorded, nothing is committed: the step records
+a `commit-hook-rejected` finding naming the remaining hook findings and the Task hands back
+`stopped-until-changed`, no failure, with its `hold`: the worktree the step uses and any refs that also
+matter. The driver holds it until one of them changes, and the next dispatch runs the step again.
+
+A hook that could not run reported no finding (`build_workspace.hook_failure`): a failed hook whose exit
+status is not 1 (the repository's `.code-checks/run.py` exits 3 when a check could not run: its environment
+or tool missing, or the tool failing with a status that is not a findings status), a hook whose program
+pre-commit cannot find, or pre-commit's own error. No fixer works on it and no Task is held: the committing
+step records `hookRepair` and repairs the worktree's environment (the Taskfile's `install` task when it
+declares one, then `pre-commit install-hooks`) and commits again. When the same hooks still cannot run with
+the same output after a repair in the same dispatch, the step fails and the item is backed off and
+dispatched again, which repairs again. A check configuration committed broken is repaired only by
+`polyrepo checks-sync`, so such a Task is retried with backoff until it is. An uncommitted change to a tracked
 `.pre-commit-config.yaml` makes pre-commit refuse every commit, and no fixer may change that file, so the
 checkpoint stages and commits nothing and the Task is held the same way at once, its finding naming the file
-and the route its change takes. An implementer never edits a tooling file: it names the change it needs in
-`toolingChanges`, and the build records each as a `tooling-change-needed` finding. Any other git failure of the commit, remaining
+and the route its change takes. An implementer never edits a tooling file, and a check's finding is fixed in
+the code, never by changing a check. Any other git failure of the commit, remaining
 product changes, or modified preserved tooling after the hook is a recorded work failure. A failed command's
 message states the error its JSON output reports, else its own error output, first and its evidence file last. Hooks are never bypassed.
 
@@ -564,7 +587,8 @@ deploy fix and the built-version comparison all take its lock (`build_tree.Workt
   for any other reason holds the Task until its worktree changes. The comparison is by line, so it cannot
   find unfinished work that was rewritten, or lines shorter than twelve characters.
 - **Hooks.** When the hooks reject a merge or pick, the operation stays in progress, and the fixer's edits
-  are part of its commit.
+  are part of its commit. Hooks that could not run are repaired and the commit is tried again, as for a
+  checkpoint.
 
 A failed refactoring is taken out the same way: its uncommitted product changes are kept under
 `refs/atw/set-aside/`, and a commit another Task of the Story made in the meantime stays.

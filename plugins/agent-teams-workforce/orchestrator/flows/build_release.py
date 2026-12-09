@@ -64,7 +64,7 @@ from orchestrator.flows.build_state import (
 from orchestrator.flows.build_suite import declared_task, run_suite
 from orchestrator.flows.build_workspace import (
     HookConfigurationError,
-    HookRejectionError,
+    HookFailureError,
     Workspace,
     checkpoint,
     git_operation,
@@ -281,8 +281,8 @@ def integrate(run: StepRun) -> Completion:
         rows: list[JsonValue] = build_integrate.bring_in(run, workspace, released=True)
     except build_integration.IntegrationConflictError as stopped:
         return build_integrate.conflict(run, str(stopped), list(stopped.paths))
-    except HookRejectionError as rejection:
-        return build_hooks.correction(run, rejection)
+    except HookFailureError as failure:
+        return build_hooks.correction(run, failure)
     basis: str = run.tools.git(tree, ["rev-parse", "HEAD"], stage=INTEGRATE_STAGE).stdout.strip()
     return Completion(
         artifacts=(
@@ -467,8 +467,8 @@ def version_checked(run: StepRun) -> Completion:
         commit: str = checkpoint(run.tools, workspace_of(run), _message(run, subject))
     except HookConfigurationError as blocked:
         build_hooks.configuration_held(run, blocked)
-    except HookRejectionError as rejection:
-        return build_hooks.correction(run, rejection)
+    except HookFailureError as failure:
+        return build_hooks.correction(run, failure)
     recorded: dict[str, JsonValue] = {
         "distribution": release_proof.normalized(distribution),
         "version": chosen,
@@ -516,8 +516,8 @@ def checks(run: StepRun) -> Completion:
         head: str = checkpoint(run.tools, workspace, message)
     except HookConfigurationError as blocked:
         build_hooks.configuration_held(run, blocked)
-    except HookRejectionError as rejection:
-        return build_hooks.correction(run, rejection)
+    except HookFailureError as hooks:
+        return build_hooks.correction(run, hooks)
     missing: Completion | None = build_prerequisites.reported(run, build_reported.RELEASE_CHECKS)
     if missing is not None:
         return missing

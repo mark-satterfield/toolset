@@ -37,24 +37,48 @@ CHECKPOINT_STAGE: Final = "build:commit"
 HOOK_CONFIGURATION: Final = ".pre-commit-config.yaml"
 """The repository's hook configuration: tooling the checkpoint preserves, at the repository root."""
 HOOK_ID: Final = re.compile(r"^- hook id: (\S+)\s*$", re.MULTILINE)
+HOOK_EXIT: Final = re.compile(r"^- exit code: (-?\d+)\s*$", re.MULTILINE)
 HOOK_STATUS: Final = re.compile(r"\.{3,}(?:\(no files to check\))?(Passed|Failed|Skipped)\s*$")
 HOOK_REPORT_LINES: Final = 40
 HOOK_REPORT_LINE_CHARS: Final = 300
+FINDINGS_EXIT: Final = 1
+"""The exit status of a hook that ran and reported findings; any other failing status means it could not run."""
+EXECUTABLE_MISSING: Final = re.compile(r"^Executable `[^`]+` not found", re.MULTILINE)
+"""pre-commit's own report of a hook whose program is missing, which it gives the findings exit status."""
+FRAMEWORK_ERROR: Final = re.compile(r"^An (?:unexpected )?error has occurred: ", re.MULTILINE)
+"""pre-commit's report that it could not run the hooks at all (for example an invalid configuration)."""
+FRAMEWORK: Final = "pre-commit"
 
 
-class HookRejectionError(StepError):
-    """The repository's commit hooks rejected a checkpoint commit.
+class HookFailureError(StepError):
+    """The repository's commit hooks failed a commit; nothing was committed.
 
-    The message names the failing hooks and carries their trimmed output, so the failure says
-    what to fix instead of only where the evidence is.
+    The message names the hooks and carries their trimmed output, so the failure says what
+    happened instead of only where the evidence is.
     """
 
-    def __init__(self, hooks: tuple[str, ...], report: str, evidence: str) -> None:
-        """Attach the failing hook ids, their output and the command evidence path."""
-        summary: str = f"commit hooks rejected the commit: {', '.join(hooks)}"
+    def __init__(self, summary: str, hooks: tuple[str, ...], report: str, evidence: str) -> None:
+        """Attach the hook ids, their output and the command evidence path."""
         super().__init__(CHECKPOINT_STAGE, OTHER_CAUSE, (summary, report, evidence))
+        self.summary = summary
         self.hooks = hooks
         self.report = report
+
+
+class HookRejectionError(HookFailureError):
+    """The hooks ran and reported findings in the committed files."""
+
+    def __init__(self, hooks: tuple[str, ...], report: str, evidence: str) -> None:
+        """Name the failing hooks."""
+        super().__init__(f"commit hooks rejected the commit: {', '.join(hooks)}", hooks, report, evidence)
+
+
+class HookUnrunnableError(HookFailureError):
+    """A hook could not run (its program, environment or configuration failed), so it reported no finding."""
+
+    def __init__(self, hooks: tuple[str, ...], report: str, evidence: str) -> None:
+        """Name the hooks that could not run."""
+        super().__init__(f"commit hooks could not run: {', '.join(hooks)}", hooks, report, evidence)
 
 
 class HookConfigurationError(StepError):
@@ -71,34 +95,57 @@ class HookConfigurationError(StepError):
         super().__init__(CHECKPOINT_STAGE, OTHER_CAUSE, (self.reason,))
 
 
-def _hook_report(output: str) -> str:
-    """Keep the output lines of the hooks that failed, from each failed status line to the next status line.
+def _failed_blocks(output: str) -> list[list[str]]:
+    """Split the hooks' output into the blocks of the hooks that failed.
 
     Args:
         output: The commit command's combined output.
 
     Returns:
-        At most HOOK_REPORT_LINES non-blank lines, each cut to HOOK_REPORT_LINE_CHARS.
+        One list of non-blank lines per failed hook, from its status line to the next status line.
 
     """
-    kept: list[str] = []
+    blocks: list[list[str]] = []
     inside: bool = False
     for line in output.splitlines():
         status: re.Match[str] | None = HOOK_STATUS.search(line)
-        inside = status.group(1) == "Failed" if status is not None else inside
-        kept.extend([line.strip()[:HOOK_REPORT_LINE_CHARS]] if inside and line.strip() else [])
-    return "\n".join(kept[:HOOK_REPORT_LINES])
+        if status is not None:
+            inside = status.group(1) == "Failed"
+            blocks.extend([[]] if inside else [])
+        if inside and line.strip():
+            blocks[-1].append(line.strip()[:HOOK_REPORT_LINE_CHARS])
+    return blocks
 
 
-def hook_rejection(error: StepError) -> tuple[tuple[str, ...], str, str] | None:
-    """Read a failed commit's evidence and recognize a rejection by the repository's hooks.
+def _unrunnable(block: str) -> bool:
+    """Tell whether a failed hook's block shows that the hook could not run.
+
+    Returns:
+        True when it failed with an exit status other than the findings status, or pre-commit
+        could not find its program.
+
+    """
+    status: re.Match[str] | None = HOOK_EXIT.search(block)
+    failed: bool = status is not None and int(status.group(1)) != FINDINGS_EXIT
+    return failed or EXECUTABLE_MISSING.search(block) is not None
+
+
+def _trimmed(lines: list[str]) -> str:
+    return "\n".join(lines[:HOOK_REPORT_LINES])
+
+
+def hook_failure(error: StepError) -> HookFailureError | None:
+    """Read a failed commit's evidence and recognize what the repository's hooks did.
+
+    A hook that ran and reported findings rejects the commit. A hook that could not run (its
+    program missing, its environment or configuration broken, a crash) reported nothing, and so did
+    pre-commit when it could not run the hooks at all; those are no findings.
 
     Args:
         error: The failure the commit command raised; its last evidence item is the command evidence file.
 
     Returns:
-        The failing hook ids, their trimmed output and the evidence path, or None when the evidence
-        shows no failed hook.
+        The hooks' failure, or None when the evidence shows neither a failed hook nor pre-commit's own error.
 
     """
     if not error.evidence:
@@ -109,10 +156,20 @@ def hook_rejection(error: StepError) -> tuple[tuple[str, ...], str, str] | None:
     except OSError, ValueError, TypeError:
         return None
     output: str = f"{recorded.get('stdout') or ''}\n{recorded.get('stderr') or ''}"
-    hooks: tuple[str, ...] = tuple(dict.fromkeys(HOOK_ID.findall(output)))
-    if not hooks:
+    blocks: list[list[str]] = _failed_blocks(output)
+    unrun: list[list[str]] = [block for block in blocks if _unrunnable("\n".join(block))]
+    if unrun:
+        lines: list[str] = [line for block in unrun for line in block]
+        hooks: tuple[str, ...] = tuple(dict.fromkeys(HOOK_ID.findall("\n".join(lines))))
+        return HookUnrunnableError(hooks or (FRAMEWORK,), _trimmed(lines), str(evidence))
+    hooks = tuple(dict.fromkeys(HOOK_ID.findall(output)))
+    if hooks:
+        return HookRejectionError(hooks, _trimmed([line for block in blocks for line in block]), str(evidence))
+    found: re.Match[str] | None = FRAMEWORK_ERROR.search(output)
+    if found is None:
         return None
-    return hooks, _hook_report(output), str(evidence)
+    stated: list[str] = [line.strip()[:HOOK_REPORT_LINE_CHARS] for line in output[found.start() :].splitlines()]
+    return HookUnrunnableError((FRAMEWORK,), _trimmed([line for line in stated if line]), str(evidence))
 
 
 @dataclass(frozen=True, slots=True)
@@ -583,17 +640,18 @@ def hook_commit(tools: Tools, tree: Path, arguments: list[str]) -> None:
         arguments: The git arguments, starting with ``commit``.
 
     Raises:
-        HookRejectionError: The repository's hooks rejected the commit; nothing was committed.
-        StepError: Git failed the commit for another reason.
+        StepError: Git failed the commit. A failure of the repository's hooks is a HookFailureError:
+            a HookRejectionError when they reported findings, a HookUnrunnableError when a hook or
+            pre-commit itself could not run. Nothing was committed.
 
     """
     try:
         tools.git(tree, arguments, stage=CHECKPOINT_STAGE)
     except StepError as error:
-        rejection: tuple[tuple[str, ...], str, str] | None = hook_rejection(error)
-        if rejection is None:
+        failure: HookFailureError | None = hook_failure(error)
+        if failure is None:
             raise
-        raise HookRejectionError(*rejection) from error
+        raise failure from error
 
 
 def _commit_product(tools: Tools, tree: Path, message: str, product: Sequence[str], staged: Sequence[str]) -> None:

@@ -39,7 +39,7 @@ from orchestrator.core.models import StepError
 from orchestrator.core.tool_locks import control_repo
 from orchestrator.core.tools import Tools
 from orchestrator.flows import build_integrate, build_integration, build_tree, conflict_rules
-from orchestrator.flows.build_workspace import HookRejectionError
+from orchestrator.flows.build_workspace import HookFailureError
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -98,7 +98,7 @@ def include(
         IntegrationConflictError: An operation already in progress still conflicts.
 
     ``StepError`` propagates when git or GitHub fails, and, with the operation left as it is:
-    ``IntegrationConflictError``, ``IntegrationRefusedError`` and ``HookRejectionError``.
+    ``IntegrationConflictError``, ``IntegrationRefusedError`` and ``HookFailureError``.
 
     """
     tree: Path = deployment.tree
@@ -308,9 +308,8 @@ def _result(tools: Tools, deployment: Deployment, deployed: Sequence[Deployed]) 
     except build_integration.IntegrationConflictError as conflict:
         place: str = "" if deployment.detached else f"; the merge or pick is in progress in {deployment.tree}"
         return {"ok": False, "problem": f"{conflict}{place}"}
-    except HookRejectionError as rejection:
-        hooks: str = ", ".join(rejection.hooks)
-        return {"ok": False, "problem": f"the commit hooks {hooks} reject the merge commit:\n{rejection.report}"}
+    except HookFailureError as failure:
+        return {"ok": False, "problem": f"{failure.summary} (the merge commit):\n{failure.report}"}
     except build_integration.IntegrationRefusedError as refused:
         return {"ok": False, "problem": str(refused)}
     rows: list[JsonValue] = [

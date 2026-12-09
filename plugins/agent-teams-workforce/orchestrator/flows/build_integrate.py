@@ -41,7 +41,7 @@ from orchestrator.core.tool_locks import control_repo
 from orchestrator.flows import build_hooks, build_integration, build_packages, build_tree, build_waits
 from orchestrator.flows.build_sessions import OutputContract, accepted_steps, latest, reasoned
 from orchestrator.flows.build_state import CONTRACTS, artifact_document, new_step, workspace_of
-from orchestrator.flows.build_workspace import HookRejectionError, Workspace
+from orchestrator.flows.build_workspace import HookFailureError, Workspace
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -293,7 +293,7 @@ def bring_in(run: StepRun, workspace: Workspace, *, released: bool = False) -> l
         One row per producer.
 
     ``TaskHeldError`` propagates with nothing changed. ``IntegrationConflictError`` and
-    ``HookRejectionError`` propagate with the operation in progress.
+    ``HookFailureError`` propagate with the operation in progress.
 
     """
     graph: beadgraph.Graph = run.tools.portfolio_read(
@@ -570,7 +570,7 @@ def conclude(run: StepRun, workspace: Workspace) -> Completion | None:
     Returns:
         The correction of a resolution that holds unfinished work, or None when nothing is in progress any more.
 
-    ``TaskWaitsError`` propagates when the change needs an open Task's work. ``HookRejectionError``
+    ``TaskWaitsError`` propagates when the change needs an open Task's work. ``HookFailureError``
     propagates with the operation in progress.
 
     """
@@ -658,8 +658,8 @@ def integrate(run: StepRun) -> Completion:
         rows: list[JsonValue] = _settled(run, workspace)
     except build_integration.IntegrationConflictError as stopped:
         return conflict(run, str(stopped), list(stopped.paths))
-    except HookRejectionError as rejection:
-        return build_hooks.correction(run, rejection)
+    except HookFailureError as failure:
+        return build_hooks.correction(run, failure)
     conflicts: list[str] = build_tree.enter(run.tools, workspace, task)
     return conflict(run, own, conflicts) if conflicts else _recorded(run, rows)
 
@@ -697,8 +697,8 @@ def finish(run: StepRun) -> Completion:
     workspace: Workspace = workspace_of(run)
     try:
         corrected: Completion | None = conclude(run, workspace)
-    except HookRejectionError as rejection:
-        return build_hooks.correction(run, rejection)
+    except HookFailureError as failure:
+        return build_hooks.correction(run, failure)
     if corrected is not None:
         return corrected
     left: list[str] = build_integration.unresolved(run.tools, workspace.tree)

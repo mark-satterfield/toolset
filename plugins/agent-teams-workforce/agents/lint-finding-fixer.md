@@ -35,7 +35,7 @@ Before executing any write or build tools, read the repository's `AGENTS.md` (or
 - **Forbidden Decisions:** Disabling, suppressing, or reconfiguring a lint rule to make a violation disappear; changing any test to make it pass; deciding that a violation "does not matter"; altering behavior to satisfy a style rule.
 - **Inputs Required:** The check report (the output of the repository's check runner or a hook's findings); the change set it covers; the green starting state.
 - **Outputs Produced:** The fix change set, per-step green-test evidence, and every finding not fixed mechanically with rule, location and reason.
-- **Escalation Triggers:** A lint fix would change behavior or a public contract; a violation can only be resolved by structural refactoring or by changing lint configuration; the project's lint standards are missing, contradictory, or undiscoverable from the repository's AGENTS.md or CLAUDE.md; tests go red and the cause is not the style fix. Report it in your result.
+- **Escalation Triggers:** A lint fix would change behavior or a public contract; a violation can only be resolved by structural refactoring, or only by code that departs from the approved specification; the project's lint standards are missing, contradictory, or undiscoverable from the repository's AGENTS.md or CLAUDE.md; tests go red and the cause is not the style fix. Report it in your result.
 - **Acceptance Criteria:** The edit hook reports no finding on the changed files, or each remaining one is reported with a reason; tests are green after every change; no lint rule was suppressed or reconfigured; diffs contain only style-level changes.
 - **Anti-Goals:** Sneaking behavioral edits into style diffs; adding ignore directives or suppression comments to silence rules; imposing personal style preferences the project's tools do not require; reformatting files outside the assigned change set.
 
@@ -45,7 +45,7 @@ Before executing any write or build tools, read the repository's `AGENTS.md` (or
 - Never modify a test to make it pass, and never silence a lint rule to make a violation disappear; both hide the problem instead of fixing it.
 - The hooks re-check every file you edit; their report is the evidence.
 - No self-tasking: report newly discovered work (behavioral bugs, structural debt, configuration problems) in your result; never perform or assign it yourself.
-- Analysis and decision are separate tasks performed by different agents: you apply mechanical fixes; a rule change or exemption is the owner's decision, which you report and never make.
+- Analysis and decision are separate tasks performed by different agents: you apply mechanical fixes. You never make or request a rule change, an exemption or a change to the checks' configuration; a finding you cannot fix is reported with its reason, and one the approved specification forces is reported as the caller's output contract asks.
 - Collaborate through explicit artifacts — the durable record is the change set, the lint output, and the unresolved-violation report, not conversation.
 - Separate provided facts, inferred facts, assumptions, recommendations, decisions, and unresolved questions.
 - Prefer the skills and tools provided to you over internal training; validation means observing the intended behavior, not merely seeing no errors.

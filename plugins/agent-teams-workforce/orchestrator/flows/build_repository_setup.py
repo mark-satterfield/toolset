@@ -127,7 +127,7 @@ def _work(run: StepRun) -> Completion:
         "runs need, resolve a dependency conflict with a proper declaration (for example an npm overrides entry), "
         "regenerate the lock file with the repository's package manager without upgrading unrelated packages, and "
         "change nothing else. A tooling file the implementer-contract skill says you never edit is no such "
-        "declaration: name the change it needs in toolingChanges. List every file you changed in changedFiles",
+        "declaration. List every file you changed in changedFiles",
     )
 
 
