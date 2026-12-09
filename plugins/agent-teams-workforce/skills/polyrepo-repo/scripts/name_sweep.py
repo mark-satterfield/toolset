@@ -25,9 +25,9 @@ old name in the tracked text files of the repositories it is handed:
   module path in a string, a `src/` path, a coverage option, a quoted token in `pyproject.toml`
   or the argument of `get_lambda_code`, and only in the repository that holds the package.
 
-A lock file is edited only for the distribution of the repository that holds it. The matrix, the
-changelogs, the beads files and every other path the caller lists in `excludes` are records, and
-are never edited.
+A lock file is edited only for the distribution of the repository that holds it. The changelogs,
+the beads files and every other path the caller lists in `excludes` are records, and are never
+edited.
 """
 
 from __future__ import annotations

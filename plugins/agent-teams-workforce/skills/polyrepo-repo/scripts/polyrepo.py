@@ -10,12 +10,10 @@ a repo (branch, uncommitted files, last commit, main against origin/main, GitHub
 live from git and GitHub on each call, a repository's name included: a manifest entry records
 GitHub's id of the repository, never its name, so a rename on GitHub leaves the record true. A
 repository belongs to the project when the manifest records it or its clone is under the root.
-The manifest contributes only what neither holds: tiers, groups and deprecation dates. What a
-repository holds and why it exists is the matrix's: its stacks, with their purposes, read through
-`atw-matrix` (`inventory` prints them), and this tool keeps the matrix's stacks true to the
-repositories (`create`, `rename`, `deprecate`, `doctor`). `reconcile` compares disk, GitHub and
-the manifest, and `reconcile --fix` repairs every mechanical finding: it rewrites the manifest,
-pushes, creates or renames the GitHub repo so local and GitHub move together. The manifest keeps
+The manifest contributes only what neither holds: tiers, groups and deprecation dates.
+`reconcile` compares disk, GitHub and the manifest, and `reconcile --fix` repairs every
+mechanical finding: it rewrites the manifest, pushes, creates or renames the GitHub repo so
+local and GitHub move together. The manifest keeps
 no `owns`, `purpose`, `purpose_head`, `role` or `remote_url`; its next write drops them.
 
 Settings come from `.polyrepo/config.yaml`, found in this order: `--config`, `$POLYREPO_CONFIG`,
@@ -1521,185 +1519,6 @@ class Manifest:
 
 
 # --------------------------------------------------------------------------------------------
-# the matrix: the stacks a repository holds, and why. The matrix is read and changed only
-# through `atw-matrix`; this tool keeps its stacks true to the repositories (S1 to S3, S6).
-
-MATRIX_COMMAND = PLUGIN_ROOT / "bin" / "atw-matrix"
-MATRIX_ROLE = "repository-steward"
-MATRIX_ROLE_ENV = "ATW_MATRIX_ROLE"
-MATRIX_FILE_ENV = "ATW_MATRIX"
-MATRIX_TIMEOUT = 300
-EXECUTION_IMPORTED = "imported"
-EXECUTION_EXECUTABLE = "executable"
-PURPOSE_NOT_STATED = "The purpose is not stated."
-CHECK_PROBLEMS_SHOWN = 5
-HELD_KEYS = ("id", "kind", "name", "side")
-
-
-@dataclasses.dataclass(frozen=True, slots=True)
-class MatrixStack:
-    """One stack the matrix holds, as `atw-matrix stacks` returns it."""
-
-    id: str
-    name: str
-    side: str
-    repository: str | None
-    holds: int
-    view: dict[str, object]
-    commands: dict[str, str] = dataclasses.field(default_factory=dict)
-
-
-def parse_matrix_stacks(data: dict[str, object]) -> list[MatrixStack]:
-    """Read the stacks from what `atw-matrix stacks` printed.
-
-    A value that is not the shape `stacks` prints raises the PolyrepoError of the narrowing
-    helper that finds it.
-
-    Returns:
-        The stacks, in the order the matrix gave them.
-
-    """
-    out: list[MatrixStack] = []
-    for row in _seq(data.get("stacks"), "the matrix's stacks"):
-        item = _map(row, "a matrix stack row")
-        stack = _map(item.get("stack"), "a matrix stack")
-        held = [
-            {k: v for k, v in _map(_map(h, "a hold").get("entry"), "a held entry").items() if k in HELD_KEYS}
-            for h in _seq(item.get("holds") or [], "the entries a stack holds")
-        ]
-        repository = _opt_str(stack.get("repository"), "a stack's repository")
-        view: dict[str, object] = {
-            "id": _str(stack.get("id"), "a stack's id"),
-            "name": _str(stack.get("name"), "a stack's name"),
-            "type": stack.get("type"),
-            "side": _str(stack.get("side"), "a stack's side"),
-            "purpose": stack.get("purpose"),
-            "executionUse": stack.get("executionUse"),
-            "repository": repository,
-            "holds": held,
-        }
-        commands = {
-            k: v for k, v in _map(stack.get("commands") or {}, "a stack's commands").items() if isinstance(v, str)
-        }
-        out.append(
-            MatrixStack(str(view["id"]), str(view["name"]), str(view["side"]), repository, len(held), view, commands),
-        )
-    return out
-
-
-def matrix_run(cfg: Config, args: list[str]) -> dict[str, object]:
-    """Run one `atw-matrix` command as the repository steward and read its JSON object.
-
-    The matrix is the file `$ATW_MATRIX` names, else the one under `$ATW_CONTROL_REPO`, else the
-    one in the control repository the config sits in. `check` prints its object and exits
-    non-zero when the matrix is invalid; any other command that exits non-zero has failed.
-
-    Returns:
-        The object the command printed.
-
-    Raises:
-        PolyrepoError: when the command did not run, failed, or printed no JSON object.
-
-    """
-    env: dict[str, str | None] = {MATRIX_ROLE_ENV: MATRIX_ROLE}
-    if not os.environ.get(MATRIX_FILE_ENV) and not os.environ.get(CONTROL_REPO_ENV):
-        env[CONTROL_REPO_ENV] = str(cfg.file.parent.parent)
-    cp = run([str(MATRIX_COMMAND), *args], timeout=MATRIX_TIMEOUT, env=env)
-    try:
-        parsed: object = json.loads(cp.stdout) if cp.stdout.strip() else None
-    except json.JSONDecodeError:
-        parsed = None
-    if not isinstance(parsed, dict) or (cp.returncode != 0 and args[0] != "check"):
-        msg = f"atw-matrix {' '.join(args[:2])} failed: {_last_line(cp)}"
-        raise PolyrepoError(msg)
-    return _map(parsed, "the atw-matrix output")
-
-
-def read_matrix_stacks(cfg: Config, repository: str | None = None) -> list[MatrixStack]:
-    """Read the matrix's stacks, or only those one repository holds (`stacks --repository`).
-
-    Returns:
-        The stacks.
-
-    """
-    return parse_matrix_stacks(matrix_run(cfg, ["stacks", *(["--repository", repository] if repository else [])]))
-
-
-def holds_stack(cfg: Config, name: str) -> bool:
-    """Tell whether a repository of this name holds a stack.
-
-    Returns:
-        True when the naming command reads the name as a repository that holds a stack.
-
-    """
-    return cfg.repository_type(name) is not None
-
-
-def _execution_use(cfg: Config, name: str) -> str:
-    """Return the execution use of the stack a repository holds, from the template kind that builds its type.
-
-    Returns:
-        The kind's `execution_use` (imported or executable); executable when the kind states
-        none, no kind builds the type, or the naming command reads no type in the name.
-
-    Raises:
-        PolyrepoError: when a template kind states an execution use that is neither.
-
-    """
-    repo_type = cfg.repository_type(name)
-    kinds = _map(_templates(cfg)[1].get("kinds") or {}, "templates kinds")
-    spec = next((v for v in kinds.values() if repo_type is not None and repo_type in _kind_types(v)), None)
-    use = _map(spec or {}, "template kind").get("execution_use") or EXECUTION_EXECUTABLE
-    if use not in {EXECUTION_IMPORTED, EXECUTION_EXECUTABLE}:
-        msg = (
-            f"config templates.kinds states the execution use {use!r}; "
-            f"it is {EXECUTION_IMPORTED} or {EXECUTION_EXECUTABLE}"
-        )
-        raise PolyrepoError(msg)
-    return str(use)
-
-
-def record_stack(cfg: Config, name: str, space: str, known: list[MatrixStack]) -> str:
-    """Record in the matrix the stack a repository named `name` holds (S1).
-
-    The stack takes the repository's name. A stack the matrix already holds under that id gets
-    its `repository`; one it does not hold is recorded on the repository side with its app, its
-    execution use (the `execution_use` of the config's template kind that builds its type,
-    executable when that kind states none or no kind builds the type) and the purpose not stated.
-
-    An `atw-matrix` refusal propagates as the PolyrepoError of `matrix_run`.
-
-    Returns:
-        One sentence saying what was recorded.
-
-    """
-    sid = f"stack:{name}"
-    args = ["put", "stack", "--side", "repository", "--id", sid, "--repository", name]
-    if any(s.id == sid for s in known):
-        matrix_run(cfg, args)
-        return f"matrix: {sid} now names {name} as its repository"
-    use = _execution_use(cfg, name)
-    matrix_run(cfg, [*args, "--name", name, "--app", space, "--execution-use", use, "--purpose", PURPOSE_NOT_STATED])
-    return f"matrix: recorded {sid} ({use}, app {space}), purpose not stated"
-
-
-def require_no_stacks(cfg: Config, repository: str) -> None:
-    """Refuse to go on while the matrix has stacks in a repository that is leaving use (S3).
-
-    Raises:
-        PolyrepoError: when any stack names the repository, with the ids to move or remove.
-
-    """
-    held = read_matrix_stacks(cfg, repository)
-    if held:
-        msg = (
-            f"the matrix still has stacks in {repository}: {', '.join(s.id for s in held)}; move each "
-            "(put stack --repository) or remove it (remove stack:<id> --held), then try again"
-        )
-        raise PolyrepoError(msg)
-
-
-# --------------------------------------------------------------------------------------------
 # state: everything live, gathered once per call
 
 
@@ -1712,18 +1531,6 @@ class State:
     duplicates: list[tuple[str, list[Path]]]
     gh: GitHub
     manifest: Manifest
-    held_stacks: list[MatrixStack] | None = None
-
-    def matrix_stacks(self) -> list[MatrixStack]:
-        """Read the matrix's stacks once per command.
-
-        Returns:
-            Every stack the matrix holds.
-
-        """
-        if self.held_stacks is None:
-            self.held_stacks = read_matrix_stacks(self.cfg)
-        return self.held_stacks
 
     def resolve(self, wanted: list[str]) -> list[str]:
         """Resolve repo names or paths given on the command line to tracked repo names.
@@ -1782,12 +1589,10 @@ class State:
         """
         return sorted(set(self.local) | set(self.manifest.entries()), key=str.lower)
 
-    def record(self, name: str, deep: bool = True) -> dict[str, object]:
-        """Build a repo's full record: live facts, the manifest's groups, and the matrix's stacks.
+    def record(self, name: str) -> dict[str, object]:
+        """Build a repo's full record: live facts and the manifest's groups.
 
-        Groups are reported only for a repo that exists and is active. With deep, the record
-        carries `stacks`: the matrix's stacks that name the repo as their repository, each with
-        its purpose and what it holds (an empty list when the matrix has none). The record
+        Groups are reported only for a repo that exists and is active. The record
         carries no dependencies: a dependency is between services, components and
         infrastructure, never between repos.
 
@@ -1835,8 +1640,6 @@ class State:
             "tier": e.get("tier"),
             "groups": (self.manifest.groups_of(name) if live and lifecycle not in LIFECYCLES_INACTIVE else []),
         }
-        if deep:
-            rec["stacks"] = [s.view for s in self.matrix_stacks() if s.repository == name]
         if e.get("deprecated_on"):
             rec["deprecated_on"] = str(e["deprecated_on"])
         return rec
@@ -2151,7 +1954,7 @@ def _check_retired_sections(st: State) -> list[Finding]:
     """Find manifest sections and entry fields that restate a canonical source, which it may not keep.
 
     The retired sections are the project conventions, owners and the stored relationships: the
-    root AGENTS.md and the matrix are their sources. Entry fields are dropped on every save.
+    root AGENTS.md and the architecture documents are their sources. Entry fields are dropped on every save.
 
     Returns:
         One finding per retired section or `project` field present; removing it is mechanical.
@@ -2633,7 +2436,7 @@ def commit_records(cfg: Config, subject: str, body: list[str] | None = None) -> 
 
     The files are the manifest, knowledge store and fleet list, committed on the default branch
     of the repo that holds them. The body lines, when given, follow the subject in the message.
-    The pull stashes and restores tracked changes. The ignored local matrix is outside git.
+    The pull stashes and restores tracked changes.
 
     Returns:
         {"status": "clean" | "pushed" | "failed", "files": [...], "error"?: str}.
@@ -3300,7 +3103,7 @@ def cmd_status(args: argparse.Namespace, cfg: Config) -> int:
     """
     st = gather(cfg, fetch=not args.no_fetch, use_cache=not args.no_cache)
     names = st.resolve(args.repos) if args.repos else sorted(st.local, key=str.lower)
-    recs = [st.record(n, deep=False) for n in names]
+    recs = [st.record(n) for n in names]
 
     def text() -> str:
         lines = []
@@ -3315,7 +3118,7 @@ def cmd_status(args: argparse.Namespace, cfg: Config) -> int:
 
 
 def cmd_inventory(args: argparse.Namespace, cfg: Config) -> int:
-    """Report the full record of every repo on disk, with the matrix's stacks for each.
+    """Report the full record of every repo on disk.
 
     --all adds every other repo the manifest records. --name keeps only the repo with that
     name, compared without case; `repos` is empty when no repo has it, and git facts are
@@ -3364,7 +3167,7 @@ def cmd_list(args: argparse.Namespace, cfg: Config) -> int:
 
     """
     st = gather(cfg, fetch=False, use_cache=not args.no_cache)
-    recs = [st.record(n, deep=False) for n in st.tracked_names()]
+    recs = [st.record(n) for n in st.tracked_names()]
     if not _wants_inactive(args):
         recs = [r for r in recs if r["lifecycle"] not in LIFECYCLES_INACTIVE]
     if args.group:
@@ -3432,8 +3235,7 @@ def cmd_search(args: argparse.Namespace, cfg: Config) -> int:
             raise PolyrepoError(msg)
         terms.append(m.groups())
     st = gather(cfg, fetch=args.fetch, use_cache=not args.no_cache)
-    deep = any(a.split(".")[0] == "stacks" for a, _, _ in terms)
-    recs = [st.record(n, deep=deep) for n in st.tracked_names()]
+    recs = [st.record(n) for n in st.tracked_names()]
     if not (args.include_inactive or any(a == "lifecycle" for a, _, _ in terms)):
         recs = [r for r in recs if r["lifecycle"] not in LIFECYCLES_INACTIVE]
     hits = [r for r in recs if all(_matches(_lookup(r, a), op, v) for a, op, v in terms)]
@@ -4098,7 +3900,7 @@ def _note_unfinished(dest: Path, res: dict[str, object]) -> None:
     """Record in a `create` result whether the creation is unfinished and, as its error, what kept it from finishing."""
     res["create_unfinished"] = create_unfinished(dest)
     if res["create_unfinished"]:
-        causes = [f"{key}: {res[key]}" for key in ("matrix_error", "beads_error", "gitnexus_error") if res.get(key)]
+        causes = [f"{key}: {res[key]}" for key in ("beads_error", "gitnexus_error") if res.get(key)]
         res["error"] = "; ".join(["its creation is unfinished, run create again to finish it", *causes])
 
 
@@ -4527,7 +4329,6 @@ def cmd_create(args: argparse.Namespace, cfg: Config) -> int:
                 else []
             ),
             f"add the manifest entry (lifecycle {args.lifecycle}, tier {args.tier or default_tier(cfg, name)})",
-            "record the repo's stack in the matrix when its name ends in a stack type (purpose not stated)",
             "set up beads: .beads config files, shared-server database, standard .gitignore; commit and push",
             "add it to the beads fleet list (repos.additional)",
             (
@@ -4576,7 +4377,6 @@ def cmd_create(args: argparse.Namespace, cfg: Config) -> int:
                 f"{name}: created at {dest} and pushed to GitHub"
                 + (f"; the earlier output is kept at {res['set_aside']}" if res.get("set_aside") else "")
                 + (f"; formatting left findings: {res['format_error']}" if res.get("format_error") else "")
-                + (f"; matrix update failed: {res['matrix_error']}" if res.get("matrix_error") else "")
                 + (f"; beads setup failed: {res['beads_error']}" if res.get("beads_error") else "")
                 + (f"; GitNexus index failed: {res['gitnexus_error']}" if res.get("gitnexus_error") else "")
                 + (f"; {res['error']}" if res.get("error") else ""),
@@ -4844,30 +4644,11 @@ def _create_scaffold(
         res["gitnexus_error"] = "; ".join(failures)
 
 
-def _create_stack_records(cfg: Config, name: str, space: str) -> list[str]:
-    """Record in the matrix the stack the new repo holds, when it holds one (S1).
-
-    A repo holds a stack when the naming command reads its name as a repository that holds one.
-    A repo that some stack already names as its repository is left as it is.
-
-    Returns:
-        One sentence for each thing done or left.
-
-    """
-    known = read_matrix_stacks(cfg)
-    held = [s.id for s in known if s.repository == name]
-    if held:
-        return [f"matrix: {', '.join(held)} already name {name} as their repository"]
-    if not holds_stack(cfg, name):
-        return [f"matrix: no stack recorded; the naming command reads {name} as no repository that holds a stack"]
-    return [record_stack(cfg, name, space, known)]
-
-
 def _create_records(args: argparse.Namespace, cfg: Config, dest: Path, res: dict[str, object]) -> int:
-    """Add the new repo's manifest entry, record its stack, set its beads, and commit.
+    """Add the new repo's manifest entry, set its beads, and commit.
 
     Returns:
-        0, or 1 when the environment, matrix or beads setup failed.
+        0, or 1 when the environment or beads setup failed.
 
     """
     name = args.name
@@ -4879,14 +4660,6 @@ def _create_records(args: argparse.Namespace, cfg: Config, dest: Path, res: dict
         *([f"the earlier unfinished output is kept at {res['set_aside']}"] if res.get("set_aside") else []),
     ]
     code = 0
-    try:
-        stack_log = _create_stack_records(cfg, name, args.space)
-        res["matrix"] = stack_log
-        log.extend(stack_log)
-    except PolyrepoError as exc:
-        res["matrix_error"] = str(exc)
-        log.append(f"matrix update FAILED: {exc}")
-        code = 1
     if res.get("environment"):
         log.append(f"environment set up: {'; '.join(_strs(_map(res['environment'], 'environment')['steps'], 'steps'))}")
     if res.get("gitnexus_error"):
@@ -6296,8 +6069,6 @@ def _rename_plan(
         msg = f"{cfg.owner}/{new} already exists on GitHub"
         raise PolyrepoError(msg)
     deprecating = cfg.is_deprecated_name(new)
-    if deprecating:
-        require_no_stacks(cfg, old)
     url = cfg.github_url(new)
     steps: list[str] = []
     if rec and rec["name"] != new:
@@ -6309,8 +6080,6 @@ def _rename_plan(
         f"manifest: entry {new}, " + ", ".join(f"{k} {v}" for k, v in fields.items()),
     )
     active = lc not in LIFECYCLES_INACTIVE
-    if not deprecating:
-        steps.append(f"matrix: move-repository, so every stack that names {old} names {new}")
     if active and not deprecating and new_path:
         steps.append(
             f"GitNexus: remove the group member and index of {old}, add {new} at "
@@ -6444,15 +6213,8 @@ def _rename_record(st: State, old: str, new: str, plan: _RenamePlan, done: list[
         man.set_field(new, k, v)
     man.set_field(new, "local_path", None)
     man.save()
-    if not cfg.is_deprecated_name(new):
-        try:
-            moved = _seq(matrix_run(cfg, ["move-repository", "--from", old, "--to", new]).get("stacks"), "moved stacks")
-            if moved:
-                done.append(f"matrix: {', '.join(str(i) for i in moved)} now name {new}")
-        except PolyrepoError as exc:
-            done.append(f"matrix NOT updated: {exc}")
-        if plan.active and plan.new_path:
-            done.extend(gitnexus_repoint(cfg, old, new, plan.new_path))
+    if not cfg.is_deprecated_name(new) and plan.active and plan.new_path:
+        done.extend(gitnexus_repoint(cfg, old, new, plan.new_path))
     if plan.r and plan.new_path:
         try:
             done.extend(
@@ -6880,59 +6642,7 @@ def _rename_names(
     rows = _names_apply(st.cfg, plan, args)
     res["pull_requests"] = rows
     steps.extend(_pr_line(row) for row in rows)
-    steps.extend(_update_matrix_names(st.cfg, plan))
     return all(row["status"] == "pr-opened" for row in rows)
-
-
-def _update_matrix_names(cfg: Config, plan: _NamesPlan) -> list[str]:
-    """Re-key in the local matrix every package a rename changed.
-
-    A package entry is named by the distribution, so a distribution that changes re-keys its
-    entry and both ends of every relationship it has; an entry already under the new name is
-    left.
-
-    Returns:
-        A line for each matrix command run, or that failed.
-
-    """
-    steps: list[str] = []
-    try:
-        steps.extend(_rekey_packages(cfg, plan))
-    except PolyrepoError as exc:
-        steps.append(f"matrix NOT updated: {exc}")
-    return steps
-
-
-def _rekey_packages(cfg: Config, plan: _NamesPlan) -> list[str]:
-    """Re-key each package entry the matrix holds under an old distribution name.
-
-    Returns:
-        A line for each `atw-matrix rename` run.
-
-    """
-    steps: list[str] = []
-    for c in (c for s in plan.subjects for c in s.changes if c.kind == "distribution"):
-        old, new = f"package:{normalize(c.old)}", f"package:{normalize(c.new)}"
-        if old != new and _matrix_has(cfg, old) and not _matrix_has(cfg, new):
-            result = matrix_run(cfg, ["rename", "--from", old, "--to", new])
-            side = str(_map(_map(matrix_run(cfg, ["node", new]), "node").get("entry"), "entry").get("side"))
-            matrix_run(cfg, ["put", "package", "--side", side, "--id", new, "--name", new.removeprefix("package:")])
-            steps.append(f"matrix rename {old} -> {new}: {json.dumps(result, sort_keys=True)[:200]}")
-    return steps
-
-
-def _matrix_has(cfg: Config, entry_id: str) -> bool:
-    """Tell whether the matrix holds an entry.
-
-    Returns:
-        True when `atw-matrix node` finds it.
-
-    """
-    try:
-        matrix_run(cfg, ["node", entry_id])
-    except PolyrepoError:
-        return False
-    return True
 
 
 def _pr_line(row: dict[str, object]) -> str:
@@ -7495,9 +7205,6 @@ def cmd_deprecate(args: argparse.Namespace, cfg: Config) -> int:
     (uncommitted or untracked files, a stash, commits on no remote branch, or such work in
     a linked worktree); otherwise it is left, the rest of the deprecation stands, and the
     path to delete by hand is reported. Its linked worktrees are removed with it.
-
-    The matrix must hold no stack that names the repo: the rename refuses, with the stack ids,
-    until each is moved (`put stack --repository`) or removed (`remove stack:<id> --held`).
 
     Returns:
         0 on success, 1 when a step failed part way, a pull request did not close, or the
@@ -9960,7 +9667,7 @@ ARCHIVE_FINDING_STATUS = {"kept": "open", "undated": "open", "failed": "failed",
 
 
 def _archive_blockers(st: State, name: str) -> list[str]:
-    """Find what keeps a deprecated repo from being archived: a matrix stack in it, or an open pull request.
+    """Find what keeps a deprecated repo from being archived: an open pull request.
 
     Archiving makes a repo read-only, so an open pull request could no longer be closed or merged.
 
@@ -9969,12 +9676,6 @@ def _archive_blockers(st: State, name: str) -> list[str]:
 
     """
     reasons: list[str] = []
-    held = [s.id for s in st.matrix_stacks() if s.repository == name]
-    if held:
-        reasons.append(
-            f"the matrix still has stacks in it: {', '.join(held)}; move each (put stack --repository) "
-            "or remove it (remove stack:<id> --held)",
-        )
     try:
         prs = open_prs(st.cfg, name)
     except (GitFailedError, PolyrepoError, json.JSONDecodeError) as exc:
@@ -10151,7 +9852,7 @@ def _archive_findings(rows: list[dict[str, object]]) -> list[dict[str, object]]:
 def cmd_archive_due(args: argparse.Namespace, cfg: Config) -> int:
     """Archive every deprecated repo whose deprecation is old enough, keeping its manifest record.
 
-    For each due repo: refuse while a matrix stack is in it or a pull request is open (reported,
+    For each due repo: refuse while a pull request is open (reported,
     left deprecated), `gh repo archive --yes`, set its lifecycle to archived, take it out of the
     GitNexus group, drop it from the beads fleet list, and delete its local clone unless work
     exists only there (uncommitted or untracked files, a stash, commits on no remote branch, or
@@ -10703,197 +10404,6 @@ def _organization_findings(cfg: Config) -> list[DoctorFinding]:
     return out
 
 
-def _matrix_findings(st: State) -> list[Finding]:
-    """Check the matrix's stacks against the repositories (S6), with the repair for each.
-
-    The findings are an active code repository (the naming command reads its name as a
-    repository that holds a stack, its creation is finished, and it is not in a space the matrix
-    leaves alone) that no stack names as its repository; a stack whose repository is deprecated or archived, or exists
-    nowhere; and a matrix that
-    `atw-matrix check` finds invalid. A stack whose repository exists nowhere may belong to a
-    repository elaboration has yet to create, so it is reported and not repaired.
-
-    Returns:
-        The findings; each repairable one carries the `atw-matrix` call that corrects it.
-
-    """
-    cfg = st.cfg
-    known = st.matrix_stacks()
-    named = {s.repository for s in known if s.repository}
-    out: list[Finding] = []
-    for name in st.tracked_names():
-        r = st.local.get(name)
-        if name in named or st.lifecycle(name) in LIFECYCLES_INACTIVE or (r is None and st.gh.get(name) is None):
-            continue
-        space = r.space if r else cfg.expected_space(name)
-        if not holds_stack(cfg, name) or (r is not None and create_unfinished(r.path)):
-            continue
-        out.append(
-            Finding(
-                "stack-missing",
-                name,
-                f"{name} holds code, but no stack in the matrix names it as its repository",
-                fix=f"record stack:{name} on the repository side, purpose not stated",
-                action=functools.partial(record_stack, cfg, name, space, known),
-            ),
-        )
-    for s in known:
-        if s.repository is None:
-            continue
-        out.extend(_stack_repository_findings(st, s))
-        out.extend(_stack_command_findings(st, s))
-    checked = matrix_run(cfg, ["check"])
-    if checked.get("valid") is not True:
-        problems = _strs(checked.get("problems") or [], "the matrix's problems")
-        shown = "; ".join(problems[:CHECK_PROBLEMS_SHOWN])
-        out.append(
-            Finding("matrix-invalid", "matrix", f"atw-matrix check reports {len(problems)} problem(s): {shown}"),
-        )
-    return out
-
-
-TASK_COMMAND = re.compile(r"^task (\S+)")
-NPM_COMMAND = re.compile(r"^npm (?:run )?(\S+)")
-
-
-def _declared_tasks(path: Path) -> set[str] | None:
-    """List the tasks a repository's Taskfile declares.
-
-    Returns:
-        The task names, or None when `task` is not installed or the repository has no readable Taskfile.
-
-    """
-    if shutil.which("task") is None:
-        return None
-    cp = run(["task", "--list-all", "--json"], cwd=path, timeout=60)
-    if cp.returncode != 0:
-        return None
-    tasks = _seq(_map(json.loads(cp.stdout), "the task list").get("tasks") or [], "the task list's tasks")
-    return {_str(_map(t, "a task").get("name"), "a task's name") for t in tasks}
-
-
-def _declared_scripts(path: Path) -> set[str]:
-    """List the scripts a repository's package.json declares.
-
-    Returns:
-        The script names; none when there is no package.json.
-
-    """
-    package = path / "package.json"
-    if not package.is_file():
-        return set()
-    return set(
-        _map(_map(json.loads(package.read_text(encoding="utf-8")), "package.json").get("scripts") or {}, "scripts"),
-    )
-
-
-def _stack_command_findings(st: State, s: MatrixStack) -> list[Finding]:
-    """Check that each command a stack records is still declared by the repository it names.
-
-    A stack's `commands` are a copy of what the repository declares (its Taskfile tasks or its
-    package.json scripts), kept in the matrix so that nobody has to open the repository. The
-    copy stays true only if each command resolves, so a `task X` command needs the task X and an
-    `npm test` or `npm run X` command needs the script.
-
-    Returns:
-        One finding per command the repository no longer declares; the refresh is `put stack
-        --commands-<test|publish|deploy>` with what the repository declares now.
-
-    """
-    r = st.local.get(str(s.repository))
-    if r is None or not s.commands:
-        return []
-    tasks = _declared_tasks(r.path)
-    scripts = _declared_scripts(r.path)
-    out: list[Finding] = []
-    for key, command in s.commands.items():
-        task, script = TASK_COMMAND.match(command), NPM_COMMAND.match(command)
-        stale = (task is not None and tasks is not None and task.group(1) not in tasks) or (
-            script is not None and script.group(1) not in scripts
-        )
-        if stale:
-            out.append(
-                Finding(
-                    "stack-command-stale",
-                    str(s.repository),
-                    f"{s.id} records {key} as `{command}`, which {s.repository} no longer declares",
-                ),
-            )
-    return out
-
-
-def _stack_repository_findings(st: State, s: MatrixStack) -> list[Finding]:
-    """Check that the repository one stack names is an active repository.
-
-    Returns:
-        No finding for an active repository. For a deprecated or archived one, the repair that
-        removes a hint stack holding nothing or else unsets the repository; for one that exists
-        nowhere, a finding with no repair.
-
-    """
-    cfg, repo = st.cfg, str(s.repository)
-    state = st.live_state(repo)
-    if state == "active":
-        return []
-    put = ["put", "stack", "--side", "repository", "--id", s.id]
-    if state == "missing":
-        return [
-            Finding(
-                "stack-repository-missing",
-                repo,
-                f"{s.id} names {repo} as its repository, which exists on neither disk nor GitHub",
-            ),
-        ]
-    drop = s.side == "repository" and s.holds == 0
-    return [
-        Finding(
-            "stack-repository-inactive",
-            repo,
-            f"{s.id} names {repo}, which is deprecated or archived",
-            fix=f"remove {s.id}, a hint that holds nothing" if drop else f"unset the repository of {s.id}",
-            action=functools.partial(matrix_run, cfg, ["remove", s.id] if drop else [*put, "--unset", "repository"]),
-        ),
-    ]
-
-
-def _matrix_doctor(cfg: Config, fix: bool, no_cache: bool) -> tuple[int, list[DoctorFinding]]:
-    """Run the matrix check of the doctor, and with fix repair what it can.
-
-    Returns:
-        (the number of findings repaired, the findings still open). A matrix that cannot be
-        read or updated is one `error` finding.
-
-    """
-    try:
-        findings = _matrix_findings(gather(cfg, fetch=False, use_cache=not no_cache))
-        fixed = _repair_matrix_findings(findings) if fix else 0
-    except PolyrepoError as exc:
-        return 0, [_finding("matrix", "-", "error", str(exc))]
-    return fixed, [
-        _finding("matrix", f.repo, f.kind, f.detail + (f" ({f.error})" if f.error else ""))
-        for f in findings
-        if f.status != "fixed"
-    ]
-
-
-def _repair_matrix_findings(findings: list[Finding]) -> int:
-    """Run the repair of each matrix finding that has one, marking it fixed or failed.
-
-    Returns:
-        The number repaired.
-
-    """
-    for f in findings:
-        if f.action is None:
-            continue
-        try:
-            f.action()
-            f.status = "fixed"
-        except (GitFailedError, PolyrepoError) as exc:
-            f.status, f.error = "failed", str(exc)
-    return sum(f.status == "fixed" for f in findings)
-
-
 def cmd_doctor(args: argparse.Namespace, cfg: Config) -> int:
     """Run every deterministic health check and report one findings list.
 
@@ -10906,9 +10416,8 @@ def cmd_doctor(args: argparse.Namespace, cfg: Config) -> int:
     entries, the knowledge-store pointers, the template types against the naming command, the
     organization record's environment variables against
     the environment, every local clone with a deprecated name that may be the only copy of its
-    work (reported only; no repair acts on it), every active repository that declares no test
-    command (reported only), and the matrix's stacks against the repositories (repaired under --fix,
-    and the local matrix updated).
+    work (reported only; no repair acts on it), and every active repository that declares no test
+    command (reported only).
 
     Returns:
         0 when no check reports a finding, else 1.
@@ -10944,10 +10453,6 @@ def cmd_doctor(args: argparse.Namespace, cfg: Config) -> int:
     findings.extend(_organization_findings(cfg))
     findings.extend(_deprecated_clone_findings(cfg))
     findings.extend(_test_command_findings(cfg))
-    matrix_fixed, matrix_open = _matrix_doctor(cfg, args.fix, args.no_cache)
-    findings.extend(matrix_open)
-    if args.fix:
-        repairs["matrix"] = {"exit": 0, "fixed": matrix_fixed, "records": None, "error": None}
     counts: dict[str, int] = dict.fromkeys(
         [
             *DOCTOR_CHECKS,
@@ -10957,7 +10462,6 @@ def cmd_doctor(args: argparse.Namespace, cfg: Config) -> int:
             "organization",
             "deprecated-clones",
             "test-command",
-            "matrix",
         ],
         0,
     )
@@ -11422,7 +10926,7 @@ def _add_upkeep_commands(add: Callable[[str, str], argparse.ArgumentParser]) -> 
     s.add_argument(
         "--fix",
         action="store_true",
-        help="run every repair (reconcile, agents-sync, beads-fleet, deprecated-prs, archive-due, matrix stacks)",
+        help="run every repair (reconcile, agents-sync, beads-fleet, deprecated-prs, archive-due)",
     )
     s.set_defaults(func=cmd_doctor)
 

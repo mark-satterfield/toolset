@@ -1,8 +1,8 @@
 # Learning Protocol
 
 The manifest holds the few facts about the repositories that neither the folders nor GitHub
-hold: groups, tiers and deprecation dates, each entry keyed by GitHub's id of its repository. What a repo holds and why it exists
-is the matrix's, not the manifest's. It is
+hold: groups, tiers and deprecation dates, each entry keyed by GitHub's id of its repository. Why a repo exists
+is the architecture documentation's, not the manifest's. It is
 only useful if it is correct, and the repositories change constantly. Keeping it correct is
 the steward's normal operation, done on its own authority: there is no read-back step and no
 approval step for a manifest change.
@@ -13,12 +13,10 @@ approval step for a manifest change.
   new repos, removes entries whose repo is gone, records GitHub's id on an entry that records
   a name, and sets `lifecycle` and archived state; a rename needs no record change, because
   names are read live.
-  `create`, `rename` and `deprecate` do the same for their own changes, and for the matrix's
-  stacks (see *The matrix* in the `polyrepo-repo` skill). Every one
+  `create`, `rename` and `deprecate` do the same for their own changes. Every one
   of them commits and pushes the steward's files. Never edit a field the tool maintains.
 - **The steward** writes what needs judgment: groups and `owner` (by editing the manifest, per the
-  `polyrepo-repo` skill), committed with a message that says what changed and why. A stack's
-  `homeIn` or alias is written in the matrix (`link`, `put`), not here.
+  `polyrepo-repo` skill), committed with a message that says what changed and why.
 
 ## What counts as a learning event
 

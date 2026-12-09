@@ -13,8 +13,8 @@ actually has, not to force projects into a fixed mold.
 The manifest records **structural facts about repositories** and **pointers to canonical
 sources**. It never caches, restates, or duplicates a fact whose canonical home is another
 document. This applies to every write the steward makes to the manifest, whether through the
-`polyrepo` tool or by judgment (grouping). What a repository holds and why it exists is the
-matrix's (its stacks and their purposes), never the manifest's.
+`polyrepo` tool or by judgment (grouping). Why a repository exists is the architecture
+documentation's, never the manifest's.
 
 ### What belongs
 
@@ -48,15 +48,14 @@ Any **derived fact** — anything decided, specified, or described somewhere els
 
 Naming a technology is not automatically a violation. Apply this test:
 
-- **Identity — keep.** A statement of what *this* repo is. The manifest states no purpose, no `owns` and no `role`: what a repo holds and what it is for is the matrix's stacks.
+- **Identity — keep.** A statement of what *this* repo is. The manifest states no purpose, no `owns` and no `role`: what a repo is for is the architecture documentation's.
 - **Claim — remove.** A statement about how *another* system behaves, or which mechanism something uses. `Idempotency via RedisCachePersistenceLayer` on the `shared-chassis → acme-sessionCache-infra` edge is a claim about the chassis's internals, and the architecture documentation owns it.
 
 A **dependency** is between services, components and infrastructure, never between code
 repositories: a repository is only where code lives, and repos can be combined or split while
 service A still depends on service B. The manifest therefore stores no repo-to-repo dependency
 edge. The canonical home of a dependency is the effective arc42 architecture in the
-project's documentation vault, and the matrix (`atw-matrix deps`) answers it; the matrix's stacks
-map a question about a repo onto it.
+project's documentation vault.
 
 ### Why
 
@@ -113,8 +112,7 @@ governance: [GovernanceEntry]?   # v3 — registry of the project's own
 
 The manifest holds no questions and no open items: there is no `drift_log` and no
 `open_questions`. `reconcile` reports either section as an `open-items` finding. It holds no
-`relationships`, `conventions` or `ownership` section either: the shared contracts are the matrix's
-and the arc42 documents', the conventions are the control repository's root `AGENTS.md` and
+`relationships`, `conventions` or `ownership` section either: the shared contracts are the arc42 documents', the conventions are the control repository's root `AGENTS.md` and
 `.claude/rules/`, and the owners are the root `AGENTS.md`. `reconcile` reports each as a
 `retired-section` finding, and removes it under `--fix`. Deployment order is `deployment/waves*.yaml`
 in the control repository.
@@ -142,7 +140,7 @@ tool derives from the project's repo-root environment variable and the
 repository's live name — recording it in the manifest is exactly the kind of hardcoded,
 machine-specific path that goes stale on every re-clone or new machine.
 No `default_branch`, `language`, `owner` or `notes` either: the repository and GitHub hold the
-first two, the root `AGENTS.md` holds ownership, and what a repository is for is the matrix's.
+first two, the root `AGENTS.md` holds ownership, and what a repository is for is the architecture documentation's.
 
 Required: `id` (or, for a planned repository not yet on GitHub, `name`), `lifecycle`, `tier`. An
 entry that still carries `purpose`, `purpose_head`, `owns`, `role`, `owner`, `language`, `notes`,
@@ -161,7 +159,7 @@ name (`entry-unkeyed`).
 A **group** is a named set of repos the steward chose by judgment. A set that a repository's
 type (the type token the naming command reads in its name) gives is not stored: `search name~-service$` answers it
 live. A set that its imports or dependencies would give is not stored either: a dependency is
-between services, components and infrastructure, and the matrix answers it.
+between services, components and infrastructure, and the effective architecture answers it.
 
 ## Dependencies are not stored
 
@@ -315,15 +313,15 @@ read `schema_version` and know exactly what changed between versions.
   `Dependency` schema, the `group:<name>` endpoint notation and `relationships.cycles`.
   A dependency is between services, components and infrastructure, never between code
   repositories, so its canonical home is the effective arc42 architecture. (`owns`, `purpose`,
-  `purpose_head` and `role` have since left the manifest: the matrix's stacks hold what a repo
-  holds and why it exists, and the tool drops the four fields at its next write.) Not backward-compatible: a v4 manifest
+  `purpose_head` and `role` have since left the manifest: the architecture documentation holds why a
+  repo exists, and the tool drops the four fields at its next write.) Not backward-compatible: a v4 manifest
   carrying `relationships.dependencies` must drop it to become valid v5.
 - **v5 removal (no version bump)** - every field and section of the manifest that restated a canonical
   source: `project.purpose` and `project.owners` (the root `AGENTS.md`), `repos[].owner` and `ownership`
   (the root `AGENTS.md`; also a person's name in a record), `repos[].language` (GitHub), `repos[].notes`
-  (what a repo is for is the matrix's), `repos[].default_branch` (the repository's own; the config keeps the
+  (what a repo is for is the architecture documentation's), `repos[].default_branch` (the repository's own; the config keeps the
   tool's), `conventions` (the control repository's `AGENTS.md` and `.claude/rules/`), `relationships`
-  (`shared_contracts`, `cycles`, `deploy_waves`: the matrix, the arc42 documents and `deployment/waves*.yaml`),
+  (`shared_contracts`, `cycles`, `deploy_waves`: the arc42 documents and `deployment/waves*.yaml`),
   `governance[].notes` (the script's own header and the vault runbook), and the groups that restated
   a repository's type or its imports. The tool drops the entry fields at its next write and reports a
   retired section as `retired-section`.

@@ -7,7 +7,7 @@
 # See ../../polyrepo-repo/references/manifest-schema.md for the full schema and validation
 # rules. The manifest holds only the steward's own facts and copies it can check against disk and
 # GitHub: what the project is, its conventions, its owners and what a repository is for are
-# other documents' and the matrix's, and the manifest holds none of them.
+# other documents', and the manifest holds none of them.
 
 schema_version: 6
 
@@ -25,7 +25,7 @@ repos:
     # A planned repository not yet on GitHub records `name: <repo-name>` instead of `id`.
     # No local_path, name or remote_url: the tool reads them live from disk and GitHub.
     # No purpose, role, owner, language, notes or default_branch: what a repo is for is the
-    # matrix's, and the repository and GitHub hold the rest.
+    # architecture documentation's, and the repository and GitHub hold the rest.
     lifecycle: <active | maintenance | deprecated | archived | planned>
     tier: <product | tooling>   # product: holds product code; tooling: builds the product and holds none
 
@@ -39,7 +39,7 @@ groups: []
 
 # No `relationships`, `conventions`, `ownership`, `rules`, `documentation` or `search_recipes`
 # sections. A shared contract, a dependency, a rule or a convention lives in the architecture
-# documentation, the matrix or the control repository's AGENTS.md and .claude/rules/; where to
+# documentation or the control repository's AGENTS.md and .claude/rules/; where to
 # find an answer is a pointer in .polyrepo/knowledge.yaml (owned by polyrepo-info). Restating
 # any of them here duplicates their one canonical home and lets the copy drift.
 

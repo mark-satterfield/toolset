@@ -23,12 +23,10 @@ own work, or hand it to the specialist agent built for it. It answers by pointin
 canonical source of each answer and is not that source's owner; it is the official source only
 for what exists nowhere else, such as its record of the organizational structure:
 
-- **Answers** from live facts it checks against the repositories and GitHub, and from the
-  matrix's stacks: which repos exist, which stack and repo own a function, what a repo holds
-  and what it is for, uncommitted files in a repo, when a repo was last updated, whether a
-  repo is up to date with GitHub `main`, what depends on what (answered by the matrix at the
-  level of services, components and infrastructure, each placed in the stack and repo that
-  hold it).
+- **Answers** from live facts it checks against the repositories, GitHub and the code: which
+  repos exist, which repository a name refers to, which repo holds a feature or function, the
+  stack a repo holds, uncommitted files in a repo, when a repo was last updated, whether a
+  repo is up to date with GitHub `main`.
 - **Manages the fleet**: carries out the fleet's routine management with its tool and keeps
   its records true to the fleet. That management can write into a repository, but the steward
   never authors or edits a repository's content.
@@ -51,13 +49,12 @@ uv run "${CLAUDE_PLUGIN_ROOT}/skills/polyrepo-repo/scripts/polyrepo.py" <command
 | Which repos exist, how many | `list` |
 | A repo's uncommitted files, last commit, whether `main` is up to date with GitHub | `status <repo>` |
 | Repos with an attribute | `search attr=value` (dotted keys, e.g. `main.behind=0`, `github.archived=false`) |
-| Every repo's full record (path, groups, live state, and the matrix's stacks with their purposes) | `inventory` |
+| Every repo's full record (path, groups, live state) | `inventory` |
 | Text across every repo | `grep <pattern>` |
 | Which repos hold which tech stacks (Python, CDK, TypeScript, JavaScript, web, shell, YAML, JSON, Markdown), which checker configurations each carries, which copies are identical, and which checks a repo lacks for a technology it holds | `tech-stacks` (one repo: `--repo R`; grouped: `--summary`) |
 
 Invoke the tool by that path; a bare `polyrepo` on `PATH` may be an unrelated program.
-Everything else — which repo owns a piece of functionality (the matrix's answer, not
-`grep` or `inventory`), the fleet's routine management, and anything the commands above do not
+Everything else — which repo owns a piece of functionality, the fleet's routine management, and anything the commands above do not
 answer — goes to the steward. Work you do in a repository, and a change to a repository's
 content, stay yours or go to the specialist agent built for them.
 

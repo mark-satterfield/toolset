@@ -122,7 +122,7 @@ The interview ends with the repositories. Everything else a project says about i
 home, and the manifest records none of it:
 
 - Dependencies are between services, components and infrastructure, never between repos; they are
-  answered from the effective architecture and the matrix.
+  answered from the effective architecture.
 - Shared contracts, rules, constraints and conventions belong in the architecture documentation and in
   the control repository's `AGENTS.md` and `.claude/rules/`. When the human states one, hand it to the
   `filing-clerk`, with the reason, to file it in its one home.
