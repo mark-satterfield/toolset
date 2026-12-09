@@ -80,7 +80,7 @@ def _code(run: StepRun, record: Correction, facts: Facts) -> list[beadgraph.Bead
         StepError: There is such code, and beads holds none of its Tasks.
 
     """
-    named: list[str] = finished_code(record, check_type(dict(run.params()), Plan))
+    named: list[str] = finished_code(record, check_type(dict(run.params()), Plan), facts)
     held: list[beadgraph.Bead] = [facts.graph.beads[task] for task in named if task in facts.graph.beads]
     if named and not held:
         raise StepError(SPECIFICATION, OTHER_CAUSE, (f"beads holds none of {', '.join(named)}",))

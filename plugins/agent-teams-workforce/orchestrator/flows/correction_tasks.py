@@ -123,14 +123,15 @@ def _release(run: StepRun, missing: Missing, facts: Facts, *, published: bool) -
         The missing work, with its release.
 
     Raises:
-        StepError: The output must be published and the repository publishes nothing, or the
-            Story's release Task is not in its Tasks file.
+        StepError: Finished code must be released and the matrix records no publish command for
+            its repository, or the Story's release Task is not in its Tasks file.
 
     """
     source: dict[str, JsonValue] = missing["source"]
     package: str | None = hierarchy.released_package(facts.matrix, Path(str(source["repoPath"])).name)
     if package is None and (published or missing["code"]):
-        raise StepError(TASKS, OTHER_CAUSE, (f"{source['repoPath']} publishes no package",))
+        reason: str = "no stack of it records a publish command in the matrix"
+        raise StepError(TASKS, OTHER_CAUSE, (f"{source['repoPath']} publishes no package: {reason}",))
     if package is None:
         return missing
     files: dict[str, str] = check_type(source["files"], dict[str, str])
@@ -399,7 +400,7 @@ def tasks(run: StepRun) -> Completion:
     record: Correction = corrections.read(record_file(run))
     plan: Plan = check_type(dict(run.params()), Plan)
     facts: Facts = read_facts(run.tools, TASKS)
-    code: list[str] = [task for task in finished_code(record, plan) if task in facts.graph.beads]
+    code: list[str] = [task for task in finished_code(record, plan, facts) if task in facts.graph.beads]
     stated: JsonValue = latest(run, STORY)
     choice: StoryChoice = choose_story(run, record, facts) if stated is None else check_type(stated, StoryChoice)
     source: dict[str, JsonValue] | None = choice["source"]
@@ -418,7 +419,7 @@ def tasks(run: StepRun) -> Completion:
         "earlierReleases": [],
         "takenKeys": sorted(taken_keys(facts, str(source["story"])).values()),
     }
-    missing: Missing = _release(run, empty, facts, published=required_stage(record) == "published")
+    missing: Missing = _release(run, empty, facts, published=required_stage(record, facts) == "published")
     folder: Path = work_folder(run) / "tasks"
     ready: Path | None = _carried(run, missing, record, folder)
     if ready is not None:

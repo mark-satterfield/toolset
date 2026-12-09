@@ -11,6 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal, TypedDict
 
+import hierarchy
 import strictschema
 from bead_metadata import KEY_ADDS_TO_ENTRIES, KEY_BUILDS_ENTRIES, KEY_ELAB_KEY, KEY_RELEASES_PACKAGE
 from driver_surface_types import ARCH_PATH_ENV
@@ -119,25 +120,35 @@ def plan_steps(plan: Plan, keys: Sequence[str]) -> Completion:
     )
 
 
-def required_stage(record: Correction) -> str:
-    """Read whether a record's output must be built or published.
+def required_stage(record: Correction, facts: Facts) -> str:
+    """Read whether the work a record adds must be built or published.
+
+    A published output of a repository that publishes no package yet is built first: the added Tasks
+    make the repository declare the package, and its release follows through a ``release`` record
+    once the matrix records the repository's publish command.
 
     Args:
         record: The record.
+        facts: The matrix that says which repositories publish a package.
 
     Returns:
         The stage; empty for a record that needs no output.
 
     """
-    return str(json_object(record["need"]).get("requiredStage", ""))
+    stage: str = str(json_object(record["need"]).get("requiredStage", ""))
+    repository: JsonValue = json_object(record["need"]).get("repository")
+    if stage != "published" or record["kind"] == "release" or not isinstance(repository, str):
+        return stage
+    return stage if hierarchy.released_package(facts.matrix, Path(repository).name) else "built"
 
 
-def finished_code(record: Correction, plan: Plan) -> list[str]:
+def finished_code(record: Correction, plan: Plan, facts: Facts) -> list[str]:
     """Name the finished code that needs nothing but its release.
 
     Args:
         record: The record.
         plan: Its plan.
+        facts: The matrix that says which repositories publish a package.
 
     Returns:
         The Tasks a ``release`` record names, else the Task that already builds a published output.
@@ -145,7 +156,7 @@ def finished_code(record: Correction, plan: Plan) -> list[str]:
     """
     if record["kind"] == "release":
         return check_type(json_object(record["key"])["tasks"], list[str])
-    return [plan["builtBy"]] if plan["builtBy"] and required_stage(record) == "published" else []
+    return [plan["builtBy"]] if plan["builtBy"] and required_stage(record, facts) == "published" else []
 
 
 def _provider(facts: Facts, record: Correction, task: str, journals: Path) -> str | None:
@@ -156,7 +167,7 @@ def _provider(facts: Facts, record: Correction, task: str, journals: Path) -> st
 
     """
     found: beadgraph.Bead = facts.graph.beads[task]
-    if required_stage(record) != "published":
+    if required_stage(record, facts) != "published":
         return task
     return producers.releasing(facts.graph, found, journals, [row["task"] for row in record["waiting"]])
 
@@ -205,7 +216,7 @@ def _known(facts: Facts, record: Correction) -> list[str]:
     """
     written: set[str] = {*(record["result"]["tasks"] if record["result"] else []), *own_tasks(facts, record)}
     known: list[str] = sorted(written) or (record["carried"]["producers"] if record["carried"] else [])
-    if required_stage(record) == "published":
+    if required_stage(record, facts) == "published":
         return known
     return [task for task in known if not _only_releases(facts, task)]
 
