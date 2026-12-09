@@ -39,15 +39,12 @@ from orchestrator.flows.correction_resolve import JOURNALS, Plan, own_tasks, pro
 from orchestrator.flows.correction_review import places_name, text_name
 from orchestrator.flows.correction_state import (
     APPLY,
-    CYCLES,
-    CYCLES_FILE,
     DECISION,
     attempt_artifact,
     read_facts,
     record_file,
     runs_folder,
     starts_writing,
-    work_folder,
 )
 from orchestrator.flows.correction_story import STORY
 from orchestrator.flows.correction_text import Place, proposed, read_places, read_text
@@ -66,7 +63,7 @@ from orchestrator.flows.correction_writes import (
 from orchestrator.flows.elaboration_files import control_repository
 
 if TYPE_CHECKING:
-    from orchestrator.core.corrections import Attempt, ChangedFile, Correction, EdgeKey, Facts, Result
+    from orchestrator.core.corrections import Attempt, ChangedFile, Correction, EdgeKey, Facts, RefusedEdge, Result
     from orchestrator.core.journal_registry import Registry
     from orchestrator.flows.correction_review import Part
 
@@ -261,11 +258,12 @@ def _missing(facts: Facts, consumers: list[str], producers: list[str]) -> dict[s
     return {task: names for task, names in lacking.items() if names}
 
 
-def _write_edges(run: StepRun, missing: dict[str, list[str]]) -> list[beadgraph.SkippedCycle]:
-    """Add the missing dependencies, and leave out only one that would close a cycle.
+def _write_edges(run: StepRun, missing: dict[str, list[str]]) -> list[RefusedEdge]:
+    """Add the missing dependencies, and refuse only one that would close a cycle.
 
     Returns:
-        Each dependency left out, with its loop. Its consumer is not served.
+        Each dependency refused, with its loop: its producer already waits for its consumer, so the
+        consumer is built first and needs nothing more from the record.
 
     """
     planned: Path = _folder(run) / EDGES
@@ -287,7 +285,10 @@ def _write_edges(run: StepRun, missing: dict[str, list[str]]) -> list[beadgraph.
             detail=f"{row['dependent']} cannot wait for {row['blocker']}: {' -> '.join(row['cycle'])}",
             evidence=(str(record_file(run)),),
         )
-    return writer.skipped_cycles
+    return [
+        {"consumer": row["dependent"], "producer": row["blocker"], "cycle": row["cycle"]}
+        for row in writer.skipped_cycles
+    ]
 
 
 def _story_hashes(facts: Facts, writes: list[Write]) -> list[tuple[str, str, str]]:
@@ -359,23 +360,37 @@ def _changed_files(applied: Path) -> list[ChangedFile]:
     return list(found.values())
 
 
-def _result(run: StepRun, record: Correction, work: Work, texts: Texts, facts: Facts) -> Result:
-    """State everything the record's attempts wrote, from what is there now.
+def _result(  # ruff: ignore[too-many-arguments, too-many-positional-arguments] - The parts the result is stated from.
+    run: StepRun,
+    record: Correction,
+    work: Work,
+    texts: Texts,
+    facts: Facts,
+    refused: list[RefusedEdge],
+) -> Result:
+    """State everything the record's attempts wrote and refused, from what is there now.
 
     Returns:
-        The result; a consumer that lacks a dependency is not served.
+        The result; a consumer that lacks a dependency it was not refused is not served.
 
     """
     earlier: Result = record["result"] or {
         "tasks": [],
         "stories": [],
         "edges": [],
+        "refused": [],
         "files": [],
         "documents": [],
         "served": [],
     }
     consumers: list[str] = _attempt(run)["consumers"]
-    missing: dict[str, list[str]] = _missing(facts, consumers, work.producers)
+    kept: list[RefusedEdge] = [*(row for row in earlier["refused"] if row not in refused), *refused]
+    excused: set[tuple[str, str]] = {(row["consumer"], row["producer"]) for row in kept}
+    missing: dict[str, list[str]] = {
+        task: lacking
+        for task, names in _missing(facts, consumers, work.producers).items()
+        if (lacking := [name for name in names if (task, name) not in excused])
+    }
     folder: Path = run.journal_path.parent / APPLIED
     rows: list[EdgeKey] = [
         row
@@ -389,6 +404,7 @@ def _result(run: StepRun, record: Correction, work: Work, texts: Texts, facts: F
         "tasks": sorted({*earlier["tasks"], *work.tasks}),
         "stories": sorted({*earlier["stories"], *work.stories}),
         "edges": [*(row for row in earlier["edges"] if row not in edges), *edges],
+        "refused": kept,
         "files": _changed_files(folder),
         "documents": sorted({*earlier["documents"], *documents}),
         "served": sorted({*earlier["served"], *(task for task in consumers if task not in missing)}),
@@ -429,20 +445,22 @@ def _added(run: StepRun) -> list[Element]:
     return read_decision(strict_json(Path(decided)))["addedElements"] if isinstance(decided, str) else []
 
 
-def _finish(run: StepRun, work: Work, result: Result, skipped: list[beadgraph.SkippedCycle], after: Facts) -> None:
+def _finish(run: StepRun, work: Work, result: Result, after: Facts) -> None:
     """Finish the record: done when every consumer is served, else failed for the others alone.
 
+    A consumer whose dependency was refused for a cycle is served: it is built before its producer.
+
     Raises:
-        StepError: A dependency would close a cycle. The result still serves every other consumer.
+        StepError: A consumer still lacks a dependency. The result still serves every other consumer.
 
     """
     unserved: list[str] = sorted(set(_attempt(run)["consumers"]) - set(result["served"]))
     if not unserved:
-        detail: str = f"{len(result['files'])} files corrected; {len(result['served'])} Tasks served"
+        refused: str = f"; {len(result['refused'])} dependencies refused for a cycle" if result["refused"] else ""
+        detail: str = f"{len(result['files'])} files corrected; {len(result['served'])} Tasks served{refused}"
         corrections.finish(record_file(run), "done", detail, result)
         return
-    write_json(work_folder(run) / CYCLES_FILE, json_object({CYCLES: skipped}))
-    detail = f"{', '.join(unserved)} cannot wait for {', '.join(work.producers)} without a cycle"
+    detail = f"{', '.join(unserved)} still lacks a dependency on {', '.join(work.producers)}"
     corrections.finish(record_file(run), "failed", detail, result, left=after)
     raise StepError(APPLY, OTHER_CAUSE, (detail,))
 
@@ -473,14 +491,14 @@ def _apply(run: StepRun) -> Completion:
     work: Work = _write_work(run, record, plan, copies)
     now: Facts = read_facts(run.tools, APPLY)
     missing: dict[str, list[str]] = _missing(now, _attempt(run)["consumers"], work.producers)
-    skipped: list[beadgraph.SkippedCycle] = _write_edges(run, missing)
+    refused: list[RefusedEdge] = _write_edges(run, missing)
     _refresh_hashes(run, now, writes)
     _commit(run, writes, before.architecture)
     done: Completion = Completion(artifacts=(attempt_artifact(run),))
     after: Facts = read_facts(run.tools, APPLY)
     _read_back(run, after, work, added)
     record_replaced(run, record)
-    _finish(run, work, _result(run, record, work, texts, after), skipped, after)
+    _finish(run, work, _result(run, record, work, texts, after, refused), after)
     return done
 
 

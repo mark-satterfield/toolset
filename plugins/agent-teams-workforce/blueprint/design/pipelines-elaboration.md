@@ -796,7 +796,11 @@ flowchart TD
 - **Apply** (`correction_apply.py`) writes the text, the matrix, the new Story and Tasks, the
   dependencies of the waiting Tasks, and the scores last. Each stage first finds what it already
   wrote, so a stopped apply repeats nothing. It reads everything back before the record is done.
-  A dependency that would close a cycle is refused. No closed bead, accepted review or finished
-  step is changed.
+  A dependency that would close a cycle is refused: its producer already waits, directly or through
+  other Tasks, for its consumer, so the consumer is built first and its work that needs the
+  producer's output belongs to the producer. The refusal is recorded in the result (`refused`, with
+  the loop) and as a `completion-cycle` finding, and the consumer is served, so the record is done
+  and never fails again on the same loop. No closed bead, accepted review or finished step is
+  changed.
 - **A failed attempt** is a `correction-failed` finding. The next record runs, and only the Tasks
   that need the failed one wait.

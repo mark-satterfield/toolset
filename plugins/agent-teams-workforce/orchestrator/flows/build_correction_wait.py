@@ -55,6 +55,8 @@ if TYPE_CHECKING:
 GATE: Final = "build:correction-ready"
 WAIT: Final = "correctionWait"
 CORRECTED: Final = "correctedText"
+REFUSED: Final = "refusedDependencies"
+"""The dependencies on other Tasks the elaboration lane refused this Task because each would close a cycle."""
 HELD_PARAM: Final = "held"
 """The parameter of ``build:prerequisites-suite`` that names the held failure's inputs fingerprint."""
 SUITE_HELD: Final = "its suite fails for a cause this Task cannot change"
@@ -154,7 +156,9 @@ def ready(run: StepRun) -> Completion:
     """Bring the finished work in and continue at the step that failed.
 
     The integration also plans the upgrade to a package its producers released. Corrected text is
-    recorded, so the next judgment of the suite sends a test that holds the old text to its author.
+    recorded, so the next judgment of the suite sends a test that holds the old text to its author;
+    so is each dependency refused for a cycle, so it sends a test that needs that producer's output
+    to its author too: the producer waits for this Task and builds that output after it.
 
     Returns:
         The integration, then the suite or the baseline again.
@@ -167,13 +171,28 @@ def ready(run: StepRun) -> Completion:
     corrected: list[JsonValue] = [
         {"record": record["id"], **json_object(record["need"])} for record in found if record["kind"] == "wrong-spec"
     ]
+    refused: list[JsonValue] = [
+        {
+            "record": record["id"],
+            "producer": row["producer"],
+            "output": json_object(record["need"]).get("output"),
+            "cycle": list(row["cycle"]),
+        }
+        for record in found
+        for row in (record["result"]["refused"] if record["result"] else [])
+        if row["consumer"] == run.bead
+    ]
     integration: NewStep = new_step(
         build_integrate.STAGE,
         "Bring in the work this Task waited for",
         {"again": again},
     )
     planned: Completion = build_prerequisite_round.continuation(run, again, integration)
-    return Completion(artifacts=(value_artifact(CORRECTED, corrected),) if corrected else (), add=planned.add)
+    recorded: tuple[tuple[str, list[JsonValue]], ...] = ((CORRECTED, corrected), (REFUSED, refused))
+    return Completion(
+        artifacts=tuple(value_artifact(name, value) for name, value in recorded if value),
+        add=planned.add,
+    )
 
 
 def stop(

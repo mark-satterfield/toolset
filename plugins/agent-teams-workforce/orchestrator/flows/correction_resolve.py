@@ -38,8 +38,6 @@ from orchestrator.flows import producers, repository_creation
 from orchestrator.flows.correction_copies import still_wrong
 from orchestrator.flows.correction_state import (
     APPLY,
-    CYCLES,
-    CYCLES_FILE,
     DESIGN,
     PLAN,
     PROBLEM,
@@ -404,8 +402,6 @@ def mapper(run: StepRun) -> AgentLaunch:
         runs_folder(run).resolve(),
     )
 
-    cycles: Path = work_folder(run) / CYCLES_FILE
-
     def accept(accepted: StepRun, output: Path) -> Completion:
         scope: Cited = _scope(strict_json(output))
         task: str | None = scope["existingTask"]
@@ -420,12 +416,8 @@ def mapper(run: StepRun) -> AgentLaunch:
         validate=scope_check(record, facts, roots),
         outcome="What already exists for the output this correction record needs.",
         accept=accept,
-        request=(
-            f"Find what already exists for the missing output. The whole record, with its evidence, is {path}. "
-            f"When you are given {CYCLES}, its edges closed those loops when last tried, so look for another Task "
-            "that really builds the output"
-        ),
-        files=((PROBLEM, problem_file(run, record)), *(((CYCLES, cycles),) if cycles.is_file() else ())),
+        request=f"Find what already exists for the missing output. The whole record, with its evidence, is {path}.",
+        files=((PROBLEM, problem_file(run, record)),),
     )
 
 

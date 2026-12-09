@@ -417,6 +417,7 @@ def create(tools: Tools, path: Path, epic: str) -> Creation:
             "tasks": [],
             "stories": [],
             "edges": [],
+            "refused": [],
             "files": [],
             "documents": [],
             "served": [],

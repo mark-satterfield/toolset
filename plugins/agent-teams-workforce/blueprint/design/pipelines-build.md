@@ -288,7 +288,8 @@ current tracker, repository and readiness evidence. The result names, each by it
 route, every real producer Task with its parent Story and whether its output must be built or its
 package published, every consumed output no Task builds (`missing`), and every exact specification
 text that is wrong (`wrongSpecs`). A real producer is named even when depending on it would close a
-cycle; the elaboration lane decides that case.
+cycle; the elaboration lane decides that case: it refuses the dependency, because the producer
+already waits for the consumer, and records the refusal for the consumer.
 
 The build only records. `build:prerequisites-diagnosed` writes each problem as a correction record
 (`build_corrections.py`, one file in `.claude/workflow-runs/corrections/`) with the Task that needs
@@ -305,7 +306,9 @@ When a correction finds that the design does not need a missing output, the gate
 The Task keeps its bead, journal, branch and work. Once what it waits for is there, the same step
 brings in the finished work, plans the upgrade to a released package, and continues at the step
 that failed. Text the elaboration lane corrected is recorded as `correctedText`, so the next
-judgment sends a test that holds the old text to its author. Wrong text the suite does not depend
+judgment sends a test that holds the old text to its author. A dependency it refused for a cycle is
+recorded as `refusedDependencies`, so the next judgment sends a test that needs that producer's
+output to its author as well: the producer builds after this Task and its own tests cover it. Wrong text the suite does not depend
 on holds nothing. A record whose owning Epic is ready or in progress waits for that Epic's
 elaboration, which may write the missing work itself.
 

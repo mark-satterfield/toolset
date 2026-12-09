@@ -193,12 +193,25 @@ class ChangedFile(TypedDict):
     after: str
 
 
+class RefusedEdge(TypedDict):
+    """A dependency a correction refused because it would close a cycle.
+
+    The producer already waits, directly or through other Tasks, for the consumer, so the consumer is
+    built first and the work of it that needs the producer's output belongs to the producer.
+    """
+
+    consumer: str
+    producer: str
+    cycle: list[str]
+
+
 class Result(TypedDict):
-    """What a correction wrote, and the waiting Tasks that need nothing more."""
+    """What a correction wrote, the dependencies it refused, and the waiting Tasks that need nothing more."""
 
     tasks: list[str]
     stories: list[str]
     edges: list[EdgeKey]
+    refused: list[RefusedEdge]
     files: list[ChangedFile]
     documents: list[str]
     served: list[str]
@@ -1112,6 +1125,7 @@ def state_for(record: Correction, task: str) -> TaskState:
         own = {
             **result,
             "edges": [row for row in result["edges"] if row["consumer"] == task],
+            "refused": [row for row in result["refused"] if row["consumer"] == task],
             "served": [name for name in result["served"] if name == task],
         }
     waits: Status = "failed" if record["status"] == "failed" else "open"
