@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
-import yaml
+import declaredtasks
 from driver_surface_types import SUITE_TIMEOUT_DEFAULT, SUITE_TIMEOUT_ENV
 
 from orchestrator.core.handback_contract import OTHER_CAUSE
@@ -16,7 +16,6 @@ from orchestrator.core.models import StepError
 from orchestrator.core.tool_locks import seconds
 from orchestrator.core.tools import CommandResult, Tools
 
-TASKFILES: Final = ("Taskfile.yml", "Taskfile.yaml")
 TAIL_LINES: Final = 120
 FAILURE_LINE: Final = re.compile(r"^(?:FAILED|ERROR)\s+(\S+?)(?:\s+-\s+.*)?$")
 
@@ -74,7 +73,7 @@ def declared_command(tree: Path, supplied: str = "") -> str | None:
 
     Raises:
         TypeError: Arguments have invalid types.
-        ValueError: The tree is not an absolute directory or a Taskfile is not a mapping.
+        ValueError: The tree is not an absolute directory.
 
     """
     if not isinstance(tree, Path) or not isinstance(supplied, str):
@@ -85,7 +84,7 @@ def declared_command(tree: Path, supplied: str = "") -> str | None:
         raise ValueError(message)
     if supplied.strip():
         return supplied.strip()
-    return next((command for name in TASKFILES if (command := _task_command(tree / name))), None)
+    return declared_task(tree, declaredtasks.TEST)
 
 
 def declared_task(tree: Path, task: str) -> str | None:
@@ -96,35 +95,18 @@ def declared_task(tree: Path, task: str) -> str | None:
         task: The task's name, for example ``lint``.
 
     Returns:
-        ``task <name>`` when a Taskfile of the tree declares it, otherwise None.
-
-    """
-    return next((command for name in TASKFILES if (command := _task_command(tree / name, task))), None)
-
-
-def _task_command(path: Path, task: str = "test") -> str | None:
-    """Read the presence of an explicitly declared Taskfile task.
-
-    Returns:
-        The Task CLI command when the file declares the task, otherwise None.
+        ``task <name>`` when the tree's Taskfile declares it, otherwise None.
 
     Raises:
-        StepError: The operation cannot proceed with the supplied evidence.
+        StepError: The Task CLI could not list the Taskfile's tasks.
 
     """
-    if not path.is_file():
-        return None
     try:
-        document: object = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except yaml.YAMLError as error:
+        declared: frozenset[str] = declaredtasks.declared_tasks(tree)
+    except declaredtasks.TaskfileError as error:
         msg = "build:baseline"
-        raise StepError(msg, OTHER_CAUSE, (f"Invalid suite Taskfile {path}: {error}",)) from None
-    if not isinstance(document, dict):
-        message: str = f"Taskfile is not a mapping: {path}"
-        msg = "build:baseline"
-        raise StepError(msg, OTHER_CAUSE, (message,))
-    tasks: object = document.get("tasks")
-    return f"task {task}" if isinstance(tasks, dict) and task in tasks else None
+        raise StepError(msg, OTHER_CAUSE, (str(error),)) from error
+    return f"task {task}" if task in declared else None
 
 
 def run_suite(tools: Tools, tree: Path, command: str, evidence: Path, stage: str) -> SuiteResult:

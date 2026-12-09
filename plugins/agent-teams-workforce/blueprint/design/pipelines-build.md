@@ -419,7 +419,8 @@ and an accepted assessment of the current tree satisfies the opportunity.
 Changes stay within the assigned behavior and its prerequisites.
 
 `build_suite.py` uses an already recorded suite command or the repository's explicit Taskfile
-`test` task. A genuinely unstructured or conflicting declaration receives one configuration
+`test` task, read with `task --list-all --json` (`scripts/portfolio/declaredtasks.py`, the one
+Taskfile reader of the build). A genuinely unstructured or conflicting declaration receives one configuration
 judgment, whose result is recorded and reused. No test framework command is guessed. Commands
 execute through `Tools.command`; full stdout, stderr and exit status remain in evidence files.
 A zero exit alone does not establish behavioral coverage. The approved regression mapping and
