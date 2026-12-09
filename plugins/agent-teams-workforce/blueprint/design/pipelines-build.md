@@ -72,8 +72,9 @@ directory. A Task cannot commit on the default branch or detached HEAD.
 
 `build_sessions.py` plans actual reasoning agents as journal children. Their shared schemas,
 facts file and current journal are passed by path. The journal records a shared schema by its
-path under the plugin root, and the launch resolves it against the running plugin's root, so a
-journal written under one plugin version launches under any later one. The facts file carries the role's accepted
+path under the plugin root, and the launch resolves it against the running plugin's root and
+hands it to the session as a file, so a journal written under one plugin version launches under
+any later one. No file under the plugin root is an input of the step's fingerprint. The facts file carries the role's accepted
 evidence, resolved once from the journal: pointers to the requirements and acceptance criteria,
 the workspace, the result the role's own agent recorded on its last accepted step, the artifacts
 accepted since that step, and the unresolved review findings and test defects, with small values

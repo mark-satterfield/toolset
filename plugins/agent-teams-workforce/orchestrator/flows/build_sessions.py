@@ -398,9 +398,10 @@ def _launch(run: StepRun) -> AgentLaunch:
         files=(
             (FACTS_NAME, handed),
             ("build execution contract", run.agents.plugin / "skills" / "tdd-guide" / "SKILL.md"),
+            ("output schema", schema),
         ),
         request=(
-            f"{check_type(params['request'], str)}. Output schema: {schema}; "
+            f"{check_type(params['request'], str)}. The output schema is the file named output schema; "
             "write exactly the shape that schema defines, and no other fields"
         ),
         add_dirs=directories,

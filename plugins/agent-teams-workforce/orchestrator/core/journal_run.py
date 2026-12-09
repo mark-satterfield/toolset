@@ -1638,10 +1638,11 @@ class JournalRunner:
 
         The facts are the request, the outcome and every input artifact as the journal records it;
         the files are every file and directory artifact among the inputs, the launch's files and the
-        directories the session may read. The agent definition, its output contract and the plugin
-        version are not inputs. The journal file is left out: it changes with every step, and what a
-        step reads from it is its input artifacts. So are the pipeline's own records in the work
-        directory (``AgentRunner.bookkeeping``), which change with every session and no session reads.
+        directories the session may read. The agent definition, its output contract, every other file
+        under the running plugin's root and the plugin version are not inputs. The journal file is
+        left out: it changes with every step, and what a step reads from it is its input artifacts.
+        So are the pipeline's own records in the work directory (``AgentRunner.bookkeeping``), which
+        change with every session and no session reads.
 
         Args:
             step: The agent step.
@@ -1666,9 +1667,10 @@ class JournalRunner:
             *launch.add_dirs,
         ]
         variants: list[JsonValue] = [facts if agent is None else {**facts, "agent": agent} for agent in agents]
+        plugin: Path = self.agents.plugin.resolve()
         return input_fingerprint.input_fingerprints(
             variants,
-            [path for path in paths if path != self.path],
+            [path for path in paths if path != self.path and not path.resolve().is_relative_to(plugin)],
             self.agents.bookkeeping(),
         )
 
