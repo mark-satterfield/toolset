@@ -577,7 +577,7 @@ def _read_plan(files: StoryFiles, root: Path | None, packages_dir: str | None) -
     check_detailed_work(files, tasks)
     tasks = derive_prerequisites(files, tasks)
     matrix: Matrix = shared_matrix(matrix_path(None, os.environ))
-    settle_release(tasks, released_package(matrix, Path(files.repo).name))
+    settle_release(tasks, released_package(matrix, Path(files.repo)))
     check_cds_contract(files.slug, tasks)
     _assign_keys(tasks, files.slug, planned_items(files))
     return tasks

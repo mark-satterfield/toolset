@@ -27,6 +27,7 @@ from typing import Final
 import beadcontracts
 import buildowner
 import contracts
+import declaredtasks
 import portfolio_path  # ruff: ignore[unused-import] - Puts the artifact-handoff contract modules on the path first.
 from beadcontracts import StoryBuild, TaskEdge
 from cdsbundles import artifact_kind, bundle_problem, read_bundle
@@ -136,7 +137,6 @@ PRODUCERS: Final = "producers"
 #: The required stage of a producer the consumer builds against without its publication or deployment.
 STAGE_BUILT: Final = "built"
 STAGE_PUBLISHED: Final = "published"
-ATTR_COMMANDS: Final = "commands"
 """The stack attribute that maps a command name (deploy, publish, test) to its command line."""
 
 #: The slug of an artifact whose item name yields no slug characters; a slug, not an artifact kind.
@@ -1430,32 +1430,28 @@ def _producer_tasks(prerequisites: JsonObject) -> list[str]:
     return [check_type(row["task"], str) for row in _producer_rows(prerequisites)]
 
 
-def released_package(matrix: Matrix, repository: str) -> str | None:
-    """Name the package a repository's stacks publish.
+def released_package(matrix: Matrix, repository: Path) -> str | None:
+    """Name the package a repository publishes.
 
     Args:
         matrix: The matrix.
-        repository: The repository name.
+        repository: The repository's clone.
 
     Returns:
-        The matrix id of the package a stack with a ``publish`` command is distributed as (the
-        repository's own name under ``package:`` when it records none), or None when no stack
-        of the repository publishes.
+        The matrix id of the package the repository's stack is distributed as (the repository's
+        own name under ``package:`` when the matrix records none), or None when the Taskfile of
+        its integration branch declares no ``publish`` task.
 
     """
-    publishing: list[Entry] = [
-        stack
-        for stack in matrix.entries((KIND_STACK,))
-        if stack.attributes.get(ATTR_REPOSITORY) == repository
-        and isinstance(commands := stack.attributes.get(ATTR_COMMANDS), dict)
-        and commands.get("publish")
-    ]
+    if not declaredtasks.publishes(repository):
+        return None
     packages: list[str] = [
-        relationship.end for stack in publishing for relationship in matrix.outgoing(stack.id, (REL_DISTRIBUTED_AS,))
+        relationship.end
+        for stack in matrix.entries((KIND_STACK,))
+        if stack.attributes.get(ATTR_REPOSITORY) == repository.name
+        for relationship in matrix.outgoing(stack.id, (REL_DISTRIBUTED_AS,))
     ]
-    if packages:
-        return packages[0]
-    return f"package:{repository}" if publishing else None
+    return packages[0] if packages else f"package:{repository.name}"
 
 
 def settle_release(tasks: list[Task], package: str | None) -> None:

@@ -246,7 +246,7 @@ class Refusal(TypedDict):
 
 
 class DeployMechanism(TypedDict):
-    """Whether a Story's repository has anything to deploy to AWS, and its stacks' recorded deploy commands."""
+    """Whether a Story's repository has anything to deploy to AWS, and ``task deploy`` when its Taskfile deploys it."""
 
     repository: str
     deploys: bool

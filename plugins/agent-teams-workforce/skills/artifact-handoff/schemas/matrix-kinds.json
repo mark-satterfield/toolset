@@ -182,16 +182,7 @@
         "repository": {"description": "The repository that holds the stack; absent while none does.", "type": "string", "minLength": 1},
         "app": {"$ref": "#/$defs/app"},
         "executionUse": {"$ref": "#/$defs/executionUse"},
-        "epicDriver": {"description": "The owner's decision that no Epic drives the architecture in this stack (none): the stack is deployed in advance, so no shared item realized or homed in it orders Epics in the Epic order epicorder.py computes. The owner names the Epic that owns every shared item realized or homed in a stack with a drives relationship with no basis from the Epic to the stack instead. Absent when the owner has decided neither.", "enum": ["none"]},
-        "commands": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "test": {"type": "string", "minLength": 1},
-            "publish": {"type": "string", "minLength": 1},
-            "deploy": {"type": "string", "minLength": 1}
-          }
-        }
+        "epicDriver": {"description": "The owner's decision that no Epic drives the architecture in this stack (none): the stack is deployed in advance, so no shared item realized or homed in it orders Epics in the Epic order epicorder.py computes. The owner names the Epic that owns every shared item realized or homed in a stack with a drives relationship with no basis from the Epic to the stack instead. Absent when the owner has decided neither.", "enum": ["none"]}
       }
     },
     "package": {

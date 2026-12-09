@@ -199,10 +199,11 @@ def publish(run: StepRun) -> Completion:
 
     """
     commit: str = check_type(latest(run, build_release.MERGE), str)
-    command, test = build_release.commands_of(run)
+    checked: Path = _checked_out(run, TEST_PREFIX, commit)
+    command, test = build_release.commands_of(run, checked)
     failed: dict[str, JsonValue] | None = build_release.tested(
         run,
-        _checked_out(run, TEST_PREFIX, commit),
+        checked,
         test,
         run.context.work / "build" / str(run.step["id"]),
     )

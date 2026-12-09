@@ -36,7 +36,9 @@ from typing import TYPE_CHECKING, Final, Literal, TypedDict
 # isort: split
 import beads_contract
 import buildowner
+import declaredtasks
 import strictschema
+from bead_metadata import KEY_REPO_PATH
 from matrix_contract import REL_DESCRIBED_BY, EntryId
 from matrixstore import ATTR_REPOSITORY, ID_SEPARATOR, Matrix
 from matrixtraverse import ATTR_APP, holder
@@ -829,6 +831,28 @@ def _content(path: Path) -> str | None:
     return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
 
 
+def repository_clone(graph: beadgraph.Graph, repository: str) -> Path | None:
+    """Find a repository's clone by its name, from the repository path its Stories and Tasks record.
+
+    Returns:
+        The clone; None when no bead records a path of that name.
+
+    """
+    paths: set[str] = {path for bead in graph.beads.values() if (path := bead.metadata.get(KEY_REPO_PATH, ""))}
+    return next((Path(path) for path in sorted(paths) if Path(path).name == repository), None)
+
+
+def publishes(graph: beadgraph.Graph, repository: str) -> bool:
+    """Tell whether a repository publishes a package: its integration branch's Taskfile declares ``publish``.
+
+    Returns:
+        True when it does; False for a repository no bead records a clone of.
+
+    """
+    clone: Path | None = repository_clone(graph, repository)
+    return clone is not None and declaredtasks.publishes(clone)
+
+
 def relevant_inputs(record: Correction, facts: Facts, tasks: Sequence[str] | None = None) -> str:
     """Fingerprint only what can change the outcome of a record's correction.
 
@@ -837,7 +861,9 @@ def relevant_inputs(record: Correction, facts: Facts, tasks: Sequence[str] | Non
     each matrix entry its owner Task, repository and approved mark. Evidence and waiting rows grow
     when the same problem is found again, and a Task's priority, scores, notes and claim change
     with no effect on the correction, so none of them is covered; neither is any other bead.
-    For a ``repository`` record it covers only the name and each stack's app and repository.
+    For a record whose output must be published it also covers whether the repository publishes a
+    package, so a repository whose Taskfile gains a ``publish`` task starts a new attempt. For a
+    ``repository`` record it covers only the name and each stack's app and repository.
 
     Args:
         record: The record.
@@ -863,15 +889,17 @@ def relevant_inputs(record: Correction, facts: Facts, tasks: Sequence[str] | Non
     files.update(*(specification_files(facts.records.get(task, {}), facts.project) for task in covered))
     files.update(*(_design_documents(facts, name) for name in matrix_ids))
     producers: list[str] = [*named.get("tasks", []), *([named["producer"]] if "producer" in named else [])]
-    return _hashed(
-        [
-            need,
-            {task: _task_facts(facts.graph, facts.records.get(task)) for task in covered},
-            _closed(facts.graph, producers),
-            {str(path): _content(path) for path in files},
-            {name: _entry_facts(facts, name) for name in matrix_ids},
-        ],
-    )
+    covers: list[object] = [
+        need,
+        {task: _task_facts(facts.graph, facts.records.get(task)) for task in covered},
+        _closed(facts.graph, producers),
+        {str(path): _content(path) for path in files},
+        {name: _entry_facts(facts, name) for name in matrix_ids},
+    ]
+    repository: JsonValue = need.get("repository")
+    if need.get("requiredStage") == "published" and isinstance(repository, str):
+        covers.append({"publishes": publishes(facts.graph, Path(repository).name)})
+    return _hashed(covers)
 
 
 def _finished(record: Correction) -> list[Attempt]:

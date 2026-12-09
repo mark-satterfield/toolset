@@ -27,6 +27,7 @@ import tomllib
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, NoReturn
 
+import declaredtasks
 from typeguard import check_type
 
 from orchestrator.core import step_journal
@@ -53,7 +54,6 @@ from orchestrator.flows import (
 from orchestrator.flows.build_sessions import OutputContract, latest, reasoned
 from orchestrator.flows.build_state import (
     CONTRACTS,
-    PLUGIN,
     argument_object,
     artifact_document,
     count_in_dispatch,
@@ -149,35 +149,34 @@ def repository_of(run: StepRun) -> Path:
     return Path(check_type(argument_object(run, "bead")["repoPath"], str))
 
 
-def commands_of(run: StepRun) -> tuple[str, str]:
-    """Read the publish command and the test command of the package's stack from the matrix.
+def commands_of(run: StepRun, tree: Path) -> tuple[str, str]:
+    """Name the publish command and the test command of the package a tree holds, from its Taskfile.
+
+    Args:
+        run: The release step.
+        tree: The code being released.
 
     Returns:
-        The publish command, and the stack's test command, else the suite command the build resolved.
+        ``task publish``, and ``task test``, else the suite command the build resolved.
 
     Raises:
-        StepError: The matrix names no publish command or several, or no test command is known.
+        StepError: The Taskfile declares no ``publish`` task, or no test command is known.
 
     """
     stage: str = run.step["script"]
-    repository: Path = repository_of(run)
-    remote: str = run.tools.git(repository, ["remote", "get-url", "origin"], stage=stage).stdout.strip()
-    name: str = remote.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
-    read: CommandResult = run.tools.command(
-        [str(PLUGIN / "bin" / "atw-matrix"), "stacks", "--repository", name],
-        stage=stage,
-    )
-    rows: list[dict[str, object]] = check_type(json.loads(read.stdout)["stacks"], list[dict[str, object]])
-    found = [json_object(json_object(row["stack"]).get("commands") or {}) for row in rows]
-    publishing = [commands for commands in found if commands.get("publish")]
-    publish: set[str] = {check_type(commands["publish"], str).strip() for commands in publishing}
-    tests: list[str] = [str(commands["test"]).strip() for commands in publishing if commands.get("test")]
-    resolved: JsonValue = latest(run, "suiteCommand")
-    test: str = tests[0] if tests else str(resolved or "")
-    if len(publish) != 1 or not test:
-        reason: str = f"{name} needs one publish command in the matrix and a test command: {sorted(publish)}, {test!r}"
+    try:
+        declared: frozenset[str] = declaredtasks.declared_tasks(tree)
+    except declaredtasks.TaskfileError as error:
+        raise StepError(stage, OTHER_CAUSE, (str(error),)) from error
+    if declaredtasks.PUBLISH not in declared:
+        reason: str = f"{tree}: its Taskfile declares no `{declaredtasks.PUBLISH}` task, so it publishes no package"
         raise StepError(stage, OTHER_CAUSE, (reason,))
-    return publish.pop(), test
+    resolved: JsonValue = latest(run, "suiteCommand")
+    test: str = f"task {declaredtasks.TEST}" if declaredtasks.TEST in declared else str(resolved or "")
+    if not test:
+        reason = f"{tree}: its Taskfile declares no `{declaredtasks.TEST}` task and the build resolved no suite command"
+        raise StepError(stage, OTHER_CAUSE, (reason,))
+    return f"task {declaredtasks.PUBLISH}", test
 
 
 def tested(run: StepRun, tree: Path, test: str, folder: Path) -> dict[str, JsonValue] | None:
@@ -522,7 +521,7 @@ def checks(run: StepRun) -> Completion:
     if missing is not None:
         return missing
     folder: Path = run.context.work / "build" / str(run.step["id"])
-    failure: dict[str, JsonValue] | None = tested(run, workspace.tree, commands_of(run)[1], folder)
+    failure: dict[str, JsonValue] | None = tested(run, workspace.tree, commands_of(run, workspace.tree)[1], folder)
     ran: build_checks.Checks | None = build_checks.run_checks(run, "release-checks") if failure is None else None
     failed: dict[str, JsonValue] | None = failure if ran is None else ran.failure
     if failed is not None:

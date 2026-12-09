@@ -17,7 +17,7 @@ usually joins and limits nothing: any entry may link to any other.
 | `component` | `component:<slug>`, repository side `component:<stack>/<slug>` | A part of a service, a Lambda, a page or other code unit; `resourceType` when it is one AWS resource, `executionUse`. |
 | `infrastructure` | `infrastructure:<slug>`, repository side `infrastructure:<stack>/<slug>` | One AWS resource (`resourceType`, for example `dynamodb-table`, `eventbridge-rule`, `ssm-parameter`); an EventBridge rule may state `matchesAllEvents`. |
 | `event` | `event:<event type>` | An event type: a fact with a meaning, its publishers (`publishes`) or `externalSource`. It has no `homeIn`; its stack is its publisher's. |
-| `stack` | `stack:<name>` | The home in code of services, components and infrastructure: `purpose` (required), `repository`, `app`, `executionUse`, `commands` (`test`, `publish`, `deploy`), `epicDriver` (`none`: the owner's decision that the stack is deployed in advance, so no shared item realized or homed in it orders Epics); its type is the last token of its name. |
+| `stack` | `stack:<name>` | The home in code of services, components and infrastructure: `purpose` (required), `repository`, `app`, `executionUse`, `epicDriver` (`none`: the owner's decision that the stack is deployed in advance, so no shared item realized or homed in it orders Epics); its type is the last token of its name. |
 | `package` | `package:<name>` | A Python package: `origin` `project` (published to CodeArtifact) or `third-party`. |
 | `layer` | `layer:<slug>`, repository side `layer:<stack>/<slug>` | One AWS Lambda layer. |
 | `file` | `file:<stack>/<path>` | A file in a stack's repository that the design names, such as a saved OpenAPI document (`path`). |

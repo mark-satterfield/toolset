@@ -601,7 +601,7 @@
           "runBy": "driver",
           "reads": [],
           "records": [
-            {"name": "mechanism", "kind": "value", "holds": "{ repository, deploys, commands, reason }: commands lists its recorded deploy commands, which deploy a repository with no root cdk.json"}
+            {"name": "mechanism", "kind": "value", "holds": "{ repository, deploys, commands, reason }: commands is [\"task deploy\"] for a repository with no root cdk.json whose Taskfile declares a deploy task, else empty"}
           ],
           "adds": []
         },
@@ -619,14 +619,14 @@
           ]
         },
         "deploy:synth": {
-          "description": "Bring in develop and what other Stories deployed, then synthesize the CDK app or plan the recorded deploy commands",
+          "description": "Bring in develop and what other Stories deployed, then synthesize the CDK app or plan `task deploy`",
           "purpose": "A deployment removes what its branch lacks, so the branch first holds develop and every other open Story's deployed, unmerged work; the cloud assembly, or with no root cdk.json the plan of the recorded commands, names the SSM parameters the deploy needs",
           "runBy": "driver",
           "reads": ["worktree", "mechanism"],
           "records": [
             {"name": "includedStories", "kind": "value", "holds": "a list of { story, commit, method, tasks }: each other open Story's deployed commit and how it reached the branch"},
             {"name": "assembly", "kind": "directory", "holds": "the CDK cloud assembly, recorded only when the worktree has a root cdk.json"},
-            {"name": "commandReads", "kind": "value", "holds": "the SSM parameters the recorded deploy commands read from other repositories, a list of strings, recorded only when the worktree has no root cdk.json"},
+            {"name": "commandReads", "kind": "value", "holds": "the SSM parameters `task deploy` reads from other repositories, a list of strings, recorded only when the worktree has no root cdk.json"},
             {"name": "deployFailure", "kind": "value", "holds": "{ step, output, stacks }, recorded only when the integration (step integrate) or the synth failed"},
             {"name": "failedHead", "kind": "value", "holds": "the worktree's head commit that failed, recorded with deployFailure"}
           ],
@@ -651,7 +651,7 @@
           "waits": "a parameter the stacks read does not exist yet"
         },
         "deploy:deploy": {
-          "description": "Deploy to AWS dev with cdk, or by the recorded deploy commands when the worktree has no root cdk.json",
+          "description": "Deploy to AWS dev with cdk, or by `task deploy` when the worktree has no root cdk.json",
           "purpose": "The Story's Tasks are built and its repository can be deployed",
           "runBy": "driver",
           "reads": ["worktree", "mechanism", "assembly"],
@@ -665,7 +665,7 @@
         },
         "deploy:verify": {
           "description": "Verify that every stack reached a completed status and the worktree is clean",
-          "purpose": "The deploy counts only when CloudFormation reports every stack created or updated, or every recorded deploy command exited 0",
+          "purpose": "The deploy counts only when CloudFormation reports every stack created or updated, or `task deploy` exited 0",
           "runBy": "driver",
           "reads": ["worktree", "assembly", "deployOutput"],
           "records": [

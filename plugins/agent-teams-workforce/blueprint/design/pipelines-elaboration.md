@@ -786,11 +786,12 @@ flowchart TD
 - **Review:** each text is reviewed once, by `architecture-conformance-reviewer` for design and
   `spec-reviewer` for a specification, and corrected at most once (`correction_review.py`).
 - **A published output of a repository that publishes nothing yet** (`correction_resolve.required_stage`):
-  the matrix records no publish command for any stack of the repository, so no release Task can be
-  planned. The work is planned as built work: the added Tasks make the repository declare the package
+  the Taskfile of the repository's integration branch declares no `publish` task, so no release Task can
+  be planned. The work is planned as built work: the added Tasks make the repository declare the package
   the design names, and the consumers wait for them. The release follows through a `release` record,
-  which the consumer's build records when it finds the package unpublished, once the matrix records the
-  repository's publish command.
+  which the consumer's build records when it finds the package unpublished, once the repository's Taskfile
+  declares `publish`. Whether it does is part of the record's relevant inputs, so the record is attempted
+  again within a run once the task appears.
 - **The Story** (`correction_story.py`): the owner Epic's open Story for the repository takes the
   work when nothing of it has been deployed, its files are found, it builds every entry the work
   needs and it has an open Task. Otherwise the work gets a Story of its own

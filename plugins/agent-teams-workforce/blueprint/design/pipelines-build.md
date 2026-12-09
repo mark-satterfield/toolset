@@ -611,7 +611,7 @@ never a deployment, and nothing here waits for a Story.
    keeps a pending version the rules keep, has no tag yet, and the session changed only the version and
    the package's own lock entry. A refused result is corrected once in a dispatch. What the rules say to
    report holds the Task; no version is ever guessed.
-3. **The checks.** The stack's `test` command (else the suite command the build resolved) and the
+3. **The checks.** `task test` when the tree's Taskfile declares `test` (else the suite command the build resolved) and the
    deterministic checks run on exactly the tree to be merged. A failure is corrected once in a dispatch.
 4. **The pull request.** The project's command (`prCommand`) opens it. GitHub is asked for an open or
    merged one first and again afterwards, so none is opened twice. While it is open the Task hands back
@@ -620,8 +620,8 @@ never a deployment, and nothing here waits for a Story.
    release would add, none is opened and that branch's commit is released.
 5. **Publication.** The merge commit must be on the integration branch's first-parent history, and the
    merged pull request must have held the tested head. The suite runs in one
-   detached worktree at exactly that commit, and the stack's one `publish` command in another, which is
-   clean. The receipt it writes is checked.
+   detached worktree at exactly that commit, and `task publish` in another, which is clean; a tree whose
+   Taskfile declares no `publish` task fails the step. The receipt it writes is checked.
 6. **Proof.** A release is proved only when the remote's `v<version>` tag is on the integration branch's
    first-parent history, declares that version of that package and contains the merge commit, and
    CodeArtifact reports the version Published now. The newest such version is recorded as

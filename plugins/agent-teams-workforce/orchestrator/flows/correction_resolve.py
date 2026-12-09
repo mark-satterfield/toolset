@@ -11,7 +11,6 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal, TypedDict
 
-import hierarchy
 import strictschema
 from bead_metadata import KEY_ADDS_TO_ENTRIES, KEY_BUILDS_ENTRIES, KEY_ELAB_KEY, KEY_RELEASES_PACKAGE
 from driver_surface_types import ARCH_PATH_ENV
@@ -125,11 +124,11 @@ def required_stage(record: Correction, facts: Facts) -> str:
 
     A published output of a repository that publishes no package yet is built first: the added Tasks
     make the repository declare the package, and its release follows through a ``release`` record
-    once the matrix records the repository's publish command.
+    once the Taskfile of the repository's integration branch declares a ``publish`` task.
 
     Args:
         record: The record.
-        facts: The matrix that says which repositories publish a package.
+        facts: The tracker, whose beads name each repository's clone.
 
     Returns:
         The stage; empty for a record that needs no output.
@@ -139,7 +138,7 @@ def required_stage(record: Correction, facts: Facts) -> str:
     repository: JsonValue = json_object(record["need"]).get("repository")
     if stage != "published" or record["kind"] == "release" or not isinstance(repository, str):
         return stage
-    return stage if hierarchy.released_package(facts.matrix, Path(repository).name) else "built"
+    return stage if corrections.publishes(facts.graph, Path(repository).name) else "built"
 
 
 def finished_code(record: Correction, plan: Plan, facts: Facts) -> list[str]:
@@ -148,7 +147,7 @@ def finished_code(record: Correction, plan: Plan, facts: Facts) -> list[str]:
     Args:
         record: The record.
         plan: Its plan.
-        facts: The matrix that says which repositories publish a package.
+        facts: The tracker, whose beads name each repository's clone.
 
     Returns:
         The Tasks a ``release`` record names, else the Task that already builds a published output.

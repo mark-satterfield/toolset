@@ -123,14 +123,14 @@ def _release(run: StepRun, missing: Missing, facts: Facts, *, published: bool) -
         The missing work, with its release.
 
     Raises:
-        StepError: Finished code must be released and the matrix records no publish command for
-            its repository, or the Story's release Task is not in its Tasks file.
+        StepError: Finished code must be released and the Taskfile of its repository's integration
+            branch declares no ``publish`` task, or the Story's release Task is not in its Tasks file.
 
     """
     source: dict[str, JsonValue] = missing["source"]
-    package: str | None = hierarchy.released_package(facts.matrix, Path(str(source["repoPath"])).name)
+    package: str | None = hierarchy.released_package(facts.matrix, Path(str(source["repoPath"])))
     if package is None and (published or missing["code"]):
-        reason: str = "no stack of it records a publish command in the matrix"
+        reason: str = "the Taskfile of its integration branch declares no `publish` task"
         raise StepError(TASKS, OTHER_CAUSE, (f"{source['repoPath']} publishes no package: {reason}",))
     if package is None:
         return missing
