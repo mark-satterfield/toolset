@@ -251,6 +251,26 @@ def set_aside(tools: Tools, tree: Path, task: str, reason: str, keep: Callable[[
     return ref
 
 
+def set_aside_paths(tools: Tools, tree: Path, paths: Sequence[str], reason: str) -> str:
+    """Take uncommitted paths out of a worktree and keep them under a ref of their own.
+
+    Args:
+        tools: The command boundary.
+        tree: The worktree, whose lock the caller holds, with no unmerged path.
+        paths: The uncommitted paths to take out.
+        reason: Why, for the saved commit's message.
+
+    Returns:
+        The ref, or an empty string when there was nothing to take out.
+
+    """
+    if not paths:
+        return ""
+    ref: str = f"{SET_ASIDE}tooling/{uuid.uuid4().hex}"
+    _save_and_take_out(tools, tree, ref, f"Set aside: {reason}", paths)
+    return ref
+
+
 def _holds(tools: Tools, tree: Path, ref: str, paths: Sequence[str]) -> bool:
     """Tell whether a parked ref stands on HEAD and holds the given paths exactly as the tree does.
 

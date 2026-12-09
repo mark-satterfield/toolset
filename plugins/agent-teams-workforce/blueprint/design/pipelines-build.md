@@ -153,7 +153,8 @@ before the final review for that reason, and a failing final suite goes to its j
 
 The deterministic checks (`orchestrator/flows/build_checks.py`) run on every passing suite of the
 green check, the refactor check, the refactor restoration and the final suite: the repository's
-`task lint` (lint, format, type checks and cdk-nag), and for an infrastructure Task a real
+`task lint` (lint, format, type checks, and cdk-nag with the template check of every synthesized
+template: EC2 security group descriptions and `cfn-lint` errors, `code_checks/template_check.py`), and for an infrastructure Task a real
 `cdk synth --profile $ATW_DEPLOY_ENV --context env=$ATW_DEPLOY_ENV --quiet --output <scratch>` of
 every CDK app the repository declares (the environment's name is also the AWS profile, so the
 check never depends on an inherited `AWS_PROFILE`) (`.code-checks/checks.json` `cdk_apps`, else `cdk.json`). With

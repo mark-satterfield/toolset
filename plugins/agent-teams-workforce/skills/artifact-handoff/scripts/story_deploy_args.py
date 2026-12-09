@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Final, Literal, NotRequired, TypedDict
 
 SCHEMA_PATH: Final[Path] = Path(__file__).resolve().parents[1] / "schemas" / "story-deploy-args.schema.json"
-SCHEMA_SHA256: Final = "c64a40433f5b49fc6049bf3fd1ac9e1230f146ad36db70b2326d753b81b0352f"
+SCHEMA_SHA256: Final = "29036b17c55801d841137e5eecbadb17378d650fcdc39b1fcd98b5cc82accee5"
 
 type Composite = Literal["task-to-deploy", "story-deploy", "built-version", "story-deploy-fix", "deploy-mechanism"]
 COMPOSITE_TASK_TO_DEPLOY: Final[Composite] = "task-to-deploy"
@@ -84,7 +84,11 @@ STACK_STATUS_KEYS: Final[tuple[str, ...]] = ("name", "status", "reason")
 _STACK_STATUS_REQUIRED_ORDER: Final[tuple[str, ...]] = ("name", "status", "reason")
 STACK_STATUS_REQUIRED: Final[frozenset[str]] = frozenset(_STACK_STATUS_REQUIRED_ORDER)
 STACK_STATUS_CLOSED: Final = True
-DEPLOY_FAILURE_KEYS: Final[tuple[str, ...]] = ("step", "output", "stacks")
+RESOURCE_FAILURE_KEYS: Final[tuple[str, ...]] = ("stack", "logicalId", "type", "status", "reason")
+_RESOURCE_FAILURE_REQUIRED_ORDER: Final[tuple[str, ...]] = ("stack", "logicalId", "type", "status", "reason")
+RESOURCE_FAILURE_REQUIRED: Final[frozenset[str]] = frozenset(_RESOURCE_FAILURE_REQUIRED_ORDER)
+RESOURCE_FAILURE_CLOSED: Final = True
+DEPLOY_FAILURE_KEYS: Final[tuple[str, ...]] = ("step", "output", "stacks", "resourceFailures", "earlierFixes")
 _DEPLOY_FAILURE_REQUIRED_ORDER: Final[tuple[str, ...]] = ("step", "output")
 DEPLOY_FAILURE_REQUIRED: Final[frozenset[str]] = frozenset(_DEPLOY_FAILURE_REQUIRED_ORDER)
 DEPLOY_FAILURE_CLOSED: Final = True
@@ -160,12 +164,24 @@ class StackStatus(TypedDict):
     reason: str
 
 
+class ResourceFailure(TypedDict):
+    """One resource a CloudFormation operation failed, as its stack events record it."""
+
+    stack: str
+    logicalId: str
+    type: str
+    status: str
+    reason: str
+
+
 class DeployFailure(TypedDict):
     """The failed deploy step and what it printed."""
 
     step: FailureStep
     output: str
     stacks: NotRequired[list[StackStatus]]
+    resourceFailures: NotRequired[list[ResourceFailure]]
+    earlierFixes: NotRequired[list[str]]
 
 
 class RelayRef(TypedDict):

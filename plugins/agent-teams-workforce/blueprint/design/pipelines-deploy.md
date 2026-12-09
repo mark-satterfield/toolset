@@ -166,7 +166,19 @@ its refs: develop holds its work.
 
 A conflict, a merge git refuses, or a merge commit the hooks reject is a failed `integrate` step. The
 merge or pick stays in progress; the fix of section 4 resolves it in place, its commit step concludes
-it, and the next synth step continues with what is left.
+it, and the next synth step continues with what is left. Tooling files (`AGENTS.md`, `CLAUDE.md`,
+`.claude/`, the code-check configuration) are never committed by a Story's work and stay uncommitted
+in the worktree. Before a merge, each one that the merged commit also changes is set aside under
+`refs/atw/set-aside/tooling/<id>` (`build_integration.merge`, `build_tree.set_aside_paths`), so git
+never refuses the merge for it.
+
+After the synth, the driver checks every synthesized template before anything is deployed
+(`code_checks/template_check.py`, run by `storydeploy.synth`): the rule and group descriptions of
+EC2 security groups (under 256 characters, from the character set EC2 accepts) and the Error-level
+findings of `cfn-lint`, at the version the script pins. A finding fails the synth step with the
+finding's exact words, which go to the fix of section 4; a check that cannot run stops the step as a
+defect of the pipeline, never as a passed check. The same check runs in the build wherever the
+repository's `cdk_nag_synth` check synthesizes an app.
 
 A producer deploy, which the SSM check makes of another repository's develop, would remove what that
 repository's open Stories have in AWS dev. Its throwaway worktree first takes in develop as it is now,
@@ -346,7 +358,11 @@ flowchart TD
 Notes on the diagram:
 
 - Every step before the fixer is the driver's code (`storydeploy.py` and `stackrecovery.py`) and
-  spends no tokens. A failed synth leaves no assembly and changes no stack, so it goes to the
+  spends no tokens. A failed deployment check reads each failed stack's events
+  (`describe-stack-events`, every page) for its latest operation and records every resource whose
+  status ends in `_FAILED`, with its logical id, type, status and reason, except one CloudFormation
+  cancelled because another failed. These `resourceFailures` go into the failure, the ledger and the
+  fixer's request, with the earlier fixes of the Story (`earlierFixes`). A failed synth leaves no assembly and changes no stack, so it goes to the
   fixer with the synth's own output, and the synth runs again after the fix. A missing upstream SSM parameter or export is the upstream repository's work,
   so the Story goes back to its SSM check, which deploys the producers and checks exports, and
   waits for them. A stack CloudFormation must delete before it creates it again is deleted, and
@@ -369,7 +385,17 @@ Notes on the diagram:
   step's inputs (the worktree's head and uncommitted files, the failure and the current status of
   its stacks) changes or the supervisor starts.
 - The fixer is `deploy-failure-fixer`, which diagnoses and fixes in the Story's worktree with the
-  CDK and CloudFormation skills, because deploy failures are CDK and infrastructure work.
+  CDK and CloudFormation skills, because deploy failures are CDK and infrastructure work. Its report
+  names, in `resourceFailuresAddressed`, the change it made for each resource of `resourceFailures`;
+  the flow refuses a fix that leaves one of them unaddressed, and a fix that changes only tooling
+  files, which no Story commit carries. A fix that repeats an earlier one is no fix: the fixer starts
+  from what `earlierFixes` already tried.
+- A Story whose repository other repositories depend on (shared infrastructure: the matrix's
+  dependency family reaches one of its stacks from another repository's stack, `atw-matrix deps
+  --on`) ranks before every other deploy. When its deploy stops, the stop is a priority failure: the
+  `deploy-stopped` finding and the dashboard name the stack, resource and reason, and no Story of a
+  repository that depends on it is dispatched until a Story of the shared repository deploys and
+  verifies (`state/deploy-priority/`).
 - A fix that would change the design is not made in the deploy; the finding goes to the
   architecture stage, because architecture owns design.
 - The inner loop from "Tests passing?" back to the change ends when the tests pass, or when the

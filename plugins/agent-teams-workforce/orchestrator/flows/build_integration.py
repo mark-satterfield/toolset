@@ -39,7 +39,7 @@ from typeguard import check_type
 from orchestrator.core.handback_contract import NETWORK_CAUSE, OTHER_CAUSE
 from orchestrator.core.models import StepError
 from orchestrator.flows import conflict_rules
-from orchestrator.flows.build_tree import TASK_TRAILER, git_directory, is_ancestor, unmerged
+from orchestrator.flows.build_tree import TASK_TRAILER, git_directory, is_ancestor, set_aside_paths, unmerged
 from orchestrator.flows.build_workspace import classify_tooling_paths, hook_commit
 
 if TYPE_CHECKING:
@@ -423,9 +423,13 @@ def merge(tools: Tools, tree: Path, target: str, message: str) -> None:
         IntegrationRefusedError: Git refused the merge for another reason than a conflict.
 
     With the merge in progress, ``IntegrationConflictError`` propagates when it conflicts and
-    ``HookRejectionError`` when the hooks reject it.
+    ``HookRejectionError`` when the hooks reject it. An uncommitted tooling edit the checkpoint
+    preserves (``AGENTS.md`` and the like) that the merged side also changes would make git refuse
+    the merge, and no Story commit can ever carry it, so it is set aside first
+    (``_set_aside_tooling``) and the merged side's text, which the fleet's syncs write, comes in.
 
     """
+    _set_aside_tooling(tools, tree, target)
     merged: CommandResult = _attempt(tools, tree, "merge", "--no-ff", "--no-commit", "-m", message, target)
     if not in_progress(tools, tree):
         if merged.exit:
@@ -434,6 +438,26 @@ def merge(tools: Tools, tree: Path, target: str, message: str) -> None:
         return
     _settle(tools, tree, f"{message} ({target})")
     hook_commit(tools, tree, ["commit", "-m", message])
+
+
+def _set_aside_tooling(tools: Tools, tree: Path, target: str) -> str:
+    """Keep under a ref the uncommitted tooling edits a merge of ``target`` would overwrite.
+
+    Returns:
+        The ref that holds them (``refs/atw/set-aside/tooling/...``), or an empty string when none stood in the way.
+
+    """
+    preserved: tuple[str, ...] = classify_tooling_paths(tools, tree).preserved
+    if not preserved:
+        return ""
+    listed: str = tools.git(tree, ["diff", "--name-only", "-z", f"HEAD...{target}"], stage=STAGE).stdout
+    incoming: set[str] = {path for path in listed.split("\0") if path}
+    return set_aside_paths(
+        tools,
+        tree,
+        [path for path in preserved if path in incoming],
+        f"uncommitted tooling edits that merging {target} changes",
+    )
 
 
 def _settle(tools: Tools, tree: Path, what: str) -> None:

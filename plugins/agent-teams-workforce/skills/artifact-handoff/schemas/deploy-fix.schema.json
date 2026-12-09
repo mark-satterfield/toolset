@@ -2,10 +2,23 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "additionalProperties": false,
-  "required": ["cause", "changedFiles", "testCommand", "evidence"],
+  "required": ["cause", "changedFiles", "resourceFailuresAddressed", "testCommand", "evidence"],
   "properties": {
     "cause": {"type": "string"},
     "changedFiles": {"type": "array", "items": {"type": "string"}},
+    "resourceFailuresAddressed": {
+      "description": "One entry for each resourceFailures entry of the failure: its logical id and the change that removes its reason.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["logicalId", "change"],
+        "properties": {
+          "logicalId": {"type": "string", "minLength": 1},
+          "change": {"type": "string", "minLength": 1}
+        }
+      }
+    },
     "testCommand": {"type": "string"},
     "testsPassed": {"type": "boolean"},
     "evidence": {"type": "string"},

@@ -22,7 +22,7 @@ from orchestrator.core.models import RunContext, StepError
 from orchestrator.flows import build_integration, deploy_integration
 from orchestrator.flows.build_sessions import OutputContract, latest, reasoned
 from orchestrator.flows.build_suite import run_suite
-from orchestrator.flows.build_workspace import Workspace, checkpoint, git_operation
+from orchestrator.flows.build_workspace import Workspace, checkpoint, classify_tooling_paths, git_operation
 from orchestrator.flows.deploy_support import SCHEMAS, arguments, execute, handback, recorded, use_worktree
 
 if TYPE_CHECKING:
@@ -45,6 +45,13 @@ RESOLVE: Final = (
     "deployedRuns entry of both. For uv.lock, resolve pyproject.toml first and then run `uv lock` without "
     "upgrading anything. Where hooks rejected the merge commit, fix what they found. Where git refused because of "
     "uncommitted changes, complete them so they can be committed. Do not stage, commit, abort, reset or stash. "
+)
+ADDRESS: Final = (
+    "resourceFailures lists each resource CloudFormation failed, with its reason, from the stack events: "
+    "address every entry by its logicalId in resourceFailuresAddressed, with the change that removes its "
+    "reason. earlierFixes lists what earlier fixes of this deploy did; none of them made it succeed, so find "
+    "why and do not make the same change again. A tooling file (AGENTS.md, CLAUDE.md, .claude/, .code-checks/) "
+    "never reaches the deployed branch, so changing one is no fix. "
 )
 FEEDBACK_SUFFIX: Final = ".fix-feedback.json"
 
@@ -69,9 +76,9 @@ def _author(run: StepRun) -> Completion:
         f"Use only that absolute worktree; branch {args.get('branch', '')}. "
         "Diagnose the supplied output and correct the source. Do not deploy or publish. "
         f"{RESOLVE if json_object(args['failure'])['step'] == INTEGRATE else ''}"
-        "Report cause, changedFiles, testCommand and evidence; the host measures changes and runs tests.\n"
-        + json.dumps(args["failure"], ensure_ascii=False)
-        + earlier
+        f"{ADDRESS}"
+        "Report cause, changedFiles, resourceFailuresAddressed, testCommand and evidence; the host measures "
+        "changes and runs tests.\n" + json.dumps(args["failure"], ensure_ascii=False) + earlier
     )
     return reasoned(
         run,
@@ -141,6 +148,18 @@ def _verify(run: StepRun) -> Completion:
     changed: list[JsonValue] = list(_changed_paths(status.stdout))
     if not changed:
         raise StepError(msg, OTHER_CAUSE, ("deployment fixer changed no file",))
+    if not classify_tooling_paths(run.tools, tree).product:
+        raise StepError(
+            VERIFY,
+            OTHER_CAUSE,
+            (
+                "the fix changes only tooling files, which no Story commit carries; fix the deploy itself",
+                *map(str, changed),
+            ),
+        )
+    unaddressed: list[str] = _unaddressed(run)
+    if unaddressed:
+        raise StepError(VERIFY, OTHER_CAUSE, ("address each failed resource by its logicalId", *unaddressed))
     test = check_type(latest(run, "testCommand") or latest(run, "fixTestCommand") or "", str).strip()
     passed = False
     if test:
@@ -154,6 +173,26 @@ def _verify(run: StepRun) -> Completion:
             value_artifact("fixTestsPassed", passed),
         ),
     )
+
+
+def _unaddressed(run: StepRun) -> list[str]:
+    """Name each failed resource of the failure the fixer's resourceFailuresAddressed does not.
+
+    Returns:
+        ``<logicalId> (<stack>): <reason>`` for each.
+
+    """
+    failure: dict[str, JsonValue] = json_object(run.context.args["failure"])
+    rows: list[object] = check_type(failure.get("resourceFailures", []), list)
+    addressed: set[str] = {
+        str(json_object(entry).get("logicalId"))
+        for entry in check_type(latest(run, "resourceFailuresAddressed") or [], list)
+    }
+    return [
+        f"{row['logicalId']} ({row['stack']}): {row['reason']}"
+        for row in map(json_object, rows)
+        if row.get("logicalId") not in addressed
+    ]
 
 
 def _commit(run: StepRun) -> Completion:
