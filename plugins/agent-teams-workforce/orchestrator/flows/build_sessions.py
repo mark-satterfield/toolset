@@ -315,8 +315,8 @@ def reasoned(
             OTHER_CAUSE,
             (f"Selected specialist is absent from the roster: {agent}",),
         )
-    if not schema.is_file() or not request.strip():
-        message: str = f"reasoning request has no agent, schema or action: {agent}, {schema}"
+    if not schema.is_file() or not schema.resolve().is_relative_to(plugin.resolve()) or not request.strip():
+        message: str = f"reasoning request has no agent, plugin schema or action: {agent}, {schema}"
         raise ValueError(message)
     handed: Path = facts(run, Role(agent, output.name))
     plan: StepPlan = {
@@ -326,7 +326,7 @@ def reasoned(
         "inputs": [run.step["id"]],
     }
     params: dict[str, JsonValue] = {
-        "schema": str(schema),
+        "schema": schema.resolve().relative_to(plugin.resolve()).as_posix(),
         "resultName": output.name,
         "facts": str(handed),
         "request": request,
@@ -376,7 +376,7 @@ def _launch(run: StepRun) -> AgentLaunch:
 
     """
     params = run.params()
-    schema: Path = Path(check_type(params["schema"], str))
+    schema: Path = run.agents.plugin / check_type(params["schema"], str)
     name: str = check_type(params["resultName"], str)
     handed: Path = Path(check_type(params["facts"], str))
     output: Path = run.context.work / "build" / str(run.step["id"]) / "result.json"
