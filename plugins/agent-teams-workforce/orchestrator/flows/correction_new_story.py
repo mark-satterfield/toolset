@@ -312,6 +312,22 @@ def _plan(run: StepRun, source: dict[str, JsonValue], future: Facts, *, frontend
     return StoryPlan(str(source["epic"]), str(source["repoPath"]), str(source["slug"]), frontend, future.matrix, every)
 
 
+def story_title(record: corrections.Correction, epic: str) -> str:
+    """Name what a correction's own Story's title says after its repository's name.
+
+    Args:
+        record: The correction.
+        epic: The title of its owner Epic, which is its PRD's title.
+
+    Returns:
+        The Epic's title, as an elaboration Story's title has it, and the short name of the missing
+        output (else the record's id), so the title tells the Story from the Epic's own Story.
+
+    """
+    label: JsonValue = json_object(record["key"]).get("outputKey")
+    return f"{epic}: {label if isinstance(label, str) else record['id']}"
+
+
 def complete_story(run: StepRun, source: dict[str, JsonValue], facts: Facts) -> None:
     """Write the rest of a new Story's files from its settled text: its Tasks are then the only thing it lacks.
 
@@ -328,7 +344,7 @@ def complete_story(run: StepRun, source: dict[str, JsonValue], facts: Facts) -> 
     for name in (name for name in SPECIFICATIONS if final[name] in said):
         Path(files[name]).write_text(said[final[name]], encoding="utf-8")
     documents: Sequence[Path] = [Path(files[name]) for name in SPECIFICATIONS]
-    title: str = str(json_object(corrections.read(record_file(run))["need"])["statement"])
+    title: str = story_title(corrections.read(record_file(run)), facts.graph.beads[str(source["epic"])].title)
     context: Path = Path(files[CONTEXT])
     stated: dict[str, JsonValue] = run.tools.portfolio(
         TASKS,

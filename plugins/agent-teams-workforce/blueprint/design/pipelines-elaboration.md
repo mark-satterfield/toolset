@@ -788,7 +788,9 @@ flowchart TD
 - **The Story** (`correction_story.py`): the owner Epic's open Story for the repository takes the
   work when nothing of it has been deployed, its files are found, it builds every entry the work
   needs and it has an open Task. Otherwise the work gets a Story of its own
-  (`correction_new_story.py`), and a repository it needs is created first.
+  (`correction_new_story.py`), and a repository it needs is created first. Its title is the
+  repository's name, the owner Epic's title and the record's output key (else its id), so it stays
+  as short as an elaboration Story's title; the record's statement goes in no title.
 - **Text:** an edit replaces text found exactly once in its original, in every live copy of it or
   in none. A requirements document and arc42 section 2 are never a place that can change.
 - **Apply** (`correction_apply.py`) writes the text, the matrix, the new Story and Tasks, the
