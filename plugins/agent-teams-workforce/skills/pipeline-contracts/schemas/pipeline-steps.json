@@ -748,43 +748,82 @@
           "within": "deploy:built-version",
           "reads": ["constraintsBefore", "treeStart"],
           "records": [
+            {"name": "matrixQueries", "kind": "value", "holds": "{ stackScopes }: how many stack scopes the step's one read of the matrix served"}
+          ],
+          "adds": [
+            {"kinds": ["built:accept-comparison"], "when": "the comparer's session ends, to check what it wrote"}
+          ]
+        },
+        "built:accept-comparison": {
+          "description": "built:accept-comparison",
+          "purpose": "Validate the accepted architecture result",
+          "runBy": "built-version",
+          "within": "deploy:built-compare",
+          "reads": ["constraintsBefore", "treeStart", "differences", "files"],
+          "records": [
             {"name": "differences", "kind": "value", "holds": "the differences found, a list of { element, itemId, effectiveViews, built, citations, file }"},
             {"name": "builtFiles", "kind": "value", "holds": "the built views written, a list of absolute paths"},
+            {"name": "concurrentWrites", "kind": "value", "holds": "the measured architecture changes this Story's agents did not write, a list of absolute paths"},
             {"name": "treeCompared", "kind": "file", "holds": "the fingerprint of every architecture file after the comparison"}
           ],
           "adds": [
-            {"kinds": ["deploy:built-correct", "deploy:built-review"], "when": "the comparison recorded differences"}
-          ]
+            {"kinds": ["deploy:built-correct", "deploy:built-review"], "when": "the comparison recorded differences; the correction is handed no findings"}
+          ],
+          "limit": "It fails when section 2 changed, when the comparison wrote outside built/, when it recorded differences without built views or built views without differences, and when a built view is not in-review"
         },
         "deploy:built-correct": {
           "description": "Correct the effective architecture to match what was built, with architecture-maintainer",
           "purpose": "The effective architecture differs from what the Story built, or a review found the correction wanting",
           "runBy": "built-version",
           "within": "deploy:built-version",
-          "params": ["findings"],
-          "reads": ["constraintsBefore", "builtFiles", "treeCompared", "treeLast", "architectureUpdate"],
+          "optionalParams": ["findings"],
+          "reads": ["builtFiles"],
+          "records": [],
+          "adds": [
+            {"kinds": ["built:accept-correction"], "when": "the maintainer's session ends, to check and commit what it wrote"}
+          ]
+        },
+        "built:accept-correction": {
+          "description": "built:accept-correction",
+          "purpose": "Validate the accepted architecture result",
+          "runBy": "built-version",
+          "within": "deploy:built-correct",
+          "reads": ["constraintsBefore", "builtFiles", "treeCompared", "treeLast", "architectureUpdate", "changedFiles", "createdFiles", "deletedFiles", "matched"],
           "records": [
-            {"name": "architectureUpdate", "kind": "value", "holds": "{ changedFiles, createdFiles, deletedFiles, matched, constraintIssues, contradictions, summary }: every pass together, with the files measured from the tree"},
+            {"name": "architectureUpdate", "kind": "value", "holds": "{ changedFiles, createdFiles, deletedFiles, matched }: every pass together, with the files measured from the tree"},
             {"name": "changedSinceLast", "kind": "value", "holds": "the files this pass changed since the pass before, a list of paths"},
+            {"name": "concurrentWrites", "kind": "value", "holds": "the measured architecture changes outside the folders this correction works in, a list of absolute paths"},
             {"name": "treeLast", "kind": "file", "holds": "the fingerprint of every architecture file after this pass"}
           ],
           "adds": [],
-          "limit": "It fails when it wrote in section 2 or outside the effective architecture, and when a pass that answers findings changed no file"
+          "limit": "It fails when the correction wrote in section 2 or outside the effective architecture, and when a pass that answers findings changed no file"
         },
         "deploy:built-review": {
           "description": "Review the correction of the effective architecture, with architecture-conformance-reviewer",
           "purpose": "The correction is checked by a reviewer that did not write it",
           "runBy": "built-version",
           "within": "deploy:built-version",
-          "reads": ["constraintsBefore", "builtFiles", "architectureUpdate", "changedSinceLast", "conformance"],
+          "reads": ["builtFiles", "architectureUpdate"],
+          "records": [],
+          "adds": [
+            {"kinds": ["built:accept-review"], "when": "the reviewer's session ends, to check its coverage"}
+          ]
+        },
+        "built:accept-review": {
+          "description": "built:accept-review",
+          "purpose": "Validate the accepted architecture result",
+          "runBy": "built-version",
+          "within": "deploy:built-review",
+          "reads": ["constraintsBefore", "architectureUpdate", "findings", "conforms", "reviewedFiles", "matchedBuiltViews"],
           "records": [
-            {"name": "conformance", "kind": "value", "holds": "{ conforms, findings, reviewedFiles, matchedBuiltViews }"}
+            {"name": "conformance", "kind": "value", "holds": "{ conforms, findings, reviewedFiles, matchedBuiltViews }"},
+            {"name": "carriedFindings", "kind": "value", "holds": "the review findings still open when the correction rounds are spent"},
+            {"name": "carriedFindingsFile", "kind": "file", "holds": "the JSON document that records the carried findings"}
           ],
           "adds": [
-            {"kinds": ["deploy:built-correct", "deploy:built-review"], "when": "the review has findings"},
-            {"kinds": ["deploy:built-approve", "deploy:built-remove"], "when": "the correction conforms"}
-          ],
-          "limit": "It fails when the correction does not conform after two corrections that answered findings"
+            {"kinds": ["deploy:built-correct", "deploy:built-review"], "when": "the review has findings and correction rounds remain; the correction is handed the findings"},
+            {"kinds": ["deploy:built-approve", "deploy:built-remove"], "when": "the correction conforms, or the correction rounds are spent and the findings are carried to the pull request"}
+          ]
         },
         "deploy:built-approve": {
           "description": "Set the corrected architecture files to effective",

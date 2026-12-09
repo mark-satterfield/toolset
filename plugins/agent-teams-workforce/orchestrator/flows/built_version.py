@@ -387,7 +387,7 @@ def _accept_comparison(run: StepRun) -> Completion:
             msg = "compare"
             raise StepError(msg, OTHER_CAUSE, (f"built views must be in-review: {state}",))
     _commit(run, [*files, *measured["deleted"]], "record the in-review built views")
-    additions = (addition("deploy:built-correct"), addition("deploy:built-review")) if files else ()
+    additions = (addition("deploy:built-correct", {"findings": []}), addition("deploy:built-review")) if files else ()
     artifacts = (
         value_artifact("differences", list(differences)),
         value_artifact("builtFiles", list(files)),

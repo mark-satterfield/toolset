@@ -26,9 +26,9 @@
       "minLength": 1
     },
     "kindKey": {
-      "description": "The key of a step kind: the pipeline name, a colon, and a kebab-case name.",
+      "description": "The key of a step kind: the pipeline name, a colon, and a kebab-case name; or, for a check the built-version workflow runs after one of its sessions, built, a colon, and a kebab-case name.",
       "type": "string",
-      "pattern": "^(build|deploy):[a-z0-9]+(-[a-z0-9]+)*$"
+      "pattern": "^(build|deploy|built):[a-z0-9]+(-[a-z0-9]+)*$"
     },
     "runner": {
       "description": "What runs the steps of a kind: the driver, or the workflow script of that name.",
