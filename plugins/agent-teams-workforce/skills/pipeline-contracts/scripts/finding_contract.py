@@ -35,6 +35,7 @@ type FindingKind = Literal[
     "commit-hook-rejected",
     "release-held",
     "correction-failed",
+    "correction-stalled",
     "dependency-cycle",
     "spend-without-progress",
 ]

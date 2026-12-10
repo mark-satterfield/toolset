@@ -346,7 +346,10 @@ While a record is not settled for the Task, or a Task it needs is open, the Task
 `build:correction-ready` (`build_correction_wait.py`), which starts no agent. The dispatch hands
 back `stopped-until-changed` with no failure and gives its slot back, and the step stays planned.
 When a correction finds that the design does not need a missing output, the gate also waits for the
-`wrong-spec` records that replace it.
+`wrong-spec` records that replace it. A record that has left the Task waiting longer than
+`ATW_CORRECTION_STALL_HOURS` (default 24) gets one `correction-stalled` finding for the Task that
+names the record and its lane state (its status, its attempts and the last one's outcome); it
+dispatches nothing.
 The Task keeps its bead, journal, branch and work. Once what it waits for is there, the same step
 brings in the finished work, plans the upgrade to a released package, and continues at the step
 that failed. Text the elaboration lane corrected is recorded as `correctedText`, so the next

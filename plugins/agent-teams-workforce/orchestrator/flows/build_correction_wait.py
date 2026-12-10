@@ -7,12 +7,16 @@ planned. Then the same gate brings the finished work in and the build continues 
 failed. A failure this Task cannot change is held the same way, at ``build:prerequisites-suite``:
 each later dispatch runs the suite again, and an agent judges it only when its result or the
 Task's inputs changed. A Task whose repository the elaboration lane has not finished creating is
-held before its worktree exists (:func:`hold_for_repository`).
+held before its worktree exists (:func:`hold_for_repository`). A record that has left the Task
+waiting longer than ``ATW_CORRECTION_STALL_HOURS`` (default 24) gets one ``correction-stalled``
+finding that names it and its lane state; nothing is dispatched for it (:func:`report_stalled`).
 """
 
 from __future__ import annotations
 
+import json
 import os
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
@@ -22,6 +26,7 @@ from matrixstore import matrix_path, read_matrix
 from typeguard import check_type
 
 from orchestrator.core import corrections, step_journal
+from orchestrator.core.findings import finding, findings_file, record_finding
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.io import JsonValue, json_object
 from orchestrator.core.journal_steps import Completion, StepRun, value_artifact
@@ -43,7 +48,7 @@ from orchestrator.flows.build_state import in_dispatch, new_step, workspace_of
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
 
-    from finding_contract import FindingKind
+    from finding_contract import Finding, FindingKind
     from matrixstore import Matrix
     from step_journal_contract import Journal
 
@@ -61,6 +66,12 @@ HELD_PARAM: Final = "held"
 """The parameter of ``build:prerequisites-suite`` that names the held failure's inputs fingerprint."""
 SUITE_HELD: Final = "its suite fails for a cause this Task cannot change"
 SUITES: Final = frozenset({"redRun", "greenRun"})
+STALL_HOURS_ENV: Final = "ATW_CORRECTION_STALL_HOURS"
+STALL_HOURS_DEFAULT: Final = "24"
+"""How long a correction may leave a Task waiting before it gets its ``correction-stalled`` finding."""
+STALLED: Final[FindingKind] = "correction-stalled"
+DETAIL_LIMIT: Final = 300
+"""The most characters of a record's last attempt detail a stalled finding quotes."""
 
 
 def _recorded(journal: Journal, name: str) -> JsonValue:
@@ -139,6 +150,7 @@ def waiting(context: RunContext, path: Path, journal: Journal, tools: Tools) -> 
     ]
     if not unsettled and not blockers:
         return None
+    report_stalled(context, unsettled)
     headline: str = f"{context.bead} waits for " + ", ".join(
         [*(f"correction {name.stem}" for name in unsettled), *sorted(blockers)],
     )
@@ -150,6 +162,99 @@ def waiting(context: RunContext, path: Path, journal: Journal, tools: Tools) -> 
         inputs,
     )
     return build_hooks.held_handback(context, path, held)
+
+
+def report_stalled(context: RunContext, unsettled: Sequence[Path]) -> None:
+    """Record one ``correction-stalled`` finding for each record that has left the Task waiting too long.
+
+    The finding names the record and its lane state: its status, its attempts and the last one's
+    outcome. It is recorded once per record and Task, and it dispatches nothing.
+
+    Args:
+        context: The dispatch context of the waiting Task.
+        unsettled: The records the Task still waits for.
+
+    """
+    limit: datetime = datetime.now(UTC) - timedelta(hours=float(os.environ.get(STALL_HOURS_ENV, STALL_HOURS_DEFAULT)))
+    known: set[str] = _reported(context)
+    readable: list[tuple[Path, corrections.Correction]] = [
+        (path, record) for path in unsettled if str(path) not in known and (record := _readable(path)) is not None
+    ]
+    entries: list[Finding] = [
+        finding(
+            context.bead,
+            context.bead,
+            stage=GATE,
+            kind=STALLED,
+            detail=_lane_state(record, context.bead),
+            evidence=(str(path),),
+        )
+        for path, record in readable
+        if _waiting_since(record, context.bead) < limit
+    ]
+    for entry in entries:
+        record_finding(context.work.parent, entry, None)
+
+
+def _readable(path: Path) -> corrections.Correction | None:
+    """Read a record, or nothing when it cannot be read.
+
+    Returns:
+        The record; None when it cannot be read.
+
+    """
+    try:
+        return corrections.read(path)
+    except corrections.CorrectionError:
+        return None
+
+
+def _reported(context: RunContext) -> set[str]:
+    """List the records this Task already has a ``correction-stalled`` finding for.
+
+    Returns:
+        The records' files, as the findings name them.
+
+    """
+    path: Path = findings_file(context.work.parent, context.bead)
+    lines: list[str] = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    found: list[dict[str, JsonValue]] = [json_object(json.loads(line)) for line in lines if STALLED in line]
+    return {
+        str(evidence)
+        for entry in found
+        if entry.get("kind") == STALLED and entry.get("owner") == context.bead
+        for evidence in check_type(entry.get("evidence", []), list[JsonValue])
+    }
+
+
+def _waiting_since(record: corrections.Correction, task: str) -> datetime:
+    """Read when a record began to leave a Task waiting.
+
+    Returns:
+        When the Task's row was recorded, else when the record was created.
+
+    """
+    stated: str = next((row["recordedAt"] for row in record["waiting"] if row["task"] == task), record["createdAt"])
+    return datetime.fromisoformat(stated)
+
+
+def _lane_state(record: corrections.Correction, task: str) -> str:
+    """Describe where a record stands in the elaboration lane, for its stalled finding.
+
+    Returns:
+        The record, how long it has left the Task waiting, its status and its last attempt.
+
+    """
+    attempts: list[corrections.Attempt] = record["attempts"]
+    last: str = (
+        "no attempt yet"
+        if not attempts
+        else f"last attempt {attempts[-1]['outcome'] or 'unfinished'}: {attempts[-1]['detail'][:DETAIL_LIMIT]}"
+    )
+    return (
+        f"correction {record['id']} ({record['kind']}) has left {task} waiting since "
+        f"{_waiting_since(record, task).isoformat()}: status {record['status']}, {len(attempts)} attempts, {last}"
+    )
 
 
 def ready(run: StepRun) -> Completion:
