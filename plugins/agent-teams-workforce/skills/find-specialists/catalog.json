@@ -46,6 +46,7 @@
         "agent-teams-workforce:validation-protocol",
         "agent-teams-workforce:a11y-audit",
         "agent-teams-workforce:senior-frontend",
+        "agent-teams-workforce:web-coding",
         "agent-teams-workforce:graphrag-lookup"
       ],
       "mcpServers": [
@@ -309,8 +310,7 @@
         "agent-teams-workforce:senior-frontend",
         "agent-teams-workforce:graphrag-lookup",
         "agent-teams-workforce:software-engineering",
-        "agent-teams-workforce:typescript-coding",
-        "agent-teams-workforce:web-frontend-coding",
+        "agent-teams-workforce:web-coding",
         "agent-teams-workforce:appsync-graphql",
         "agent-teams-workforce:python-lambda-packaging"
       ],
@@ -396,6 +396,7 @@
         "agent-teams-workforce:validation-protocol",
         "agent-teams-workforce:senior-architect",
         "agent-teams-workforce:python-coding",
+        "agent-teams-workforce:web-coding",
         "agent-teams-workforce:software-engineering",
         "agent-teams-workforce:graphrag-lookup",
         "agent-teams-workforce:python-lambda-packaging"
@@ -812,8 +813,7 @@
         "cds:audit-against-system",
         "agent-teams-workforce:graphrag-lookup",
         "agent-teams-workforce:software-engineering",
-        "agent-teams-workforce:typescript-coding",
-        "agent-teams-workforce:web-frontend-coding",
+        "agent-teams-workforce:web-coding",
         "agent-teams-workforce:python-lambda-packaging"
       ],
       "mcpServers": [
@@ -877,6 +877,7 @@
         "agent-teams-workforce:validation-protocol",
         "agent-teams-workforce:code-reviewer",
         "agent-teams-workforce:python-coding",
+        "agent-teams-workforce:web-coding",
         "agent-teams-workforce:graphrag-lookup",
         "agent-teams-workforce:python-lambda-packaging"
       ],
@@ -904,6 +905,7 @@
         "agent-teams-workforce:code-reviewer",
         "agent-teams-workforce:graphrag-lookup",
         "agent-teams-workforce:python-coding",
+        "agent-teams-workforce:web-coding",
         "agent-teams-workforce:software-engineering",
         "agent-teams-workforce:python-lambda-packaging"
       ],
@@ -953,6 +955,7 @@
         "agent-teams-workforce:subagent-contract",
         "agent-teams-workforce:tech-debt-tracker",
         "agent-teams-workforce:python-coding",
+        "agent-teams-workforce:web-coding",
         "agent-teams-workforce:graphrag-lookup",
         "agent-teams-workforce:python-lambda-packaging"
       ],
@@ -991,6 +994,7 @@
         "agent-teams-workforce:contract-testing",
         "agent-teams-workforce:cumulative-regression",
         "agent-teams-workforce:python-coding",
+        "agent-teams-workforce:web-coding",
         "agent-teams-workforce:software-engineering",
         "agent-teams-workforce:graphrag-lookup",
         "agent-teams-workforce:python-lambda-packaging"
@@ -1230,6 +1234,7 @@
         "aws-core:aws-cloudformation",
         "agent-teams-workforce:cloudformation",
         "agent-teams-workforce:python-coding",
+        "agent-teams-workforce:web-coding",
         "agent-teams-workforce:software-engineering",
         "agent-teams-workforce:test-failure-mindset",
         "agent-teams-workforce:python-lambda-packaging"
@@ -1514,7 +1519,7 @@
         "agent-teams-workforce:email-template-builder",
         "agent-teams-workforce:graphrag-lookup",
         "agent-teams-workforce:python-coding",
-        "agent-teams-workforce:typescript-coding",
+        "agent-teams-workforce:web-coding",
         "agent-teams-workforce:software-engineering",
         "aws-core:aws-sdk-python-usage",
         "agent-teams-workforce:python-lambda-packaging"
@@ -1771,8 +1776,7 @@
         "agent-teams-workforce:senior-frontend",
         "agent-teams-workforce:graphrag-lookup",
         "agent-teams-workforce:software-engineering",
-        "agent-teams-workforce:typescript-coding",
-        "agent-teams-workforce:web-frontend-coding",
+        "agent-teams-workforce:web-coding",
         "agent-teams-workforce:python-lambda-packaging"
       ],
       "mcpServers": [
@@ -2083,6 +2087,7 @@
         "agent-teams-workforce:validation-protocol",
         "agent-teams-workforce:code-reviewer",
         "agent-teams-workforce:python-coding",
+        "agent-teams-workforce:web-coding",
         "agent-teams-workforce:software-engineering",
         "agent-teams-workforce:graphrag-lookup",
         "agent-teams-workforce:python-lambda-packaging"
@@ -2249,8 +2254,7 @@
         "agent-teams-workforce:cumulative-regression",
         "agent-teams-workforce:graphrag-lookup",
         "agent-teams-workforce:software-engineering",
-        "agent-teams-workforce:typescript-coding",
-        "agent-teams-workforce:web-frontend-coding"
+        "agent-teams-workforce:web-coding"
       ],
       "mcpServers": [
         "context7",
@@ -2300,8 +2304,7 @@
         "agent-teams-workforce:validation-protocol",
         "agent-teams-workforce:graphrag-lookup",
         "agent-teams-workforce:software-engineering",
-        "agent-teams-workforce:typescript-coding",
-        "agent-teams-workforce:web-frontend-coding",
+        "agent-teams-workforce:web-coding",
         "agent-teams-workforce:python-lambda-packaging"
       ],
       "mcpServers": [
@@ -2385,6 +2388,7 @@
         "agent-teams-workforce:load-testing",
         "agent-teams-workforce:cumulative-regression",
         "agent-teams-workforce:python-coding",
+        "agent-teams-workforce:web-coding",
         "agent-teams-workforce:software-engineering",
         "agent-teams-workforce:graphrag-lookup",
         "agent-teams-workforce:python-lambda-packaging"
@@ -2463,8 +2467,7 @@
         "agent-teams-workforce:cumulative-regression",
         "agent-teams-workforce:graphrag-lookup",
         "agent-teams-workforce:software-engineering",
-        "agent-teams-workforce:typescript-coding",
-        "agent-teams-workforce:web-frontend-coding"
+        "agent-teams-workforce:web-coding"
       ],
       "mcpServers": [
         "context7",
@@ -2667,8 +2670,7 @@
         "agent-teams-workforce:senior-frontend",
         "agent-teams-workforce:graphrag-lookup",
         "agent-teams-workforce:software-engineering",
-        "agent-teams-workforce:typescript-coding",
-        "agent-teams-workforce:web-frontend-coding",
+        "agent-teams-workforce:web-coding",
         "agent-teams-workforce:python-lambda-packaging"
       ],
       "mcpServers": [
@@ -2887,6 +2889,7 @@
         "agent-teams-workforce:senior-security",
         "agent-teams-workforce:cumulative-regression",
         "agent-teams-workforce:python-coding",
+        "agent-teams-workforce:web-coding",
         "agent-teams-workforce:software-engineering",
         "agent-teams-workforce:graphrag-lookup",
         "agent-teams-workforce:python-lambda-packaging"
@@ -2916,7 +2919,7 @@
         "agent-teams-workforce:validation-protocol",
         "agent-teams-workforce:api-test-suite-builder",
         "agent-teams-workforce:python-coding",
-        "agent-teams-workforce:typescript-coding",
+        "agent-teams-workforce:web-coding",
         "agent-teams-workforce:software-engineering",
         "agent-teams-workforce:graphrag-lookup",
         "agent-teams-workforce:python-lambda-packaging"
@@ -3055,8 +3058,7 @@
         "agent-teams-workforce:tdd-guide",
         "agent-teams-workforce:cumulative-regression",
         "agent-teams-workforce:python-coding",
-        "agent-teams-workforce:typescript-coding",
-        "agent-teams-workforce:web-frontend-coding",
+        "agent-teams-workforce:web-coding",
         "agent-teams-workforce:cdk-coding",
         "agent-teams-workforce:software-engineering",
         "agent-teams-workforce:graphrag-lookup",
@@ -3294,8 +3296,7 @@
         "agent-teams-workforce:graphrag-lookup",
         "agent-teams-workforce:software-engineering",
         "aws-core:aws-auth",
-        "agent-teams-workforce:typescript-coding",
-        "agent-teams-workforce:web-frontend-coding",
+        "agent-teams-workforce:web-coding",
         "agent-teams-workforce:python-lambda-packaging"
       ],
       "mcpServers": [
@@ -3330,7 +3331,7 @@
         "agent-teams-workforce:validation-protocol",
         "agent-teams-workforce:software-engineering",
         "agent-teams-workforce:python-coding",
-        "agent-teams-workforce:typescript-coding",
+        "agent-teams-workforce:web-coding",
         "agent-teams-workforce:shell-coding",
         "agent-teams-workforce:python-lambda-packaging"
       ],

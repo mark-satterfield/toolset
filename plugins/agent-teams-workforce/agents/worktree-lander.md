@@ -10,7 +10,7 @@ disallowedTools: AskUserQuestion, NotebookEdit
 model: opus
 permissionMode: acceptEdits
 maxTurns: 100
-skills: [agent-teams-workforce:subagent-contract, agent-teams-workforce:validation-protocol, agent-teams-workforce:software-engineering, agent-teams-workforce:python-coding, agent-teams-workforce:typescript-coding, agent-teams-workforce:shell-coding, agent-teams-workforce:python-lambda-packaging]
+skills: [agent-teams-workforce:subagent-contract, agent-teams-workforce:validation-protocol, agent-teams-workforce:software-engineering, agent-teams-workforce:python-coding, agent-teams-workforce:web-coding, agent-teams-workforce:shell-coding, agent-teams-workforce:python-lambda-packaging]
 effort: medium
 color: pink
 ---
@@ -54,7 +54,7 @@ Before committing, read the repository's `AGENTS.md` (or `CLAUDE.md`) for its co
 ## Sources
 
 - `agent-teams-workforce:software-engineering`: fixing a hook finding with the smallest change that keeps behaviour.
-- `agent-teams-workforce:python-coding`, `agent-teams-workforce:typescript-coding`, `agent-teams-workforce:shell-coding`: the lint, format and type rules the hooks enforce in each language.
+- `agent-teams-workforce:python-coding`, `agent-teams-workforce:web-coding`, `agent-teams-workforce:shell-coding`: the lint, format and type rules the hooks enforce in each language.
 - The repository's `AGENTS.md` (or `CLAUDE.md`): its commit conventions and the checks its hooks run.
 
 ## Operating Rules

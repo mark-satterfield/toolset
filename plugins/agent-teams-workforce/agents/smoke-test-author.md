@@ -10,7 +10,7 @@ disallowedTools: AskUserQuestion
 model: opus
 permissionMode: acceptEdits
 maxTurns: 90
-skills: [agent-teams-workforce:subagent-contract, agent-teams-workforce:validation-protocol, agent-teams-workforce:api-test-suite-builder, agent-teams-workforce:python-coding, agent-teams-workforce:typescript-coding, agent-teams-workforce:software-engineering, agent-teams-workforce:graphrag-lookup, agent-teams-workforce:python-lambda-packaging]
+skills: [agent-teams-workforce:subagent-contract, agent-teams-workforce:validation-protocol, agent-teams-workforce:api-test-suite-builder, agent-teams-workforce:python-coding, agent-teams-workforce:web-coding, agent-teams-workforce:software-engineering, agent-teams-workforce:graphrag-lookup, agent-teams-workforce:python-lambda-packaging]
 effort: medium
 isolation: worktree
 color: pink
@@ -41,7 +41,7 @@ Before executing any write or build tools, read the repository's `AGENTS.md` (or
 ## Sources
 
 - `agent-teams-workforce:api-test-suite-builder`: finding the routes a service exposes from its OpenAPI specification and handlers, and the HTTP test patterns (auth and input-validation matrices) a smoke test draws from.
-- `agent-teams-workforce:python-coding`, `agent-teams-workforce:typescript-coding`, `agent-teams-workforce:software-engineering`: the test code, in the repository's language.
+- `agent-teams-workforce:python-coding`, `agent-teams-workforce:web-coding`, `agent-teams-workforce:software-engineering`: the test code, in the repository's language.
 - `agent-teams-workforce:graphrag-lookup` and GitNexus: which paths the change reaches.
 
 ## Operating Rules

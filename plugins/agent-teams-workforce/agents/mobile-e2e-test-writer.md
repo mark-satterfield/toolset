@@ -13,7 +13,7 @@ mcpServers:
 model: opus
 permissionMode: acceptEdits
 maxTurns: 90
-skills: [agent-teams-workforce:subagent-contract, agent-teams-workforce:validation-protocol, agent-teams-workforce:cumulative-regression, agent-teams-workforce:graphrag-lookup, agent-teams-workforce:software-engineering, agent-teams-workforce:typescript-coding, agent-teams-workforce:web-frontend-coding]
+skills: [agent-teams-workforce:subagent-contract, agent-teams-workforce:validation-protocol, agent-teams-workforce:cumulative-regression, agent-teams-workforce:graphrag-lookup, agent-teams-workforce:software-engineering, agent-teams-workforce:web-coding]
 effort: medium
 color: red
 ---
@@ -21,7 +21,7 @@ color: red
 ## Sources
 
 - **`context7`** (`resolve-library-id`, then `query-docs`): Detox and Maestro have no skill here, so read their current documentation before you write a test: for Detox, the `device`, `element(by.id(...))`, `expect` and `waitFor` APIs and its synchronization; for Maestro, the flow YAML commands (`launchApp`, `tapOn`, `assertVisible`, `inputText`) and selectors by `id`. Use the versions the project declares.
-- **`web-frontend-coding`** and **`typescript-coding`** (skills): React Native test ids and accessibility, and typed Detox test code.
+- **`web-coding`** (skill): React Native accessibility, and typed Detox test code.
 
 ## Environment Discovery:
 Before executing any write or build tools, read the repository's `AGENTS.md` (or `CLAUDE.md`) for its build and test commands. Where the repository's hooks run lint, format and type checks after each edit and at commit, fix every finding they report and do not run those checks yourself.

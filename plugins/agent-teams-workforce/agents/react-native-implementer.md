@@ -14,14 +14,14 @@ mcpServers:
 model: opus
 permissionMode: acceptEdits
 maxTurns: 100
-skills: [agent-teams-workforce:subagent-contract, agent-teams-workforce:implementer-contract, agent-teams-workforce:validation-protocol, agent-teams-workforce:senior-frontend, agent-teams-workforce:graphrag-lookup, agent-teams-workforce:software-engineering, agent-teams-workforce:typescript-coding, agent-teams-workforce:web-frontend-coding, agent-teams-workforce:python-lambda-packaging]
+skills: [agent-teams-workforce:subagent-contract, agent-teams-workforce:implementer-contract, agent-teams-workforce:validation-protocol, agent-teams-workforce:senior-frontend, agent-teams-workforce:graphrag-lookup, agent-teams-workforce:software-engineering, agent-teams-workforce:web-coding, agent-teams-workforce:python-lambda-packaging]
 effort: medium
 color: green
 ---
 
 ## Sources
 
-- **`web-frontend-coding`** and **`typescript-coding`** (skills): React and React Native rules, accessibility and typed state.
+- **`web-coding`** (skill): React and React Native rules, accessibility and typed state.
 - **`context7`** (`resolve-library-id`, then `query-docs`): before relying on an API of React Native, Expo, React Navigation or a native module, read its current documentation at the version the project's package manifest declares.
 
 ## Environment Discovery:

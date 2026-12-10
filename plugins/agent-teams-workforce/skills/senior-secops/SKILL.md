@@ -389,7 +389,7 @@ import DOMPurify from 'dompurify';
 const safeHTML = DOMPurify.sanitize(userInput);
 ```
 
-In React (Next.js and React Native front ends), render untrusted data as JSX text, which React escapes, and never pass it to `dangerouslySetInnerHTML` unsanitized (`web-frontend-coding`).
+In React (Next.js and React Native front ends), render untrusted data as JSX text, which React escapes, and never pass it to `dangerouslySetInnerHTML` unsanitized (`web-coding`).
 
 ### Authentication
 

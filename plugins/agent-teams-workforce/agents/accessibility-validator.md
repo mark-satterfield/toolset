@@ -10,7 +10,7 @@ disallowedTools: AskUserQuestion, Edit
 model: opus
 permissionMode: acceptEdits
 maxTurns: 90
-skills: [agent-teams-workforce:subagent-contract, agent-teams-workforce:validation-protocol, agent-teams-workforce:a11y-audit, agent-teams-workforce:senior-frontend, agent-teams-workforce:graphrag-lookup]
+skills: [agent-teams-workforce:subagent-contract, agent-teams-workforce:validation-protocol, agent-teams-workforce:a11y-audit, agent-teams-workforce:senior-frontend, agent-teams-workforce:web-coding, agent-teams-workforce:graphrag-lookup]
 effort: low
 isolation: worktree
 color: purple

@@ -22,7 +22,7 @@ The project's stack is decided in its solution strategy and architecture constra
 | Infrastructure | CDK in Python, through the project's shared CDK library where it has one; names from the naming command (`resource-naming`) |
 | Payments | The payment provider the project's architecture names (see `stripe-integration-expert` for Stripe) |
 
-Load `web-frontend-coding` and `typescript-coding` for front-end code and `python-coding` for service code.
+Load `web-coding` for front-end code and `python-coding` for service code.
 
 ---
 

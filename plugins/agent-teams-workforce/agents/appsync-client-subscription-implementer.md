@@ -15,7 +15,7 @@ mcpServers:
 model: opus
 permissionMode: acceptEdits
 maxTurns: 100
-skills: [agent-teams-workforce:subagent-contract, agent-teams-workforce:implementer-contract, agent-teams-workforce:validation-protocol, agent-teams-workforce:senior-frontend, agent-teams-workforce:graphrag-lookup, agent-teams-workforce:software-engineering, agent-teams-workforce:typescript-coding, agent-teams-workforce:web-frontend-coding, agent-teams-workforce:appsync-graphql, agent-teams-workforce:python-lambda-packaging]
+skills: [agent-teams-workforce:subagent-contract, agent-teams-workforce:implementer-contract, agent-teams-workforce:validation-protocol, agent-teams-workforce:senior-frontend, agent-teams-workforce:graphrag-lookup, agent-teams-workforce:software-engineering, agent-teams-workforce:web-coding, agent-teams-workforce:appsync-graphql, agent-teams-workforce:python-lambda-packaging]
 effort: medium
 color: green
 ---
@@ -24,7 +24,7 @@ color: green
 
 - **`aws-mcp`** (AWS documentation): the AppSync real-time protocol (the WebSocket endpoint, the connection and subscription messages, keep-alive, the authorization header of each mode) and subscription filtering, read before you rely on them. Search with `aws___search_documentation` and read the page with `aws___read_documentation`.
 - **`context7`** (`resolve-library-id`, then `query-docs`): before relying on an API of the GraphQL client library the project uses (for example AWS Amplify or Apollo Client), read its current documentation at the version the project's package manifest declares.
-- **`web-frontend-coding`** and **`typescript-coding`** (skills): effects that subscribe and clean up, and typed client state.
+- **`web-coding`** (skill): effects that subscribe and clean up, typed client state, and the lint, format and type rules the code passes.
 - **`appsync-graphql`** (skill): subscriptions, enhanced filtering and invalidation, and the real-time protocol as AppSync applies them.
 
 ## Environment Discovery:

@@ -15,7 +15,7 @@ These rules apply to every piece of CDK code an agent writes, changes or reviews
 against them.
 
 **Load the language skill too.** CDK code is also Python or TypeScript code: load `python-coding` for a Python app
-and `typescript-coding` for a TypeScript app, and follow both skills. This skill covers what is specific to CDK.
+and `web-coding` for a TypeScript app, and follow both skills. This skill covers what is specific to CDK.
 
 ## How to read this skill
 

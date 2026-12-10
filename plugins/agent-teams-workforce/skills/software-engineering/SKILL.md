@@ -1,6 +1,6 @@
 ---
 name: software-engineering
-description: The owner's language-neutral coding rules — read the task and every place the change must reach before writing, take the smallest complete change (skip what nobody asked for, reuse what the codebase already has, then the standard library, then an installed dependency, then the minimum code), finish every caller, test and fixture the change breaks, never cut validation, error handling, security or accessibility, leave the check the tier requires, and refactor through GitNexus without exception. Use whenever writing, editing, refactoring, reviewing or testing code in any language, together with that language's coding skill (python-coding, typescript-coding, shell-coding, cdk-coding, web-frontend-coding).
+description: The owner's language-neutral coding rules — read the task and every place the change must reach before writing, take the smallest complete change (skip what nobody asked for, reuse what the codebase already has, then the standard library, then an installed dependency, then the minimum code), finish every caller, test and fixture the change breaks, never cut validation, error handling, security or accessibility, leave the check the tier requires, and refactor through GitNexus without exception. Use whenever writing, editing, refactoring, reviewing or testing code in any language, together with that language's coding skill (python-coding, web-coding, shell-coding, cdk-coding).
 user-invocable: true
 ---
 
@@ -9,8 +9,8 @@ user-invocable: true
 These rules apply to every piece of code an agent writes, changes, refactors, reviews or tests, in any language. A
 reviewer judges a change against them.
 
-They hold for every language. The language's own coding skill (`python-coding`, `typescript-coding`, `shell-coding`,
-`cdk-coding`, `web-frontend-coding`) is loaded with this one and holds the rules specific to that language. Where a
+They hold for every language. The language's own coding skill (`python-coding`, `web-coding`, `shell-coding`,
+`cdk-coding`) is loaded with this one and holds the rules specific to that language. Where a
 language skill states a more specific rule on the same subject, follow the language skill. For example: a docstring or
 TSDoc comment the language skill requires is part of the code, not a comment this skill limits; parsing boundary data
 into a typed model, wrapping an untyped third-party API at the edge, or extracting a helper to keep complexity down is

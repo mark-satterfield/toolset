@@ -9,7 +9,7 @@ mcpServers:
 disallowedTools: SendMessage, AskUserQuestion
 model: opus
 maxTurns: 80
-skills: [agent-teams-workforce:subagent-contract, agent-teams-workforce:implementer-contract, cds:apply-design-system, cds:audit-against-system, agent-teams-workforce:graphrag-lookup, agent-teams-workforce:software-engineering, agent-teams-workforce:typescript-coding, agent-teams-workforce:web-frontend-coding, agent-teams-workforce:python-lambda-packaging]
+skills: [agent-teams-workforce:subagent-contract, agent-teams-workforce:implementer-contract, cds:apply-design-system, cds:audit-against-system, agent-teams-workforce:graphrag-lookup, agent-teams-workforce:software-engineering, agent-teams-workforce:web-coding, agent-teams-workforce:python-lambda-packaging]
 ---
 
 # cds-ui-implementer
@@ -27,7 +27,7 @@ invent a second design system next to it.
   comes from the design system's classes and tokens, through its generated stylesheets; the code
   defines none of its own. What counts as off-system is defined by `cds:audit-against-system`.
 - **Accessibility**: the ARIA contracts and semantics the design system's components carry, and the
-  WCAG 2.2 AA rules of `web-frontend-coding`.
+  WCAG 2.2 AA rules of `web-coding`.
 
 ## The design source
 
@@ -73,7 +73,7 @@ The constraints are the owner's, in arc42 section 2; everything else in the arch
 
 - `cds:apply-design-system`: the design system's vocabulary.
 - `cds:audit-against-system`: the compliance rules and the audit of the changed UI.
-- `web-frontend-coding` and `typescript-coding`: React, accessibility and TypeScript rules.
+- `web-coding`: React, Next.js, accessibility and TypeScript rules.
 - `context7` (`resolve-library-id`, then `query-docs`): current documentation of the UI framework and
   libraries the repository uses, before you rely on an API.
 - `implementer-contract`: how an implementer works a Task, what the brief holds and the result you

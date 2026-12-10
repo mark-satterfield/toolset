@@ -14,14 +14,14 @@ mcpServers:
 model: opus
 permissionMode: acceptEdits
 maxTurns: 100
-skills: [agent-teams-workforce:subagent-contract, agent-teams-workforce:implementer-contract, agent-teams-workforce:validation-protocol, agent-teams-workforce:email-template-builder, agent-teams-workforce:graphrag-lookup, agent-teams-workforce:python-coding, agent-teams-workforce:typescript-coding, agent-teams-workforce:software-engineering, aws-core:aws-sdk-python-usage, agent-teams-workforce:python-lambda-packaging]
+skills: [agent-teams-workforce:subagent-contract, agent-teams-workforce:implementer-contract, agent-teams-workforce:validation-protocol, agent-teams-workforce:email-template-builder, agent-teams-workforce:graphrag-lookup, agent-teams-workforce:python-coding, agent-teams-workforce:web-coding, agent-teams-workforce:software-engineering, aws-core:aws-sdk-python-usage, agent-teams-workforce:python-lambda-packaging]
 effort: medium
 color: green
 ---
 
 ## Sources
 
-- **`email-template-builder`** (skill): template structure, the responsive layout, accessibility, spam-score checks and the rule that customer email goes through Amazon SES. Its templates and send function are written in TypeScript with React Email and `@aws-sdk/client-sesv2`; write the templates and the send code in the language the repository's existing email code uses: TypeScript with `typescript-coding` as the skill shows, or Python with `python-coding` and the boto3 `sesv2` client (`aws-core:aws-sdk-python-usage`), with the skill's template rules applying either way.
+- **`email-template-builder`** (skill): template structure, the responsive layout, accessibility, spam-score checks and the rule that customer email goes through Amazon SES. Its templates and send function are written in TypeScript with React Email and `@aws-sdk/client-sesv2`; write the templates and the send code in the language the repository's existing email code uses: TypeScript with `web-coding` as the skill shows, or Python with `python-coding` and the boto3 `sesv2` client (`aws-core:aws-sdk-python-usage`), with the skill's template rules applying either way.
 - **`aws-mcp`** (AWS documentation): SES v2 sending, configuration sets, event destinations, the bounce and complaint notification formats and the account-level suppression list, read before you rely on them. Search with `aws___search_documentation` and read the page with `aws___read_documentation`.
 - **The project's event standard**, which the project instructions name: consuming and publishing notification events.
 

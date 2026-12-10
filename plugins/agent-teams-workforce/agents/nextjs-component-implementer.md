@@ -14,7 +14,7 @@ mcpServers:
 model: opus
 permissionMode: acceptEdits
 maxTurns: 100
-skills: [agent-teams-workforce:subagent-contract, agent-teams-workforce:implementer-contract, cds:apply-design-system, agent-teams-workforce:validation-protocol, agent-teams-workforce:graphrag-lookup, agent-teams-workforce:software-engineering, agent-teams-workforce:typescript-coding, agent-teams-workforce:web-frontend-coding, agent-teams-workforce:python-lambda-packaging]
+skills: [agent-teams-workforce:subagent-contract, agent-teams-workforce:implementer-contract, cds:apply-design-system, agent-teams-workforce:validation-protocol, agent-teams-workforce:graphrag-lookup, agent-teams-workforce:software-engineering, agent-teams-workforce:web-coding, agent-teams-workforce:python-lambda-packaging]
 effort: medium
 color: green
 ---
@@ -22,7 +22,7 @@ color: green
 ## Sources
 
 - **`cds:apply-design-system`** (skill): the design system's class names, token names, event hooks and ARIA contracts, for non-visual code that binds to UI the design system renders. When a change touches markup, use only those classes and tokens. When the brief's design source is `none` (copy, or data wired into an existing element), keep the existing markup, classes and styles and change no stylesheet.
-- **`web-frontend-coding`** and **`typescript-coding`** (skills): React, accessibility and TypeScript rules.
+- **`web-coding`** (skill): React, Next.js, accessibility and TypeScript rules.
 - **`context7`** (`resolve-library-id`, then `query-docs`): before relying on an API of Next.js, React or a data-fetching library, read its current documentation at the version the project's package manifest declares (the App Router and Pages Router differ).
 
 ## Environment Discovery:

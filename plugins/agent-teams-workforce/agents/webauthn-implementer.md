@@ -16,7 +16,7 @@ mcpServers:
 model: opus
 permissionMode: acceptEdits
 maxTurns: 100
-skills: [agent-teams-workforce:subagent-contract, agent-teams-workforce:implementer-contract, agent-teams-workforce:validation-protocol, agent-teams-workforce:graphrag-lookup, agent-teams-workforce:software-engineering, aws-core:aws-auth, agent-teams-workforce:typescript-coding, agent-teams-workforce:web-frontend-coding, agent-teams-workforce:python-lambda-packaging]
+skills: [agent-teams-workforce:subagent-contract, agent-teams-workforce:implementer-contract, agent-teams-workforce:validation-protocol, agent-teams-workforce:graphrag-lookup, agent-teams-workforce:software-engineering, aws-core:aws-auth, agent-teams-workforce:web-coding, agent-teams-workforce:python-lambda-packaging]
 effort: medium
 color: green
 ---
@@ -26,7 +26,7 @@ color: green
 - **`aws-core:aws-auth`** (skill): Cognito user pools, sign-in flows and the client libraries that call them.
 - **`aws-mcp`** (AWS documentation): Cognito passkey (WebAuthn) sign-in, read before you rely on it: the user pool's WebAuthn configuration and relying-party id, the passkey registration operations (`StartWebAuthnRegistration`, `CompleteWebAuthnRegistration`) and the `WEB_AUTHN` challenge of choice-based sign-in. Search with `aws___search_documentation` and read the page with `aws___read_documentation`.
 - **`context7`** (`resolve-library-id`, then `query-docs`): the Web Authentication API (`navigator.credentials.create` and `get`, `PublicKeyCredential` JSON encoding) and the client library the project uses (for example AWS Amplify), at the version the project's package manifest declares.
-- **`web-frontend-coding`** and **`typescript-coding`** (skills): browser-side code, accessibility and typed state.
+- **`web-coding`** (skill): browser-side code, accessibility and typed state.
 
 Cite what you relied on in your output, next to the claim it supports: the documentation URL or the skill name.
 

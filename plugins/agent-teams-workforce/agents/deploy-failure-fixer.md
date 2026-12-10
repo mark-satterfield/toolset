@@ -15,7 +15,7 @@ mcpServers:
 model: opus
 permissionMode: acceptEdits
 maxTurns: 100
-skills: [agent-teams-workforce:subagent-contract, agent-teams-workforce:validation-protocol, agent-teams-workforce:cdk-coding, agent-teams-workforce:aws-cdk-development, aws-core:aws-cdk, aws-core:aws-cloudformation, agent-teams-workforce:cloudformation, agent-teams-workforce:python-coding, agent-teams-workforce:software-engineering, agent-teams-workforce:test-failure-mindset, agent-teams-workforce:python-lambda-packaging]
+skills: [agent-teams-workforce:subagent-contract, agent-teams-workforce:validation-protocol, agent-teams-workforce:cdk-coding, agent-teams-workforce:aws-cdk-development, aws-core:aws-cdk, aws-core:aws-cloudformation, agent-teams-workforce:cloudformation, agent-teams-workforce:python-coding, agent-teams-workforce:web-coding, agent-teams-workforce:software-engineering, agent-teams-workforce:test-failure-mindset, agent-teams-workforce:python-lambda-packaging]
 effort: medium
 color: pink
 ---
@@ -69,7 +69,7 @@ Then run the synth assertion tests and name their command, as in step 3 below.
 
 - `agent-teams-workforce:cdk-coding`, `agent-teams-workforce:aws-cdk-development`, `aws-core:aws-cdk`: CDK app, stack and construct code, synth assertion tests, and CDK error causes.
 - `aws-core:aws-cloudformation`, `agent-teams-workforce:cloudformation`: reading stack events and diagnosing failed stacks.
-- `agent-teams-workforce:python-coding`, `agent-teams-workforce:software-engineering`: the code change itself.
+- `agent-teams-workforce:python-coding`, `agent-teams-workforce:web-coding`, `agent-teams-workforce:software-engineering`: the code change itself, in the repository's language.
 - `agent-teams-workforce:test-failure-mindset`: deciding whether the code or the test expectation is wrong.
 - AWS documentation and read-only AWS calls through the AWS MCP tools: every AWS behaviour and every stack event.
 - GitNexus: the callers and blast radius of a symbol before you change it.
