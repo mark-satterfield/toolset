@@ -472,15 +472,33 @@ def _render_driver(lines: list[str], schema: Schema) -> None:
             if member.kind == "attribute":
                 lines.extend((f"    {member.name}: {member.python}", f'    """{_summary(member.doc, where)}"""', ""))
                 continue
-            params: str = "".join(f", {name}: {annotation}" for name, annotation in member.params)
             lines.extend((
-                f"    def {member.name}(self{params}) -> {member.python}:",
+                *_signature(member),
                 f'        """{_summary(member.doc, where)}"""',
                 "        ...",
                 "",
             ))
         while not lines[-1]:
             lines.pop()
+
+
+def _signature(member: Member) -> list[str]:
+    """Render a protocol method's signature, one parameter per line when it does not fit on one.
+
+    Returns:
+        The signature's lines.
+
+    """
+    params: str = "".join(f", {name}: {annotation}" for name, annotation in member.params)
+    single: str = f"    def {member.name}(self{params}) -> {member.python}:"
+    if len(single) <= _LINE_WIDTH:
+        return [single]
+    return [
+        f"    def {member.name}(",
+        "        self,",
+        *(f"        {name}: {annotation}," for name, annotation in member.params),
+        f"    ) -> {member.python}:",
+    ]
 
 
 def _render_records(lines: list[str], schema: Schema) -> None:

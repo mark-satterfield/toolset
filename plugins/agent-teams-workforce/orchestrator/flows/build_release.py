@@ -524,7 +524,9 @@ def checks(run: StepRun) -> Completion:
         return missing
     folder: Path = run.context.work / "build" / str(run.step["id"])
     failure: dict[str, JsonValue] | None = tested(run, workspace.tree, commands_of(run, workspace.tree)[1], folder)
-    ran: build_checks.Checks | None = build_checks.run_checks(run, "release-checks") if failure is None else None
+    ran: build_checks.Checks | None = (
+        build_checks.run_checks(run, build_checks.RELEASE_STAGE) if failure is None else None
+    )
     failed: dict[str, JsonValue] | None = failure if ran is None else ran.failure
     if failed is not None:
         return _correct_once(run, failed)

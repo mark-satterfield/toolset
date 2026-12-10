@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
 #: SHA-256 of the schema text this module was generated from.
-SCHEMA_SHA256: Final[str] = "d7a9e3291aefe0651d1045b3120e4f38eecf04588e11883cb6184fade7edd3dd"
+SCHEMA_SHA256: Final[str] = "e9fefe1fa432eaa5477dc7a1e3a529c7522066eb72feadc334aaa5fa254c727a"
 #: The schema this module was generated from.
 SCHEMA_PATH: Final[Path] = Path(__file__).resolve().parent.parent / "schemas" / "driver-surface.schema.json"
 
@@ -221,17 +221,19 @@ WALL_PROBE_STATUSES: Final[tuple[WallProbeStatus, ...]] = (
 # Driver modules.
 #: Path parts of the driver directory under ATW_CONTROL_REPO.
 DRIVER_DIR_PARTS: Final[tuple[str, ...]] = ("ops", "sdlc-automation")
-type DriverModule = Literal["headlessenv", "fablewall", "breaker", "childproc"]
+type DriverModule = Literal["headlessenv", "fablewall", "breaker", "childproc", "storydeploy"]
 HEADLESSENV_MODULE: Final[DriverModule] = "headlessenv"
 FABLEWALL_MODULE: Final[DriverModule] = "fablewall"
 BREAKER_MODULE: Final[DriverModule] = "breaker"
 CHILDPROC_MODULE: Final[DriverModule] = "childproc"
+STORYDEPLOY_MODULE: Final[DriverModule] = "storydeploy"
 #: Driver module -> the attributes the plugin reads from it.
 DRIVER_MODULES: Final[Mapping[DriverModule, tuple[str, ...]]] = MappingProxyType({
     HEADLESSENV_MODULE: ("DENIED_TOOLS", "child_env"),
     FABLEWALL_MODULE: ("is_refusal", "reset_of"),
     BREAKER_MODULE: ("exhausted_reset",),
     CHILDPROC_MODULE: ("TERMINATE_GRACE",),
+    STORYDEPLOY_MODULE: ("build_parameter_wait",),
 })
 
 
@@ -275,6 +277,21 @@ class ChildProcess(Protocol):
 
     TERMINATE_GRACE: float
     """Seconds a terminated child is given before it is killed."""
+
+
+@runtime_checkable
+class StoryDeploy(Protocol):
+    """Driver storydeploy module surface consumed by the build's SSM check."""
+
+    def build_parameter_wait(
+        self,
+        tree: Path,
+        repository: str,
+        assembly: Path | None,
+        commands: list[str],
+    ) -> Mapping[str, object] | None:
+        """Name the SSM parameters a Task's build waits for, or None when it waits for none."""
+        ...
 
 
 class DriverEnvironment(TypedDict):

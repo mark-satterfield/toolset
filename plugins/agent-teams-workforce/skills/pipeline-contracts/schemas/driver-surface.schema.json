@@ -44,6 +44,15 @@
         "members": [
           {"name": "TERMINATE_GRACE", "kind": "attribute", "python": "float", "doc": "Seconds a terminated child is given before it is killed."}
         ]
+      },
+      {
+        "module": "storydeploy",
+        "constant": "STORYDEPLOY_MODULE",
+        "protocol": "StoryDeploy",
+        "doc": "Driver storydeploy module surface consumed by the build's SSM check.",
+        "members": [
+          {"name": "build_parameter_wait", "kind": "method", "params": [["tree", "Path"], ["repository", "str"], ["assembly", "Path | None"], ["commands", "list[str]"]], "returns": "Mapping[str, object] | None", "doc": "Name the SSM parameters a Task's build waits for, or None when it waits for none."}
+        ]
       }
     ]
   },

@@ -340,7 +340,8 @@ def _check_routed(run: StepRun, suite: dict[str, JsonValue], check_again: str, a
 
     Findings the implementers or the refactoring reported as forced by the specification go to
     ``build:hook-spec`` (:func:`_spec_conflicts`); a failing lint or hooks check goes to the lint
-    finding fixer's rounds (``build_lint_fix.route``).
+    finding fixer's rounds (``build_lint_fix.route``); a synth or template check that ran and failed
+    goes to the CDK implementer (:func:`_assembly_routed`).
 
     Args:
         run: The step that ran the check.
@@ -357,7 +358,30 @@ def _check_routed(run: StepRun, suite: dict[str, JsonValue], check_again: str, a
         return conflicts
     if suite.get("check") in build_checks.LINT_KINDS:
         return build_lint_fix.route(run, suite, check_again, GREEN_REVIEWED)
-    return None
+    return _assembly_routed(run, suite)
+
+
+def _assembly_routed(run: StepRun, suite: dict[str, JsonValue]) -> Completion | None:
+    """Send a synth or template check that ran and failed straight to the CDK implementer.
+
+    The deploy fails on it whoever wrote the failing code, so it is the Task's own work: never
+    upstream, never the environment and never a correction record. ``StepError`` propagates from
+    :func:`_spend` when this dispatch's correction rounds are spent.
+
+    Returns:
+        The implementation lead's selection (:func:`_check_selection`); None for any other check, and
+        for one whose checker could not run (an exit status other than 1), which the suite judge routes.
+
+    """
+    if suite.get("check") not in build_checks.ASSEMBLY_KINDS:
+        return None
+    output: str = build_findings.output_of(Path(check_type(suite["evidence"], str)))
+    status: int = build_findings.exit_status(check_type(suite["exitCode"], int), output)
+    if status != build_findings.FINDINGS_EXIT:
+        return None
+    if _count(run, "build:green-check", "greenRun") >= build_rounds():
+        _spend(check_type(run.step["script"], str), suite)
+    return _check_selection(run, suite)
 
 
 def _judgment_instruction(suite: dict[str, JsonValue]) -> str:
@@ -378,11 +402,19 @@ def _judgment_instruction(suite: dict[str, JsonValue]) -> str:
             f"{suite.get('missingEntryPoints')}). The entry point is this Task's own work, never a carried tooling "
             "finding and never upstream: route it to implementation"
         )
+    if check in build_checks.ASSEMBLY_KINDS:
+        return (
+            f"The whole suite passes, but the {check} check `{suite['command']}` of the repository's CDK app could "
+            f"not run (exit {suite['exitCode']}, evidence {suite['evidence']}). A failure of the app's own code, "
+            "whoever wrote it, is this Task's own work: route it to implementation. Choose environment recovery "
+            "only when the evidence shows the checker itself could not start (a missing program, credentials or "
+            "account access); never upstream readiness"
+        )
     return (
         f"The whole suite passes, but the repository's deterministic {check} check `{suite['command']}` exited "
         f"{suite['exitCode']} (evidence {suite['evidence']}); a failing deterministic check is never a pass and "
-        "never a carried tooling finding. Judge whether it needs test repair, product correction (for a CDK synth "
-        "or cdk-nag failure, the infrastructure code), upstream readiness or environment recovery"
+        "never a carried tooling finding. Judge whether it needs test repair, product correction (for a cdk-nag "
+        "failure, the infrastructure code), upstream readiness or environment recovery"
     )
 
 
@@ -1730,9 +1762,9 @@ def _check_selection(run: StepRun, failed: dict[str, JsonValue]) -> Completion:
         OutputContract(CONTRACTS / "build-selection.schema.json", "implementationSelection"),
         f"The whole suite passes but the deterministic {failed['check']} check `{failed['command']}` fails "
         f"(evidence {failed['evidence']}). Select the implementation specialists that own its correction, in "
-        "build order: for a CDK synth or cdk-nag failure the CDK implementer (cdk-stack-author, or the CDK "
-        "specialist of the failing construct); for a lint, format or type finding the specialist of the code it "
-        "names. It is never a carried tooling finding",
+        "build order: for a CDK synth, template check or cdk-nag failure the CDK implementer (cdk-stack-author, or "
+        "the CDK specialist of the failing construct), even when the failing code predates this Task; for a lint, "
+        "format or type finding the specialist of the code it names. It is never a carried tooling finding",
         followups=(
             _new(
                 "build:plan-code",

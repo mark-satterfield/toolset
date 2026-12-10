@@ -207,16 +207,37 @@ commit hooks on the Task's changed product paths (`pre-commit run --files <paths
 planned when the repository has a `.pre-commit-config.yaml` unchanged against `HEAD` and the Task has
 product paths that exist; a run whose failed hooks only changed the files they checked runs once more), a
 `task --dry <entry point>` of every delivery entry point the repository's type requires ("Delivery
-entry points" below), and for an infrastructure Task a real
+entry points" below), and, for every Task whatever its type or labels, a real
 `cdk synth --profile $ATW_DEPLOY_ENV --context env=$ATW_DEPLOY_ENV --quiet --output <scratch>` of
 every CDK app the repository declares (the environment's name is also the AWS profile, so the
 check never depends on an inherited `AWS_PROFILE`) (`.code-checks/checks.json` `cdk_apps`, else `cdk.json`),
 each followed by the repository's own `.code-checks/template_check.py` on that synth's output (check kind
-`template-check`: exit 1 for findings, 3 when it could not run). A `.code-checks/checks.json` that cannot be
+`template-check`: exit 1 for findings, 3 when it could not run). Any change can alter what an app
+synthesizes, and a defect already on develop that the Task did not write fails the deploy all the same,
+so the build finds it before the deploy does. A `.code-checks/checks.json` that cannot be
 read records a `tooling-finding` (below) and falls back to `cdk.json`. With
-`ATW_DEPLOY_ENV` unset an infrastructure Task's synth check fails with the handback contract's
+`ATW_DEPLOY_ENV` unset the synth check of a repository with a CDK app fails with the handback contract's
 lane-wide cause (`LANE_WIDE_CAUSE`); the build never guesses an environment, and the driver stops the
-build lane until the supervisor restarts, since every infrastructure Task meets the same unset variable. Every failing check's output is parsed into findings (`orchestrator/flows/build_findings.py`:
+build lane until the supervisor restarts, since every such Task meets the same unset variable.
+
+When every check passes, the build runs the Story deploy's SSM check (`build_checks.parameter_wait`,
+through the driver surface's `storydeploy.build_parameter_wait`, the same code as the deploy's `ssm`
+step; a release's checks skip it, because a release deploys nothing). Its reads are the deploy's: the
+SSM parameters the stacks of the root CDK app read, from the assembly this synth check wrote, or, for a
+repository with no root CDK app, those the dry run of its `deploy` task names literally. A parameter
+AWS dev lacks that another repository's stack publishes (the matrix), while no deploy of any of its
+producers is due, means the Task waits for the producer: `build_waits.parameters_held` hands it back
+`stopped-until-changed` with `holdInputs` whose `parameters` name the parameters, their producers and
+their state (`storydeploy.parameter_wait_state`), no failure and no correction record. The driver
+(`buildstop.py`) reads that state at most every 300 s and ends the hold when it changes: AWS dev holds
+one of the parameters, a producer's develop branch on GitHub moves, or a Story of a producer deploys
+(its deployed commits change); every supervisor start also releases it. A producer whose deploy is due
+(never deployed as a producer, or its develop or deployed commits changed since) is not waited for:
+only the Story deploy's SSM check deploys producers, so waiting for it here would never end. A parameter
+no other repository publishes is left to the deploy's SSM check, which records its correction. An SSM
+check that cannot read AWS dev, the matrix or a producer's develop fails the step.
+
+Every failing check's output is parsed into findings (`orchestrator/flows/build_findings.py`:
 hook or check, file, line, rule, message, for the Ruff, mypy, tsc, ESLint, ShellCheck, cdk-nag, `cfn-lint`,
 formatter and large-file formats, and each other reported line as a finding with no rule), written whole to
 the step's findings file, and its result names that file (`findings`) and whether the checker could not
@@ -238,16 +259,21 @@ the check again. A later failure plans `build:hook-spec` when the fixer reported
 round (after an implementation-lead selection when it reported `behaviorChanges`) while each round leaves
 fewer distinct findings than the round before (the line number left out), within `build_rounds()`; else a
 `check-rejected` finding listing every remaining finding and the Task held until its worktree changes. Any
-other failing check stands in for the suite as the failing result: it goes to
+failing synth or template check whose checker ran (exit status 1, `build_checks.ASSEMBLY_KINDS`) needs no
+judgment either: it is the Task's own work even when the failing code predates the Task, so it goes
+straight to the implementation lead's selection of the CDK implementer (`_assembly_routed` in
+`task_to_deploy.py`), never upstream, never the environment and never a correction record; one whose
+checker could not run goes to the suite judge, which routes a failure of the app's own code to
+implementation. Any other failing check stands in for the suite as the failing result: it goes to
 the suite judge and, routed to implementation, to the implementation lead, which selects the
-specialist that owns it (the CDK implementer for a synth or cdk-nag failure); each selected
+specialist that owns it (the CDK implementer for a synth, template check or cdk-nag failure); each selected
 implementer is given the check's command, evidence and findings file (`failedCheck`), and a failing
 delivery entry point's work is given its dry run's output. Then the suite and the checks run again,
 within the build correction allowance. When the allowance is spent the Task
 is held and not committed, as for a failing suite. A failing deterministic check is never carried
 as a tooling or contract review finding; only findings whose correction lies outside the build
-are carried. Checks that passed on a content tree are recorded and reused while the tree, the
-environment and the infrastructure classification are unchanged. The
+are carried. Checks that passed on a content tree, with its SSM check, are recorded and reused while the
+tree, the environment and the delivery entry points are unchanged. The
 acceptance criteria's tests are proved by the regression verification, a script, before the
 commit; `acceptance-criteria-coverage-assessor` judges only a failing suite. The test writers
 review the tests of the components the Task changes (the policy's `affectedComponents`), not the
