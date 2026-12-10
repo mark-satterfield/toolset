@@ -1,6 +1,6 @@
 ---
 name: cdk-coding
-description: How to write AWS CDK apps, stacks and constructs (Python or TypeScript) that pass the cdk-nag AwsSolutions and Serverless packs and the language checks the first time — app, stack and construct structure, typed props, L2 constructs over L1, least privilege through grants and scoped statements, encryption, TLS, logging, tracing, dead-letter handling and retention on by default, acknowledging an accepted finding with the cdk-nag 3 Validations API, deterministic synthesis, deploy-time references between stacks, and assertion tests. Use whenever writing, editing, refactoring, reviewing or testing CDK infrastructure code, together with the coding skill of the language the app is written in.
+description: How to write AWS CDK apps, stacks and constructs (Python or TypeScript) that pass the cdk-nag AwsSolutions and Serverless packs and the language checks the first time — app, stack and construct structure, typed props, L2 constructs over L1, least privilege through grants and scoped statements, encryption, TLS, logging, tracing, dead-letter handling and retention on by default, acknowledging an accepted finding with the cdk-nag 3 Validations API, deterministic synthesis, deploy-time references between stacks, the template rules AWS enforces only at deploy (EC2 security group text, cfn-lint errors), and assertion tests. Use whenever writing, editing, refactoring, reviewing or testing CDK infrastructure code, together with the coding skill of the language the app is written in.
 user-invocable: true
 ---
 
@@ -39,6 +39,7 @@ and `web-coding` for a TypeScript app, and follow both skills. This skill covers
 | `NagSuppressions.add_resource_suppressions(...)` | `Validations.of(construct).acknowledge(Acknowledgment(...))` per finding | Acknowledging a finding |
 | A boto3 call, `from_lookup` or `os.environ` branch inside a stack | Values passed in as props, or resolved at deploy time | Deterministic synthesis |
 | `CfnOutput(export_name=...)` with `Fn.import_value` in another stack | An SSM parameter written by the producer and read by the consumer | Values shared between stacks |
+| An apostrophe or quotation mark in a security group or rule description | Only `a-zA-Z0-9. _-:/()#,@[]+=&;{}!$*`, at most 255 characters | Template rules AWS enforces at deploy |
 
 ## Structure
 
@@ -56,8 +57,11 @@ and `web-coding` for a TypeScript app, and follow both skills. This skill covers
   means a new, empty one. Choose ids that name the thing (`"OrdersTable"`, not `"Table1"`), and never change the id of a
   deployed stateful resource without a migration plan.
 - Give each construct and stack its configuration as typed props, never through module globals or environment reads
-  inside the construct. In Python, a frozen dataclass or keyword-only typed parameters; in TypeScript, a
-  `readonly` props interface named `<Construct>Props`.
+  inside the construct. In Python, a frozen dataclass props object whenever the parameters would exceed the
+  repository's `lint.pylint.max-args` (keyword-only parameters count toward it); keyword-only typed parameters below
+  that limit. In TypeScript, a `readonly` props interface named `<Construct>Props`. The reason: the lint check counts
+  every parameter of `__init__`, keyword-only ones included, so a long keyword-only list is refused (PLR0913) where
+  one props object is not.
 
   Instead of:
 
@@ -316,6 +320,33 @@ to successful AWS CDK deployments").
   `CDK_DEFAULT_ACCOUNT` and `CDK_DEFAULT_REGION`, which the CDK CLI sets from the profile it deploys with), never
   from a literal in the code.
 
+## Template rules AWS enforces at deploy
+
+Some values pass synthesis and cdk-nag and are refused only when CloudFormation creates the resource, which rolls
+the stack back. Write them in the form AWS accepts.
+
+- EC2 security group text: the description of a security group (`description=`) and of each of its ingress and
+  egress rules (`add_ingress_rule(..., description=...)`, `add_egress_rule(..., description=...)`,
+  `connections.allow_from(..., description)`) is at most 255 characters and uses only the characters
+  `a-zA-Z0-9. _-:/()#,@[]+=&;{}!$*` (letters, digits, spaces and that punctuation). A rule that references another
+  security group also leaves out `&`. An apostrophe, a quotation mark, a long dash or any other character outside
+  that set fails the deploy.
+
+  Instead of:
+
+  ```python
+  database_security_group.add_ingress_rule(peer, ec2.Port.tcp(5432), "Allow the API's handlers to reach Postgres")
+  ```
+
+  Write:
+
+  ```python
+  database_security_group.add_ingress_rule(peer, ec2.Port.tcp(5432), "Allow the API handlers to reach Postgres")
+  ```
+
+- cfn-lint reports no error on any synthesized template. An Error-level cfn-lint finding names a template that
+  CloudFormation rejects or deploys wrong; fix it in the construct that produces the resource.
+
 ## Values shared between stacks
 
 - Pass a value between stacks through an SSM parameter: the producing stack writes it
@@ -340,5 +371,6 @@ to successful AWS CDK deployments").
 
 Where the repository's hooks synthesize the app with the cdk-nag AwsSolutions and Serverless packs after each edit
 and at commit, every finding they report is fixed in the construct (or acknowledged as this skill describes) before
-the work is finished; do not add cdk-nag to the app or run it yourself. Where no hook runs it, synthesize the app with
+the work is finished; do not add cdk-nag to the app or run it yourself. The same synth also checks every template
+against the rules of "Template rules AWS enforces at deploy", and each of those findings is fixed the same way. Where no hook runs it, synthesize the app with
 those packs before finishing. The target is that the hook reports nothing, because the code above was written to pass.
