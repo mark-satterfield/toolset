@@ -69,7 +69,7 @@ STALLED: Final = "fix-stalled"
 INTEGRATE: Final = "integrate"
 """The failed step that puts the integration branch and other Stories' deployed work into the branch."""
 DEPLOYED_TESTS: Final = "deployed-tests"
-"""The failed step whose deployed regression runs failed against a deploy that succeeded."""
+"""The failed step whose deployment validation tests (``task test:deployment``) failed after a deploy succeeded."""
 CHANGED: Final = "changed"
 RERUN: Final = "rerun"
 DESIGN: Final = "design"
@@ -90,9 +90,11 @@ RESOLVE: Final = (
     "uncommitted changes, complete them so they can be committed. Do not stage, commit, abort, reset or stash. "
 )
 TESTED: Final = (
-    "The deploy succeeded; the deployed runs below failed against AWS dev. Read the deployed.json the output "
-    "names as its evidence. Fix the code or, where the test is wrong, the test. Your testCommand runs the unit "
-    "tests of the code you changed; the redeploy reruns the deployed runs. "
+    "The deploy succeeded; the repository's deployment validation tests (`task test:deployment`) failed against "
+    "AWS dev, or its Taskfile declares no such task. Read the deployed.json the output names as its evidence. Fix "
+    "the code or, where the test is wrong, the test; where the task is missing, add it with the deployment "
+    "validation tests it runs. Your testCommand runs the unit tests of the code you changed; the redeploy runs "
+    "`task test:deployment` again. "
 )
 ADDRESS: Final = (
     "resourceFailures lists each resource CloudFormation failed, with its reason, from the stack events: "

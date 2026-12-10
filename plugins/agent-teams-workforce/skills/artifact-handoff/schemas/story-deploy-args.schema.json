@@ -16,7 +16,7 @@
       ]
     },
     "FailureStep": {
-      "description": "The deploy step that failed; deployed-tests is the verify step's deployed regression runs, which failed against a deploy that succeeded.",
+      "description": "The deploy step that failed; deployed-tests is the verify step's deployment validation tests (task test:deployment), which failed against a deploy that succeeded, or whose task the repository does not declare.",
       "type": "string",
       "enum": [
         "integrate",

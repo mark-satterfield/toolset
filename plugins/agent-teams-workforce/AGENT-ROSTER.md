@@ -233,12 +233,12 @@ No workflow starts these agents; they remain for a spec written well before its 
 
 ## Test Design
 
-`tdd-red` starts the writers its contract's surfaces call for (`tdd-unit-test-generator` always). The other agents here are available to a caller that chooses them.
+`tdd-red` starts the writers its contract's surfaces call for (`tdd-unit-test-generator` always). The other agents here are available to a caller that chooses them. A Task's build selects only the writers of unit tests that mock everything outside the repository (`tdd-unit-test-generator`, `consumer-driven-contract-test-writer`, `data-pipeline-test-writer`, `ml-evaluation-tester`, `security-test-case-designer`) and `smoke-test-author` for deployment validation tests; the others write tests that need deployed resources, other repositories or a running environment, for the project's system test repository.
 
 | Agent | Category | Purpose |
 | --- | --- | --- |
 | test-design-lead | orchestrate | Routes spec acceptance criteria to test writers, confirms Red (every new test fails), and assembles the Red readiness packet. |
-| tdd-unit-test-generator | test | Writes failing unit tests, including cdk synth assertion tests of CDK stacks, from acceptance criteria before the implementation exists and confirms each fails for the intended reason; and, in update mode, rules on every existing test of any kind an implementer names (update, delete or keep, citing the contract) and applies the ruling. Python and TypeScript, back end, front end and CDK. |
+| tdd-unit-test-generator | test | Writes failing unit tests, including cdk synth assertion tests of CDK stacks, from acceptance criteria before the implementation exists and confirms each fails for the intended reason; and, in update mode, rules on every existing test of any kind an implementer names (update, delete or keep, citing the contract) and applies the ruling; and brings a repository's whole unit-test coverage up to the build's gate. Python, TypeScript, Swift (iOS) and Kotlin (Android): back end, front end, mobile and CDK. |
 | consumer-driven-contract-test-writer | test | Writes failing consumer-driven contract tests from the spec's API and event contracts. |
 | security-test-case-designer | test | Designs failing security test cases from the threat model: abuse cases, negative paths, authorization matrices. |
 | aws-integration-test-writer | test | Writes failing integration tests covering the event delivery path the effective architecture describes, hop by hop. |
@@ -354,7 +354,7 @@ The `deploy` workflow starts `smoke-test-author` and then `dev-deployer`. A Stor
 | Agent | Category | Purpose |
 | --- | --- | --- |
 | deployment-lead | orchestrate | Routes the feature deployment sequence, validates preconditions per step, and assembles the deployment evidence packet. |
-| smoke-test-author | test | Writes, before the deploy, the smoke tests that verify a change's critical paths against the endpoints of a deployment, parameterized by environment variables so the deploy session can run them against AWS dev once it has deployed. Never deploys and never runs them against a deployment. |
+| smoke-test-author | test | Writes, in the build, a repository's deployment validation tests, with no mocks, and the `test:deployment` task that runs them; the Story deploy runs them against AWS dev after every deployment. Never deploys and never runs them against a deployment. |
 | dev-deployer | execute | Deploys one repository to AWS dev by the mechanism the repository deploys by (cdk deploy of the affected stacks, or the repository's own deploy path such as a static-site build, S3 sync and CloudFront invalidation), then runs its smoke tests or names the one command that runs them. Never deploys to any other environment and never writes code. |
 | deploy-failure-fixer | execute | Diagnoses a failed integration of deployed work, cdk synth, cdk deploy to AWS dev or stack verification from its output and the CloudFormation stack events, resolves the conflict or fixes the CDK (or whatever else the deploy needs) in the Story's worktree, runs the repository's synth assertion tests, corrects a test the fix proves wrong, and names the command that runs them. Never deploys, commits or publishes. |
 | worktree-lander | execute | Lands the work in a git worktree: commits every change through the repository's hooks (fixing every finding they report, never bypassing them), and when asked pushes the branch and opens its pull request with the project's PR command. Never pushes to the default branch and never merges. |
@@ -381,15 +381,6 @@ The `deploy` workflow starts `smoke-test-author` and then `dev-deployer`. A Stor
 | developer-documentation-writer | execute | Updates a repository's internal and technical documents so they match the shipped code: developer guides, design and implementation notes, module and service documentation, configuration references and contributing guides. Not READMEs, changelogs, API reference documents, user guides or specification files. |
 | documentation-accuracy-reviewer | test | Reviews the documents a documentation writer updated for a change against the behaviour the change ships, claim by claim, and reports each inaccurate claim and each uncovered behaviour with cited evidence. Read-only; never fixes. |
 | filing-clerk | execute | The documentation filing clerk for the project's documentation vault. Hand it a fact, decision, definition, or note and it (1) searches the project's Obsidian vault — fast, from several angles — to see whether it is already documented, (2) hunts for any single-source-of-truth violation (an unmarked duplicate of something canonical), (3) if the fact is genuinely new, decides the one correct home and files it there with proper classification frontmatter, and (4) reports what it did and any conflicts for the owner to adjudicate. Use PROACTIVELY whenever the owner says things like "if we don't have it already, note that…", "file this", "document that…", "make sure it's written down somewhere", "capture this", "record that we decided…", "add … to arc42 / the glossary / the docs", or offloads a fact so the owner won't forget it. Examples: "note in arc42 somewhere that we use Amazon Bedrock AgentCore and the Strands Agents SDK for our agent" → clerk checks the SAD, files under §4 Solution Strategy if absent; "define 'aging authority' in the glossary if it isn't there" → clerk searches, adds a glossary term; "record that student verification uses SheerID" → clerk finds the right tech/spec doc and files it. |
-
-## Cumulative Regression Assurance
-
-These belong to release regression testing, not to the build: the build pipeline starts neither of them.
-
-| Agent | Category | Purpose |
-| --- | --- | --- |
-| regression-impact-assessor | plan | Belongs to release, not build; the build pipeline does not start it. Maps the components a Task changes to every current requirement they can affect, across all PRDs and the repositories that consume them, and to the unit, contract, integration and nonfunctional test layers each requires — before Red as the regression scope, after Red as the final mapping to actual test IDs and to the repository's test and check commands, each with its setup — retaining earlier requirements unless an accepted source supersedes them. |
-| regression-coverage-reviewer | test | Belongs to release, not build; the build pipeline does not start it. Independently reviews a regression scope or final regression mapping against the actual requirement sources across PRDs, the changed code and the test assertions — completeness of discovered requirements and test layers, preservation of earlier requirements and tests, source-backed supersession, and, for a mapping, that the mapped tests exist, assert the obligations and are collected by the declared commands — and approves it or returns concrete findings. |
 
 ## Workflow Helpers
 

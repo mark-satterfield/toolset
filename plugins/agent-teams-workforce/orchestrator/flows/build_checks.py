@@ -15,7 +15,9 @@ group texts and cfn-lint errors AWS refuses only at deploy): the environment's n
 profile the CDK CLI resolves the app's account and region from. Any change can alter what an app
 synthesizes, and a defect already on the integration branch that the Task did not write fails the
 deploy all the same, so a failing synth or template check is the Task's own work: the build routes it
-to the CDK implementer, never to a correction record.
+to the CDK implementer, never to a correction record. At the final suite only, the coverage gate
+(``build_coverage``: ``task coverage`` and its report, at least 80% of the whole repository) runs last;
+coverage below it goes to the unit test writer.
 
 When every check passes, the build runs the Story deploy's SSM check (:func:`parameter_wait`, the
 driver's ``storydeploy.build_parameter_wait``; a release's checks skip it, because a release deploys
@@ -63,7 +65,14 @@ from orchestrator.core.handback_contract import LANE_WIDE_CAUSE, OTHER_CAUSE, Pa
 from orchestrator.core.io import JsonValue, json_object
 from orchestrator.core.journal_steps import value_artifact
 from orchestrator.core.models import StepError
-from orchestrator.flows import build_carried, build_delivery, build_findings, build_policy, build_waits
+from orchestrator.flows import (
+    build_carried,
+    build_coverage,
+    build_delivery,
+    build_findings,
+    build_policy,
+    build_waits,
+)
 from orchestrator.flows.build_sessions import latest
 from orchestrator.flows.build_state import argument_object, workspace_of
 from orchestrator.flows.build_suite import SuiteResult, declared_task, run_suite
@@ -268,8 +277,8 @@ def _planned(run: StepRun, stage: str, apps: list[Path], environment: str) -> li
 
     Returns:
         The lint check when the repository declares it, the hooks check, one dry run per delivery
-        entry point the repository's type requires, then for each CDK app its synth check and its
-        template check.
+        entry point the repository's type requires, for each CDK app its synth check and its
+        template check, then at the final suite the coverage gate when the repository declares it.
 
     Raises:
         StepError: The repository has CDK apps to synthesize and ``ATW_DEPLOY_ENV`` is unset (cause
@@ -296,6 +305,8 @@ def _planned(run: StepRun, stage: str, apps: list[Path], environment: str) -> li
         for index, app in enumerate(apps)
         for check in _assembly_checks(tree, app, environment, scratch / str(index))
     )
+    coverage: str | None = declared_task(tree, build_coverage.COVERAGE_TASK) if stage == build_coverage.STAGE else None
+    planned.extend([Check(build_coverage.COVERAGE_CHECK, coverage, tree)] if coverage is not None else [])
     return planned
 
 
@@ -320,6 +331,8 @@ def _executed(run: StepRun, stage: str, index: int, check: Check) -> SuiteResult
     blocks: list[build_findings.HookBlock] = (
         build_findings.failed_hooks(f"{ran.stdout}\n{ran.stderr}") if check.kind == HOOKS_CHECK else []
     )
+    if check.kind == build_coverage.COVERAGE_CHECK:
+        return build_coverage.judged(ran, check.folder)
     if ran.exit_code == 0 or not blocks or not all(block.auto_fixed for block in blocks):
         return ran
     again: Path = folder / f"{stage}-{check.kind}-{index}-again.json"
@@ -431,6 +444,7 @@ def run_checks(run: StepRun, stage: str) -> Checks:
         "tree": build_policy.content_tree(run),
         "environment": environment,
         "delivery": list(needed),
+        "coverage": stage == build_coverage.STAGE,
     }
     prior: JsonValue = latest(run, CHECKS)
     if isinstance(prior, dict) and prior.get("identity") == identity:

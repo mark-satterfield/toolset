@@ -90,7 +90,7 @@ flowchart TD
     waitC --> look
     dep["Take in what other Stories deployed - section 2 - and deploy with CDK - section 3"]
     merge2(("integration"))
-    dep --> works{"Every stack complete and every deployed run the ledger owes passing?"}
+    dep --> works{"Every stack complete and the deployment validation tests passing?"}
     works -->|"yes"| merge2
     works -->|"no"| fix["story-deploy-fix: deploy-failure-fixer - section 4"]
     fix --> fixed{"How did the fix resolve it?"}
@@ -160,9 +160,9 @@ Notes on the diagram:
   `ATW_DEPLOY_ENV`; every CDK command of the deploy passes it as `--context env=<name>`, and every
   `task deploy` as `ENV=<name>`.
 - The deploy checks nothing the build already did, because the owner wants trust: "I need more
-  fault-tolerance for the pipeline, and need more trust." Tests that need deployed resources run here,
-  after the stacks are verified: the `deployed` runs of the Story's regression ledger, in the Story's
-  own worktree (`regression.py deployed`).
+  fault-tolerance for the pipeline, and need more trust." The repository's deployment validation
+  tests run here, after the stacks are verified: the tests its build wrote, with no mocks, run by its
+  `test:deployment` task in the Story's own worktree.
 - The deploy adds no Story and no Task to the matrix. The owner: "The matrix does not include
   stories and tasks (it isn't a build tracker), and it doesn't care about what has actually been
   deployed."
@@ -315,10 +315,10 @@ sequenceDiagram
         AWS-->>RUN: CREATE_COMPLETE or UPDATE_COMPLETE for each stack
         RUN-->>DW: deployed
         DW->>CHK: does the deployment work?
-        CHK->>AWS: run the deployed runs the ledger holds against the deployed endpoints
-        alt every deployed run passing
+        CHK->>AWS: run task test:deployment against what is deployed
+        alt the deployment validation tests pass
             CHK-->>DW: working
-        else a deployed run failing
+        else a deployment validation test fails, or the task is missing
             CHK-->>DW: not working, with the evidence
             DW->>DW: story-deploy-fix - section 4
         end
@@ -335,11 +335,14 @@ Notes on the diagram:
   reasoning.
 - Stacks deploy in dependency order taken from the matrix: a stack that reads another stack's SSM
   parameter deploys after it, because the matrix holds those links.
-- The deployment works when every stack reaches a complete state and every `deployedRuns` entry the
-  Story's regression ledger already holds passes; the verify step runs them in the Story's worktree
-  (`regression.py deployed`). The build writes no deployed run, because the build has no regression
-  testing, so a ledger that owes none verifies on its stacks alone. `smoke-test-author` is not
-  started by the pipeline. A failed deployed run goes to the fixer with its evidence (section 4).
+- The deployment works when every stack reaches a complete state and the repository's deployment
+  validation tests pass. The verify step runs `task test:deployment ENV=<environment>` in the Story's
+  worktree with the deploy's AWS profile (`storydeploy.deployed_tests`): the tests check that each
+  resource exists and is configured as designed, its security configuration and access controls, that
+  its endpoints are reachable, and its critical paths through non-destructive smoke tests. The build
+  writes them (`smoke-test-author`) and the `test:deployment` task, a delivery entry point of every
+  deployable repository, and never runs them. A failing test, or a Taskfile that declares no
+  `test:deployment` task, goes to the fixer with its evidence (section 4).
 - The names of stacks, resources and parameters come from the task and the spec, and the
   parameter names another stack writes come from the matrix. The deploy creates no name.
 - A repository with no root `cdk.json` is deployed by `task deploy`, under the same lock, included work, refs and deployed tests. The synth step runs `task install` and
@@ -347,7 +350,7 @@ Notes on the diagram:
   literally that another repository publishes, deploys the producers and waits for them. A plan that holds a
   command that publishes a package fails the synth step, which names the command for the fixer: only a release
   Task's build publishes. Such a deploy has no
-  stack to read, so it works when every command exits 0 and the deployed tests pass. A failed one goes
+  stack to read, so it works when every command exits 0 and the deployment validation tests pass. A failed one goes
   to the fixer and keeps its deploying ref, because nothing shows how much of it was deployed.
 - The region and the environment are supplied when the deploy runs and are not a reason to stop
   or to report a gap: the region by the AWS profile, the environment as `--context env=<name>` from
@@ -471,9 +474,10 @@ Notes on the diagram:
   committed again at once, and hooks that cannot run are repaired once and committed again, with no
   fixer. When the second attempt fails too, the fix ends as `fix-stalled` and the Story stops, unless
   the hooks' findings shrank, in which case the fix fails and the next dispatch starts it again.
-- A failed deployed run goes to the fixer with its evidence (`deployed.json` in the evidence folder
-  the failure names); the fixer fixes the code or a test the run proves wrong, and the redeploy runs
-  the deployed runs again.
+- Failed deployment validation tests go to the fixer with their evidence (`deployed.json` in the
+  evidence folder the failure names: the command, its exit status and its output); the fixer fixes the
+  code, a test proved wrong, or adds a missing `test:deployment` task, and the redeploy runs
+  `task test:deployment` again.
 - Stack recovery that refuses a blocking resource hands it on with no agent: a literal name another
   stack owns, or an orphan that blocks again after it was cleared once (a retaining removal policy),
   is the Story's repository's design, recorded as a `missing-work` correction for that repository,
@@ -726,7 +730,7 @@ stateDiagram-v2
     state "Tasks being built" as building
     state "every Task built" as built
     state "deploying to AWS dev" as deploying
-    state "checking - stacks complete, deployed runs (smoke tests)" as checking
+    state "checking - stacks complete, deployment validation tests" as checking
     state "fixing - story-deploy-fix" as fixing
     state "built record, differences sent to the architecture stage" as record
     state "pull request open, shepherd working" as shepherding
@@ -744,8 +748,8 @@ stateDiagram-v2
     deploying --> fixing : what other Stories deployed conflicts
     deploying --> checking : every stack complete
     deploying --> fixing : a stack failed
-    checking --> record : the deployed runs pass
-    checking --> fixing : a deployed run fails
+    checking --> record : the deployment validation tests pass
+    checking --> fixing : a deployment validation test fails
     fixing --> deploying : fix committed, or a rerun succeeds
     fixing --> held : the same failure after two fixes of this dispatch, six fixes spent, the fix stalled, or owner aws-dev
     held --> fixing : code or stacks changed, or the supervisor started
@@ -839,8 +843,8 @@ knows to deploy a story."; `ops/sdlc-automation/keeper.py`, `supervisor.py`, `se
 | Reads whether the repository has anything to deploy to AWS, and records the correction of a `no-deploy-task` | `orchestrator/flows/deploy_mechanism.py` | Whether the Story's branch or develop holds a CDK app, whether their Taskfiles declare `deploy` (`task --list-all --json`), and whether the repository's type deploys through one (`build_delivery`) |
 | Takes in what other Stories deployed | `orchestrator/flows/deploy_integration.py` | A deployment removes what its branch lacks |
 | Runs `cdk deploy`, or `task deploy` when there is no root `cdk.json` | A script | Running a named command needs no reasoning |
-| Decides that the deployment works | A script: every stack complete and every deployed run the ledger holds passing | Deploy success alone does not show the code runs |
-| Fixes a failed deploy | `deploy-failure-fixer` | Its subject: diagnosing a failed integration, synth, deploy, verification or deployed run and resolving it: a fix in the worktree with its tests, a rerun shown to succeed, or a correction for whoever must act |
+| Decides that the deployment works | A script: every stack complete and `task test:deployment` passing | Deploy success alone does not show the code runs |
+| Fixes a failed deploy | `deploy-failure-fixer` | Its subject: diagnosing a failed integration, synth, deploy, verification or deployment validation test and resolving it: a fix in the worktree with its tests, a rerun shown to succeed, or a correction for whoever must act |
 | Records a correction the deploy cannot make | `orchestrator/flows/deploy_corrections.py`, called by the fix and the mechanism step and run by the driver's workspace, SSM and stack recovery steps | A correction record is the elaboration lane's input, and the Story waits on it |
 | Records what was built where it differs | For example `built-architecture-comparer` | Its subject: "Compare the code one Story built with the approved architecture for its elements and record each difference" |
 | Corrects arc42 and the matrix from the built record, and takes a design-changing finding | `architecture-maintainer`, in the architecture stage | The arc42 writer; architecture has one approver |

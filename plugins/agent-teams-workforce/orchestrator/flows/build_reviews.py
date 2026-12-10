@@ -39,7 +39,8 @@ def task_sources(run: StepRun) -> list[str]:
     """
     bead: dict[str, JsonValue] = json_object(run.context.args["bead"])
     carried: list[str] = list(check_type(bead.get("specPaths", []), list[str]))
-    carried.extend(check_type(bead[key], str) for key in ("specPath", "prdPath") if bead.get(key))
+    if bead.get("specPath"):
+        carried.append(check_type(bead["specPath"], str))
     root: Path = project_root()
     return list(dict.fromkeys(str(root / source.split("#", 1)[0]) for source in carried))
 

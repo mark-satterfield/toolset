@@ -30,6 +30,21 @@ TEST_LEAD: Final = "test-design-lead"
 """The agent that selects the test specialists a correction needs."""
 TEST_SELECTION: Final = "testSelection"
 """The artifact name of the test design lead's accepted selection."""
+UNIT_TEST_WRITER: Final = "tdd-unit-test-generator"
+"""The writer of unit tests, which also brings a repository's coverage up to the build's gate."""
+DEPLOYMENT_TEST_WRITER: Final = "smoke-test-author"
+"""The writer of a repository's deployment validation tests, which the deploy lane runs and the build never runs."""
+BUILD_TEST_WRITERS: Final = frozenset({
+    UNIT_TEST_WRITER,
+    "consumer-driven-contract-test-writer",
+    "data-pipeline-test-writer",
+    "ml-evaluation-tester",
+    "security-test-case-designer",
+    DEPLOYMENT_TEST_WRITER,
+})
+"""The test writers a build plans: those of unit tests that mock everything outside the repository, and the
+deployment validation test writer. Every other writer's tests need deployed resources, other repositories or a
+running environment."""
 
 
 def plugin_version() -> str | None:

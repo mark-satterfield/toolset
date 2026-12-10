@@ -1,6 +1,6 @@
 ---
 name: ios-swiftui
-description: How to write and test native iOS features in Swift and SwiftUI - Swift concurrency and the main actor, state with the Observation framework (@Observable, @State, @Bindable, @Environment), NavigationStack with value-based destinations, StoreKit 2 purchases and transaction handling, on-device Core ML and Vision, passkeys through AuthenticationServices, Keychain storage, accessibility, stable accessibility identifiers, and UI tests with XCUITest and StoreKit Test. Use whenever writing, reviewing or testing Swift and SwiftUI code or iOS UI tests.
+description: How to write and test native iOS features in Swift and SwiftUI - Swift concurrency and the main actor, state with the Observation framework (@Observable, @State, @Bindable, @Environment), NavigationStack with value-based destinations, StoreKit 2 purchases and transaction handling, on-device Core ML and Vision, passkeys through AuthenticationServices, Keychain storage, accessibility, stable accessibility identifiers, unit tests with Swift Testing or XCTest and protocol-injected test doubles, and UI tests with XCUITest and StoreKit Test. Use whenever writing, reviewing or testing Swift and SwiftUI code, iOS unit tests or iOS UI tests.
 user-invocable: false
 ---
 
@@ -81,6 +81,14 @@ rules below are the checks a change passes.
   not fixed font sizes.
 - Give every element a test needs a stable `.accessibilityIdentifier("orders.list")`, separate from
   its user-facing label, so tests survive copy and localization changes.
+
+## Unit tests
+
+- Unit tests live in the unit test target, separate from the UI test target, and use the framework the target already uses: Swift Testing (`@Test`, `#expect`, `#require`) or XCTest. They test view models, services, stores and other logic, not views.
+- Give every type its collaborators through an initializer that takes a protocol, so a test passes a stub, fake or spy it defines; no unit test reaches the network, the Keychain, StoreKit, Core ML or any AWS service.
+- Test `async` code with `async` test functions; mark a test `@MainActor` when the type under test is main-actor isolated, and await the state change rather than sleeping.
+- Cover each requirement's success, failure, boundary and cancellation cases; for StoreKit use the test double of your purchase protocol in unit tests and StoreKit Test only in UI tests.
+- Coverage comes from `xcodebuild test -enableCodeCoverage YES` (or `swift test --enable-code-coverage` for a package); the repository's `coverage` task converts it to Cobertura XML (`tdd-guide`, "Swift and Kotlin unit tests").
 
 ## UI tests with XCUITest
 

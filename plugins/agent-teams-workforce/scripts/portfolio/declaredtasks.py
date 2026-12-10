@@ -24,6 +24,10 @@ DEPLOY: Final = "deploy"
 """The task that deploys a repository with no CDK app at its root."""
 PUBLISH: Final = "publish"
 """The task that publishes a repository's package; declaring it is what makes the repository publish one."""
+COVERAGE: Final = "coverage"
+"""The task that runs a repository's whole unit suite with coverage and writes its coverage report."""
+DEPLOYMENT_TESTS: Final = "test:deployment"
+"""The task that runs a repository's deployment validation tests against a deployment of it."""
 TASKFILES: Final = (
     "Taskfile.yml",
     "taskfile.yml",

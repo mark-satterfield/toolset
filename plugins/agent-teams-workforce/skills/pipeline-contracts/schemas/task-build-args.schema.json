@@ -35,10 +35,6 @@
               "type": "string",
               "pattern": "^/"
             },
-            "prdPath": {
-              "type": "string",
-              "minLength": 1
-            },
             "epic": {
               "type": "object",
               "additionalProperties": false,

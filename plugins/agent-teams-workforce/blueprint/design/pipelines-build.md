@@ -45,12 +45,15 @@ separate from leaf fields; obsolete relay and PR-command settings are not sent t
 The producer-contract checker includes the real dispatch builder/parser and checks the projected
 Task fields against the canonical bead metadata.
 
-The build has no regression testing: no step assesses, reviews, maps or verifies a regression
-scope, and the build neither reads nor writes the repository's regression ledger
-(`.agent-workforce/regression.json`). Regression testing belongs to release; the
-regression-impact-assessor, the regression-coverage-reviewer and the `cumulative-regression` skill
-are kept for it. The Task's own tests, its whole suite and its deterministic checks are the build's
-verification. `step_journal.record_artifact`, through which every artifact is recorded, refuses a
+The build writes and runs only the repository's own tests, inside the Task's worktree. It writes
+two kinds of test: unit tests, which test only the repository's code and mock everything outside it,
+and deployment validation tests, with no mocks, which the Story deploy runs after each deployment and
+the build never runs. No test of the build needs a deployed resource, another repository or a running
+environment; system integration, functional and regression tests live in the project's system test
+repository and are written by its own Tasks. The build reads no PRD: the Task, its acceptance
+criteria and specification, the TRD, the Story document and the architecture are its contract. The
+Task's own tests, its whole unit suite, its deterministic checks and the coverage gate are the
+build's verification. `step_journal.record_artifact`, through which every artifact is recorded, refuses a
 file that does not exist.
 
 `build_workspace.py` calls the existing git utilities directly to create or reuse the Story's
@@ -124,18 +127,25 @@ nor the git remote:
 
 | Type | Entry points |
 | --- | --- |
-| `-service`, `-infra` | `test`, `deploy` (its stacks through CDK) |
-| `-lib` | `test`, `publish` (to AWS CodeArtifact), and `deploy` when it has a root `cdk.json` (a Lambda layer) |
-| `-web` | `test`, `deploy` (install, build, `aws s3 sync` into the bucket and `aws cloudfront create-invalidation` on the distribution its paired `-infra` repository publishes to SSM; no CDK of its own) |
-| `-mobile`, `-extension` | `test` (they ship to app and browser stores, never to AWS) |
+| `-service`, `-infra` | `test`, `coverage`, `deploy` (its stacks through CDK), `test:deployment` |
+| `-lib` | `test`, `coverage`, `publish` (to AWS CodeArtifact), and `deploy` with `test:deployment` when it has a root `cdk.json` (a Lambda layer) |
+| `-web` | `test`, `coverage`, `deploy` (install, build, `aws s3 sync` into the bucket and `aws cloudfront create-invalidation` on the distribution its paired `-infra` repository publishes to SSM; no CDK of its own), `test:deployment` |
+| `-mobile`, `-extension` | `test`, `coverage` (they ship to app and browser stores, never to AWS) |
+
+`test` runs the whole unit suite. `coverage` runs the whole unit suite with line coverage measured
+over the whole repository (application code, infrastructure code and deployment code) and writes a
+Cobertura XML report (a JaCoCo XML report for Kotlin) to `.agent-workforce/reports/coverage.xml`.
+`test:deployment` runs exactly the repository's deployment validation tests against the deployment
+that `ENV` and the AWS profile name; `test` and `coverage` never collect them.
 | `-assets`, `-docs`, the control repository | none |
 
 `build:delivery-entry-points` runs after the workspace, before the execution policy and Red. It
 reads the declared tasks with `task --list-all --json` (`scripts/portfolio/declaredtasks.py`, the one
 Taskfile reader) and records `deliveryEntryPoints`. Each missing entry point becomes the Task's own
 work: a CDK `deploy` of a service, infra or library repository goes to `cdk-stack-author`, a
-library's `publish` to `python-library-implementer`, and every other one (a web `deploy`, a missing
-`test`) to the specialists the implementation lead selects. Each `build:delivery-entry-points-work`
+library's `publish` to `python-library-implementer`, `coverage` to `tdd-unit-test-generator`,
+`test:deployment` to `smoke-test-author`, and every other one (a web `deploy`, a missing `test`) to
+the specialists the implementation lead selects. Each `build:delivery-entry-points-work`
 session is told the exact tasks to add and why, adds them to the repository itself (a template is
 never changed), and never runs them for real. A repository that declares them all adds no work.
 
@@ -241,7 +251,19 @@ within the build correction allowance. When the allowance is spent the Task
 is held and not committed, as for a failing suite. A failing deterministic check is never carried
 as a tooling or contract review finding; only findings whose correction lies outside the build
 are carried. Checks that passed on a content tree, with its SSM check, are recorded and reused while the
-tree, the environment and the delivery entry points are unchanged.
+tree, the environment, the delivery entry points and whether the coverage gate ran are unchanged.
+
+At the final suite only, after every other check passes, the coverage gate runs the repository's own
+`task coverage` and reads its report (`orchestrator/flows/build_coverage.py`). At least 80% line
+coverage of the whole repository passes. A lower total is a failing check of kind `coverage` whose
+findings name the total (`COV001`) and each file with uncovered lines (`COV002`); it goes with no
+judgment to `tdd-unit-test-generator` (`build:red-write` with `correction` `coverage` and the gate's
+findings as `coverageEvidence`), which adds unit tests and never excludes code or lowers the
+threshold, and then the final suite runs again, within the build correction allowance. A repository
+that declares no `coverage` task fails its delivery dry run; a `coverage` task that fails or writes
+no readable report goes to the suite judge, which routes it to implementation, and the build adds or
+repairs the entry point through `build:delivery-entry-points`.
+
 `acceptance-criteria-coverage-assessor` judges only a failing suite. The test writers
 review the tests of the components the Task changes (the policy's `affectedComponents`), not the
 whole suite; each acceptance criterion and definition-of-done item the Task cites has a test that
@@ -254,7 +276,12 @@ and synthesis checks rather than invented application unit tests, and no verific
 an AWS action.
 
 The test-design-lead selects the test specialists under the policy and the Task's recorded test
-strategy. The test-strategy-decider decides only a strategy concern that selection names as
+strategy, only among the writers of the two kinds of test a build writes: `tdd-unit-test-generator`
+(Python, TypeScript, Swift and Kotlin), `consumer-driven-contract-test-writer`,
+`data-pipeline-test-writer`, `ml-evaluation-tester` and `security-test-case-designer` for unit
+tests, and `smoke-test-author` for deployment validation tests. `build:plan-tests` plans no other
+writer, whatever the selection names. A test that fails because it needs a deployed resource,
+another repository or a running environment is a test defect, routed `test-repair`. The test-strategy-decider decides only a strategy concern that selection names as
 unresolved, and the lead then selects again under that decision.
 
 A passing whole-suite result the build executed stands for a later run only when the policy marks
@@ -337,8 +364,9 @@ as unmet rather than met.
 
 ## Tests and existing behavior
 
-The PRD and TRD state requirements. Stories, specs, architecture and Task activities provide
-implementation detail. Tests reflect that full contract in the existing suite; a Task is not
+The Task's acceptance criteria and specification, the TRD and the Story document state requirements;
+the build never reads a PRD, which elaboration has already turned into them. Specs, architecture
+and Task activities provide implementation detail. Tests reflect that full contract in the existing suite; a Task is not
 itself a replacement requirements document.
 
 Test specialists consider happy paths, negative cases, edge cases and boundaries. They may
@@ -458,21 +486,14 @@ it does when missing work has arrived, so the changed tree is reviewed and its s
 it counts as reviewed. Unchanged content is handed off as when nothing is missing. An empty
 selection is asked again for at least one specialist, and a second one holds the Task with a
 `roster-finding`. `environment` remains for a cause outside the repository (a missing tool
-or runtime, credentials, network or service availability); fresh readiness evidence that shows it
-unready is a `prerequisite-carried` finding and the Task is held, with no implementer. When the
-observation names the producer stack another repository has not deployed yet, with that repository
-and the open Story whose deployment creates it (`producer`), the finding names them and the held
-suite names the Story (`awaited`), so the hold also ends when that Story closes. An
+or runtime, credentials, network or service availability); it is a `prerequisite-carried` finding
+and the Task is held at `build:prerequisites-suite`, with no implementer, until its inputs change. An
 install failure at the baseline on inputs already diagnosed is a `prerequisite-carried` finding,
 and the baseline is measured without it.
 
 A `built` or `published` producer holds the Task only while the producer Task is open: a release
-Task closes only on the proof of what its published version holds ("Releasing a package"). Tests
-that need deployed resources run at the Story's deployment, so they hold nothing. Only a held
-environment failure whose readiness observation names a producer Story reads whether that Story is
-closed. For the `environment` route, a read-only
-`test-environment-provisioner` observation precedes the exact original suite and a fresh
-independent assessment in the original phase. Accepted history is retained.
+Task closes only on the proof of what its published version holds ("Releasing a package"). The
+build's tests need nothing deployed, so no deployment holds a Task. Accepted history is retained.
 
 An empty implementer selection is reassessed only after its recorded test/tree fingerprint
 changes. One appended whole-suite run and independent code review then use the normal selector.

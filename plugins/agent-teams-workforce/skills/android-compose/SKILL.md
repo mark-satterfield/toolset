@@ -1,6 +1,6 @@
 ---
 name: android-compose
-description: How to write and test native Android features in Kotlin and Jetpack Compose - unidirectional data flow with state hoisted to a ViewModel exposing StateFlow and collected with collectAsStateWithLifecycle, side effects, type-safe Navigation Compose routes, coroutines and lifecycle, secrets in the Android Keystore, on-device ML Kit, accessibility semantics, stable test tags, and UI tests with the Compose test APIs and Espresso (finders, assertions, synchronization, idling resources, interop). Use whenever writing, reviewing or testing Kotlin and Compose code or Android UI tests.
+description: How to write and test native Android features in Kotlin and Jetpack Compose - unidirectional data flow with state hoisted to a ViewModel exposing StateFlow and collected with collectAsStateWithLifecycle, side effects, type-safe Navigation Compose routes, coroutines and lifecycle, secrets in the Android Keystore, on-device ML Kit, accessibility semantics, stable test tags, local JVM unit tests with MockK and kotlinx-coroutines-test, and UI tests with the Compose test APIs and Espresso (finders, assertions, synchronization, idling resources, interop). Use whenever writing, reviewing or testing Kotlin and Compose code, Android unit tests or Android UI tests.
 user-invocable: false
 ---
 
@@ -82,6 +82,14 @@ fun OrdersRoute(viewModel: OrdersViewModel = viewModel()) {
 - Expose stable hooks for tests with `Modifier.testTag("orders_list")`. Set
   `Modifier.semantics { testTagsAsResourceId = true }` high in the hierarchy when UiAutomator or an
   external tool must find the tags. Never make tests depend on layout position or localized text.
+
+## Unit tests
+
+- Unit tests are local JVM tests under `src/test`, separate from the instrumented tests under `src/androidTest`, which need a device or emulator. They test ViewModels, repositories, use cases and other logic, not composables.
+- Inject collaborators through constructors and replace them with MockK doubles (`mockk`, `every`/`coEvery`, `verify`/`coVerify`) or hand-written fakes; no unit test reaches the network, the Keystore, ML Kit or any AWS service. Keep Android framework classes out of the logic under test.
+- Test coroutines with `kotlinx-coroutines-test`: `runTest`, and a test dispatcher set as the main dispatcher (`Dispatchers.setMain`) and reset after each test; assert `StateFlow` values after advancing the scheduler, never by sleeping.
+- Cover each requirement's success, failure, boundary and cancellation cases with `kotlin.test` assertions.
+- Coverage comes from Kover's `koverXmlReport`, a JaCoCo-compatible XML report the repository's `coverage` task writes (`tdd-guide`, "Swift and Kotlin unit tests").
 
 ## UI tests: Compose test APIs and Espresso
 

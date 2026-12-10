@@ -37,6 +37,7 @@ from orchestrator.flows import (
     build_checks,
     build_correction_wait,
     build_corrections,
+    build_coverage,
     build_delivery,
     build_findings,
     build_follow,
@@ -74,10 +75,13 @@ from orchestrator.flows.build_sessions import (
     view_of,
 )
 from orchestrator.flows.build_state import (
+    BUILD_TEST_WRITERS,
     CONTRACTS,
+    DEPLOYMENT_TEST_WRITER,
     PLUGIN,
     TEST_LEAD,
     TEST_SELECTION,
+    UNIT_TEST_WRITER,
     build_rounds,
     in_dispatch,
 )
@@ -147,13 +151,36 @@ TESTS_STANDARD: Final = (
     "Each acceptance criterion and definition-of-done item the Task cites has at least one test that asserts it. "
     "Every test file you write passes the repository's `task lint`, including its strict type check."
 )
+BUILD_TESTS: Final = (
+    "A build writes only two kinds of test: unit tests that live in this repository, test only its own code and mock "
+    "everything outside it (AWS resources, other services, APIs and databases), and deployment validation tests, "
+    "with no mocks, which the deploy lane runs through the repository's `test:deployment` task after each deployment "
+    "and the build never runs. No test of this build needs a deployed resource, another repository or a running "
+    "environment."
+)
+WRITER_CHOICE: Final = (
+    f"Choose only among {', '.join(sorted(BUILD_TEST_WRITERS))}: the unit test writers, and {DEPLOYMENT_TEST_WRITER} "
+    "for the deployment validation tests the Task's specification or the Story's design defines."
+)
+"""The test writers a build's test selection may name."""
+COVERAGE_CORRECTION: Final = "coverage"
+"""The ``correction`` of a test plan whose writers bring the repository's unit-test coverage to the required level."""
+COVERAGE_EVIDENCE: Final = "coverageEvidence"
+"""The parameter naming the failing coverage check's findings and evidence, for a coverage correction."""
 REREVIEW: Final = (
     "Re-review only the artifacts changed since your previous review against its unresolved findings; findings "
     "carried or owned by contract or tooling are not raised again. Assign every non-note finding an owner: "
     "implementation, tests, documentation, tooling, or contract"
 )
+IN_REPOSITORY: Final = (
+    "The build's tests are unit tests that need nothing outside the repository, everything outside it mocked: a "
+    "test that fails because it needs a deployed resource, another repository or a running environment is a test "
+    "defect, routed test-repair"
+)
+"""The rule the suite judge applies to a test that reaches outside the repository."""
 SUITE_JUDGMENT: Final = (
-    "Judge whether the failing suite needs test repair, product correction, upstream readiness or environment recovery"
+    "Judge whether the failing suite needs test repair, product correction, upstream readiness or environment "
+    f"recovery. {IN_REPOSITORY}"
 )
 
 
@@ -334,8 +361,9 @@ def _check_routed(run: StepRun, suite: dict[str, JsonValue], check_again: str, a
 
     Findings the implementers or the refactoring reported as forced by the specification go to
     ``build:hook-spec`` (:func:`_spec_conflicts`); a failing lint or hooks check goes to the lint
-    finding fixer's rounds (``build_lint_fix.route``); a synth or template check that ran and failed
-    goes to the CDK implementer (:func:`_assembly_routed`).
+    finding fixer's rounds (``build_lint_fix.route``); coverage below the gate goes to the unit test
+    writer (:func:`_coverage_routed`); a synth or template check that ran and failed goes to the CDK
+    implementer (:func:`_assembly_routed`).
 
     Args:
         run: The step that ran the check.
@@ -352,7 +380,56 @@ def _check_routed(run: StepRun, suite: dict[str, JsonValue], check_again: str, a
         return conflicts
     if suite.get("check") in build_checks.LINT_KINDS:
         return build_lint_fix.route(run, suite, check_again, GREEN_REVIEWED)
-    return _assembly_routed(run, suite)
+    coverage: Completion | None = _coverage_routed(run, suite, check_again)
+    return coverage if coverage is not None else _assembly_routed(run, suite)
+
+
+def _coverage_rounds(run: StepRun) -> int:
+    """Count the coverage corrections this dispatch made.
+
+    Returns:
+        The test writer steps that finished this dispatch with the coverage correction.
+
+    """
+    return sum(
+        step.get("script") == "build:red-write"
+        and in_dispatch(run, step)
+        and json_object(step.get("params") or {}).get(CORRECTION_PARAM) == COVERAGE_CORRECTION
+        for step in step_journal.steps_in_order(run.journal())
+    )
+
+
+def _coverage_routed(run: StepRun, suite: dict[str, JsonValue], check_again: str) -> Completion | None:
+    """Send coverage below the gate straight to the unit test writer, then run the suite and checks again.
+
+    Coverage is the Task's own work whoever wrote the uncovered code: never upstream, never the
+    environment. ``StepError`` propagates from :func:`_spend` when this dispatch's correction rounds
+    are spent.
+
+    Returns:
+        The unit test writer's coverage correction with the gate's findings and evidence, then
+        ``check_again``; None for any other check, and for a coverage task that failed or wrote no
+        readable report (an exit status other than 1), which the suite judge routes.
+
+    """
+    if suite.get("check") != build_coverage.COVERAGE_CHECK or suite.get("exitCode") != build_coverage.BELOW_EXIT:
+        return None
+    if _coverage_rounds(run) >= build_rounds():
+        _spend(check_type(run.step["script"], str), suite)
+    evidence: dict[str, JsonValue] = {"findings": suite["findings"], "evidence": suite["evidence"]}
+    params: dict[str, JsonValue] = {
+        "testAgent": UNIT_TEST_WRITER,
+        CORRECTION_PARAM: COVERAGE_CORRECTION,
+        COVERAGE_EVIDENCE: evidence,
+    }
+    return Completion(
+        add=(
+            StepGroup((
+                _new("build:red-write", "Raise the repository's unit-test coverage to the gate", params),
+                _new(check_again, "Run the whole suite and checks after the coverage correction"),
+            )),
+        ),
+    )
 
 
 def _assembly_routed(run: StepRun, suite: dict[str, JsonValue]) -> Completion | None:
@@ -395,6 +472,13 @@ def _judgment_instruction(suite: dict[str, JsonValue]) -> str:
             f"{suite['exitCode']} (evidence {suite['evidence']}; missing from the Taskfile: "
             f"{suite.get('missingEntryPoints')}). The entry point is this Task's own work, never a carried tooling "
             "finding and never upstream: route it to implementation"
+        )
+    if check == build_coverage.COVERAGE_CHECK:
+        return (
+            f"The whole suite passes, but the coverage gate `{suite['command']}` exited {suite['exitCode']} "
+            f"(evidence {suite['evidence']}): the repository's coverage task failed or wrote no readable Cobertura "
+            f"or JaCoCo XML report at {build_coverage.REPORT}. The coverage entry point is this Task's own work, "
+            "never a carried tooling finding and never upstream: route it to implementation"
         )
     if check in build_checks.ASSEMBLY_KINDS:
         return (
@@ -591,10 +675,11 @@ def _select_tests(run: StepRun, action: str, followup: NewStep) -> Completion:
         run,
         TEST_LEAD,
         OutputContract(CONTRACTS / "build-selection.schema.json", TEST_SELECTION),
-        f"{action}. {build_policy.instruction(run)} Follow the Task's recorded testStrategy and any accepted "
-        "testStrategy decision; an infrastructure change takes CDK assertion and synthesis checks, not invented "
-        "application unit tests; an empty selection is valid when existing tests already cover the required "
-        "behavior. Name strategyConflicts only for a concern accepted strategy evidence leaves unresolved",
+        f"{action}. {build_policy.instruction(run)} {BUILD_TESTS} {WRITER_CHOICE} Follow the Task's recorded "
+        "testStrategy and any accepted testStrategy decision; an infrastructure change takes CDK assertion and "
+        "synthesis checks, not invented application unit tests; an empty selection is valid when existing tests "
+        "already cover the required behavior. Name strategyConflicts only for a concern accepted strategy "
+        "evidence leaves unresolved",
         followups=(followup,),
     )
 
@@ -655,11 +740,14 @@ def _plan_tests(run: StepRun) -> Completion:
                 ),
             ),
         )
-    agents: list[str] = check_type(_document(run, TEST_SELECTION)["agents"], list[str])
+    selected: list[str] = check_type(_document(run, TEST_SELECTION)["agents"], list[str])
+    agents: list[str] = [agent for agent in selected if step_journal.agent_name(agent) in BUILD_TEST_WRITERS]
     if not agents and run.params().get("required") is True:
         return _carry_unowned_tests(run)
     correction: JsonValue = run.params().get(CORRECTION_PARAM)
     repair: dict[str, JsonValue] = {CORRECTION_PARAM: correction} if isinstance(correction, str) else {}
+    coverage: JsonValue = run.params().get(COVERAGE_EVIDENCE)
+    repair.update({COVERAGE_EVIDENCE: coverage} if isinstance(coverage, dict) else {})
     children: tuple[NewStep, ...] = tuple(
         _new("build:red-write", f"Review and improve suite tests with {agent}", {"testAgent": agent, **repair})
         for agent in agents
@@ -741,6 +829,17 @@ def _tests_request(run: StepRun) -> str:
             f"{run.params().get(LINT_EVIDENCE)}) that is in a test file you wrote, changing its types or style and "
             "never what a test asserts; leave every other finding, which the build hands to its owner. "
             + TESTS_STANDARD
+        )
+    coverage: JsonValue = run.params().get(COVERAGE_EVIDENCE)
+    if run.params().get(CORRECTION_PARAM) == COVERAGE_CORRECTION and isinstance(coverage, dict):
+        return (
+            f"The repository's line coverage is below the build's {build_coverage.THRESHOLD:.0f}% gate. Read the "
+            f"findings {coverage.get('findings')} and the coverage report {build_coverage.REPORT} (evidence "
+            f"{coverage.get('evidence')}), and add unit tests for the uncovered application, infrastructure and "
+            "deployment code of the whole repository, highest risk first, until `task coverage` reports at least "
+            f"{build_coverage.THRESHOLD:.0f}%. Each test asserts required behaviour and mocks everything outside the "
+            "repository; never exclude code from measurement, lower the threshold, or skip or weaken a test. "
+            f"{BUILD_TESTS} {TESTS_STANDARD}"
         )
     if run.params().get(CORRECTION_PARAM) == SUITE_REVIEW:
         return (
@@ -846,7 +945,7 @@ def _red_check(run: StepRun) -> Completion:
             "acceptance-criteria-coverage-assessor",
             OutputContract(CONTRACTS / "build-suite-review.schema.json", SUITE_REVIEW),
             "Judge suite quality and classify failures as test defects, product defects, "
-            "upstream readiness or environment failures",
+            f"upstream readiness or environment failures. {IN_REPOSITORY}",
             followups=(
                 _new(
                     SUITE_REVIEWED,
@@ -1699,6 +1798,8 @@ def _check_correction(run: StepRun, failed: dict[str, JsonValue]) -> Completion:
 
     """
     check: str = check_type(failed["check"], str)
+    if check == build_coverage.COVERAGE_CHECK:
+        check = f"{build_delivery.CHECK_PREFIX}{build_delivery.COVERAGE}"
     if not check.startswith(build_delivery.CHECK_PREFIX):
         return _check_selection(run, failed)
     entry: str = check.removeprefix(build_delivery.CHECK_PREFIX)
@@ -1744,16 +1845,6 @@ def _check_selection(run: StepRun, failed: dict[str, JsonValue]) -> Completion:
             ),
         ),
     )
-
-
-def _environment_observe(run: StepRun) -> Completion:
-    """Observe the current environment before the suite runs again.
-
-    Returns:
-        A fresh read-only observation, followed by the original suite and its assessment.
-
-    """
-    return build_prerequisites.observe(run, check_type(run.params()["again"], str))
 
 
 def _prerequisites_rediagnose(run: StepRun) -> Completion:
@@ -2221,9 +2312,7 @@ def _registry() -> Registry:
         "build:implementation-recheck": _implementation_recheck,
         "build:prerequisites-diagnosed": build_prerequisites.diagnosed,
         **build_correction_wait.HANDLERS,
-        "build:environment-observe": _environment_observe,
         "build:prerequisites-rediagnose": _prerequisites_rediagnose,
-        "build:prerequisites-observed": build_prerequisites.observed,
         "build:prerequisites-suite": _prerequisites_suite,
         "build:prerequisites-assess": _prerequisites_assess,
         "build:implement": _implement,

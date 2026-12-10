@@ -10,8 +10,9 @@ Lambda layer). The repository's Taskfile is the one source of its commands, read
 
 Before Red, ``build:delivery-entry-points`` adds each missing entry point to the Task's work: the
 deploy of a CDK repository goes to ``cdk-stack-author``, a library's publish to
-``python-library-implementer``, and every other entry point to the specialist the implementation
-lead selects. A repository that declares them all adds no work. The deterministic checks
+``python-library-implementer``, the coverage task to ``tdd-unit-test-generator``, the deployment
+validation task to ``smoke-test-author``, and every other entry point to the specialist the
+implementation lead selects. A repository that declares them all adds no work. The deterministic checks
 (``build_checks``) then dry-run every required entry point on each passing suite, so the Task does
 not commit until they all exist and compile; a failing one returns here through the build's
 correction loop.
@@ -52,21 +53,26 @@ CHECK_PREFIX: Final = "delivery-"
 CDK_APP: Final = "cdk.json"
 CDK_AUTHOR: Final = "cdk-stack-author"
 LIBRARY_AUTHOR: Final = "python-library-implementer"
+COVERAGE_AUTHOR: Final = "tdd-unit-test-generator"
+DEPLOYMENT_TESTS_AUTHOR: Final = "smoke-test-author"
 LEAD: Final = "implementation-lead"
 TEST: Final = declaredtasks.TEST
 DEPLOY: Final = declaredtasks.DEPLOY
 PUBLISH: Final = declaredtasks.PUBLISH
+COVERAGE: Final = declaredtasks.COVERAGE
+DEPLOYMENT_TESTS: Final = declaredtasks.DEPLOYMENT_TESTS
 ENTRY_POINTS: Final[dict[str, tuple[str, ...]]] = {
-    "service": (TEST, DEPLOY),
-    "infra": (TEST, DEPLOY),
-    "lib": (TEST, PUBLISH),
-    "web": (TEST, DEPLOY),
-    "mobile": (TEST,),
-    "extension": (TEST,),
+    "service": (TEST, COVERAGE, DEPLOY, DEPLOYMENT_TESTS),
+    "infra": (TEST, COVERAGE, DEPLOY, DEPLOYMENT_TESTS),
+    "lib": (TEST, COVERAGE, PUBLISH),
+    "web": (TEST, COVERAGE, DEPLOY, DEPLOYMENT_TESTS),
+    "mobile": (TEST, COVERAGE),
+    "extension": (TEST, COVERAGE),
     "assets": (),
     "docs": (),
 }
-"""The Taskfile tasks each repository type delivers through; a library with a root ``cdk.json`` also deploys."""
+"""The Taskfile tasks each repository type delivers through; a library with a root ``cdk.json`` also deploys,
+and runs its deployment validation tests."""
 CDK_TYPES: Final = frozenset({"service", "infra", "lib"})
 """The types whose ``deploy`` deploys their stacks through CDK."""
 PURPOSE: Final[dict[str, str]] = {
@@ -76,6 +82,17 @@ PURPOSE: Final[dict[str, str]] = {
         "and fails with no-deploy-task without it"
     ),
     PUBLISH: "publishes the library's package to AWS CodeArtifact; a release runs `task publish` and fails without it",
+    COVERAGE: (
+        "runs the whole unit suite with line coverage measured over the whole repository (application, "
+        "infrastructure and deployment code) and writes a Cobertura XML report (JaCoCo XML for Kotlin) to "
+        ".agent-workforce/reports/coverage.xml; the build's coverage gate runs `task coverage` and requires at "
+        "least 80%"
+    ),
+    DEPLOYMENT_TESTS: (
+        "runs exactly the repository's deployment validation tests, with no mocks, against the deployment that "
+        "ENV and the AWS profile name; the Story deploy runs `task test:deployment ENV=<environment>` after each "
+        "deployment, the build only dry-runs it, and `test` and `coverage` never collect these tests"
+    ),
 }
 
 
@@ -105,7 +122,7 @@ def required(name: str, tree: Path) -> tuple[str, ...]:
     if kind is None:
         return ()
     needed: tuple[str, ...] = ENTRY_POINTS[kind]
-    return (*needed, DEPLOY) if kind == "lib" and (tree / CDK_APP).is_file() else needed
+    return (*needed, DEPLOY, DEPLOYMENT_TESTS) if kind == "lib" and (tree / CDK_APP).is_file() else needed
 
 
 def repository_name(tree: Path, stage: str) -> str:
@@ -150,9 +167,13 @@ def _owner(kind: str, task: str) -> str | None:
 
     Returns:
         ``cdk-stack-author`` for a CDK deploy, ``python-library-implementer`` for a library's publish,
-        otherwise None: the implementation lead selects.
+        ``tdd-unit-test-generator`` for the coverage task, ``smoke-test-author`` for the deployment
+        validation task, otherwise None: the implementation lead selects.
 
     """
+    fixed: str | None = {COVERAGE: COVERAGE_AUTHOR, DEPLOYMENT_TESTS: DEPLOYMENT_TESTS_AUTHOR}.get(task)
+    if fixed is not None:
+        return fixed
     if task == DEPLOY and kind in CDK_TYPES:
         return CDK_AUTHOR
     if task == PUBLISH and kind == "lib":
@@ -297,7 +318,9 @@ def _guidance(name: str, kind: str, tasks: list[str]) -> str:
     """
     paired: str = name.removesuffix("-web") + "-infra"
     how: dict[str, str] = {
-        TEST: "`test` runs the whole test suite",
+        TEST: "`test` runs the whole unit suite",
+        COVERAGE: "`coverage` runs the whole unit suite with coverage",
+        DEPLOYMENT_TESTS: "`test:deployment` runs the deployment validation tests",
         PUBLISH: "`publish` builds the package and publishes it to AWS CodeArtifact",
         DEPLOY: (
             f"`deploy` installs, builds, runs `aws s3 sync` of the build output into the bucket and `aws cloudfront "

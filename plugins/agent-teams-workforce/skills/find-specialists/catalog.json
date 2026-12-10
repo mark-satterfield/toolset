@@ -2717,34 +2717,6 @@
       ]
     },
     {
-      "name": "regression-coverage-reviewer",
-      "description": "Belongs to release, not build; the build pipeline does not start it. Independently reviews a regression scope or final regression mapping against the actual requirement sources across PRDs, the changed code and the test assertions — completeness of discovered requirements and test layers, preservation of earlier requirements and tests, source-backed supersession, and, for a mapping, that the mapped tests exist, assert the obligations and are collected by the declared commands — and approves it or returns concrete findings.",
-      "skills": [
-        "agent-teams-workforce:subagent-contract",
-        "agent-teams-workforce:artifact-handoff",
-        "agent-teams-workforce:cumulative-regression",
-        "agent-teams-workforce:graphrag-lookup"
-      ],
-      "mcpServers": [
-        "mcp-graphrag-server",
-        "gitnexus"
-      ]
-    },
-    {
-      "name": "regression-impact-assessor",
-      "description": "Belongs to release, not build; the build pipeline does not start it. Maps the components a Task changes to every current requirement they can affect, across all PRDs and the repositories that consume them, and to the unit, contract, integration and nonfunctional test layers each requires — before Red as the regression scope, after Red as the final mapping to actual test IDs and to the repository's test and check commands, each with its setup — retaining earlier requirements unless an accepted source supersedes them.",
-      "skills": [
-        "agent-teams-workforce:subagent-contract",
-        "agent-teams-workforce:artifact-handoff",
-        "agent-teams-workforce:cumulative-regression",
-        "agent-teams-workforce:graphrag-lookup"
-      ],
-      "mcpServers": [
-        "mcp-graphrag-server",
-        "gitnexus"
-      ]
-    },
-    {
       "name": "relational-database-designer",
       "description": "Answer a question or do a bounded piece of design for the solutions architect on relational databases on Amazon Aurora, Amazon RDS, Aurora DSQL and RDS Proxy — engine and cluster shape, capacity, access path, replicas, backups, and the relational schema (tables, keys, constraints, indexes, partitioning, migrations).",
       "skills": [
@@ -2920,7 +2892,7 @@
     },
     {
       "name": "smoke-test-author",
-      "description": "Writes, before the deploy, the smoke tests that verify a change's critical paths against the endpoints of a deployment, parameterized by environment variables so the deploy session can run them against AWS dev once it has deployed. Never deploys and never runs them against a deployment.",
+      "description": "Writes, in the build, a repository's deployment validation tests: with no mocks, they check that the repository's deployed unit exists, is configured as designed, is secured, is reachable and works on its critical paths through non-destructive smoke tests. The deploy lane runs them through the repository's `test:deployment` task after every deployment; this agent never deploys and never runs them against a deployment.",
       "skills": [
         "agent-teams-workforce:subagent-contract",
         "agent-teams-workforce:validation-protocol",
@@ -3058,13 +3030,15 @@
     },
     {
       "name": "tdd-unit-test-generator",
-      "description": "Reviews, writes and refactors unit tests, including CDK assertion tests, within the existing suite against the full requirements and design; in update mode, rules on every existing test of any kind an implementer names (update, delete or keep, citing the contract) and applies the ruling. Python and TypeScript, back end, front end and CDK.",
+      "description": "Reviews, writes and refactors unit tests, including CDK assertion tests, within the existing suite against the full requirements and design; in update mode, rules on every existing test of any kind an implementer names (update, delete or keep, citing the contract) and applies the ruling. Python, TypeScript, Swift (iOS) and Kotlin (Android): back end, front end, mobile and CDK. Brings a repository's whole unit-test coverage up to the required level.",
       "skills": [
         "agent-teams-workforce:subagent-contract",
         "agent-teams-workforce:validation-protocol",
         "agent-teams-workforce:tdd-guide",
         "agent-teams-workforce:python-coding",
         "agent-teams-workforce:web-coding",
+        "agent-teams-workforce:ios-swiftui",
+        "agent-teams-workforce:android-compose",
         "agent-teams-workforce:cdk-coding",
         "agent-teams-workforce:software-engineering",
         "agent-teams-workforce:graphrag-lookup",

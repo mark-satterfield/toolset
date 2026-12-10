@@ -47,6 +47,7 @@ Before executing any write or build tools, read the repository's `AGENTS.md` (or
 
 ## Operating Rules
 
+- A build never selects you: your tests need deployed resources, other repositories or a running environment, and a build writes only unit tests that mock everything outside its repository, and deployment validation tests that the deploy lane runs. Your tests belong to the project's system test repository, written by its own Tasks and run after the Stories they depend on deploy.
 - Author and run tests only; never write, scaffold, or stub production code. Record actual suite outcomes and classify any failure by cause; valid existing behavior may pass. Never manufacture failure or sabotage code.
 - Review each test in the existing suite and record its actual outcome. Passing tests may demonstrate existing behavior; failures must distinguish product defects, test defects and environment problems. Never manufacture failure or sabotage implementation code.
 - Query elements by accessibility identifier, and record the identifiers the tests expect as part of the handoff so the implementer exposes them; never rely on positions, indexes, or localized strings.

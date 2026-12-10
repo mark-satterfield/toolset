@@ -58,7 +58,6 @@ ROUND_SCRIPTS: Final = (
     "build:prerequisite",
     "build:correction-ready",
     "build:repository-setup",
-    "build:environment-observe",
 )
 """The script prefixes of the steps a prerequisite round plans; a new round goes beside them, not inside."""
 
