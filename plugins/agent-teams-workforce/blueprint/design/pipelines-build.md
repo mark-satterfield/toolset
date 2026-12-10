@@ -628,8 +628,10 @@ deploy fix and the built-version comparison all take its lock (`build_tree.Workt
   corrected once. When it still does, or the specialist names the unfinished Task the change cannot work
   without, a missing dependency is recorded for the elaboration lane (`core/corrections.py`, one file in
   `.claude/workflow-runs/corrections/`). The attempt is kept under `refs/atw/set-aside/`, the worktree is
-  free again, and the Task waits for that Task. The build writes no dependency. A conflict left unresolved
-  for any other reason holds the Task until its worktree changes. The comparison is by line, so it cannot
+  free again, and the Task waits for that Task. The build writes no dependency. A conflict the session left
+  unresolved goes back to the specialist with only the paths still unresolved, while those paths are fewer
+  than, and among, the paths it was last handed, up to `build_rounds()` sessions in a dispatch; a set that
+  does not shrink holds the Task until its worktree changes. The comparison is by line, so it cannot
   find unfinished work that was rewritten, or lines shorter than twelve characters.
 - **Hooks.** When the hooks reject a merge or pick, the operation stays in progress, and the fixer's edits
   are part of its commit. Hooks that could not run are repaired and the commit is tried again, as for a
@@ -656,7 +658,10 @@ never a deployment, and nothing here waits for a Story.
    the package's own lock entry. A refused result is corrected once in a dispatch. What the rules say to
    report holds the Task; no version is ever guessed.
 3. **The checks.** `task test` when the tree's Taskfile declares `test` (else the suite command the build resolved) and the
-   deterministic checks run on exactly the tree to be merged. A failure is corrected once in a dispatch.
+   deterministic checks run on exactly the tree to be merged. A failure goes to the implementation lead's
+   selection; a further correction runs while the failing check's problems (its failing tests, else the
+   command) are fewer than, and among, those the last correction was handed, up to `build_rounds()`
+   corrections in a dispatch, and a set that does not shrink holds the Task.
 4. **The pull request.** The project's command (`prCommand`) opens it. GitHub is asked for an open or
    merged one first and again afterwards, so none is opened twice. While it is open the Task hands back
    `waiting-for-pull-request` with `prUrl`, no failure, and holds no build slot. A closed one fails the
@@ -691,4 +696,7 @@ made before this rule is proved the same way, and its proof is kept in
 A consumer Task builds with the proved version of each release it depends on directly. `build:integrate`
 plans `build:package-upgrade` when a `uv.lock` resolves such a package to an earlier version, or takes it
 from anywhere but a package index. Every safe point checks again ("Finished work from other Tasks"); the
-last one is `build:commit`.
+last one is `build:commit`. The upgrade session is handed the packages still behind, recorded as
+`packagesBehind`; a further session runs while that list shrinks, up to `build_rounds()` sessions in a
+dispatch. A list that does not shrink holds the Task, naming each package's release Task, because the
+package index then does not serve the proved version.

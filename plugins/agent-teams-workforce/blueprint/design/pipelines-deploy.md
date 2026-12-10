@@ -479,8 +479,9 @@ Notes on the diagram:
   sent to the architecture stage, where `architecture-maintainer` corrects the document (it goes
   `in-review`, then `effective` when approved) and the matrix, because architecture has one
   approver. A fix that would change the design (section 4) takes the same path.
-- When the correction rounds are spent and the review still has findings, the deploy does not
-  stop: the latest correction stands, the reviewed documents are promoted, the remaining findings
+- When the correction rounds are spent and the review still has findings, or a correction changed
+  no file since the one before it (recorded as `correctionStalled`, after which no review session
+  runs again), the deploy does not stop: the latest correction stands, the reviewed documents are promoted, the remaining findings
   (review findings and changed files the review did not cover) and the built views they leave
   unmatched are carried in `built-version-carried.json` in the Story's built-version artifact
   folder and in the step's `carriedFindings` value, the dashboard shows their count and that

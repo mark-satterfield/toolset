@@ -49,6 +49,10 @@ if TYPE_CHECKING:
     from orchestrator.core.tools import CommandResult, Tools
 
 STAGE: Final = "build:integrate"
+IN_PROGRESS: Final = "the operation in progress"
+"""The work an unconcluded merge or pick is, as a conflict names it."""
+UNMERGED_NOTES: Final = ("its paths are still unmerged",)
+MARKED_NOTES: Final = ("they still hold conflict markers",)
 TASK_REFS: Final = "refs/atw/tasks/"
 RELEASE_PREFIX: Final = "release/"
 """Begins the name of every branch a release Task merges its release from."""
@@ -113,13 +117,28 @@ class Integrated:
     head: str
 
 
-class IntegrationConflictError(Exception):
-    """Work brought in conflicts with the branch; the operation is left in progress."""
+class IntegrationConflictError(StepError):
+    """Work brought in conflicts with the branch; the operation is left in progress.
+
+    It is a failure of the item where nothing resolves it; a step that hands conflicts to the
+    resolving specialist catches it first.
+    """
 
     def __init__(self, what: str, paths: Sequence[str], notes: Sequence[str] = ()) -> None:
         """Name the work, the unmerged paths and why a rule could not settle one."""
-        super().__init__("; ".join((f"{what} conflicts in {', '.join(paths)}", *notes)))
+        message: str = "; ".join((f"{what} conflicts in {', '.join(paths)}", *notes))
+        super().__init__(STAGE, OTHER_CAUSE, (message, *paths))
+        self.message: str = message
         self.paths: tuple[str, ...] = tuple(paths)
+
+    def __str__(self) -> str:
+        """Return the work and its conflicting paths, as the resolving specialist is told them.
+
+        Returns:
+            The message.
+
+        """
+        return self.message
 
 
 class IntegrationRefusedError(StepError):
@@ -328,14 +347,14 @@ def conclude(tools: Tools, tree: Path) -> None:
     A pick is committed even when its resolution changes nothing, so its commit is never picked again.
 
     Raises:
-        StepError: A path is still unmerged; nothing was committed.
+        IntegrationConflictError: A path is still unmerged; nothing was committed.
 
     ``HookRejectionError`` propagates with the operation still in progress.
 
     """
     paths: list[str] = unmerged(tools, tree)
     if paths:
-        raise StepError(STAGE, OTHER_CAUSE, ("the merge has unresolved paths", *paths))
+        raise IntegrationConflictError(IN_PROGRESS, paths, UNMERGED_NOTES)
     source: str | None = picking(tools, tree)
     if source is None:
         hook_commit(tools, tree, ["commit", "--no-edit", "--cleanup=strip"])
@@ -384,14 +403,14 @@ def resolve(tools: Tools, tree: Path) -> None:
         tree: The worktree; nothing but this operation and the work to resolve it changed its product files.
 
     Raises:
-        StepError: A path still holds a conflict marker; nothing was staged or committed.
+        IntegrationConflictError: A path still holds a conflict marker; nothing was staged or committed.
 
     ``HookRejectionError`` propagates with the operation still in progress.
 
     """
     left: list[str] = unresolved(tools, tree)
     if left:
-        raise StepError(STAGE, OTHER_CAUSE, ("these paths still hold conflict markers", *left))
+        raise IntegrationConflictError(IN_PROGRESS, left, MARKED_NOTES)
     stage_unmerged(tools, tree)
     edited: str = tools.git(tree, ["diff", "--name-only", "--no-ext-diff", "-z"], stage=STAGE).stdout
     added: str = tools.git(tree, ["ls-files", "--others", "--exclude-standard", "-z"], stage=STAGE).stdout

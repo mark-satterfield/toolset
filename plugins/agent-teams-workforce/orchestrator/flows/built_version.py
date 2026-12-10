@@ -72,6 +72,8 @@ MEASURED_KEYS: Final = ("created", "changed", "deleted")
 """The kinds of measured difference an architecture snapshot reports."""
 
 CARRIED_FINDINGS: Final = "carriedFindings"
+STALLED: Final = "correctionStalled"
+"""Whether the latest architecture correction changed no file since the one before it."""
 """The value artifact holding the review findings still open when the correction rounds are spent."""
 
 CARRIED_FILE: Final = "carriedFindingsFile"
@@ -425,11 +427,15 @@ def _accept_correction(run: StepRun) -> Completion:
     Measured changes elsewhere were written by other sessions (for example an elaboration's
     architecture maintainer) and are recorded as concurrent writes, never reviewed or promoted here.
 
+    A correction that changed no file since the last one makes no progress against the findings:
+    it is recorded as stalled, and the review that follows carries those findings to the pull
+    request instead of judging the same files again (:func:`_review`).
+
     Returns:
         Cumulative update and fingerprints for independent review.
 
     Raises:
-        StepError: Corrections change constraints or make no progress against findings.
+        StepError: Corrections change constraints.
 
     """
     _guard(run)
@@ -461,14 +467,12 @@ def _accept_correction(run: StepRun) -> Completion:
         raise StepError(msg, OTHER_CAUSE, ("correction reports writing section 2",))
     since_last = _split(_changed(run, snapshot, 1), own)[0] if previous else {}
     changed_since = [path for paths in since_last.values() for path in paths]
-    if previous and not changed_since:
-        msg = "correct"
-        raise StepError(msg, OTHER_CAUSE, ("correction changed no file in response to findings",))
     _commit(run, touched, "correct the architecture to the built views")
     return Completion(
         artifacts=(
             value_artifact("architectureUpdate", update),
             value_artifact("changedSinceLast", list(changed_since)),
+            value_artifact(STALLED, bool(previous) and not changed_since),
             value_artifact(CONCURRENT_WRITES, list(concurrent)),
             file_artifact("treeLast", saved),
         ),
@@ -478,10 +482,25 @@ def _accept_correction(run: StepRun) -> Completion:
 def _review(run: StepRun) -> Completion:
     """Launch independent review of every measured effective architecture write.
 
+    After a correction that changed nothing since the one before it, the latest review's findings
+    are carried to the pull request and the approval follows, with no review session.
+
     Returns:
-        Its reviewer session and deterministic review adjudication.
+        Its reviewer session and deterministic review adjudication; or the carried findings and the approval steps.
 
     """
+    if latest(run, STALLED) is True:
+        carried: list[dict[str, JsonValue]] = check_type(
+            _object(run, "conformance").get("findings") or [],
+            list[dict[str, JsonValue]],
+        )
+        return Completion(
+            artifacts=(
+                value_artifact(CARRIED_FINDINGS, list(carried)),
+                file_artifact(CARRIED_FILE, _carry(run, carried, [])),
+            ),
+            add=_approval(),
+        )
     request = (
         f"Review the effective architecture correction at {_root(run)} against built views "
         f"{_strings(latest(run, 'builtFiles'))}. Review every created and changed file; "

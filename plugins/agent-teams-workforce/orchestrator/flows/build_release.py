@@ -56,6 +56,7 @@ from orchestrator.flows.build_state import (
     CONTRACTS,
     argument_object,
     artifact_document,
+    build_rounds,
     count_in_dispatch,
     in_dispatch,
     new_step,
@@ -505,8 +506,8 @@ def checks(run: StepRun) -> Completion:
 
     Returns:
         The tested head and the pull-request step; the diagnosis of missing work a session
-        reported, before anything is tested; or, for the first failure in this dispatch, the
-        implementation lead's selection. A further failure holds the Task.
+        reported, before anything is tested; or, for a failure, the implementation lead's
+        selection while the failures shrink (:func:`_correct_once`).
 
     """
     workspace: Workspace = workspace_of(run)
@@ -531,14 +532,32 @@ def checks(run: StepRun) -> Completion:
     return Completion(artifacts=recorded, add=(StepGroup((following,)),))
 
 
+def _problems(failed: JsonValue) -> set[str]:
+    """Name the problems of a failing release check: each failing test of its command, else the command.
+
+    Returns:
+        One line per problem.
+
+    """
+    found: dict[str, JsonValue] = failed if isinstance(failed, dict) else {}
+    tests: list[JsonValue] = check_type(found.get("failing", []), list[JsonValue])
+    named: set[str] = {f"{found.get('command')}: {json.dumps(test, sort_keys=True)}" for test in tests}
+    return named or {f"{found.get('command')}: exit {found.get('exitCode')}"}
+
+
 def _correct_once(run: StepRun, failed: dict[str, JsonValue]) -> Completion:
-    """Hand failing release checks to the implementers once in a dispatch; failing again, they hold the Task.
+    """Hand failing release checks to the implementers while their failures shrink; otherwise they hold the Task.
+
+    A further correction runs while the problems of the failing check are fewer than, and among,
+    those of the failure the last correction was handed, up to ``build_rounds()`` corrections in
+    a dispatch.
 
     Returns:
         The failure and the implementation lead's selection.
 
     """
-    if count_in_dispatch(run, CHECKS_STAGE, SELECTION):
+    corrected: int = count_in_dispatch(run, CHECKS_STAGE, SELECTION)
+    if corrected and (not _problems(failed) < _problems(latest(run, FAILURE)) or corrected >= build_rounds()):
         _held(run, f"`{failed['command']}` still fails after a correction", str(failed["evidence"]))
     planned: Completion = reasoned(
         run,

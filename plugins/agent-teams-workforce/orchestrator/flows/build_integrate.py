@@ -40,7 +40,14 @@ from orchestrator.core.step_findings import record_for_run
 from orchestrator.core.tool_locks import control_repo
 from orchestrator.flows import build_hooks, build_integration, build_packages, build_tree, build_waits
 from orchestrator.flows.build_sessions import OutputContract, accepted_steps, latest, reasoned
-from orchestrator.flows.build_state import CONTRACTS, artifact_document, new_step, workspace_of
+from orchestrator.flows.build_state import (
+    CONTRACTS,
+    artifact_document,
+    build_rounds,
+    count_in_dispatch,
+    new_step,
+    workspace_of,
+)
 from orchestrator.flows.build_workspace import HookFailureError, Workspace
 
 if TYPE_CHECKING:
@@ -568,7 +575,8 @@ def conclude(run: StepRun, workspace: Workspace) -> Completion | None:
         workspace: The worktree; its other product work is parked.
 
     Returns:
-        The correction of a resolution that holds unfinished work, or None when nothing is in progress any more.
+        The correction of a resolution that holds unfinished work, the further round of a conflict
+        that is still unresolved (:func:`_unresolved`), or None when nothing is in progress any more.
 
     ``TaskWaitsError`` propagates when the change needs an open Task's work. ``HookFailureError``
     propagates with the operation in progress.
@@ -584,7 +592,7 @@ def conclude(run: StepRun, workspace: Workspace) -> Completion | None:
         _needs(run, graph, source, stated)
     marked: list[str] = build_integration.unresolved(run.tools, tree)
     if marked:
-        _hold(run, marked)
+        return _unresolved(run, marked)
     found: list[UnfinishedLine] = build_integration.unfinished_lines(run.tools, tree, unfinished)
     if source is not None and found:
         return _held_lines(run, graph, source, found)
@@ -675,6 +683,27 @@ def _recorded(run: StepRun, rows: list[JsonValue]) -> Completion:
     return Completion(artifacts=(value_artifact(INTEGRATED, rows), *planned.artifacts), add=planned.add)
 
 
+def _unresolved(run: StepRun, paths: list[str]) -> Completion:
+    """Hand a conflict that is still unresolved to the resolving specialist again while it shrinks.
+
+    A further round runs while the unresolved paths are fewer than the paths of the conflict last
+    handed over and among them, up to ``build_rounds()`` rounds in a dispatch.
+
+    Returns:
+        The conflict again, with only the paths still unresolved.
+
+    ``TaskHeldError`` propagates when the paths did not shrink or the rounds are spent: the Task
+    is held until its worktree changes.
+
+    """
+    handed: JsonValue = latest(run, CONFLICT)
+    recorded: dict[str, JsonValue] = handed if isinstance(handed, dict) else {}
+    before: set[str] = set(check_type(recorded.get("paths", []), list[str]))
+    if not set(paths) < before or count_in_dispatch(run, FINISH_STAGE) >= build_rounds() - 1:
+        _hold(run, paths)
+    return conflict(run, str(recorded["operation"]), paths)
+
+
 def _hold(run: StepRun, paths: list[str]) -> NoReturn:
     """Hold the Task whose conflict is still unresolved; the operation and every file stay as they are."""
     headline: str = (
@@ -690,20 +719,22 @@ def finish(run: StepRun) -> Completion:
         run: The ``build:integrate-finish`` step.
 
     Returns:
-        The step whose operation conflicted, which continues, or the correction of a resolution
-        that holds unfinished work.
+        The step whose operation conflicted, which continues; the correction of a resolution that
+        holds unfinished work; or the further round of a conflict that is still unresolved.
 
     """
     workspace: Workspace = workspace_of(run)
     try:
         corrected: Completion | None = conclude(run, workspace)
+    except build_integration.IntegrationConflictError as stopped:
+        return _unresolved(run, list(stopped.paths))
     except HookFailureError as failure:
         return build_hooks.correction(run, failure)
     if corrected is not None:
         return corrected
     left: list[str] = build_integration.unresolved(run.tools, workspace.tree)
     if left:
-        _hold(run, left)
+        return _unresolved(run, left)
     build_integration.stage_unmerged(run.tools, workspace.tree)
     params: dict[str, JsonValue] = dict(run.params())
     resumed: str = check_type(params.pop(RESUME, STAGE), str)
