@@ -829,8 +829,11 @@ flowchart TD
   those Tasks change, that no Task whose build started takes work unless it waits for the record,
   and that no dependency it writes closes a cycle. Apply writes the edits with the record's other
   texts, then removes and adds the dependencies in one write that refuses a cycle; a consumer whose
-  work that needed the output moved out is served without a dependency, and the work moved is the
-  result's `moved`, which the consumer's build reads (pipelines-build).
+  work that needed the output moved to the producer or to a Task that waits for it is served without
+  a dependency, and the work moved is the result's `moved`, which the consumer's build reads
+  (pipelines-build). A re-split is applied only in the attempt that decided it. An attempt that only
+  serves later consumers plans the same loop steps and an apply of their re-split when one of their
+  dependencies would close a cycle.
 - **Work the design does not need** (`correction_replaced.py`): the architect names each exact
   specification text that asks for the output, and the heading that decides otherwise. The
   specification step proves each one, and nothing is authored for the output. `correction.apply` writes

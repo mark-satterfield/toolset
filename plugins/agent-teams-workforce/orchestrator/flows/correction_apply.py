@@ -39,6 +39,8 @@ from orchestrator.flows.correction_loops import (
     LoopsFile,
     Resplit,
     excused,
+    final_waits,
+    find_loops,
     needed_edges,
     read_loops,
     read_resplit,
@@ -48,7 +50,7 @@ from orchestrator.flows.correction_loops import (
 from orchestrator.flows.correction_matrix import Element, add_elements
 from orchestrator.flows.correction_new_story import own_stories
 from orchestrator.flows.correction_replaced import needs_no_work, record_replaced
-from orchestrator.flows.correction_resolve import JOURNALS, Plan, own_tasks, provided
+from orchestrator.flows.correction_resolve import JOURNALS, Plan, edge_plan, own_tasks, provided
 from orchestrator.flows.correction_review import places_name, text_name
 from orchestrator.flows.correction_state import (
     APPLY,
@@ -163,26 +165,57 @@ def _refused(owners: Owners, record: Correction, texts: Texts) -> list[str]:
 
 
 def _split(run: StepRun) -> Split | None:
-    """Read the re-split an attempt decided.
+    """Read the re-split this attempt decided.
 
     Returns:
-        It; None when the attempt's dependencies close no cycle.
+        It; None when the attempt's dependencies close no cycle, or the re-split is an earlier
+        attempt's, decided on texts and dependencies that may have changed since.
 
     """
     loops, resplit = latest(run, LOOPS), latest(run, RESPLIT)
     if not isinstance(loops, str) or not isinstance(resplit, str):
         return None
-    return Split(read_loops(Path(loops)), read_resplit(Path(resplit)))
+    held: LoopsFile = read_loops(Path(loops))
+    if held["attempt"] != _attempt(run)["startedAt"]:
+        return None
+    return Split(held, read_resplit(Path(resplit)))
 
 
-def _texts(run: StepRun) -> Texts:
+def _texts(run: StepRun, split: Split | None, *, corrects: bool) -> Texts:
     """Read a correction's settled texts; a new Story's documents are written with its other files.
+
+    Args:
+        run: The apply step.
+        split: The attempt's re-split, if it has one.
+        corrects: Whether the attempt corrects the record; an attempt that only serves later
+            consumers writes no design or specification text, only its own re-split's.
 
     Returns:
         The design's, the specification's and a re-split's texts together; any can be absent.
 
     Raises:
         StepError: Two parts change the same place.
+
+    """
+    found: Texts = _settled(run) if corrects else Texts()
+    if split is None:
+        return found
+    contents, moved = resplit_texts(split.resplit, split.loops)
+    if set(moved) & set(found.places):
+        raise StepError(APPLY, OTHER_CAUSE, tuple(sorted(set(moved) & set(found.places))))
+    found.contents.update(contents)
+    found.places.update(moved)
+    return found
+
+
+def _settled(run: StepRun) -> Texts:
+    """Read the design's and the specification's settled texts.
+
+    Returns:
+        Both together; either can be absent.
+
+    Raises:
+        StepError: Both parts change the same place.
 
     """
     found: Texts = Texts()
@@ -197,14 +230,6 @@ def _texts(run: StepRun) -> Texts:
         found.contents.update(proposed(read_text(Path(text)), places) if isinstance(text, str) else {})
         found.places.update(places)
         found.design.extend(path for place in places.values() if part == "design" for path in place["paths"])
-    split: Split | None = _split(run)
-    if split is None:
-        return found
-    contents, moved = resplit_texts(split.resplit, split.loops)
-    if set(moved) & set(found.places):
-        raise StepError(APPLY, OTHER_CAUSE, tuple(sorted(set(moved) & set(found.places))))
-    found.contents.update(contents)
-    found.places.update(moved)
     return found
 
 
@@ -319,8 +344,7 @@ def _edges(
     waits: dict[str, set[str]] = waits_of(facts.graph)
     resplit: Resplit = split.resplit
     extra: dict[str, list[str]] = needed_edges(split.loops["loops"], resplit, waits)
-    final: dict[str, set[str]] = {task: waits.get(task, set()) | set(names) for task, names in extra.items()}
-    free: set[tuple[str, str]] = excused(split.loops["loops"], resplit["moved"], {**waits, **final})
+    free: set[tuple[str, str]] = excused(split.loops["loops"], resplit["moved"], final_waits(waits, resplit))
     added: dict[str, list[str]] = {
         task: [name for name in names if (task, name) not in free] for task, names in missing.items()
     }
@@ -546,10 +570,13 @@ def _finish(run: StepRun, work: Work, result: Result, after: Facts) -> None:
 def _apply(run: StepRun) -> Completion:
     """Write each stage, read it back and finish the record. The caller holds the correction lock.
 
-    An attempt that serves only later consumers writes their dependencies and nothing else.
+    An attempt that serves only later consumers writes their dependencies and nothing else. When
+    one of those would close a cycle, it first plans the re-split of the loop's work and an apply
+    of that re-split, as ``correction.resolve`` does for an attempt that corrects the record.
 
     Returns:
-        The attempt.
+        The attempt; with the loop's re-split and its apply planned when a later consumer's
+        dependency would close a cycle.
 
     """
     record: Correction = corrections.read(record_file(run))
@@ -558,7 +585,8 @@ def _apply(run: StepRun) -> Completion:
         plan = {**plan, "plan": "text"}
     copies: Copies = Copies(run.tools, control_repository())
     corrects: bool = _attempt(run)["action"] == "correct"
-    texts: Texts = _texts(run) if corrects else Texts()
+    split: Split | None = _split(run)
+    texts: Texts = _texts(run, split, corrects=corrects)
     added: list[Element] = _added(run) if corrects else []
     if corrects and plan["plan"] in WORK_PLANS:
         hold(run, _tasks_folder(run), copies)
@@ -569,7 +597,9 @@ def _apply(run: StepRun) -> Completion:
     work: Work = _write_work(run, record, plan, copies)
     now: Facts = read_facts(run.tools, APPLY)
     missing: dict[str, list[str]] = _missing(now, _attempt(run)["consumers"], work.producers)
-    split: Split | None = _split(run) if corrects else None
+    if not corrects and split is None and find_loops(now.graph, _attempt(run)["consumers"], work.producers):
+        planned: Completion = edge_plan(run, now, {**plan, "producers": work.producers})
+        return Completion(artifacts=(attempt_artifact(run), *planned.artifacts), add=planned.add)
     _write_edges(run, missing, split, now)
     _refresh_hashes(run, now, writes)
     _commit(run, writes, before.architecture)

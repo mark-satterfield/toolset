@@ -90,8 +90,13 @@ class Loop(TypedDict):
 
 
 class LoopsFile(TypedDict):
-    """What the loops file holds: the loops, the open Tasks a re-split may change, and their places."""
+    """What the loops file holds: the attempt that found them, the loops, the Tasks to change, and their places.
 
+    The Tasks are the open Tasks a re-split may change. A re-split is decided on the texts and
+    dependencies of one attempt, so only that attempt applies it.
+    """
+
+    attempt: str
     loops: list[Loop]
     tasks: list[str]
     places: str
@@ -263,7 +268,9 @@ def loops_step(run: StepRun, facts: Facts, loops: Sequence[Loop]) -> tuple[Path,
     ]
     places: Path = save_places(folder, drafts)
     path: Path = folder / "loops.json"
-    write_json(path, json_object(dict(LoopsFile(loops=list(loops), tasks=tasks, places=str(places)))))
+    attempt: str = corrections.read(record_file(run))["attempts"][-1]["startedAt"]
+    held: LoopsFile = {"attempt": attempt, "loops": list(loops), "tasks": tasks, "places": str(places)}
+    write_json(path, json_object(dict(held)))
     plan: StepPlan = {
         "description": "Judge each dependency on the loop",
         "purpose": "Only a dependency whose Task consumes what the other provides stays",
@@ -323,8 +330,12 @@ def resplit_texts(resplit: Resplit, held: LoopsFile) -> tuple[dict[str, str], di
     return proposed(edits, places), places
 
 
-def _final_waits(waits: Waits, resplit: Resplit) -> Waits:
+def final_waits(waits: Waits, resplit: Resplit) -> Waits:
     """Apply a re-split's removed and added dependencies to the standing ones.
+
+    Args:
+        waits: The standing dependencies.
+        resplit: The re-split.
 
     Returns:
         The waits after them.
@@ -342,13 +353,15 @@ def _moved_away(loop: Loop, moved: Sequence[MovedWork], waits: Waits) -> bool:
     """Tell whether a re-split opened a loop by moving work instead of adding the dependency.
 
     Returns:
-        True when the consumer's work moved out of it, or the producer's work moved to the consumer
-        or to a Task the consumer waits for.
+        True when the consumer's work moved to the producer or to a Task that waits for it, or the
+        producer's work moved to the consumer or to a Task the consumer waits for.
 
     """
     reached: set[str] = _reach(waits, loop["consumer"])
     return any(
-        row["from"] == loop["consumer"] or (row["from"] == loop["producer"] and row["to"] in reached) for row in moved
+        (row["from"] == loop["consumer"] and loop["producer"] in _reach(waits, row["to"]))
+        or (row["from"] == loop["producer"] and row["to"] in reached)
+        for row in moved
     )
 
 
@@ -380,7 +393,7 @@ def needed_edges(loops: Sequence[Loop], resplit: Resplit, waits: Waits) -> dict[
         that moved work does not make unneeded.
 
     """
-    final: Waits = _final_waits(waits, resplit)
+    final: Waits = final_waits(waits, resplit)
     free: set[Pair] = excused(loops, resplit["moved"], final)
     pairs: list[Pair] = [
         *((row["dependent"], row["blocker"]) for row in resplit["addedEdges"]),
@@ -492,7 +505,7 @@ def resplit_problems(record: Correction, facts: Facts, held: LoopsFile, resplit:
     except ValueError as error:
         return [str(error)]
     waits: Waits = waits_of(facts.graph)
-    trimmed: Waits = _final_waits(waits, {**resplit, "addedEdges": []})
+    trimmed: Waits = final_waits(waits, {**resplit, "addedEdges": []})
     return [
         *_move_problems(record, held, resplit, facts.graph),
         *_edge_problems(held, resplit, facts.graph),

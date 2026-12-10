@@ -25,6 +25,7 @@ from step_journal_contract import (
     BeadId,
     Journal,
     Step,
+    StepId,
     StepPlan,
 )
 from typeguard import TypeCheckError, check_type
@@ -125,8 +126,9 @@ def outermost_steps() -> list[StepPlan]:
 def start_attempt(journal: Journal, attempt: corrections.Attempt) -> None:
     """Set back the step a new attempt starts with, when only an earlier attempt finished it.
 
-    Every accepted output stays in the correction's work folder, so a session planned again with
-    unchanged inputs is recorded from its output, and one with other inputs corrects it.
+    An earlier apply that planned another apply removes it when it is set back. Every accepted
+    output stays in the correction's work folder, so a session planned again with unchanged inputs
+    is recorded from its output, and one with other inputs corrects it.
 
     Args:
         journal: The record's journal; changed in place.
@@ -144,7 +146,14 @@ def start_attempt(journal: Journal, attempt: corrections.Attempt) -> None:
         )
     ]
     for step in earlier:
-        step_journal.replan_step(journal, step["id"], step_journal.timestamp())
+        _replan_present(journal, step["id"])
+
+
+def _replan_present(journal: Journal, step_id: StepId) -> None:
+    """Set a step back to planned, unless an earlier step set back already removed it with the steps it planned."""
+    if not any(held["id"] == step_id for held in step_journal.steps_in_order(journal)):
+        return
+    step_journal.replan_step(journal, step_id, step_journal.timestamp())
 
 
 def _runner(context: RunContext, path: Path, attempt: corrections.Attempt) -> JournalRunner:

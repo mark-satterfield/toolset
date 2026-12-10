@@ -144,7 +144,9 @@ piece of work `moved` with the Tasks it leaves and joins, the dependencies on th
 makes unneeded (`removedEdges`) and the dependencies the moved work needs (`addedEdges`). A Task
 whose build has started takes no work, unless it waits for the record. Python checks that every
 loop opens and that no dependency it writes closes a cycle, then writes the texts and the
-dependencies; the consumer still waits for the producer unless the work moved.
+dependencies; the consumer still waits for the producer unless the work moved. Work moved out of
+the consumer opens the loop only when the Task it joins is the producer or waits for it, so name
+that dependency in `addedEdges` when it is not already standing.
 Write the result at the brief's output path. Its shape is artifact-handoff's `tasks.schema.json`:
 write exactly the shape that schema defines, and no other fields. Each field means what the `tasks` section of artifact-handoff's
 Epic contracts says it means: the local key series (T1...), the surface set and what an empty
