@@ -51,6 +51,7 @@ Replace these recurring habits on sight. Each row points to the section that sta
 | `` `Total: ${count}` `` with a number | `` `Total: ${String(count)}` `` | Language idioms |
 | `onClick={() => setOpen(false)}` | `onClick={() => { setOpen(false); }}` | Language idioms |
 | `items[0].name` | Check that the element exists first | Types and strict type checking |
+| A `.js` function with no types | `// @ts-check` and JSDoc types on every function | Types and strict type checking |
 | Deeply nested `if/else` blocks | Guard clauses and early returns | Structure and complexity |
 | A hook after an early return or inside a condition | Every hook at the top of the component, then the guards | React |
 | `useEffect` that copies props or state into state | Compute the value during render | React |
@@ -571,6 +572,35 @@ Replace these recurring habits on sight. Each row points to the section that sta
   the installed version names.
 - Use `JSX.Element` imported from React (`import type { JSX } from "react";`) or `ReactNode` as a component's return
   type, not the deprecated global `JSX` namespace.
+- Type a JavaScript file (`.js`, `.jsx`, `.mjs`, `.cjs`) as TypeScript without the syntax. Start it with
+  `// @ts-check` where the project type-checks JavaScript, and type every function, parameter, return value and
+  object shape with JSDoc (`@param`, `@returns`, `@typedef`). Every rule in this skill applies to it. The reason: an
+  untyped JavaScript function is an `any` at every call site.
+
+  Instead of:
+
+  ```js
+  export function formatPrice(amountCents) {
+    return `$${(amountCents / 100).toFixed(2)}`;
+  }
+  ```
+
+  Write:
+
+  ```js
+  // @ts-check
+
+  /**
+   * Format an amount in cents as a dollar price.
+   *
+   * @param {number} amountCents - The amount in whole cents.
+   * @returns {string} The price with a dollar sign and two decimals.
+   */
+  export function formatPrice(amountCents) {
+    return `$${(amountCents / 100).toFixed(2)}`;
+  }
+  ```
+
 - Fix every type error in the code. Never silence it (Tooling and completion checks).
 
 ## Generics and type relationships
@@ -1299,6 +1329,8 @@ for.
 - In React Native, give every interactive element a role and a label, expose its state (selected, disabled,
   checked, expanded), group related elements into one accessible element where they read as one, and support the
   screen reader's actions for custom controls.
+- Verify each page against this section before it is finished. The audit procedure is in the `a11y-audit` skill, or
+  in the project's own accessibility audit where it has one.
 
 ## Security and privacy
 
@@ -1314,8 +1346,9 @@ for.
 - Validate every input on the server, whatever the client validated (Contracts and runtime validation).
 - Build database queries, GraphQL operations, shell commands and file paths from input only through parameters,
   variables, argument arrays and path checks that keep the result inside its root, never by string concatenation.
-- Never put a secret in client code, in a public build-time variable (`NEXT_PUBLIC_*`, `EXPO_PUBLIC_*`), in the
-  repository or in a log: everything in a bundle is readable by anyone. Secrets stay on the server.
+- Never put a secret in client code, in any build-time variable the bundler inlines into client code (such as
+  `NEXT_PUBLIC_*` or `EXPO_PUBLIC_*`), in the repository or in a log: everything in a bundle is readable by anyone.
+  Secrets stay on the server.
 - Keep session tokens in `HttpOnly`, `Secure`, `SameSite` cookies on the web where the architecture allows, and in
   secure storage on mobile. Never keep a long-lived credential in `localStorage` or `AsyncStorage`.
 - Check `event.origin` against an allow-list before using a `postMessage` message.
