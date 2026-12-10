@@ -145,15 +145,16 @@ Task builds gets no edge. A need whose reason names its relationship `via` a sta
 library, say) is on that stack's release, and its `from` is the release Task of the providing
 Story: add an entry to `edges` for each candidate whose own work builds or changes code that imports the
 library. Each edge's `kind` says what the dependent Task needs (the
-output contract's kinds). Consider same-Story and closure edges when checking for a cycle.
+output contract's kinds). The output check refuses any edge that closes a cycle with same-Story or closure edges and names the loop; withdraw the false edge.
 
 Only Tasks are ordered. A Story has no dependencies, so Tasks of two Stories may depend on each
 other in both directions as long as no Task depends on itself through others.
 
 Write the output file at the brief's output path. Its shape is `task-deps.schema.json`, the one
 definition of its keys, edge direction and kinds: write exactly the shape that schema defines, and no other fields. Run no submission or checkpoint helper here: the step validates the file
-against that contract and the span's Task keys, drops an edge that closes a cycle over the Tasks
-or over the Stories, and writes the beads edges. Validation errors, when present, are another input file; repair those specific findings and keep the valid content. No
+against that contract and the span's Task keys and refuses an edge that closes a cycle, then writes
+the beads edges. An edge the write still leaves out for a cycle with other beads becomes a correction
+that splits the producer Task. Validation errors, when present, are another input file; repair those specific findings and keep the valid content. No
 edge you add is written into the matrix; the beads edge alone carries build order. No Task
 creation, readiness assessment or WSJF calculation.
 

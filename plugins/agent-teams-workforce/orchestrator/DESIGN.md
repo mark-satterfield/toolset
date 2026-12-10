@@ -820,7 +820,11 @@ owner-run portfolio commands goes through:
   `skip_cycles`, which every elaboration edge step uses: it leaves that one edge out, writes the
   others and keeps the edge with the loop it would close in `skipped_cycles`, and the step records
   each as a `dependency-cycle` finding for its Epic (`core/findings.py`
-  `record_skipped_cycles`), so the Epic goes on. `bd`'s
+  `record_skipped_cycles`), so the Epic goes on. Before that, the Task-edge step's output check
+  refuses a mapper edge that closes a cycle with the same-Story or closure edges and names the
+  loop, so the mapper withdraws it; an edge the Task-edge write still leaves out also becomes a
+  `missing-work` correction for the blocker Story's repository that splits the blocker Task, and
+  the dependent Task waits for it (`task_edges._route_cycles`). `bd`'s
   own per-edge check is a recursive query that outgrows the database client's read timeout once the graph is dense,
   and only the bulk `--file` form skips it: a positional `bd dep add` runs it whatever its flags.
 - **The workspace gate is a wait, not a failure.** While a `bd` maintenance operation (the

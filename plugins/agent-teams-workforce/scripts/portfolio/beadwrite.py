@@ -16,7 +16,7 @@ import json
 import os
 import re
 import threading
-from collections import Counter, OrderedDict
+from collections import Counter, OrderedDict, deque
 from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass, field
 from operator import itemgetter
@@ -2459,6 +2459,93 @@ def _leads_to(after: dict[str, set[str]], start: str, goal: str) -> bool:
         seen |= fresh
         pending.extend(fresh)
     return False
+
+
+@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
+def standing_task_edges(span: SpanStories) -> list[tuple[str, str]]:
+    """Return the edges between the span's Tasks that stand before the dependency mapper's.
+
+    They are the edges within each Story and the closure edges between Stories, by Task name.
+    Runs no `bd` command.
+
+    Args:
+        span: The Stories of the span, in span order, with their saved files.
+
+    Returns:
+        Each edge as `(from, to)`: `to` waits for `from`.
+
+    Raises:
+        TypeError: An argument violates the declared input contract.
+
+    """
+    if not (isinstance(span, SpanStories)):
+        raise TypeError(_ARGUMENT_ERROR)
+    stories: list[_SpanStory] = _read_span(span, _silent)
+    closure: beadcontracts.ClosureEdges = _closure_edges(span, stories)
+    return [*_span_names(stories)[1], *((edge["from"], edge["to"]) for edge in closure["edges"])]
+
+
+@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
+def closed_cycles(standing: list[tuple[str, str]], edges: list[tuple[str, str]]) -> list[list[str]]:
+    """Name the loop each edge would close over the standing edges and the edges before it.
+
+    The edges are taken in order; an edge that closes no loop is added for the ones after it, and
+    one that closes a loop is not.
+
+    Args:
+        standing: The edges that stand, each `(from, to)`: `to` waits for `from`.
+        edges: The edges to check, in order, the same way round.
+
+    Returns:
+        For each edge that closes a loop, the loop: the edge's `from`, its `to`, the path back to
+        its `from`, and that `from` again.
+
+    """
+    after: dict[str, set[str]] = {}
+    for frm, to in standing:
+        after.setdefault(frm, set()).add(to)
+    return [loop for edge in edges if (loop := _admit_edge(after, edge)) is not None]
+
+
+def _admit_edge(after: dict[str, set[str]], edge: tuple[str, str]) -> list[str] | None:
+    """Add an edge to the graph unless it closes a loop.
+
+    Args:
+        after: Node -> the nodes that wait for it; changed in place when the edge is added.
+        edge: `(from, to)`.
+
+    Returns:
+        The loop the edge would close; None when it closes none and was added.
+
+    """
+    frm, to = edge
+    back: list[str] | None = _route(after, to, frm)
+    if back is not None:
+        return [frm, *back]
+    after.setdefault(frm, set()).add(to)
+    return None
+
+
+def _route(after: dict[str, set[str]], start: str, goal: str) -> list[str] | None:
+    """Find a shortest path forward from one node to another.
+
+    Returns:
+        The nodes from `start` to `goal`, both included; None when `start` never reaches `goal`.
+
+    """
+    came: dict[str, str] = {start: start}
+    pending: deque[str] = deque([start])
+    while pending and goal not in came:
+        node: str = pending.popleft()
+        fresh: list[str] = sorted(after.get(node, set()) - came.keys())
+        came.update(dict.fromkeys(fresh, node))
+        pending.extend(fresh)
+    if goal not in came:
+        return None
+    chain: list[str] = [goal]
+    while chain[-1] != start:
+        chain.append(came[chain[-1]])
+    return chain[::-1]
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
