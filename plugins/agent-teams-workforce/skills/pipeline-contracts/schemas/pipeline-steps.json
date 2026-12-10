@@ -340,23 +340,6 @@
           ],
           "limit": "At most three implementation suite checks in one dispatch, and each correction round must reduce the failing tests or findings; failures are judged before code or tests are changed, except a lint or hooks check's findings, which need no judgment"
         },
-        "build:test-ruling": {
-          "description": "Rule on the tests the implementers named, with tdd-unit-test-generator",
-          "purpose": "A test that contradicts the contract is changed by the agent that owns the tests, never by an implementer",
-          "runBy": "task-to-deploy",
-          "params": [],
-          "reads": ["worktree", "suiteCommand", "greenRun", "testFiles"],
-          "records": [
-            {"name": "testWork", "kind": "file", "holds": "The accepted report under build-tests.schema.json"},
-            {"name": "testFiles", "kind": "value", "holds": "The accepted testFiles field of build-tests.schema.json"},
-            {"name": "coverage", "kind": "value", "holds": "The accepted coverage field of build-tests.schema.json"},
-            {"name": "evidence", "kind": "value", "holds": "The accepted evidence field of build-tests.schema.json"},
-            {"name": "decisions", "kind": "value", "holds": "The accepted decisions field of build-tests.schema.json"}
-          ],
-          "adds": [
-            {"kinds": ["build:tests-authored"], "when": "after the test author output is accepted"}
-          ]
-        },
         "build:reuse-audit": {
           "description": "Compare the changed files with the shared capabilities the matrix guesses the Task relies on",
           "purpose": "Record, as notes, where the code and the matrix's best guess of the shared capabilities it relies on diverge; divergence is never a build failure, starts no correction round and is corrected in the matrix by build:matrix-follow",

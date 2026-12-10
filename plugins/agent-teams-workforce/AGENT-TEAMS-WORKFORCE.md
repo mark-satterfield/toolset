@@ -29,7 +29,10 @@ documentation are editable implementations of the owner's requirements.
 `orchestrator/run.py` dispatches Python composites. The composite and phase vocabulary is
 defined by the `pipeline-contracts` skill. The shared step journal holds stable step UUIDs,
 accepted artifacts, agent sessions and failures. A resumed build starts at the first unfinished
-step without discarding accepted work. Script steps run subprocesses directly; agents do
+step without discarding accepted work. The build owns its steps: a Task's journal records only the
+steps that ran and the steps a result added, and the build takes each up-front step from the current
+plan in `pipeline-steps.json` as it reaches it, so changing the build's steps needs no journal
+migration. Script steps run subprocesses directly; agents do
 reasoning, writing and code work. No model session relays a deterministic command or parses
 its exit status.
 

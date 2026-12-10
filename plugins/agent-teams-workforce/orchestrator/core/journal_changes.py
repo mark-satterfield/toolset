@@ -179,10 +179,11 @@ def create_child_journal(
 
     The journal's first outermost step is the creating step itself, done and holding the files
     the bead's later steps are handed; it is started, given its artifacts and finished before the
-    one file write. The steps the bead's pipeline plans up front (``pipeline_steps.plans``)
-    follow the steps given. When the journal already exists (the creating step is running again)
-    and no step after the first has been started, it is replaced; once a later step has been
-    started it is left as it is.
+    one file write. A Story's journal holds the deploy pipeline's up-front steps
+    (``pipeline_steps.plans``) after the steps given; a Task's holds none, since the build adds
+    each of its steps as its run reaches it (``pipeline_steps.plan_next``). When the journal
+    already exists (the creating step is running again) and no step after the first has been
+    started, it is replaced; once a later step has been started it is left as it is.
 
     Args:
         directory: The directory that holds step journals (``step_journal.journals_directory``).
@@ -199,7 +200,8 @@ def create_child_journal(
     """
     moment: str = step_journal.timestamp()
     pipeline: Pipeline = pipeline_steps.pipeline_of(bead_type)
-    journal: Journal = step_journal.new_journal(bead, bead_type, pipeline, [*steps, *pipeline_steps.plans(pipeline)])
+    upfront: list[StepPlan] = [] if pipeline in pipeline_steps.CODE_PLANNED else pipeline_steps.plans(pipeline)
+    journal: Journal = step_journal.new_journal(bead, bead_type, pipeline, [*steps, *upfront])
     opening: StepId = journal["steps"][0]["id"]
     step_journal.start_step(journal, opening, moment)
     artifact: Artifact

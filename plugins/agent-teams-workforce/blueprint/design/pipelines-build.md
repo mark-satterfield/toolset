@@ -19,8 +19,23 @@ the final independent review of the resulting diff.
 `orchestrator/flows/task_to_deploy.py` is the `task-to-deploy` composite. The driver dispatches it
 through `orchestrator/run.py`. `pipeline-steps.json` defines the up-front build plan and its
 script keys. The shared journal reader/writer and `JournalRunner` preserve each step's UUID,
-accepted artifacts and failure. Existing `build:*` keys remain valid across the Python cutover.
-An interrupted build begins at its first unfinished step; accepted work is not discarded.
+accepted artifacts and failure. An interrupted build begins at its first unfinished step;
+accepted work is not discarded.
+
+The build owns its steps. A Task's journal records only the steps that ran and the steps a step's
+result added at run time (a `Completion`'s `add`, `again` and `drop`); elaboration's Task-writing
+step creates the journal with that step alone, and a Task with no journal gets one holding the
+first up-front step when its build starts (`pipeline_steps.open_journal`). The build runs the
+journal's first step not done, so a step a result added or set back runs first. When no step is
+left, it adds the next up-front step from the current plan (`pipeline_steps.plan_next`): the kind
+after the furthest up-front kind the journal holds, where an up-front step is an outermost step of
+a plan kind that no step records planning. The furthest kind counts, so a journal begun under an
+earlier plan goes on from where it stands. The new step's inputs are the latest up-front steps of
+earlier kinds that record an artifact it reads. After the last up-front step a release Task plans
+its release. A step not done whose kind `pipeline-steps.json` no longer defines is taken out of the
+journal before the build runs (`pipeline_steps.retired_steps`); a done one stays as the record of
+what ran. A change to the build's steps therefore needs no change to any journal. The dashboard
+counts the up-front steps still to come (`pipeline_steps.coming`) among a Task's steps.
 
 The driver validates transport arguments for the selected flow, then the shared
 `task-build-args.schema.json` validates the build leaf. Its Task brief keeps the Story under
