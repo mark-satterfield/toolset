@@ -724,8 +724,8 @@ alias (section 0). The Fable allowance is handled per step, from structured fact
   to its final path. The runner reads the file, never the transcript. A JSON result is parsed
   strictly (duplicate keys refused) and validated against its schema where it was written; a
   document is checked as its spec says. An accepted output is recorded as an artifact of its
-  journal step. When the file is missing or invalid after a normal session end, the one corrective
-  retry of section 6.3 runs.
+  journal step. When the file is missing or invalid after a normal session end, the corrective
+  resumes of section 6.3 run.
 - **Session id.** The runner generates the UUID and passes `--session-id`; nothing is parsed out of
   the stream to find it. The transcript is `<config>/projects/<slug of the session cwd>/<uuid>.jsonl`
   (`harnesspaths.project_dir` rule).
@@ -764,7 +764,7 @@ alias (section 0). The Fable allowance is handled per step, from structured fact
 | Agent session: ended with no `result` event, a failure exit status, or a `result` whose `subtype` is not `success` | the exit status and the absence or `subtype` of the `result` event | `other` |
 | Agent session: stopped because another session of the run hit the usage wall or an API failure | the stop the runner recorded for the run's sessions | the cause of that stop (`quota` with its `resumeAt`, or `api`) |
 | Agent session: ended by a `SIGTERM` the runner did not send (exit status 143 or -15, no `result` event, no usage wall, no timeout, no cancellation), as the driver sends when another dispatch hits the usage wall | the `rate_limit_event` of one tool-less `haiku` prompt the runner then runs (`SessionProcesses.account_wall`, which reads `wall_probe_result`, the probe the driver also runs through `orchestrator/wall_probe.py` while a quota hold stands), saved beside the stream as `.stream.wall-probe.jsonl` | `quota` with `failure.resumeAt` = `breaker.exhausted_reset(info)` when that event is rejected; otherwise `other` |
-| Agent session: no valid output file after the corrective retry | the parse or schema exception | `other` |
+| Agent session: no valid output file after the corrective resumes | the parse or schema exception | `other` |
 | Agent session: its schema file cannot be read or applied | the exception of the schema load or of the validation machinery | `other`, classified `pipeline-code-defect` |
 | `bd` call: the call outlived its timeout | `subprocess.TimeoutExpired` (timeout `ATW_BD_TIMEOUT`, default 180 s) | `bd-timeout` |
 | `bd` call: a lock was not acquired in time | the lock acquisition's own result (section 6.2) | `contention` |
@@ -854,7 +854,7 @@ a `GraphError` carries one of the three causes above.
   `failure.cause` (and `failure.resumeAt` for `quota`). The driver's breaker pauses and
   dispatches again; that dispatch begins at the first step that is not done, and a step that holds
   a session continues it.
-- **One corrective retry** with specific feedback (CONTEXT 7.4): when an agent step's output is
+- **Corrective resumes** with specific feedback (CONTEXT 7.4): when an agent step's output is
   missing or invalid after a normal session end, Python writes the exact validation errors to
   `<output>.errors.json` (a short `headline`, then every problem in full under `errors`: for a JSON
   output its path, the field names it is about, the field names allowed there, the schema rule
@@ -865,13 +865,15 @@ a `GraphError` carries one of the three causes above.
   each line naming its file, since `agents.check_files` checks each file whatever the others
   found), with the instruction for that kind of output (`SCHEMA_CORRECTION` for an
   output checked against its schema, `DOCUMENT_CORRECTION` for a Markdown document,
-  `CHECK_CORRECTION` for any other output), and resumes the same session once (`--resume <sessionId>`, with the flags
+  `CHECK_CORRECTION` for any other output), and resumes the same session (`--resume <sessionId>`, with the flags
   of section 5.2) with a brief whose inputs add that file, labelled `validation errors`, whose
   `correction` carries the same instruction, headline and every problem inline, and whose outcome
   line tells the session to correct the output from `correction`. The session keeps what it
-  already read, and the prompt cache makes the resume cheaper than a new session. A second failure
-  fails the step with cause `other`. A launch can switch the corrective retry off; the
-  decomposer's correction step does.
+  already read, and the prompt cache makes the resume cheaper than a new session. It gets up to
+  three such resumes (`OUTPUT_CORRECTIONS`); two consecutive resumes that end with the identical
+  errors spend the rest (`agents._repeated`). An output still refused after them fails the step
+  with cause `other`. A launch can switch the corrective resumes off; the decomposer's correction
+  step does.
 - **Corrections that are journal steps.** A correction the flow plans is a step of its own, with
   the file that states what to correct among its inputs: the architect's correction of a
   mechanical defect (at most 3, section 11.1), a correction the lead plans for a finding, an

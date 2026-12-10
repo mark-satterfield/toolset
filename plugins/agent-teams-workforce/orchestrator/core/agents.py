@@ -474,19 +474,52 @@ def _write_errors(step: AgentStep, exc: Exception) -> tuple[Path, dict[str, Json
 
     """
     errors: Path = step.output.with_name(step.output.name + ".errors.json")
-    lines: list[str] = [text.strip() for text in str(exc).splitlines() if text.strip()] or [type(exc).__name__]
+    headline, problems = _error_lines(exc)
     content: dict[str, JsonValue] = {
         "output": str(step.output),
         "correction": _correction(step),
-        "headline": lines[0],
-        "errors": list(lines[1:] or lines),
+        "headline": headline,
+        "errors": list(problems),
     }
     write_json(errors, content)
     return errors, content
 
 
+def _error_lines(exc: Exception) -> tuple[str, list[str]]:
+    """Split a validation error into its headline and its problems, one per line.
+
+    Returns:
+        The first line, and every further line; an error of one line is both.
+
+    """
+    lines: list[str] = [text.strip() for text in str(exc).splitlines() if text.strip()] or [type(exc).__name__]
+    return lines[0], lines[1:] or lines
+
+
+def _repeated(refused: Exception, handed: dict[str, JsonValue] | None, resumes: int) -> bool:
+    """Tell whether two consecutive corrective resumes ended with the identical errors.
+
+    Args:
+        refused: What the check found in the output the latest resume wrote.
+        handed: The errors that resume was handed, which the resume before it ended with.
+        resumes: How many corrective resumes have run.
+
+    Returns:
+        True when at least two resumes ran and the latest one's errors are the ones it was handed.
+
+    """
+    if handed is None or resumes < REPEAT_RESUMES:
+        return False
+    headline, problems = _error_lines(refused)
+    stated: JsonValue = handed.get("errors")
+    listed: list[str] = [str(item) for item in stated] if isinstance(stated, list) else []
+    return headline == handed.get("headline") and sorted(problems) == sorted(listed)
+
+
 OUTPUT_CORRECTIONS: Final = 3
 """How many corrective resumes a session gets for an output its check refuses."""
+REPEAT_RESUMES: Final = 2
+"""How many consecutive corrective resumes that end with the identical errors spend the rest."""
 FIRST_ERROR_LIMIT: Final = 300
 """The most characters of a validation error a failure's message carries."""
 
@@ -866,8 +899,9 @@ class AgentRunner:
         A new session's mark (``_mark_session``) is written once its process runs with a live
         pid, so a launch that fails leaves no mark and no later dispatch tries to continue a
         session that never ran. An output its check refuses is handed back to the session with its
-        errors file, up to :data:`OUTPUT_CORRECTIONS` corrective resumes; the step's deterministic
-        repair, when it has one, runs before the first of them and after the last
+        errors file, up to :data:`OUTPUT_CORRECTIONS` corrective resumes; two consecutive resumes
+        that end with the identical errors spend the rest (:func:`_repeated`). The step's
+        deterministic repair, when it has one, runs before the first resume and after the last
         (:meth:`_refused`).
 
         Returns:
@@ -939,6 +973,8 @@ class AgentRunner:
                 step,
                 repair=step.corrective and corrections in {0, OUTPUT_CORRECTIONS},
             )
+            if refused is not None and corrections < OUTPUT_CORRECTIONS and _repeated(refused, correction, corrections):
+                refused, corrections = self._refused(step, repair=step.corrective), OUTPUT_CORRECTIONS
             if refused is None:
                 return step.output
             correction = _corrective_input(step, refused, stream, inputs, spent=corrections >= OUTPUT_CORRECTIONS)
