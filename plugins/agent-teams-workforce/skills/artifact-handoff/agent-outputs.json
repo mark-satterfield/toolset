@@ -616,7 +616,7 @@
     {
       "output": "build execution policy",
       "agents": [
-        "regression-impact-assessor"
+        "build-execution-policy-author"
       ],
       "schema": "skills/pipeline-contracts/schemas/build-execution-policy.schema.json",
       "named": "schema",
@@ -705,40 +705,6 @@
         "cdk-infrastructure-designer"
       ],
       "schema": "skills/pipeline-contracts/schemas/build-infrastructure.schema.json",
-      "named": "schema",
-      "pointer": "brief",
-      "code": "orchestrator/flows/build_sessions.py",
-      "anchors": [
-        "params[\"schema\"]",
-        "validate=schema"
-      ],
-      "launches": [
-        "_launch"
-      ]
-    },
-    {
-      "output": "build regression plan",
-      "agents": [
-        "regression-impact-assessor"
-      ],
-      "schema": "skills/artifact-handoff/schemas/regression-plan.schema.json",
-      "named": "schema",
-      "pointer": "brief",
-      "code": "orchestrator/flows/build_sessions.py",
-      "anchors": [
-        "params[\"schema\"]",
-        "validate=schema"
-      ],
-      "launches": [
-        "_launch"
-      ]
-    },
-    {
-      "output": "build regression review",
-      "agents": [
-        "regression-coverage-reviewer"
-      ],
-      "schema": "skills/artifact-handoff/schemas/regression-review.schema.json",
       "named": "schema",
       "pointer": "brief",
       "code": "orchestrator/flows/build_sessions.py",

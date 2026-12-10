@@ -12,7 +12,7 @@ disallowedTools: AskUserQuestion, Edit
 model: opus
 permissionMode: acceptEdits
 maxTurns: 90
-skills: [agent-teams-workforce:subagent-contract, agent-teams-workforce:validation-protocol, agent-teams-workforce:senior-qa, agent-teams-workforce:cumulative-regression]
+skills: [agent-teams-workforce:subagent-contract, agent-teams-workforce:validation-protocol, agent-teams-workforce:senior-qa]
 effort: low
 isolation: worktree
 color: red
@@ -49,6 +49,3 @@ Before executing any write or build tools, read the repository's `AGENTS.md` (or
 - Prefer the skills and tools provided to you over internal training.
 - Review your own report for correctness and completeness before handoff, but never approve it — no self-approval.
 
-## Cumulative regression evidence
-
-When the workflow supplies `regressionPlanPath`, read that artifact and its cited current source requirements before acting. Apply the cumulative-regression skill within your assigned role. Preserve still-valid tests from earlier PRDs, identify missing applicable test layers and report actual test IDs and execution artifacts using the caller's schema. A passing selected suite does not demonstrate complete requirement coverage. Existing valid behavior tests need not fail during Red; only new unimplemented behavior requires intended failure. Do not edit the approved requirement scope or authorize supersession yourself.

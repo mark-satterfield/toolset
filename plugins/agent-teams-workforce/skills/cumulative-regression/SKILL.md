@@ -1,10 +1,13 @@
 ---
 name: cumulative-regression
-description: Preserve current requirements across PRDs and map affected components to applicable tests and fresh execution evidence through the workflow's cumulative regression artifacts.
+description: Belongs to release, not build; the build pipeline does not use it. Preserve current requirements across PRDs and map affected components to applicable tests and fresh execution evidence through the workflow's cumulative regression artifacts.
 user-invocable: false
 ---
 
 # Cumulative regression assurance
+
+This skill belongs to release regression testing, not to the build: the build pipeline does not
+use it.
 
 A passing command proves only what actually ran. It does not establish that the suite covers all current requirements of the changed component. New feature tests supplement the existing valid behavior; they do not replace it.
 

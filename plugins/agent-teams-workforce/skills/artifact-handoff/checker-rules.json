@@ -1656,14 +1656,6 @@
       "tolerate": []
     },
     {
-      "reader": "orchestrator/flows/build_reviews.py",
-      "functions": [
-        "_blocking_findings"
-      ],
-      "schema": "skills/artifact-handoff/schemas/regression-review.schema.json",
-      "tolerate": []
-    },
-    {
       "reader": "scripts/shared-blocks/step-journal.js",
       "variables": {
         "journal": "skills/pipeline-contracts/schemas/step-journal.schema.json#",

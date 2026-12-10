@@ -950,8 +950,7 @@ The rows are tested in the order `pipeline-code-defect` (the first four conditio
 up), `transient`, `item`.
 
 The cause `lane-wide` (`LANE_WIDE_CAUSE`) marks a failure every item of the lane meets. A step
-states it for `regression.py` crashing or reporting nothing (`build_reviews.regression_document`)
-and for `ATW_DEPLOY_ENV` unset where a synth check needs it (`build_checks`); `failure_for` gives it
+states it for `ATW_DEPLOY_ENV` unset where a synth check needs it (`build_checks`); `failure_for` gives it
 to an exception chain holding plugin code that fails to load: an `ImportError` raised by an import
 in a plugin file or naming a plugin file, or a `SyntaxError` in a plugin file (a product file the
 plugin parses is never one). The driver's `storydeploy` states it for a template check that cannot

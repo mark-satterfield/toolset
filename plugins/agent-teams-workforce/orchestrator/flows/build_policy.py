@@ -1,23 +1,23 @@
 """The Task's accepted execution policy and the identity of reusable verification evidence.
 
-The regression-impact-assessor writes the policy (``build-execution-policy.schema.json``) once the
-regression scope is accepted. :func:`checked` validates it and records the identity of the scope
-it was written for; :func:`decide` follows it for each optional stage while that scope is
-unchanged and runs the stage when no accepted policy applies. Every decision is recorded on the
+The build-execution-policy-author writes the policy (``build-execution-policy.schema.json``) from
+the Task's requirements. :func:`checked` validates it and records the identity of the requirements
+it was written for; :func:`decide` follows it for each optional stage while they are unchanged and
+runs the stage when no accepted policy applies. Every decision is recorded on the
 step as a ``stageDecision`` artifact, so the journal and the step events show which stages ran,
 which were omitted and why.
 
 A passing suite result may stand for a later run only when the accepted policy marks the suite
 reusable and the later run's :func:`evidence_key` equals the earlier one: the work tree's content
-(untracked files included, so the dependency lock and tool configuration in the tree too), the
-requirements, the declared command, the setup, the runtime and tool configuration, the contract
+(untracked files included, so the dependency lock, the Taskfile's install task and the tool
+configuration in the tree too), the requirements, the declared command, the runtime and tool configuration, the contract
 (the suite runner and the policy schema, not the plugin version) and the evidence scope. A live
 check is never reused. A suite recorded while the plugin version was part of the contract still
 stands when its key equals this run's with any installed plugin version in the contract.
 
 A Task's baseline may also stand on the previous Task's passing final suite in the same Story
-worktree (:func:`prior_story_suite`), when the content tree, the command, the build-phase setup
-commands, the runtime and tool configuration, the contract (not the plugin version) and the
+worktree (:func:`prior_story_suite`), when the content tree, the command, the runtime and tool
+configuration, the contract (not the plugin version) and the
 evidence scope are all equal: the baseline is the whole suite on an identical tree, so the requirements are left out of
 that identity.
 """
@@ -63,18 +63,16 @@ IDENTITY: Final = "policyIdentity"
 PROBLEMS: Final = "policyProblems"
 DECISION: Final = "stageDecision"
 SCHEMA: Final = CONTRACTS / "build-execution-policy.schema.json"
-AUTHOR: Final = "regression-impact-assessor"
+AUTHOR: Final = "build-execution-policy-author"
 OPTIONAL_STAGES: Final = ("tests", "reuse-audit", "refactor", "docs")
 """Stages the policy may omit with an applicability reason."""
-REQUIRED_STAGES: Final = ("code-review", "final-review", "final-suite", "regression-map")
-"""Stages the policy cannot omit: the independent judgment, the final suite and the regression gate.
+REQUIRED_STAGES: Final = ("code-review", "final-review", "final-suite")
+"""Stages the policy cannot omit: the independent judgment and the final suite.
 
 The two reviews start their reviewer only when a deterministic check fails or cannot decide (``build_gate``).
 """
 SUITE_NAMES: Final = ("baseline", "redRun", "greenRun", "refactorRun", "finalRun")
 """The artifacts that hold a whole-suite result."""
-SCOPE_NAMES: Final = ("regressionPlan", "regressionScope")
-"""The accepted regression artifacts the policy was written from."""
 BEAD_SCOPE: Final = ("acceptanceCriteria", "definitionOfDone", "requirementIds", "surfaces", "testStrategy")
 """The Task's own fields the policy was written from."""
 SUITE_SCOPE: Final = "whole-suite"
@@ -86,8 +84,6 @@ still stands (:func:`_same_digest`, :func:`_same_baseline`)."""
 RUNNER: Final = Path(__file__).resolve().with_name("build_suite.py")
 STORY_SUITE: Final = "agent-workforce-story-suite.json"
 """The file in the Story worktree's git directory that holds its last passing final suite, outside the content."""
-DEPLOYED_PHASE: Final = "deployed"
-"""A regression run the build never runs (regression.py ``DEPLOYED_PHASE``), so its setup prepares nothing here."""
 
 type Action = Literal["run", "omit", "reuse"]
 
@@ -167,32 +163,31 @@ def _requirements(run: StepRun, view: AcceptedView) -> dict[str, JsonValue]:
 
 
 def scope_identity(run: StepRun) -> str:
-    """Identify the accepted scope an execution policy is written for.
+    """Identify the requirements an execution policy is written for.
 
     Args:
         run: The current step.
 
     Returns:
-        The digest of the accepted regression scope and the requirements.
+        The digest of the Task's accepted requirements.
 
     """
-    view: AcceptedView = view_of(run)
-    scope: dict[str, JsonValue] = {name: _artifact_digest(view.artifact(name)) for name in SCOPE_NAMES}
-    return _digest({"scope": scope, "requirements": _requirements(run, view)})
+    return _digest({"requirements": _requirements(run, view_of(run))})
 
 
 def author(run: StepRun) -> Completion:
-    """Have the build scope assessor write the Task's execution policy.
+    """Have the build-execution-policy-author write the Task's execution policy.
 
     Returns:
         The assessor session and the deterministic check of its policy.
 
     """
     request: str = (
-        "Write this Task's execution policy from its accepted regression scope, its requirements and "
-        "acceptance criteria, its recorded surfaces and test strategy, the repository's capabilities and the "
-        "existing evidence: run or omit each build stage with the requirement or evidence reason, the "
-        "verification methods its actual changed surfaces need, and whether whole-suite evidence may be reused"
+        "Write this Task's execution policy from its requirements and acceptance criteria, its spec and "
+        "design, the components it changes, its recorded surfaces and test strategy, the repository's "
+        "capabilities and the existing evidence: run or omit each build stage with the requirement or evidence "
+        "reason, the verification methods its actual changed surfaces need, and whether whole-suite evidence may "
+        "be reused"
     )
     problems: JsonValue = run.params().get("problems")
     if isinstance(problems, list) and problems:
@@ -260,13 +255,13 @@ def _unestablished(document: dict[str, JsonValue]) -> list[str]:
 
 
 def checked(run: StepRun) -> Completion:
-    """Accept a valid policy for the scope it was written for, or correct it a bounded number of times.
+    """Accept a valid policy for the requirements it was written for, or correct it a bounded number of times.
 
     A policy still invalid when its correction allowance is spent is recorded as refused, and every
     stage then runs.
 
     Returns:
-        The scope identity of an accepted policy, or its problems and a correction step.
+        The requirements identity of an accepted policy, or its problems and a correction step.
 
     """
     found: list[str] = problems_of(artifact_document(run, POLICY))
@@ -314,7 +309,7 @@ def accepted_policy(run: StepRun) -> tuple[dict[str, JsonValue] | None, str, str
     if identity.value != scope_identity(run):
         return (
             None,
-            "the execution policy is out of date: the Task's accepted scope changed after it was accepted",
+            "the execution policy is out of date: the Task's requirements changed after it was accepted",
             None,
         )
     return artifact_document(run, POLICY), "", policy.step
@@ -464,25 +459,6 @@ def _same_baseline(recorded: JsonValue, key: dict[str, JsonValue]) -> bool:
     return recorded == key.get("baseline") or (isinstance(recorded, str) and recorded in earlier)
 
 
-def _setup_commands(held: AcceptedArtifact | None) -> list[JsonValue]:
-    """List the setup commands the build runs for an accepted regression plan: those of its build-phase runs.
-
-    Returns:
-        The commands in plan order; none when no plan file is accepted.
-
-    """
-    if held is None or held.path is None or not Path(held.path).is_file():
-        return []
-    plan: dict[str, JsonValue] = json_object(json.loads(Path(held.path).read_text(encoding="utf-8")))
-    runs: list[dict[str, JsonValue]] = check_type(plan.get("runs", []), list[dict[str, JsonValue]])
-    return [
-        setup.get("command")
-        for run in runs
-        if run.get("phase") != DEPLOYED_PHASE
-        for setup in check_type(run.get("setup", []), list[dict[str, JsonValue]])
-    ]
-
-
 def evidence_key(run: StepRun, command: str) -> dict[str, JsonValue]:
     """Identify a whole-suite result by everything that can change it.
 
@@ -510,12 +486,8 @@ def evidence_key(run: StepRun, command: str) -> dict[str, JsonValue]:
         "contract": _contract(),
         "scope": SUITE_SCOPE,
     }
-    components: dict[str, JsonValue] = {
-        **environment,
-        "setup": _artifact_digest(view.artifact("regressionPlan")),
-        "requirements": _requirements(run, view),
-    }
-    baseline: dict[str, JsonValue] = {**environment, "setup": _setup_commands(view.artifact("regressionPlan"))}
+    components: dict[str, JsonValue] = {**environment, "requirements": _requirements(run, view)}
+    baseline: dict[str, JsonValue] = environment
     digest: str = _digest(components)
     contract: dict[str, JsonValue] = _contract()
     versions: list[str | None] = _installed_versions()
@@ -574,7 +546,7 @@ def prior_story_suite(run: StepRun, key: dict[str, JsonValue]) -> dict[str, Json
     """Find the previous Task's passing final suite in the Story worktree that stands for this baseline.
 
     It stands only when its ``baseline`` identity equals this run's: the same content tree, command,
-    build-phase setup commands, runtime, tool configuration, contract and scope.
+    runtime, tool configuration, contract and scope.
 
     Args:
         run: The baseline step.
@@ -685,9 +657,6 @@ def summary(run: StepRun) -> dict[str, JsonValue]:
         "build:green-reviewed",
         "build:correct-findings",
         "build:implementation-recheck",
-        "build:regression-reassess",
-        "build:regression-remap",
-        "build:regression-tests",
         "build:final-review",
         "build:prerequisites-rediagnose",
     })

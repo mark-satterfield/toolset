@@ -23,23 +23,16 @@ SELECTION: Final = "repositorySetupSelection"
 TREE: Final = "repositorySetupTree"
 """The work tree's content before the correction: what a report's review or implementers saw."""
 BASELINE: Final = "build:baseline"
-"""The continuation of a setup failure found while measuring the baseline."""
-VALIDATE: Final = "build:regression-validate"
-"""The continuation of a scope whose setups install packages the repository does not declare."""
-RESCOPE: Final = ("build:regression-reassess", "build:regression-review", VALIDATE)
-"""The steps that assess, review and validate the regression scope again."""
+"""The continuation of an install failure found while measuring the baseline."""
 LEAD: Final = "implementation-lead"
 RESELECTED: Final = "reselected"
 """The parameter of the planning step that follows the reselection for at least one specialist."""
 SELECT_REQUEST: Final = (
     "Select the implementation specialists that correct only the repository declarations the latest "
-    "prerequisiteDiagnosis names as the cause of the failing setup or suite: dependency manifests, lock "
+    "prerequisiteDiagnosis names as the cause of the failing install or suite: dependency manifests, lock "
     "files, overrides, peer-dependency conflicts, and test or build configuration that names a package no "
     "manifest declares. Select the specialists of the repository's language and package manager"
 )
-RESCOPE_AND_BASELINE: Final = (*RESCOPE, "build:execution-policy", BASELINE)
-"""The steps that reassess the regression scope for the corrected declarations, re-derive its policy and rerun
-the baseline."""
 
 
 def start(again: str) -> Completion:
@@ -136,12 +129,12 @@ def _work(run: StepRun) -> Completion:
         run,
         agent,
         OutputContract(CONTRACTS / "build-implementation.schema.json", REPOSITORY_SETUP_WORK),
-        "Correct only the repository declarations the latest prerequisiteDiagnosis names, so the failing setup "
-        "succeeds: declare in the repository's manifest every package the test configuration and the regression "
-        "runs need, resolve a dependency conflict with a proper declaration (for example an npm overrides entry), "
-        "regenerate the lock file with the repository's package manager without upgrading unrelated packages, and "
-        "change nothing else. A tooling file the implementer-contract skill says you never edit is no such "
-        "declaration. List every file you changed in changedFiles",
+        "Correct only the repository declarations the latest prerequisiteDiagnosis names, so the failing install "
+        "succeeds: declare in the repository's manifest every package the test configuration and the "
+        "repository's install task need, resolve a dependency conflict with a proper declaration (for example "
+        "an npm overrides entry), regenerate the lock file with the repository's package manager without "
+        "upgrading unrelated packages, and change nothing else. A tooling file the implementer-contract skill "
+        "says you never edit is no such declaration. List every file you changed in changedFiles",
     )
 
 
@@ -162,10 +155,8 @@ def _unchanged(run: StepRun) -> bool:
 def _done(run: StepRun) -> Completion:
     """Resume the build where the setup failed, on the corrected declarations.
 
-    A failure found at the baseline reassesses the regression scope, so each run's setup installs the
-    now-declared dependencies, re-derives the execution policy bound to that scope and reruns the baseline.
-    Undeclared packages found by scope validation reassess the scope, whose policy and baseline steps still
-    follow. When the correction changed the work tree, a failure found by a suite judgment reruns the suite
+    A failure found at the baseline reruns the baseline, whose install task installs the now-declared
+    dependencies. When the correction changed the work tree, a failure found by a suite judgment reruns the suite
     and reassesses it, and a report continues at its own steps (``build_reported``), which run the suite and
     review the tree. A correction that changed no file hands the failure or the report off
     (``build_prerequisite_round.hand_off``).
@@ -176,9 +167,8 @@ def _done(run: StepRun) -> Completion:
     """
     again: str = check_type(run.params()["again"], str)
     purpose: str = "Resume the build on the corrected repository declarations"
-    resumed: dict[str, tuple[str, ...]] = {BASELINE: RESCOPE_AND_BASELINE, VALIDATE: RESCOPE}
-    if again in resumed:
-        return Completion(add=(StepGroup(tuple(new_step(key, purpose) for key in resumed[again])),))
+    if again == BASELINE:
+        return Completion(add=(StepGroup((new_step(BASELINE, purpose),)),))
     diagnosed: str = build_prerequisite_round.diagnosis_fingerprint(run)
     if _unchanged(run):
         finding: tuple[str, FindingKind, str] = (

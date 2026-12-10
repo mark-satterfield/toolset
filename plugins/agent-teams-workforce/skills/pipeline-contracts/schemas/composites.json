@@ -47,7 +47,6 @@
       "phases": [
         {"id": "workspace", "title": "Workspace"},
         {"id": "infra-intent", "title": "Infra Intent"},
-        {"id": "regression-scope", "title": "Regression Scope"},
         {"id": "baseline", "title": "Baseline"},
         {"id": "red", "title": "Red"},
         {"id": "green", "title": "Green"},

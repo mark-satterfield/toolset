@@ -3,11 +3,9 @@
 A Task's code review (``build:select-implementers``) and its final review (``build:final-suite``)
 start ``code-correctness-reviewer`` only when a deterministic check fails or cannot decide. The
 checks pass together when the whole suite exits 0 on the current content tree, the Task's test
-writers wrote tests in this build (the Task's acceptance criteria have tests; the regression
-verification maps each one to tests the suite collects before the commit), and the deterministic
-checks (``build_checks``: the repository's declared lint task, and an infrastructure Task's CDK
-synth) exit 0 on the same tree. A repository that declares no lint task cannot be decided, so the
-reviewer runs.
+writers wrote tests in this build, and the deterministic checks (``build_checks``: the repository's
+declared lint task, and an infrastructure Task's CDK synth) exit 0 on the same tree. A repository
+that declares no lint task cannot be decided, so the reviewer runs.
 """
 
 from __future__ import annotations

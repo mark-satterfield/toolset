@@ -4,12 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import json
-import sys
 from itertools import count
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, NoReturn
 
-from driver_surface_types import REGRESSION_TIMEOUT_DEFAULT, REGRESSION_TIMEOUT_ENV
 from gitutils import is_doc
 
 # step_journal installs the canonical generated contract's import path.
@@ -21,7 +19,7 @@ from orchestrator.core.agents import AgentRunner
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.io import JsonValue, json_object, write_json
 from orchestrator.core.journal_registry import Registry
-from orchestrator.core.journal_run import JournalRunner, require_handled
+from orchestrator.core.journal_run import JournalRunner, drop_removed, require_handled
 from orchestrator.core.journal_steps import (
     Completion,
     NewStep,
@@ -33,7 +31,6 @@ from orchestrator.core.journal_steps import (
 )
 from orchestrator.core.models import RunContext, StepError
 from orchestrator.core.step_findings import record_for_run
-from orchestrator.core.tool_locks import seconds
 from orchestrator.core.tools import Tools
 from orchestrator.flows import (
     build_carried,
@@ -65,8 +62,6 @@ from orchestrator.flows.build_reviews import (
     attach_reviews,
     audit_reviewed,
     correct_documents,
-    refresh_sources,
-    regression_document,
     task_sources,
 )
 from orchestrator.flows.build_sessions import (
@@ -81,7 +76,7 @@ from orchestrator.flows.build_sessions import (
 from orchestrator.flows.build_state import (
     CONTRACTS,
     PLUGIN,
-    REGRESSION,
+    RETIRED_REGRESSION,
     TEST_LEAD,
     TEST_SELECTION,
     build_rounds,
@@ -102,7 +97,7 @@ from orchestrator.flows.build_state import (
 from orchestrator.flows.build_state import (
     workspace_of as _workspace,
 )
-from orchestrator.flows.build_suite import declared_command, failure_ids, run_suite
+from orchestrator.flows.build_suite import declared_command, declared_task, failure_ids, run_suite
 from orchestrator.flows.build_workspace import (
     HookConfigurationError,
     HookFailureError,
@@ -459,11 +454,9 @@ def _baseline(run: StepRun) -> Completion:
         integration: Completion | None = build_integrate.before(run, _again(run))
         if integration is not None:
             return integration
-    approved: JsonValue = latest(run, "regressionPlan")
-    if isinstance(approved, str):
-        setup: Completion | None = _setup_suite(run, Path(approved))
-        if setup is not None:
-            return setup
+    setup: Completion | None = _install(run)
+    if setup is not None:
+        return setup
     supplied: JsonValue = latest(run, "suiteCommand") or run.context.args.get("suiteCommand", "")
     command: str | None = declared_command(_workspace(run).tree, check_type(supplied, str))
     if command is None:
@@ -477,83 +470,61 @@ def _baseline(run: StepRun) -> Completion:
     return _baseline_command(run, command)
 
 
-def _setup_suite(run: StepRun, approved: Path) -> Completion | None:
-    """Apply the reviewed regression plan's setup before measuring the baseline.
+def _install(run: StepRun) -> Completion | None:
+    """Run the repository's declared install task before measuring the baseline.
 
-    A setup failure is diagnosed while this dispatch has diagnoses left; once it has none, the
-    failure is recorded as a ``prerequisite-carried`` finding with the setup evidence, and the
-    baseline is measured all the same (a baseline is evidence, not the Task's test). A checker that
-    itself stopped fails the step (:func:`regression_document`).
+    The tree is prepared the way the repository declares: its Taskfile's ``install`` task, when it
+    declares one. A failure is diagnosed while this dispatch has diagnoses left; once it has none,
+    the failure is recorded as a ``prerequisite-carried`` finding with the install evidence, and the
+    baseline is measured all the same (a baseline is evidence, not the Task's test).
 
     Returns:
-        A prerequisite diagnosis when setup fails and can still be diagnosed, otherwise None.
+        A prerequisite diagnosis when the install fails and can still be diagnosed, otherwise None.
 
     """
-    workspace: Workspace = _workspace(run)
+    tree: Path = _workspace(run).tree
+    install: str | None = declared_task(tree, build_release.INSTALL_TASK)
+    if install is None:
+        return None
     output: Path = _setup_attempt(run)
-    repository: str = check_type(_object(run, "bead")["repoPath"], str)
-    result = run.tools.command(
-        [
-            sys.executable,
-            str(REGRESSION),
-            "setup",
-            "--plan",
-            str(approved),
-            "--ledger",
-            str(workspace.tree / ".agent-workforce" / "regression.json"),
-            "--output",
-            str(output),
-            "--tree",
-            str(workspace.tree),
-            "--repo",
-            repository,
-        ],
-        stage="build:baseline",
-        timeout=seconds(REGRESSION_TIMEOUT_ENV, float(REGRESSION_TIMEOUT_DEFAULT)),
-        check=False,
-    )
-    document: dict[str, JsonValue] = regression_document(run, output, result)
-    if document.get("ok") is not True:
-        observation: dict[str, JsonValue] = {
-            "source": "regression-setup",
-            "setupPath": str(output),
-            "approvedPlan": str(approved),
-            "result": document,
-        }
-        if build_prerequisites.exhausted(run, "build:baseline"):
-            record_for_run(
-                run,
-                check_type(json_object(_object(run, "bead")["story"])["id"], str),
-                kind="prerequisite-carried",
-                detail="the regression setup fails on inputs already diagnosed; the baseline is measured without it",
-                evidence=(str(output),),
-            )
-            return None
-        planned: Completion = build_prerequisites.diagnose(run, "build:baseline", observation)
-        return Completion(
-            artifacts=(*planned.artifacts, value_artifact("setupFailure", observation)),
-            add=planned.add,
+    document: dict[str, JsonValue] = run_suite(run.tools, tree, install, output, "build:baseline").document()
+    if document.get("exitCode") == 0:
+        return None
+    observation: dict[str, JsonValue] = {"source": "install", "setupPath": str(output), "result": document}
+    if build_prerequisites.exhausted(run, "build:baseline"):
+        record_for_run(
+            run,
+            check_type(json_object(_object(run, "bead")["story"])["id"], str),
+            kind="prerequisite-carried",
+            detail="the repository's install task fails on inputs already diagnosed; the baseline is measured without "
+            "it",
+            evidence=(str(output),),
         )
-    return None
+        return None
+    planned: Completion = build_prerequisites.diagnose(run, "build:baseline", observation)
+    return Completion(
+        artifacts=(*planned.artifacts, value_artifact("setupFailure", observation)),
+        add=planned.add,
+    )
 
 
 def _setup_attempt(run: StepRun) -> Path:
-    """Name the setup output of this attempt in its own folder, so a retry keeps every earlier attempt's evidence.
+    """Name the install output of this attempt in its own folder, so a retry keeps every earlier attempt's evidence.
 
     Returns:
-        ``attempt-<n>/setup-<n>.json`` under the step's folder, for the first attempt number not yet used.
+        ``attempt-<n>/install-<n>.json`` under the step's folder, for the first attempt number not yet used.
 
     """
     folder: Path = run.context.work / "build" / str(run.step["id"])
     attempt: int = next(number for number in count(1) if not (folder / f"attempt-{number}").exists())
-    return folder / f"attempt-{attempt}" / f"setup-{attempt}.json"
+    return folder / f"attempt-{attempt}" / f"install-{attempt}.json"
 
 
 def _kept_baseline(run: StepRun) -> dict[str, JsonValue] | None:
     """Keep the Task's accepted baseline: the suite as it stood before the Task changed the tree.
 
-    A baseline step planned again, after the governing sources were refreshed or a setup was corrected,
-    still applies the setup and selects the test writers, but the pre-change suite state it measured stands.
+    A baseline step planned again, after the repository's declarations were corrected, still runs the
+    install and selects the test writers, but the pre-change suite state it measured stands.
 
     Returns:
         A copy of the accepted baseline marked with the step that measured it, or None when none is accepted.
@@ -1207,9 +1178,6 @@ def _code_reviewed(run: StepRun) -> Completion:
         when the suite or implementation findings require code work, or Green with the carried findings recorded.
 
     """
-    refreshed: Completion | None = refresh_sources(run)
-    if refreshed is not None:
-        return refreshed
     review: dict[str, JsonValue] = _document(run, "codeReview")
     suite: dict[str, JsonValue] = latest_suite(run)
     required: list[JsonValue] = build_carried.required(check_type(review["findings"], list[JsonValue]))
@@ -1351,9 +1319,6 @@ def _empty_selection(run: StepRun, selection: JsonValue) -> Completion:
         selection by the implementation lead (:func:`_reselect`).
 
     """
-    refreshed: Completion | None = refresh_sources(run)
-    if refreshed is not None:
-        return refreshed
     review: dict[str, JsonValue] = _document(run, "codeReview")
     findings: list[JsonValue] = check_type(review["findings"], list[JsonValue])
     required: list[JsonValue] = [finding for finding in findings if json_object(finding)["severity"] != "note"]
@@ -2287,6 +2252,7 @@ def _registry() -> Registry:
     }
     for key, handler in handlers.items():
         registry.script_step(key)(handler)
+    registry.removed(*RETIRED_REGRESSION)
     return registry
 
 
@@ -2312,6 +2278,8 @@ def run(context: RunContext) -> dict[str, JsonValue]:
     tools: Tools = Tools(context.work / "build-evidence")
     pipeline_steps.open_journal(path.parent, BeadId(context.bead), BEAD_TYPE_TASK)
     runner: JournalRunner = JournalRunner(path, agents, tools, _registry())
+    if drop_removed(step_journal.read_journal(path), runner.registry):
+        step_journal.update_journal(path, lambda journal: drop_removed(journal, runner.registry))
     require_handled(step_journal.read_journal(path), runner.registry)
     lock: build_tree.WorktreeLock = build_tree.WorktreeLock()
     while True:

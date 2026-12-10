@@ -384,12 +384,12 @@ The `deploy` workflow starts `smoke-test-author` and then `dev-deployer`. A Stor
 
 ## Cumulative Regression Assurance
 
-`task-to-deploy` starts the assessor to write the regression scope and, after Green, the mapping of tests to requirements; the reviewer reviews each.
+These belong to release regression testing, not to the build: the build pipeline starts neither of them.
 
 | Agent | Category | Purpose |
 | --- | --- | --- |
-| regression-impact-assessor | plan | Maps the components a Task changes to every current requirement they can affect, across all PRDs and the repositories that consume them, and to the unit, contract, integration and nonfunctional test layers each requires — before Red as the regression scope, after Red as the final mapping to actual test IDs and JUnit-reporting run commands — retaining earlier requirements unless an accepted source supersedes them. |
-| regression-coverage-reviewer | test | Independently reviews a regression scope or final regression mapping against the actual requirement sources across PRDs, the changed code and the test assertions — completeness of discovered requirements and test layers, preservation of earlier requirements and tests, source-backed supersession, and, for a mapping, that the mapped tests exist, assert the obligations and are collected by the declared commands — and approves it or returns concrete findings. |
+| regression-impact-assessor | plan | Belongs to release, not build; the build pipeline does not start it. Maps the components a Task changes to every current requirement they can affect, across all PRDs and the repositories that consume them, and to the unit, contract, integration and nonfunctional test layers each requires — before Red as the regression scope, after Red as the final mapping to actual test IDs and to the repository's test and check commands, each with its setup — retaining earlier requirements unless an accepted source supersedes them. |
+| regression-coverage-reviewer | test | Belongs to release, not build; the build pipeline does not start it. Independently reviews a regression scope or final regression mapping against the actual requirement sources across PRDs, the changed code and the test assertions — completeness of discovered requirements and test layers, preservation of earlier requirements and tests, source-backed supersession, and, for a mapping, that the mapped tests exist, assert the obligations and are collected by the declared commands — and approves it or returns concrete findings. |
 
 ## Workflow Helpers
 
@@ -397,6 +397,7 @@ Sessions the named workflows start for one mechanical or judging step.
 
 | Agent | Category | Purpose |
 | --- | --- | --- |
+| build-execution-policy-author | plan | Writes one Task's build execution policy before its baseline — which optional build stages run or are omitted and why, the verification methods the Task's actual changed surfaces need, and whether accepted whole-suite evidence may be reused — from the Task's requirements, spec, design, recorded surfaces and test strategy, the repository's own instructions and the existing evidence. |
 | test-command-resolver | execute | Finds the command a repository itself declares for running its whole test suite — from its AGENTS.md or CLAUDE.md, else the test task of its Taskfile — and returns it exactly as declared, or a resolution error naming the files read. Runs nothing and changes nothing. |
 | test-failure-parser | execute | Reads the saved output of one test-suite run and names every failure it reports — each failing test, and each test file the runner could not load — with the output line that names it and the runner's final summary, whatever the test runner. Never reruns the suite, fixes code or changes the log. |
 | cds-live-auditor | test | Audits the UI files a Task changed against the live Configurable Design System (cds) when no mockup or cds bundle was supplied, and rules each finding. |

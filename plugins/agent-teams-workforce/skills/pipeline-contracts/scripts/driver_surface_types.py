@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
 #: SHA-256 of the schema text this module was generated from.
-SCHEMA_SHA256: Final[str] = "e9fefe1fa432eaa5477dc7a1e3a529c7522066eb72feadc334aaa5fa254c727a"
+SCHEMA_SHA256: Final[str] = "f637c227740054619630c7107a18ab9e2e2dd9f105cd281e82d739334814cf04"
 #: The schema this module was generated from.
 SCHEMA_PATH: Final[Path] = Path(__file__).resolve().parent.parent / "schemas" / "driver-surface.schema.json"
 
@@ -101,24 +101,10 @@ HEARTBEAT_DEFAULT: Final[str] = "300"
 SUITE_TIMEOUT_ENV: Final[str] = "ATW_SUITE_TIMEOUT"
 #: Configurable deadline in seconds for one repository suite command; positive and finite.
 SUITE_TIMEOUT_DEFAULT: Final[str] = "1200"
-#: Configurable deadline in seconds for one regression setup or evidence command; positive and finite.
-REGRESSION_TIMEOUT_ENV: Final[str] = "ATW_REGRESSION_TIMEOUT"
-#: Configurable deadline in seconds for one regression setup or evidence command; positive and finite.
-REGRESSION_TIMEOUT_DEFAULT: Final[str] = "540"
 #: Maximum correction rounds for build implementation, suite-quality and final-code review.
 BUILD_CORRECTION_ENV: Final[str] = "ATW_BUILD_CORRECTION_ROUNDS"
 #: Maximum correction rounds for build implementation, suite-quality and final-code review.
 BUILD_CORRECTION_DEFAULT: Final[str] = "3"
-#: Maximum regression corrections of each kind in the Task's build journal, across its resumes: scope
-#: corrections after the latest corrected final verification (or since the build began), final
-#: verifications corrected for changed requirement source bytes alone, and other corrected final
-#: verifications.
-REGRESSION_CORRECTION_ENV: Final[str] = "ATW_REGRESSION_CORRECTION_ROUNDS"
-#: Maximum regression corrections of each kind in the Task's build journal, across its resumes: scope
-#: corrections after the latest corrected final verification (or since the build began), final
-#: verifications corrected for changed requirement source bytes alone, and other corrected final
-#: verifications.
-REGRESSION_CORRECTION_DEFAULT: Final[str] = "2"
 #: Maximum additional architecture corrections after the initial correction during a Story built-
 #: version review.
 BUILT_CORRECTION_ENV: Final[str] = "ATW_BUILT_CORRECTION_ROUNDS"
@@ -319,9 +305,7 @@ class DriverEnvironment(TypedDict):
     ATW_SUBAGENT_IDLE: NotRequired[str]
     ATW_HEARTBEAT: NotRequired[str]
     ATW_SUITE_TIMEOUT: NotRequired[str]
-    ATW_REGRESSION_TIMEOUT: NotRequired[str]
     ATW_BUILD_CORRECTION_ROUNDS: NotRequired[str]
-    ATW_REGRESSION_CORRECTION_ROUNDS: NotRequired[str]
     ATW_BUILT_CORRECTION_ROUNDS: NotRequired[str]
 
 

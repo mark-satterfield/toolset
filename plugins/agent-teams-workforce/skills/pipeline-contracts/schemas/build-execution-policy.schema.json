@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Build execution policy",
-  "description": "One Task's accepted execution policy: why each build stage runs or is omitted, the verification its actual changed surfaces need, and when accepted verification evidence may be reused. The regression-impact-assessor writes it in execution policy mode from the accepted regression scope, the Task's requirements and recorded surfaces and test strategy, the repository and the existing evidence, at the build step build:execution-policy. orchestrator/flows/build_policy.py validates it (every stage named once, every required stage run) and records the identity of the scope it was written for; the build follows it while that scope is unchanged and runs every stage when it is absent, refused or out of date. The policy never authorizes an AWS action: an infrastructure verification method is a local check (for example CDK assertions or a synthesis check), never a deployment.",
+  "description": "One Task's accepted execution policy: why each build stage runs or is omitted, the verification its actual changed surfaces need, and when accepted verification evidence may be reused. The build-execution-policy-author writes it from the Task's requirements, its spec and design, its recorded surfaces and test strategy, the components it changes, the repository and the existing evidence, at the build step build:execution-policy. orchestrator/flows/build_policy.py validates it (every stage named once, every required stage run) and records the identity of the requirements it was written for; the build follows it while they are unchanged and runs every stage when it is absent, refused or out of date. The policy never authorizes an AWS action: an infrastructure verification method is a local check (for example CDK assertions or a synthesis check), never a deployment.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -36,7 +36,7 @@
       }
     },
     "affectedComponents": {
-      "description": "The components the Task changes, as the accepted regression scope names them, with their repository-relative files.",
+      "description": "The components the Task changes, as its spec and design name them and the repository's code shows them, with their repository-relative files.",
       "type": "array",
       "items": {
         "type": "object",
@@ -92,23 +92,23 @@
       }
     },
     "stages": {
-      "description": "Every build stage exactly once, with the decision to run or omit it and its reason. tests: test specialist selection and test writing; reuse-audit: the shared-capability review; refactor: the refactoring opportunity; docs: the documentation audit; code-review, final-review, final-suite and regression-map always run. An omitted stage names the applicability reason (for example: a change that touches no documented contract, so no documentation audit). tests is omitted only when existing evidence already carries out every verification method, each naming that evidence in its existing member; the build refuses a policy that omits tests otherwise. Infrastructure work keeps tests run, so the test design lead routes to CDK assertion and synthesis check writers instead of application unit tests. A run stage names the requirement or evidence that needs it.",
+      "description": "Every build stage exactly once, with the decision to run or omit it and its reason. tests: test specialist selection and test writing; reuse-audit: the shared-capability review; refactor: the refactoring opportunity; docs: the documentation audit; code-review, final-review and final-suite always run. An omitted stage names the applicability reason (for example: a change that touches no documented contract, so no documentation audit). tests is omitted only when existing evidence already carries out every verification method, each naming that evidence in its existing member; the build refuses a policy that omits tests otherwise. Infrastructure work keeps tests run, so the test design lead routes to CDK assertion and synthesis check writers instead of application unit tests. A run stage names the requirement or evidence that needs it.",
       "type": "array",
-      "minItems": 8,
-      "maxItems": 8,
+      "minItems": 7,
+      "maxItems": 7,
       "items": {
         "type": "object",
         "additionalProperties": false,
         "required": ["stage", "decision", "reason"],
         "properties": {
-          "stage": {"enum": ["tests", "reuse-audit", "refactor", "docs", "code-review", "final-review", "final-suite", "regression-map"]},
+          "stage": {"enum": ["tests", "reuse-audit", "refactor", "docs", "code-review", "final-review", "final-suite"]},
           "decision": {"enum": ["run", "omit"]},
           "reason": {"type": "string", "minLength": 1}
         }
       }
     },
     "verification": {
-      "description": "The verification methods the actual changed surfaces need, each with the requirement or evidence it establishes: for example behavior tests and regression checks for application behavior; CDK assertions about resources, IAM, wiring or outputs and a synthesis check for infrastructure; regeneration identity and contract verification for an unchanged generated artifact. Never an invented test quota, and never an AWS action.",
+      "description": "The verification methods the actual changed surfaces need, each with the requirement or evidence it establishes: for example behavior tests for application behavior; CDK assertions about resources, IAM, wiring or outputs and a synthesis check for infrastructure; regeneration identity and contract verification for an unchanged generated artifact. Never an invented test quota, and never an AWS action.",
       "type": "array",
       "minItems": 1,
       "items": {

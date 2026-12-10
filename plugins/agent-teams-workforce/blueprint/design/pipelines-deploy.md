@@ -90,7 +90,7 @@ flowchart TD
     waitC --> look
     dep["Take in what other Stories deployed - section 2 - and deploy with CDK - section 3"]
     merge2(("integration"))
-    dep --> works{"Every stack complete and the deployed runs, its smoke tests, passing?"}
+    dep --> works{"Every stack complete and every deployed run the ledger owes passing?"}
     works -->|"yes"| merge2
     works -->|"no"| fix["story-deploy-fix: deploy-failure-fixer - section 4"]
     fix --> fixed{"How did the fix resolve it?"}
@@ -315,10 +315,10 @@ sequenceDiagram
         AWS-->>RUN: CREATE_COMPLETE or UPDATE_COMPLETE for each stack
         RUN-->>DW: deployed
         DW->>CHK: does the deployment work?
-        CHK->>AWS: run the smoke tests against the deployed endpoints
-        alt smoke tests passing
+        CHK->>AWS: run the deployed runs the ledger holds against the deployed endpoints
+        alt every deployed run passing
             CHK-->>DW: working
-        else a smoke test failing
+        else a deployed run failing
             CHK-->>DW: not working, with the evidence
             DW->>DW: story-deploy-fix - section 4
         end
@@ -335,15 +335,11 @@ Notes on the diagram:
   reasoning.
 - Stacks deploy in dependency order taken from the matrix: a stack that reads another stack's SSM
   parameter deploys after it, because the matrix holds those links.
-- The deployment works when every stack reaches a complete state and the smoke tests against the
-  deployed endpoints pass, because a successful deploy alone does not show the code runs. The smoke
-  tests are the `deployedRuns` of the Story's regression ledger: the build writes them with the
-  Story's regression runs, and the verify step runs them in the Story's worktree (`regression.py
-  deployed`). `smoke-test-author` is not started by the pipeline. A deploy whose ledger owes no
-  deployed run is not working: the verify step records the failure as `deployed-tests` and a
-  `missing-work` correction record for the repository (output key `deployed-runs-<Story>`), and the
-  Story waits at its fix step until that record is done or its code changes. A failed deployed run
-  goes to the fixer with its evidence (section 4).
+- The deployment works when every stack reaches a complete state and every `deployedRuns` entry the
+  Story's regression ledger already holds passes; the verify step runs them in the Story's worktree
+  (`regression.py deployed`). The build writes no deployed run, because the build has no regression
+  testing, so a ledger that owes none verifies on its stacks alone. `smoke-test-author` is not
+  started by the pipeline. A failed deployed run goes to the fixer with its evidence (section 4).
 - The names of stacks, resources and parameters come from the task and the spec, and the
   parameter names another stack writes come from the matrix. The deploy creates no name.
 - A repository with no root `cdk.json` is deployed by `task deploy`, under the same lock, included work, refs and deployed tests. The synth step runs `task install` and
@@ -750,7 +746,6 @@ stateDiagram-v2
     deploying --> fixing : a stack failed
     checking --> record : the deployed runs pass
     checking --> fixing : a deployed run fails
-    checking --> design : the ledger owes no deployed run / missing-work recorded
     fixing --> deploying : fix committed, or a rerun succeeds
     fixing --> held : the same failure after two fixes of this dispatch, six fixes spent, the fix stalled, or owner aws-dev
     held --> fixing : code or stacks changed, or the supervisor started
@@ -844,8 +839,7 @@ knows to deploy a story."; `ops/sdlc-automation/keeper.py`, `supervisor.py`, `se
 | Reads whether the repository has anything to deploy to AWS, and records the correction of a `no-deploy-task` | `orchestrator/flows/deploy_mechanism.py` | Whether the Story's branch or develop holds a CDK app, whether their Taskfiles declare `deploy` (`task --list-all --json`), and whether the repository's type deploys through one (`build_delivery`) |
 | Takes in what other Stories deployed | `orchestrator/flows/deploy_integration.py` | A deployment removes what its branch lacks |
 | Runs `cdk deploy`, or `task deploy` when there is no root `cdk.json` | A script | Running a named command needs no reasoning |
-| Writes the smoke tests | The build, as the `deployedRuns` of the Story's regression ledger | The ledger records what each run proves and how it runs against the deployment; the verify step runs them |
-| Decides that the deployment works | A script: every stack complete and the deployed runs passing; a ledger that owes none is a `missing-work` correction | Deploy success alone does not show the code runs |
+| Decides that the deployment works | A script: every stack complete and every deployed run the ledger holds passing | Deploy success alone does not show the code runs |
 | Fixes a failed deploy | `deploy-failure-fixer` | Its subject: diagnosing a failed integration, synth, deploy, verification or deployed run and resolving it: a fix in the worktree with its tests, a rerun shown to succeed, or a correction for whoever must act |
 | Records a correction the deploy cannot make | `orchestrator/flows/deploy_corrections.py`, called by the fix and the mechanism step and run by the driver's workspace, SSM and stack recovery steps | A correction record is the elaboration lane's input, and the Story waits on it |
 | Records what was built where it differs | For example `built-architecture-comparer` | Its subject: "Compare the code one Story built with the approved architecture for its elements and record each difference" |
