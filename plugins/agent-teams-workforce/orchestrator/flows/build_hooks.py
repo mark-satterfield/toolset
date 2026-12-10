@@ -1,34 +1,47 @@
-"""Correct a checkpoint commit the repository's hooks rejected, once, then hold the Task or correct its specification.
+"""Correct a checkpoint commit the repository's hooks rejected, while each round shrinks what they reject.
 
-When the hooks reject a checkpoint commit (``build:commit`` or ``build:refactor-snapshot``), the
-committing step records the rejection (``commitHookRejection``: the failing hook ids, their trimmed
-output and the command evidence), ``build:hook-fix`` hands those findings to ``lint-finding-fixer``,
-and the step commits again. That is the one correction round the step gets in the Task's journal; a
-rejection no fixer worked on is no round, and a round before the Task waited for a correction of
-its specification (below) no longer counts.
+When the hooks reject a checkpoint commit (``build:commit``, ``build:refactor-snapshot`` or another
+committing step), the committing step records the rejection (``commitHookRejection``: the failing hook
+ids, their trimmed output and the command evidence) and acts on it (:func:`correction`):
 
-When the hooks reject the step's commit again and the fixer reported, in its ``specConflicts``, a
-remaining finding it could not fix because the approved specification requires the rejected code,
-the step records the rejection again and plans ``build:hook-spec`` (``build_hook_spec``), which
-records the specification text for the elaboration lane to correct, and the Task waits for it.
-Otherwise nothing is committed: the step records a ``commit-hook-rejected`` finding naming the
-remaining hook findings and raises :class:`TaskHeldError`, which :func:`held_handback` turns into
-the Task's ``stopped-until-changed`` handback. An uncommitted hook configuration in the worktree,
-which makes pre-commit refuse every commit, holds the Task the same way at once
-(:func:`configuration_held`): no fixer may change it. That handback is no failure; the driver holds
-the Task until what its ``hold`` names changes (the worktree the step uses, unless the step names
-more), and the next dispatch runs the step again.
+- Every failed hook only changed the files it checked (``build_workspace.HookAutoFixedError``): the
+  step commits again at once, with the hooks' edits staged and no fixer session, once per step and
+  dispatch.
+- The first rejection since the Task last waited for a correction of its specification:
+  ``build:hook-fix`` hands every finding to ``lint-finding-fixer``, in a findings file the step writes
+  from the command evidence (``build_findings``: hook, file, line, rule, message; none trimmed), and
+  the step commits again.
+- A rejection after a round whose fixer reported, in its ``specConflicts``, a finding it could not
+  fix because the approved specification requires the rejected code: ``build:hook-spec``
+  (``build_hook_spec``) records the specification text for the elaboration lane to correct, and the
+  Task waits for it.
+- A rejection after a round that left fewer distinct findings than the round before it (the line
+  number left out), within ``build_rounds()`` rounds: when the fixer reported findings whose only
+  fix changes tested behavior or a public contract (``behaviorChanges``), the implementation lead
+  selects the specialists that own them and their code work runs before the step commits again;
+  otherwise the fixer gets another round.
+- Otherwise nothing is committed: the step records a ``commit-hook-rejected`` finding listing every
+  remaining finding and raises :class:`TaskHeldError`, which :func:`held_handback` turns into the
+  Task's ``stopped-until-changed`` handback. That handback is no failure; the driver holds the Task
+  until what its ``hold`` names changes (the worktree the step uses, unless the step names more),
+  and the next dispatch runs the step again.
 
-A hook that could not run reported no finding, so no fixer works on it and the Task is not held:
-the step repairs the worktree's environment and commits again (:func:`repair`). When the same hooks
-still cannot run after a repair in the same dispatch, the step fails, and the item is backed off
-and dispatched again, which repairs and retries again.
+An uncommitted hook configuration in the worktree, which makes pre-commit refuse every commit, holds
+the Task at once (:func:`configuration_held`) and records a ``tooling-finding`` with its diff: no
+fixer may change it.
+
+A hook that could not run reported no finding, so no fixer works on it: the step repairs the
+worktree's environment and commits again (:func:`repair`). Each failure (the hooks and their output)
+is repaired once, in any dispatch; when the same hooks still cannot run with the same output after
+that repair, the step records a ``tooling-finding`` naming the hooks and their output and holds the
+Task until its worktree changes.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+from pathlib import Path
 from typing import TYPE_CHECKING, Final, NoReturn
 
 from typeguard import check_type
@@ -39,19 +52,19 @@ from orchestrator.core.io import JsonValue, json_object
 from orchestrator.core.journal_steps import Completion, StepGroup, StepRun, value_artifact
 from orchestrator.core.models import StepError
 from orchestrator.core.step_findings import record_for_run
+from orchestrator.flows import build_carried, build_findings
 from orchestrator.flows.build_sessions import OutputContract, latest, reasoned, view_of
-from orchestrator.flows.build_state import CONTRACTS, artifact_document, in_dispatch, workspace_of
+from orchestrator.flows.build_state import CONTRACTS, artifact_document, build_rounds, in_dispatch, workspace_of
 from orchestrator.flows.build_state import new_step as _new
 from orchestrator.flows.build_suite import declared_task, run_suite
-from orchestrator.flows.build_workspace import HookUnrunnableError
+from orchestrator.flows.build_workspace import HOOK_CONFIGURATION, HookAutoFixedError, HookUnrunnableError
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from finding_contract import FindingKind
-    from step_journal_contract import Step
+    from step_journal_contract import Step, ValueArtifact
 
     from orchestrator.core.handback_contract import Hold, HoldInputs
+    from orchestrator.core.journal_steps import NewStep
     from orchestrator.core.models import RunContext
     from orchestrator.flows.build_workspace import HookConfigurationError, HookFailureError
 
@@ -62,6 +75,13 @@ FIXER: Final = "lint-finding-fixer"
 FIX_WORK: Final = "hookFixWork"
 """The fixer's accepted work, whose ``specConflicts`` name the findings the approved specification forces."""
 CONFLICTS: Final = "specConflicts"
+BEHAVIOR: Final = "behaviorChanges"
+"""The findings the fixer reports as fixable only by a change of tested behavior or a public contract."""
+FINDINGS_FILE: Final = "hook-findings.json"
+"""The complete list of the hooks' findings the fixer's request names."""
+SELECTION: Final = "implementationSelection"
+SELECTOR: Final = "implementation-lead"
+PLAN_CODE: Final = "build:plan-code"
 SPEC_STAGE: Final = "build:hook-spec"
 """The step that records the specification text the hooks reject for the elaboration lane (``build_hook_spec``)."""
 SPEC_SCRIPTS: Final = frozenset({"build:refactor-snapshot", "build:commit"})
@@ -74,16 +94,16 @@ HEADLINE_REPORT_LINES: Final = 12
 
 
 def held_headline(bead: str, rejection: HookFailureError) -> str:
-    """Name the Task, the hooks that still fail and the first lines of their output.
+    """Name the Task, the hooks that still fail and every finding they still report.
 
     Returns:
         The held Task's headline.
 
     """
-    report: str = "\n".join(rejection.report.splitlines()[:HEADLINE_REPORT_LINES])
+    listed: str = build_findings.listing(rejection.findings) or rejection.report
     return (
-        f"{bead} is stopped until its worktree changes: the repository's commit hooks still "
-        f"reject its commit after one correction round ({', '.join(rejection.hooks)}):\n{report}"
+        f"{bead} is stopped until its worktree changes: the repository's commit hooks still reject its commit "
+        f"and its correction rounds no longer reduce their findings ({', '.join(rejection.hooks)}):\n{listed}"
     )
 
 
@@ -108,22 +128,53 @@ def hold(run: StepRun, finding: FindingKind, cause: StepError, headline: str, ch
         headline: The held Task's headline.
         changes: What must change; None for the step's own worktree.
 
+    ``TaskHeldError`` always propagates from :func:`held`.
+
+    """
+    record_for_run(run, str(run.bead), kind=finding, detail=headline, evidence=tuple(cause.evidence[-1:]))
+    held(run, cause, headline, changes)
+
+
+def held(run: StepRun, cause: StepError, headline: str, changes: Hold | None = None) -> NoReturn:
+    """Hold the Task with no failure, its finding already recorded.
+
+    Args:
+        run: The step that cannot go on.
+        cause: What prevents the step, with its evidence.
+        headline: The held Task's headline.
+        changes: What must change; None for the step's own worktree.
+
     Raises:
         TaskHeldError: Always.
 
     """
-    record_for_run(run, str(run.bead), kind=finding, detail=headline, evidence=tuple(cause.evidence[-1:]))
     until: Hold = {"worktree": str(workspace_of(run).tree), "refs": []} if changes is None else changes
     raise TaskHeldError(headline, cause, until) from cause
 
 
 def configuration_held(run: StepRun, blocked: HookConfigurationError) -> NoReturn:
-    """Hold the Task whose worktree's uncommitted hook configuration prevents its commit (:func:`hold`)."""
-    headline: str = f"{run.bead} is stopped until its worktree changes: {blocked.reason}"
-    hold(run, "commit-hook-rejected", blocked, headline)
+    """Hold the Task whose worktree's uncommitted hook configuration prevents its commit, as a tooling finding.
+
+    The finding (:func:`build_carried.record_tooling`) names the configuration file and its
+    uncommitted diff, written beside the step's other evidence. ``TaskHeldError`` always
+    propagates from :func:`held`.
+
+    """
+    tree: Path = workspace_of(run).tree
+    diff: str = run.tools.git(
+        tree,
+        ["diff", "--no-ext-diff", "HEAD", "--", f":(literal){HOOK_CONFIGURATION}"],
+        stage=str(run.step["script"]),
+    ).stdout
+    path: Path = run.context.work / "build" / str(run.step["id"]) / "hook-configuration.diff"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(diff, encoding="utf-8")
+    problem: str = f"an uncommitted change prevents every product commit of this Story branch ({path})"
+    build_carried.record_tooling(run, HOOK_CONFIGURATION, problem, (str(path),))
+    held(run, blocked, f"{run.bead} is stopped until its worktree changes: {blocked.reason}")
 
 
-def _since_specification(run: StepRun) -> list[Step]:
+def since_specification(run: StepRun) -> list[Step]:
     """List the done steps after the latest correction wait a rejection's specification caused.
 
     Returns:
@@ -139,75 +190,203 @@ def _since_specification(run: StepRun) -> list[Step]:
     return done[waits[-1] + 1 :] if waits else done
 
 
-def _corrected(run: StepRun, script: str) -> bool:
-    """Tell whether this committing step already had its correction round, in any dispatch.
+def _rounds(run: StepRun, script: str) -> list[dict[str, JsonValue]]:
+    """List this committing step's correction rounds since the latest correction wait its specification caused.
 
     Returns:
-        True when, since the latest correction wait a rejection's specification caused, a step of the
-        same script recorded a hook rejection and the fixer's step it planned is done.
+        The recorded rejection of each done step of the same script whose rejection was not
+        auto-fixed and planned a step that is done, oldest first.
 
     """
-    steps: list[Step] = _since_specification(run)
-    fixed: set[str] = {step["id"] for step in steps if step.get("script") == FIX_STAGE}
+    steps: list[Step] = since_specification(run)
+    done: set[str] = {step["id"] for step in steps}
+    return [
+        json_object(artifact["value"])
+        for step in steps
+        if step.get("script") == script and not done.isdisjoint(step_journal.planned_by(step))
+        for artifact in step["artifacts"]
+        if artifact["kind"] == "value"
+        and artifact["name"] == HOOK_REJECTION
+        and json_object(artifact["value"]).get("autoFixed") is not True
+    ]
+
+
+def _auto_fixed(run: StepRun, script: str) -> bool:
+    """Tell whether a step of this script already committed again after an auto-fixed rejection in this dispatch.
+
+    Returns:
+        True when a done step of the script in this dispatch recorded an auto-fixed rejection.
+
+    """
     return any(
         step.get("script") == script
-        and any(artifact["name"] == HOOK_REJECTION for artifact in step["artifacts"])
-        and not fixed.isdisjoint(step_journal.planned_by(step))
-        for step in steps
+        and in_dispatch(run, step)
+        and any(
+            artifact["kind"] == "value"
+            and artifact["name"] == HOOK_REJECTION
+            and json_object(artifact["value"]).get("autoFixed") is True
+            for artifact in step["artifacts"]
+        )
+        for step in view_of(run).steps()
     )
 
 
-def _specified(run: StepRun, script: str) -> bool:
-    """Tell whether the fixer of this round reported a finding the approved specification forces.
+def _reported(run: StepRun, script: str, field: str) -> bool:
+    """Tell whether the fixer of this round reported findings in the named field of its work.
 
     Returns:
-        True for a committing step of the Task's own code whose latest accepted fixer work names
-        one or more ``specConflicts``.
+        True when the latest accepted fixer work names one or more entries in ``field``; for
+        ``specConflicts`` only for a committing step of the Task's own code.
 
     """
-    if script not in SPEC_SCRIPTS or latest(run, FIX_WORK) is None:
+    if (field == CONFLICTS and script not in SPEC_SCRIPTS) or latest(run, FIX_WORK) is None:
         return False
-    return bool(check_type(artifact_document(run, FIX_WORK).get(CONFLICTS, []), list[JsonValue]))
+    return bool(check_type(artifact_document(run, FIX_WORK).get(field, []), list[JsonValue]))
+
+
+def _keys(rejection: dict[str, JsonValue]) -> list[str]:
+    """Identify the findings of a recorded rejection from its command evidence.
+
+    Returns:
+        Their keys (``build_findings.keys``); none when the evidence cannot be read.
+
+    """
+    try:
+        output: str = build_findings.output_of(Path(check_type(rejection["evidence"], str)))
+    except OSError, ValueError, TypeError:
+        return []
+    return build_findings.keys(build_findings.parse_hooks(output))
+
+
+def _again(run: StepRun, script: str, description: str, *first: NewStep) -> tuple[StepGroup, ...]:
+    """Plan the given steps, then this committing step again with its parameters.
+
+    Returns:
+        The one group.
+
+    """
+    return (
+        StepGroup(
+            (*first, _new(script, description, dict(run.params()))),
+        ),
+    )
+
+
+def _selection(run: StepRun, script: str) -> Completion:
+    """Have the implementation lead select the specialists whose code work fixes what the fixer cannot.
+
+    Returns:
+        The lead's selection and its code work, then this committing step again.
+
+    """
+    findings: JsonValue = artifact_document(run, FIX_WORK).get(BEHAVIOR, [])
+    selected: Completion = reasoned(
+        run,
+        SELECTOR,
+        OutputContract(CONTRACTS / "build-selection.schema.json", SELECTION),
+        "The repository's commit hooks reject the Task's commit, and the lint finding fixer reported findings "
+        f"whose only fix changes tested behavior or a public contract ({BEHAVIOR} of the accepted {FIX_WORK}: "
+        f"{json.dumps(findings)}). Select the implementation specialists that own their correction, in build "
+        "order: the specialist of the code each finding names (for a CDK construct, cdk-stack-author or the CDK "
+        "specialist of that construct). It is never a carried tooling finding",
+        followups=(_new(PLAN_CODE, "Correct what the commit hooks reject that changes behavior or a contract"),),
+    )
+    again: str = "Commit again after the code work on the hook findings"
+    return Completion(artifacts=selected.artifacts, add=(*selected.add, *_again(run, script, again)))
 
 
 def correction(run: StepRun, failure: HookFailureError) -> Completion:
-    """Act on the hooks' failure of this step's commit: repair, fix once, correct the specification, or hold.
+    """Act on the hooks' failure of this step's commit: repair, commit again, fix, correct the specification, or hold.
 
     Args:
         run: The committing step.
-        failure: What the repository's hooks did, naming the hooks and their output.
+        failure: What the repository's hooks did, naming the hooks, their output and every finding.
 
     Returns:
-        For hooks that could not run, the repair and this step again (:func:`repair`). For a
-        rejection, the recorded rejection, the fixer's step and this step again. When this step's
-        commit already had its correction round and its fixer reported a finding the approved
-        specification forces, the recorded rejection, ``build:hook-spec`` and this step again.
-        Otherwise nothing is committed and the Task is held with the remaining findings (:func:`hold`).
+        For hooks that could not run, the repair and this step again (:func:`repair`). Otherwise the
+        recorded rejection with the next round the module's docstring names, and this step again.
 
     """
     if isinstance(failure, HookUnrunnableError):
         return repair(run, failure)
     script: str = check_type(run.step["script"], str)
+    fixed: bool = isinstance(failure, HookAutoFixedError) and not _auto_fixed(run, script)
     recorded: dict[str, JsonValue] = {
         "hooks": list(failure.hooks),
         "output": failure.report,
         "evidence": failure.evidence[-1],
+        "autoFixed": fixed,
     }
-    if not _corrected(run, script):
-        first: str = "Fix what the repository's commit hooks rejected"
-        steps = (
-            _new(FIX_STAGE, first),
-            _new(script, "Commit again after the hook findings are fixed", dict(run.params())),
+    rejection: tuple[ValueArtifact, ...] = (value_artifact(HOOK_REJECTION, recorded),)
+    rounds: list[dict[str, JsonValue]] = _rounds(run, script)
+    if fixed:
+        return Completion(artifacts=rejection, add=_again(run, script, "Commit again with the hooks' own fixes staged"))
+    if not rounds:
+        fix_step: NewStep = _new(FIX_STAGE, "Fix what the repository's commit hooks rejected")
+        return Completion(
+            artifacts=rejection,
+            add=_again(run, script, "Commit again after the hook findings are fixed", fix_step),
         )
-    elif _specified(run, script):
+    if _reported(run, script, CONFLICTS):
+        spec_step: NewStep = _new(SPEC_STAGE, "Record the specification the hooks reject")
         corrected: str = "Commit again once the specification the hooks reject is corrected"
-        steps = (
-            _new(SPEC_STAGE, "Record the specification the hooks reject"),
-            _new(script, corrected, dict(run.params())),
-        )
-    else:
+        return Completion(artifacts=rejection, add=_again(run, script, corrected, spec_step))
+    current: list[str] = build_findings.keys(failure.findings)
+    if len(rounds) >= build_rounds() or not build_findings.shrank(_keys(rounds[-1]), current):
         hold(run, "commit-hook-rejected", failure, held_headline(str(run.bead), failure))
-    return Completion(artifacts=(value_artifact(HOOK_REJECTION, recorded),), add=(StepGroup(steps),))
+    if _reported(run, script, BEHAVIOR):
+        selected: Completion = _selection(run, script)
+        return Completion(artifacts=(*rejection, *selected.artifacts), add=selected.add)
+    fix_again: NewStep = _new(FIX_STAGE, "Fix what the repository's commit hooks still reject")
+    return Completion(
+        artifacts=rejection,
+        add=_again(run, script, "Commit again after the remaining hook findings are fixed", fix_again),
+    )
+
+
+def repaired_before(run: StepRun, name: str, digest: str) -> bool:
+    """Tell whether any step of the Task's journal, in any dispatch, already repaired this failure.
+
+    Args:
+        run: The current step.
+        name: The repair's value artifact (``hookRepair`` or ``checkRepair``).
+        digest: The failure's digest.
+
+    Returns:
+        True when a step recorded that repair with that digest.
+
+    """
+    return any(
+        artifact["kind"] == "value"
+        and artifact["name"] == name
+        and json_object(artifact["value"]).get("digest") == digest
+        for step in view_of(run).steps()
+        for artifact in step["artifacts"]
+    )
+
+
+def run_repair(run: StepRun, *, hooks: bool) -> list[JsonValue]:
+    """Repair the worktree's environment: its Taskfile's ``install`` task, and for hooks ``pre-commit install-hooks``.
+
+    Each command's result is recorded whether or not it succeeds; no rule and no configuration changes.
+
+    Args:
+        run: The step that repairs.
+        hooks: Whether the hooks' own environments are installed too.
+
+    Returns:
+        Each command's suite-shaped result.
+
+    """
+    tree: Path = workspace_of(run).tree
+    folder: Path = run.context.work / "build" / str(run.step["id"])
+    install: str | None = declared_task(tree, INSTALL_TASK)
+    commands: list[str] = [*([install] if install is not None else []), *([INSTALL_HOOKS] if hooks else [])]
+    script: str = check_type(run.step["script"], str)
+    return [
+        run_suite(run.tools, tree, command, folder / f"repair-{index}.json", script).document()
+        for index, command in enumerate(commands)
+    ]
 
 
 def repair(run: StepRun, failure: HookUnrunnableError) -> Completion:
@@ -222,42 +401,30 @@ def repair(run: StepRun, failure: HookUnrunnableError) -> Completion:
         failure: The hooks that could not run and their output.
 
     Returns:
-        The recorded repair and this step again.
-
-    Raises:
-        HookUnrunnableError: The same hooks still could not run, with the same output, after a repair
-            this step's script made in this dispatch; the item is backed off and dispatched again.
+        The recorded repair and this step again. When the same hooks still cannot run, with the same
+        output, after a repair this step's script made in any dispatch, a ``tooling-finding`` names
+        them and their output, and ``TaskHeldError`` propagates from :func:`held`: the Task is held
+        until its worktree changes.
 
     """
     script: str = check_type(run.step["script"], str)
     digest: str = hashlib.sha256(json.dumps([list(failure.hooks), failure.report]).encode()).hexdigest()
-    repeated: bool = any(
-        step.get("script") == script
-        and in_dispatch(run, step)
-        and any(
-            artifact["kind"] == "value"
-            and artifact["name"] == REPAIR
-            and json_object(artifact["value"]).get("digest") == digest
-            for artifact in step["artifacts"]
+    if repaired_before(run, REPAIR, digest):
+        subject: str = f"commit hooks {', '.join(failure.hooks)}"
+        problem: str = f"still cannot run after the repair of their environment: {failure.report}"
+        build_carried.record_tooling(run, subject, problem, (failure.evidence[-1],))
+        headline: str = (
+            f"{run.bead} is stopped until its worktree changes: the repository's commit hooks "
+            f"{', '.join(failure.hooks)} still cannot run after their environment was repaired, which their "
+            f"tooling owner must correct:\n{failure.report}"
         )
-        for step in view_of(run).steps()
-    )
-    if repeated:
-        raise HookUnrunnableError(failure.hooks, failure.report, failure.evidence[-1])
-    tree: Path = workspace_of(run).tree
-    folder: Path = run.context.work / "build" / str(run.step["id"])
-    install: str | None = declared_task(tree, INSTALL_TASK)
-    commands: list[str] = [*([install] if install is not None else []), INSTALL_HOOKS]
-    ran: list[JsonValue] = [
-        run_suite(run.tools, tree, command, folder / f"hook-repair-{index}.json", script).document()
-        for index, command in enumerate(commands)
-    ]
+        held(run, failure, headline)
     repaired: dict[str, JsonValue] = {
         "digest": digest,
         "hooks": list(failure.hooks),
         "output": failure.report,
         "evidence": failure.evidence[-1],
-        "commands": ran,
+        "commands": run_repair(run, hooks=True),
     }
     again: str = "Commit again after the hooks' environment is repaired"
     return Completion(
@@ -266,29 +433,56 @@ def repair(run: StepRun, failure: HookUnrunnableError) -> Completion:
     )
 
 
+def fix_request(findings: Path, source: str, evidence: str) -> str:
+    """State what the lint finding fixer is asked to do with a complete findings file.
+
+    Args:
+        findings: The findings file (``build_findings.write``).
+        source: What reported them, for example "The repository's commit hooks rejected the Task's commit".
+        evidence: The command evidence they were read from.
+
+    Returns:
+        The request, which also asks for ``specConflicts`` and ``behaviorChanges``.
+
+    """
+    return (
+        f"{source}. Fix every finding in {findings} (each one's hook or check, file, line, rule and message; the "
+        f"command evidence is {evidence}) with the smallest change that satisfies its rule while keeping the "
+        "tested behavior and the approved specification's public contract; a type, complexity or argument-count "
+        "rule may need a structural change inside the code, which you make. Keep the suite green. A finding in a "
+        "test file is fixed like any other: change its types or style, never what the test asserts. Never "
+        "suppress, ignore or reconfigure a rule, and never ask for a change to a rule or to the checks' "
+        "configuration. Report each finding you cannot fix with its reason in evidence. When the only code that "
+        "fixes a finding departs from the Task's approved specification (the specification documents the "
+        f"arguments name), leave that code as the specification requires and report the finding in {CONFLICTS}: "
+        "the finding's line of the output, exactly; the specification document's absolute path; its exact text "
+        "that requires the code; and why no code that meets that text passes the rule, with the change to the "
+        "text that would let it (for example a typed properties object in place of a long parameter list, as "
+        "sibling constructs take). When every fix of a finding changes tested behavior or a public contract the "
+        f"specification leaves to the implementation, leave it and report it in {BEHAVIOR} with the reason; the "
+        "implementation specialists make that change. Do not commit"
+    )
+
+
 def fix(run: StepRun) -> Completion:
-    """Start the lint finding fixer on the latest hook rejection.
+    """Start the lint finding fixer on every finding of the latest hook rejection.
+
+    The step writes the complete findings file from the rejection's command evidence
+    (``build_findings.parse_hooks``), so the request names every finding, none trimmed.
 
     Returns:
         The fixer's session.
 
     """
+    rejection: dict[str, JsonValue] = json_object(latest(run, HOOK_REJECTION))
+    evidence: str = check_type(rejection["evidence"], str)
+    path: Path = run.context.work / "build" / str(run.step["id"]) / FINDINGS_FILE
+    build_findings.write(path, build_findings.parse_hooks(build_findings.output_of(Path(evidence))), evidence)
     return reasoned(
         run,
         FIXER,
-        OutputContract(CONTRACTS / "build-implementation.schema.json", "hookFixWork"),
-        f"The repository's commit hooks rejected the Task's commit. Fix every finding in the accepted "
-        f"{HOOK_REJECTION} (its hooks, their output and the command evidence) with the smallest change, "
-        "keeping the suite green. A finding in a test file is fixed like any other: change its types or "
-        "style, never what the test asserts. Never suppress, ignore or reconfigure a rule, and never ask "
-        "for a change to a rule or to the checks' configuration. Report each finding you cannot fix with "
-        f"its reason in evidence. When the only code that fixes a finding departs from the Task's approved "
-        f"specification (the specification documents the arguments name), leave that code as the "
-        f"specification requires and report the finding in {CONFLICTS}: the finding's line of the "
-        "output, exactly; the specification document's absolute path; its exact text that requires the "
-        "code; and why no code that meets that text passes the rule, with the change to the text that "
-        "would let it (for example a typed properties object in place of a long parameter list, as "
-        "sibling constructs take). Do not commit",
+        OutputContract(CONTRACTS / "build-implementation.schema.json", FIX_WORK),
+        fix_request(path, "The repository's commit hooks rejected the Task's commit", evidence),
     )
 
 

@@ -144,7 +144,7 @@ def _carried(run: StepRun, errors: list[str], evidence: Path | None, reason: str
     for error in errors:
         record_for_run(run, str(run.bead), kind="regression-carried", detail=error, evidence=shown)
         findings.append({"severity": "improvement", "owner": "contract", "detail": error})
-    return build_carried.carry("regressionEvidence", findings, reason)
+    return build_carried.carry(run, "regressionEvidence", findings, reason)
 
 
 def regression_document(run: StepRun, output: Path, result: CommandResult) -> dict[str, JsonValue]:
@@ -640,7 +640,7 @@ def _validate(run: StepRun, final: bool) -> Completion:
         return Completion(
             artifacts=(
                 file_artifact("regressionEvidence", output),
-                *_unmet_artifacts(document),
+                *_unmet_artifacts(run, document),
                 *_origin_artifacts(document),
             ),
         )
@@ -765,7 +765,7 @@ def _unmet_gap(record: dict[str, JsonValue]) -> str:
     return f"{record['requirementId']}: test {record['testId']} {record['outcome']}"
 
 
-def _unmet_artifacts(document: dict[str, JsonValue]) -> tuple[ValueArtifact, ...]:
+def _unmet_artifacts(run: StepRun, document: dict[str, JsonValue]) -> tuple[ValueArtifact, ...]:
     """Report the existing requirements no completed build proved whose tests do not pass, for the Epics that own them.
 
     Returns:
@@ -801,7 +801,7 @@ def _unmet_artifacts(document: dict[str, JsonValue]) -> tuple[ValueArtifact, ...
     )
     return (
         *values,
-        build_carried.carry("regressionEvidence", findings, "an existing requirement no completed build proved"),
+        build_carried.carry(run, "regressionEvidence", findings, "an existing requirement no completed build proved"),
     )
 
 
@@ -1196,7 +1196,7 @@ def audit_reviewed(run: StepRun) -> Completion:
     build_corrections.record_findings(run, name, required)
     work: list[JsonValue] = build_carried.owned_here(required)
     reason: str = "its correction belongs to the contract or the tooling, or its correction allowance is spent"
-    carried: tuple[ValueArtifact, ...] = (build_carried.carry(name, required, reason),) if required else ()
+    carried: tuple[ValueArtifact, ...] = (build_carried.carry(run, name, required, reason),) if required else ()
     if not work and (review["approved"] is True or required):
         return Completion(artifacts=carried)
     again: str = check_type(params["again"], str)

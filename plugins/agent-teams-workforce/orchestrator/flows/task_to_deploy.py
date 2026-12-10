@@ -515,7 +515,7 @@ def _carry_unowned_tests(run: StepRun) -> Completion:
     tests: list[JsonValue] = [finding for finding in required if json_object(finding).get("owner") == "tests"]
     rationale: str = check_type(_document(run, TEST_SELECTION)["rationale"], str)
     reason: str = f"no test specialist was selected to correct it: {rationale}"
-    carried: tuple[ValueArtifact, ...] = (build_carried.carry("codeReview", tests, reason),) if tests else ()
+    carried: tuple[ValueArtifact, ...] = (build_carried.carry(run, "codeReview", tests, reason),) if tests else ()
     return Completion(artifacts=(*carried, value_artifact(TESTS_UNOWNED, _unowned_identity(run))))
 
 
@@ -847,7 +847,9 @@ def _code_reviewed(run: StepRun) -> Completion:
             return _review_documentation_correction(run, review)
         carried.extend(documents)
     work: list[JsonValue] = [finding for finding in required if json_object(finding)["owner"] == "implementation"]
-    recorded: tuple[ValueArtifact, ...] = (build_carried.carry("codeReview", carried, CARRY_REASON),) if carried else ()
+    recorded: tuple[ValueArtifact, ...] = (
+        (build_carried.carry(run, "codeReview", carried, CARRY_REASON),) if carried else ()
+    )
     if suite.get("exitCode") == 0 and not work and (review["approved"] is True or carried):
         return Completion(artifacts=(value_artifact("greenRun", suite), reviewed, *recorded))
     selected: Completion = reasoned(
@@ -1101,7 +1103,7 @@ def _carry_unowned_implementation(
     """
     work: list[JsonValue] = [finding for finding in required if json_object(finding).get("owner") == "implementation"]
     reason: str = " ".join(("no implementation specialist was selected to correct it", *rationale))
-    carried: tuple[ValueArtifact, ...] = (build_carried.carry("codeReview", work, reason),) if work else ()
+    carried: tuple[ValueArtifact, ...] = (build_carried.carry(run, "codeReview", work, reason),) if work else ()
     reviewed: ValueArtifact = value_artifact(CODE_REVIEW_TREE, build_policy.content_tree(run))
     return Completion(artifacts=(value_artifact("greenRun", suite), reviewed, *carried))
 
@@ -1718,12 +1720,12 @@ def _final_review_checked(run: StepRun) -> Completion:
     covered: ValueArtifact = value_artifact(FINAL_REVIEW_TREE, build_policy.content_tree(run))
     if not work and (review["approved"] is True or required):
         recorded: tuple[ValueArtifact, ...] = (
-            (build_carried.carry("finalCodeReview", required, CARRY_REASON),) if required else ()
+            (build_carried.carry(run, "finalCodeReview", required, CARRY_REASON),) if required else ()
         )
         return Completion(artifacts=(covered, *recorded))
     if _count(run, "build:final-review-checked", "finalReviewCorrection") >= build_rounds() - 1:
         spent: tuple[ValueArtifact, ...] = (
-            (build_carried.carry("finalCodeReview", required, CARRY_REASON),) if required else ()
+            (build_carried.carry(run, "finalCodeReview", required, CARRY_REASON),) if required else ()
         )
         return Completion(artifacts=(covered, *spent))
     return Completion(

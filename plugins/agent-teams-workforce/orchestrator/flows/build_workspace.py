@@ -22,6 +22,7 @@ from orchestrator.core.io import JsonValue, json_object, write_json
 from orchestrator.core.models import PipelineDefectError, StepError
 from orchestrator.core.tool_locks import control_repo
 from orchestrator.core.tools import Tools
+from orchestrator.flows import build_findings
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -36,15 +37,10 @@ RUN_OUTPUT: Final = Path(".agent-workforce") / "reports"
 CHECKPOINT_STAGE: Final = "build:commit"
 HOOK_CONFIGURATION: Final = ".pre-commit-config.yaml"
 """The repository's hook configuration: tooling the checkpoint preserves, at the repository root."""
-HOOK_ID: Final = re.compile(r"^- hook id: (\S+)\s*$", re.MULTILINE)
 HOOK_EXIT: Final = re.compile(r"^- exit code: (-?\d+)\s*$", re.MULTILINE)
-HOOK_STATUS: Final = re.compile(r"\.{3,}(?:\(no files to check\))?(Passed|Failed|Skipped)\s*$")
 HOOK_REPORT_LINES: Final = 40
+"""How many lines of the hooks' output a rejection's message and record carry; the findings file has them all."""
 HOOK_REPORT_LINE_CHARS: Final = 300
-FINDINGS_EXIT: Final = 1
-"""The exit status of a hook that ran and reported findings; any other failing status means it could not run."""
-EXECUTABLE_MISSING: Final = re.compile(r"^Executable `[^`]+` not found", re.MULTILINE)
-"""pre-commit's own report of a hook whose program is missing, which it gives the findings exit status."""
 FRAMEWORK_ERROR: Final = re.compile(r"^An (?:unexpected )?error has occurred: ", re.MULTILINE)
 """pre-commit's report that it could not run the hooks at all (for example an invalid configuration)."""
 FRAMEWORK: Final = "pre-commit"
@@ -54,23 +50,47 @@ class HookFailureError(StepError):
     """The repository's commit hooks failed a commit; nothing was committed.
 
     The message names the hooks and carries their trimmed output, so the failure says what
-    happened instead of only where the evidence is.
+    happened instead of only where the evidence is; ``findings`` holds every finding they reported
+    (``build_findings``), none trimmed.
     """
 
-    def __init__(self, summary: str, hooks: tuple[str, ...], report: str, evidence: str) -> None:
-        """Attach the hook ids, their output and the command evidence path."""
+    def __init__(
+        self,
+        summary: str,
+        hooks: tuple[str, ...],
+        report: str,
+        evidence: str,
+        findings: tuple[build_findings.Finding, ...] = (),
+    ) -> None:
+        """Attach the hook ids, their trimmed output, the command evidence path and every finding."""
         super().__init__(CHECKPOINT_STAGE, OTHER_CAUSE, (summary, report, evidence))
         self.summary = summary
         self.hooks = hooks
         self.report = report
+        self.findings = findings
 
 
 class HookRejectionError(HookFailureError):
     """The hooks ran and reported findings in the committed files."""
 
-    def __init__(self, hooks: tuple[str, ...], report: str, evidence: str) -> None:
-        """Name the failing hooks."""
-        super().__init__(f"commit hooks rejected the commit: {', '.join(hooks)}", hooks, report, evidence)
+    def __init__(
+        self,
+        hooks: tuple[str, ...],
+        report: str,
+        evidence: str,
+        findings: tuple[build_findings.Finding, ...],
+    ) -> None:
+        """Name the failing hooks and keep every finding they reported."""
+        summary: str = f"commit hooks rejected the commit: {', '.join(hooks)}"
+        super().__init__(summary, hooks, report, evidence, findings)
+
+
+class HookAutoFixedError(HookRejectionError):
+    """Every failed hook only changed the files it checked (``- files were modified by this hook``).
+
+    The hooks fixed what they found themselves, so committing again with their edits staged passes
+    them; no fixer is needed.
+    """
 
 
 class HookUnrunnableError(HookFailureError):
@@ -95,50 +115,31 @@ class HookConfigurationError(StepError):
         super().__init__(CHECKPOINT_STAGE, OTHER_CAUSE, (self.reason,))
 
 
-def _failed_blocks(output: str) -> list[list[str]]:
-    """Split the hooks' output into the blocks of the hooks that failed.
-
-    Args:
-        output: The commit command's combined output.
-
-    Returns:
-        One list of non-blank lines per failed hook, from its status line to the next status line.
-
-    """
-    blocks: list[list[str]] = []
-    inside: bool = False
-    for line in output.splitlines():
-        status: re.Match[str] | None = HOOK_STATUS.search(line)
-        if status is not None:
-            inside = status.group(1) == "Failed"
-            blocks.extend([[]] if inside else [])
-        if inside and line.strip():
-            blocks[-1].append(line.strip()[:HOOK_REPORT_LINE_CHARS])
-    return blocks
-
-
-def _unrunnable(block: str) -> bool:
+def _unrunnable(block: build_findings.HookBlock) -> bool:
     """Tell whether a failed hook's block shows that the hook could not run.
 
     Returns:
-        True when it failed with an exit status other than the findings status, or pre-commit
-        could not find its program.
+        True when it failed with an exit status other than the findings status, or its output shows
+        a missing program, a traceback, a missing file or an operating-system error and no finding
+        it reported carries a rule (``build_findings.unrunnable``).
 
     """
-    status: re.Match[str] | None = HOOK_EXIT.search(block)
-    failed: bool = status is not None and int(status.group(1)) != FINDINGS_EXIT
-    return failed or EXECUTABLE_MISSING.search(block) is not None
+    text: str = "\n".join(block.lines)
+    status: re.Match[str] | None = HOOK_EXIT.search(text)
+    code: int = int(status.group(1)) if status is not None else build_findings.FINDINGS_EXIT
+    return build_findings.unrunnable(code, text, build_findings.parse(block.hook, block.lines))
 
 
 def _trimmed(lines: list[str]) -> str:
-    return "\n".join(lines[:HOOK_REPORT_LINES])
+    return "\n".join(line.strip()[:HOOK_REPORT_LINE_CHARS] for line in lines[:HOOK_REPORT_LINES])
 
 
 def hook_failure(error: StepError) -> HookFailureError | None:
     """Read a failed commit's evidence and recognize what the repository's hooks did.
 
-    A hook that ran and reported findings rejects the commit. A hook that could not run (its
-    program missing, its environment or configuration broken, a crash) reported nothing, and so did
+    A hook that ran and reported findings rejects the commit; when every failed hook only changed
+    the files it checked, the rejection is auto-fixed. A hook that could not run (its program
+    missing, its environment or configuration broken, a crash) reported nothing, and so did
     pre-commit when it could not run the hooks at all; those are no findings.
 
     Args:
@@ -152,19 +153,21 @@ def hook_failure(error: StepError) -> HookFailureError | None:
         return None
     evidence: Path = Path(error.evidence[-1])
     try:
-        recorded: dict[str, JsonValue] = json_object(json.loads(evidence.read_text(encoding="utf-8")))
+        output: str = build_findings.output_of(evidence)
     except OSError, ValueError, TypeError:
         return None
-    output: str = f"{recorded.get('stdout') or ''}\n{recorded.get('stderr') or ''}"
-    blocks: list[list[str]] = _failed_blocks(output)
-    unrun: list[list[str]] = [block for block in blocks if _unrunnable("\n".join(block))]
+    blocks: list[build_findings.HookBlock] = build_findings.failed_hooks(output)
+    unrun: list[build_findings.HookBlock] = [block for block in blocks if _unrunnable(block)]
     if unrun:
-        lines: list[str] = [line for block in unrun for line in block]
-        hooks: tuple[str, ...] = tuple(dict.fromkeys(HOOK_ID.findall("\n".join(lines))))
-        return HookUnrunnableError(hooks or (FRAMEWORK,), _trimmed(lines), str(evidence))
-    hooks = tuple(dict.fromkeys(HOOK_ID.findall(output)))
-    if hooks:
-        return HookRejectionError(hooks, _trimmed([line for block in blocks for line in block]), str(evidence))
+        hooks: tuple[str, ...] = tuple(dict.fromkeys(block.hook for block in unrun))
+        return HookUnrunnableError(hooks, _trimmed([line for block in unrun for line in block.lines]), str(evidence))
+    if blocks:
+        hooks = tuple(dict.fromkeys(block.hook for block in blocks))
+        report: str = _trimmed([line for block in blocks for line in block.lines])
+        findings: tuple[build_findings.Finding, ...] = build_findings.parse_hooks(output)
+        fixed: bool = all(block.auto_fixed for block in blocks)
+        rejected: type[HookRejectionError] = HookAutoFixedError if fixed else HookRejectionError
+        return rejected(hooks, report, str(evidence), findings)
     found: re.Match[str] | None = FRAMEWORK_ERROR.search(output)
     if found is None:
         return None

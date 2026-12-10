@@ -2,17 +2,26 @@
 
 After the whole suite passes (``build:green-check``, ``build:refactor-check``,
 ``build:refactor-restore`` and the final suite), the build runs the repository's declared lint task
-(``task lint``: its lint, format and type checks, cdk-nag included), a dry run (``task --dry``) of every
-delivery entry point the repository's type requires (``build_delivery``: a missing or broken one is the
-Task's own work) and, for an infrastructure Task, a real
+(``task lint``: its lint, format and type checks, cdk-nag included), the repository's commit hooks on
+the Task's changed product paths (``pre-commit run --files <paths>``, kind ``hooks``: every rule the
+commit enforces, so no finding first appears at commit), a dry run (``task --dry``) of every delivery
+entry point the repository's type requires (``build_delivery``: a missing or broken one is the Task's
+own work) and, for an infrastructure Task, a real
 ``cdk synth --profile $ATW_DEPLOY_ENV --context env=$ATW_DEPLOY_ENV`` of every CDK app the repository
-declares: the environment's name is also the AWS profile the CDK CLI resolves the app's account and
-region from.
-A non-zero exit stands in for the suite as the failing result, so it goes through the failing-suite
-correction loop to the specialist that owns it, and when that loop's rounds are spent the Task is
-held, never committed. A failing check is never carried as a review finding. With
-``ATW_DEPLOY_ENV`` unset an infrastructure Task's synth check fails with that cause: the build
-never guesses an environment.
+declares, each followed by the repository's template check (``.code-checks/template_check.py`` on the
+synthesized assembly, kind ``template-check``: EC2 security group texts and cfn-lint errors AWS
+refuses only at deploy): the environment's name is also the AWS profile the CDK CLI resolves the app's
+account and region from.
+
+The hooks check runs when the worktree holds a committed ``.pre-commit-config.yaml`` and the Task
+changed product paths; when every failed hook only changed the files it checked, it runs once more
+on the fixed files. A non-zero exit stands in for the suite as the failing result, with ``findings``,
+the complete findings file (``build_findings``), and ``unrunnable``, whether the checker could not
+run; it goes through the failing-suite correction loop to the specialist that owns it, and when that
+loop's rounds are spent the Task is held, never committed. A failing check is never carried as a
+review finding. With ``ATW_DEPLOY_ENV`` unset an infrastructure Task's synth check fails with that
+cause: the build never guesses an environment. A malformed ``.code-checks/checks.json`` is a
+``tooling-finding`` (``build_carried.record_tooling``) as well as the step's failure.
 """
 
 from __future__ import annotations
@@ -20,6 +29,7 @@ from __future__ import annotations
 import json
 import os
 import shlex
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -31,10 +41,11 @@ from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.io import JsonValue, json_object
 from orchestrator.core.journal_steps import value_artifact
 from orchestrator.core.models import StepError
-from orchestrator.flows import build_delivery, build_policy
+from orchestrator.flows import build_carried, build_delivery, build_findings, build_policy
 from orchestrator.flows.build_sessions import latest
 from orchestrator.flows.build_state import argument_object, workspace_of
 from orchestrator.flows.build_suite import SuiteResult, declared_task, run_suite
+from orchestrator.flows.build_workspace import CHECKPOINT_STAGE, HOOK_CONFIGURATION, classify_tooling_paths
 
 if TYPE_CHECKING:
     from step_journal_contract import ValueArtifact
@@ -46,7 +57,15 @@ CHECKS: Final = "deterministicChecks"
 LINT_TASK: Final = "lint"
 """The repository task that runs its lint, format and type checks (polyrepo ``checks-sync`` writes it)."""
 LINT_CHECK: Final = "lint"
+HOOKS_CHECK: Final = "hooks"
+"""The repository's commit hooks run on the Task's changed product paths before any commit."""
 SYNTH_CHECK: Final = "cdk-synth"
+TEMPLATE_CHECK: Final = "template-check"
+"""The repository's check of a synthesized assembly for what AWS refuses only at deploy."""
+TEMPLATE_SCRIPT: Final = Path(".code-checks") / "template_check.py"
+FINDINGS_FILE: Final = "findings.json"
+LINT_KINDS: Final = frozenset({LINT_CHECK, HOOKS_CHECK})
+"""The checks whose findings the lint finding fixer fixes (``build_lint_fix``)."""
 CDK_JSON: Final = "cdk.json"
 CHECKS_JSON: Final = Path(".code-checks") / "checks.json"
 CDK_APPS_KEY: Final = "cdk_apps"
@@ -102,19 +121,31 @@ def infrastructure(run: StepRun) -> bool:
     return bead.get("type") in types or bool(set(labels) & set(infrastructure_labels))
 
 
-def cdk_apps(tree: Path, stage: str) -> list[Path]:
+def _malformed(run: StepRun, declaration: Path, problem: str) -> tuple[str]:
+    """Record a malformed checks declaration as a tooling finding.
+
+    Returns:
+        The step failure's evidence: the problem.
+
+    """
+    build_carried.record_tooling(run, str(CHECKS_JSON), problem, (str(declaration),))
+    return (problem,)
+
+
+def cdk_apps(run: StepRun, tree: Path) -> list[Path]:
     """Name the ``cdk.json`` of every CDK app the repository declares.
 
     Args:
+        run: The step that runs the checks, for attribution of a malformed declaration.
         tree: The repository worktree.
-        stage: The journal step, for attribution of a malformed declaration.
 
     Returns:
         The apps ``.code-checks/checks.json`` lists under ``cdk_apps``, otherwise the root
         ``cdk.json`` when it exists, otherwise none.
 
     Raises:
-        StepError: ``checks.json`` is not JSON or its ``cdk_apps`` is not a list of paths.
+        StepError: ``checks.json`` is not JSON or its ``cdk_apps`` is not a list of paths; a
+            ``tooling-finding`` names it.
 
     """
     declaration: Path = tree / CHECKS_JSON
@@ -123,12 +154,57 @@ def cdk_apps(tree: Path, stage: str) -> list[Path]:
     try:
         declared: object = json_object(json.loads(declaration.read_text(encoding="utf-8"))).get(CDK_APPS_KEY)
     except (json.JSONDecodeError, TypeError) as error:
-        raise StepError(stage, OTHER_CAUSE, (f"{declaration} is not a JSON object: {error}",)) from error
+        stage: str = str(run.step["script"])
+        raise StepError(
+            stage,
+            OTHER_CAUSE,
+            _malformed(run, declaration, f"{declaration} is not a JSON object: {error}"),
+        ) from error
     if declared is None:
         return [tree / CDK_JSON] if (tree / CDK_JSON).is_file() else []
     if not isinstance(declared, list) or not all(isinstance(app, str) for app in declared):
-        raise StepError(stage, OTHER_CAUSE, (f"{declaration}: {CDK_APPS_KEY} is not a list of cdk.json paths",))
+        problem: str = f"{declaration}: {CDK_APPS_KEY} is not a list of cdk.json paths"
+        raise StepError(str(run.step["script"]), OTHER_CAUSE, _malformed(run, declaration, problem))
     return [tree / app for app in declared if isinstance(app, str)]
+
+
+def _hooks(run: StepRun, tree: Path) -> list[Check]:
+    """Plan the commit hooks on the Task's changed product paths.
+
+    Returns:
+        ``pre-commit run --files <paths>`` when the worktree holds a hook configuration that HEAD holds
+        unchanged and the Task changed product paths that exist; otherwise nothing (an uncommitted hook
+        configuration holds the Task at its commit instead).
+
+    """
+    if not (tree / HOOK_CONFIGURATION).is_file():
+        return []
+    changed: str = run.tools.git(
+        tree,
+        ["status", "--porcelain=v1", "--", f":(literal){HOOK_CONFIGURATION}"],
+        stage=CHECKPOINT_STAGE,
+    ).stdout
+    if changed.strip():
+        return []
+    paths: list[str] = [path for path in classify_tooling_paths(run.tools, tree).product if (tree / path).is_file()]
+    if not paths:
+        return []
+    return [Check(HOOKS_CHECK, f"pre-commit run --files {shlex.join(paths)}", tree)]
+
+
+def _assembly_checks(tree: Path, app: Path, environment: str, output: Path) -> list[Check]:
+    """Plan the synth of one CDK app and the template check of its assembly.
+
+    Returns:
+        The synth check, then the template check when the repository holds ``.code-checks/template_check.py``.
+
+    """
+    synth: Check = Check(SYNTH_CHECK, synth_command(environment, output), app.parent)
+    script: Path = tree / TEMPLATE_SCRIPT
+    if not script.is_file():
+        return [synth]
+    command: str = shlex.join([sys.executable, str(script), str(output)])
+    return [synth, Check(TEMPLATE_CHECK, command, tree)]
 
 
 def synth_command(environment: str, output: Path) -> str:
@@ -147,8 +223,9 @@ def _planned(run: StepRun, stage: str, *, infra: bool, environment: str) -> list
     """Plan the deterministic checks of the current worktree.
 
     Returns:
-        The lint check when the repository declares it, one dry run per delivery entry point the
-        repository's type requires, then one synth check per CDK app of an infrastructure Task.
+        The lint check when the repository declares it, the hooks check, one dry run per delivery
+        entry point the repository's type requires, then for each CDK app of an infrastructure Task
+        its synth check and its template check.
 
     Raises:
         StepError: An infrastructure Task has CDK apps to synthesize and ``ATW_DEPLOY_ENV`` is unset.
@@ -157,11 +234,12 @@ def _planned(run: StepRun, stage: str, *, infra: bool, environment: str) -> list
     tree: Path = workspace_of(run).tree
     lint: str | None = declared_task(tree, LINT_TASK)
     planned: list[Check] = [Check(LINT_CHECK, lint, tree)] if lint is not None else []
+    planned.extend(_hooks(run, tree))
     planned.extend(
         Check(f"{build_delivery.CHECK_PREFIX}{task}", f"task --dry {task}", tree)
         for task in build_delivery.required(build_delivery.repository_name(tree, str(run.step["script"])), tree)
     )
-    apps: list[Path] = cdk_apps(tree, str(run.step["script"])) if infra else []
+    apps: list[Path] = cdk_apps(run, tree) if infra else []
     if apps and not environment:
         detail: str = (
             f"{DEPLOY_ENV_ENV} is unset, so the CDK synth check cannot name the environment it targets "
@@ -170,8 +248,9 @@ def _planned(run: StepRun, stage: str, *, infra: bool, environment: str) -> list
         raise StepError(str(run.step["script"]), OTHER_CAUSE, (detail,))
     scratch: Path = run.context.work / "build" / str(run.step["id"]) / f"{stage}-cdk-out"
     planned.extend(
-        Check(SYNTH_CHECK, synth_command(environment, scratch / str(index)), app.parent)
+        check
         for index, app in enumerate(apps)
+        for check in _assembly_checks(tree, app, environment, scratch / str(index))
     )
     return planned
 
@@ -179,12 +258,66 @@ def _planned(run: StepRun, stage: str, *, infra: bool, environment: str) -> list
 def _executed(run: StepRun, stage: str, index: int, check: Check) -> SuiteResult:
     """Run one deterministic check through the suite runner, keeping its full output as evidence.
 
+    A hooks check whose every failed hook only changed the files it checked runs once more on the
+    fixed files.
+
     Returns:
         The check's factual result.
 
     """
-    evidence: Path = run.context.work / "build" / str(run.step["id"]) / f"{stage}-{check.kind}-{index}.json"
-    return run_suite(run.tools, check.folder, check.command, evidence, str(run.step["script"]))
+    folder: Path = run.context.work / "build" / str(run.step["id"])
+    ran: SuiteResult = run_suite(
+        run.tools,
+        check.folder,
+        check.command,
+        folder / f"{stage}-{check.kind}-{index}.json",
+        str(run.step["script"]),
+    )
+    blocks: list[build_findings.HookBlock] = (
+        build_findings.failed_hooks(f"{ran.stdout}\n{ran.stderr}") if check.kind == HOOKS_CHECK else []
+    )
+    if ran.exit_code == 0 or not blocks or not all(block.auto_fixed for block in blocks):
+        return ran
+    again: Path = folder / f"{stage}-{check.kind}-{index}-again.json"
+    return run_suite(run.tools, check.folder, check.command, again, str(run.step["script"]))
+
+
+def findings_of(check: str, result: SuiteResult) -> tuple[build_findings.Finding, ...]:
+    """Read every finding of a failing check's output.
+
+    Returns:
+        The hooks' findings for the hooks check, otherwise the check's (``build_findings``).
+
+    """
+    output: str = f"{result.stdout}\n{result.stderr}"
+    return build_findings.parse_hooks(output) if check == HOOKS_CHECK else build_findings.parse_check(check, output)
+
+
+def _failure(
+    run: StepRun,
+    stage: str,
+    failed: tuple[Check, SuiteResult],
+    tree_identity: JsonValue,
+) -> dict[str, JsonValue]:
+    """State the first failing check as the suite-shaped result that stands in for the suite.
+
+    Returns:
+        The check's result with ``check``, ``tree``, ``findings`` (the complete findings file) and
+        ``unrunnable`` (whether the checker could not run).
+
+    """
+    check, result = failed
+    findings: tuple[build_findings.Finding, ...] = findings_of(check.kind, result)
+    path: Path = run.context.work / "build" / str(run.step["id"]) / f"{stage}-{check.kind}-{FINDINGS_FILE}"
+    build_findings.write(path, findings, str(result.evidence))
+    unrunnable: bool = build_findings.unrunnable(result.exit_code, f"{result.stdout}\n{result.stderr}", findings)
+    return {
+        **result.document(),
+        "check": check.kind,
+        "tree": tree_identity,
+        "findings": str(path),
+        "unrunnable": unrunnable,
+    }
 
 
 def run_checks(run: StepRun, stage: str) -> Checks:
@@ -223,7 +356,7 @@ def run_checks(run: StepRun, stage: str) -> Checks:
     passed: tuple[str, ...] = tuple(check.command for check in planned)
     if failed is None:
         return Checks(identity, passed, lint_declared, None)
-    failure: dict[str, JsonValue] = {**failed[1].document(), "check": failed[0].kind, "tree": identity["tree"]}
+    failure: dict[str, JsonValue] = _failure(run, stage, failed, identity["tree"])
     if failed[0].kind.startswith(build_delivery.CHECK_PREFIX):
         absent: tuple[str, ...] = build_delivery.missing(tree, needed, str(run.step["script"]))
         failure["missingEntryPoints"] = list(absent)
