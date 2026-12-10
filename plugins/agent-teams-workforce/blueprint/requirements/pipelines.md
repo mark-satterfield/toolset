@@ -269,9 +269,9 @@ The owner, 2026-10-22: "No. Not just knowledge. Agents ignore knowledge. I need 
 
 The skill is `python-lambda-packaging`.
 
-#### Coding skills are loaded before code is edited
+#### An agent editing code is told to load its coding skill
 
-Required by the owner on 2026-12-10 (paraphrased): every agent that edits code has loaded the plugin's coding skill for that code first, including agents with no definition (general-purpose subagents, Workflow agents and the main session). Python files need `python-coding`; web files (TypeScript, JavaScript, HTML and CSS) need `web-coding`; shell scripts need `shell-coding`; a Python or web file of a CDK app also needs `cdk-coding`. An edit made without them is refused until they are loaded. The plugin hook `hooks/pre-tool-coding-skill-guard.py` enforces it.
+Required by the owner on 2026-12-10 (paraphrased): every agent that edits code is instructed to load the plugin's coding skill for that code, including agents with no definition (general-purpose subagents, Workflow agents and the main session). Python files need `python-coding`; web files (TypeScript, JavaScript, HTML and CSS) need `web-coding`; shell scripts need `shell-coding`; a Python or web file of a CDK app also needs `cdk-coding`. An agent about to edit code without them is told to load each missing skill with the Skill tool, never given the skill's text, because only a Skill tool load makes the skill's scripts and reference files available. The instruction never blocks the edit, and each agent receives it once per skill. The plugin hook `hooks/pre-tool-coding-skill-instruction.py` gives it.
 
 ## Bugs
 

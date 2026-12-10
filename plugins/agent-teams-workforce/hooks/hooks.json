@@ -1,5 +1,5 @@
 {
-  "description": "Plugin hooks: the main-worktree guard for the product files of product repositories, the coding-skill guard that holds an edit to Python, web, shell or CDK code until its coding skill is loaded, the elaboration AWS CLI guard, the relay handoff check, the pipeline stop check, and the user-level agent sync.",
+  "description": "Plugin hooks: the main-worktree guard for the product files of product repositories, the coding-skill instruction that tells an agent editing Python, web, shell or CDK code without its coding skill to load that skill with the Skill tool, the elaboration AWS CLI guard, the relay handoff check, the pipeline stop check, and the user-level agent sync.",
   "modules": [
     "./register.js"
   ],
@@ -14,7 +14,7 @@
           },
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/pre-tool-coding-skill-guard.py\""
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/pre-tool-coding-skill-instruction.py\""
           }
         ]
       },
