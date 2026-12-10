@@ -236,10 +236,12 @@ producer's develop on GitHub changes (or the pull request closes unmerged), when
 producer again. `rerun` makes the next SSM check deploy the producer again; `design` and `outside` with a
 repository hold the Story for the correction the fix recorded. The fix allowance is a Story deploy's
 (`SAME_FAILURE_FIXES` fixes of one failure, `MAX_FIXES_PER_DISPATCH` in all), counted since the producer
-last deployed and verified. When it is spent, the fix stalls, the owner is `aws-dev` or stack recovery
-lacks an entry, the Story records a `deploy-stopped` finding that is a priority failure naming the
-repositories that depend on the producer, whose Stories wait until the producer deploys, and the Story waits
-until the producer's develop changes. What stack recovery refused because of the producer's design (a name
+last deployed and verified, and started again when a stop or a correction hold of its fixes is released (a
+correction hold is released when the correction is done or the producer's develop changes). When it is spent,
+the fix stalls, the owner is `aws-dev` or stack recovery lacks an entry, the Story records a `deploy-stopped`
+finding that is a priority failure naming the repositories that depend on the producer, whose Stories wait
+until the producer deploys, and the Story waits until the producer's develop changes; the priority failure
+does not hold the Story that recorded it, whose SSM check then deploys the producer again. What stack recovery refused because of the producer's design (a name
 another stack owns, a retaining removal policy) is `missing-work` for the producer, as for a Story's own deploy.
 
 Only work no code provides is handed to the elaboration lane, and the consumer Story waits for that
