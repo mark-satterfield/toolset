@@ -26,18 +26,6 @@ from orchestrator.flows.build_workspace import Workspace
 PLUGIN: Final = Path(__file__).resolve().parents[2]
 CONTRACTS: Final = PLUGIN / "skills" / "pipeline-contracts" / "schemas"
 REGRESSION: Final = PLUGIN / "scripts" / "portfolio" / "regression.py"
-RETIRED_REGRESSION: Final = (
-    "build:regression-assess",
-    "build:regression-reassess",
-    "build:regression-review",
-    "build:regression-validate",
-    "build:regression-map",
-    "build:regression-remap",
-    "build:regression-map-review",
-    "build:regression-verify",
-    "build:regression-tests",
-)
-"""The regression steps the build no longer plans: regression testing belongs to release, not build."""
 TEST_LEAD: Final = "test-design-lead"
 """The agent that selects the test specialists a correction needs."""
 TEST_SELECTION: Final = "testSelection"

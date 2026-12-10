@@ -1,18 +1,26 @@
-"""Take the build's retired regression steps out of the step journals of every Task not yet closed.
+r"""Bring the step journals of every Task not yet closed to the build that owns its steps.
 
-Regression testing belongs to release, not build. A build journal planned before that holds the
-regression steps (``build_state.RETIRED_REGRESSION``); each one not done is dropped with the steps
-it planned (``journal_run.drop_removed``), and so is a ``build:execution-policy`` step not done that
-holds a regression agent's session not done, since its policy is written by another agent now. A
-done step stays as the record of what ran. Every changed journal is then validated in one
+A Task's journal records only the steps that ran and the steps a result added at run time; the
+build adds each up-front step as its run reaches it (``pipeline_steps.plan_next``). A journal
+written before that holds up-front steps planned in advance. For each build journal of a Task
+that is not closed this script takes out, with the steps below them:
+
+- each step not done whose kind the build no longer has (``pipeline_steps.retired_steps``);
+- each ``build:execution-policy`` step not done that holds a regression agent's session not
+  done, since its policy is written by another agent now;
+- each up-front step that never started: an outermost step of a kind of the build's up-front
+  plan that no step records planning, is planned, and has no outermost step after it that
+  started. An up-front step set back to run again has a started step after it and stays.
+
+Every step that started or is done stays. Every changed journal is then validated in one
 ``atw-step-journal validate`` run.
 
 Run it only while no pipeline is running::
 
     uv run --no-project --python 3.14 --with 'typeguard>=4.4' --with 'jsonschema>=4.18' \
-        python orchestrator/remove_build_regression.py --project <control repository>
+        python orchestrator/remove_planned_build_steps.py --project <control repository>
 
-It prints one JSON object: the journals changed, the steps dropped from each and the validation.
+It prints one JSON object: the journals changed, the steps taken out of each and the validation.
 """
 
 from __future__ import annotations
@@ -30,14 +38,11 @@ from typeguard import check_type
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from orchestrator.core import step_journal
-from orchestrator.core.journal_registry import Registry
-from orchestrator.core.journal_run import drop_removed
-from orchestrator.flows.build_state import RETIRED_REGRESSION
+from orchestrator.core import pipeline_steps, step_journal
 
 # isort: split
 # step_journal puts the pipeline-contracts scripts directory on sys.path; the contract import follows it.
-from step_journal_contract import STATUS_DONE, Journal, Step, StepId
+from step_journal_contract import PIPELINE_BUILD, STATUS_DONE, STATUS_PLANNED, Journal, StepId
 
 JOURNALS: Final = Path(".claude") / "workflow-runs" / "step-journals"
 """The step journals' folder under the control repository."""
@@ -82,16 +87,6 @@ def open_tasks(project: Path) -> set[str]:
     return {check_type(issue["id"], str) for issue in issues}
 
 
-def _below(step: Step) -> list[Step]:
-    """List every step below a step, depth first.
-
-    Returns:
-        Its descendants.
-
-    """
-    return [found for child in step["steps"] for found in (child, *_below(child))]
-
-
 def _stale_policies(journal: Journal) -> list[StepId]:
     """Find each policy step not done that holds a regression agent's session not done.
 
@@ -104,41 +99,79 @@ def _stale_policies(journal: Journal) -> list[StepId]:
         for step in step_journal.steps_in_order(journal)
         if step.get("script") == POLICY_STEP
         and step["status"] != STATUS_DONE
-        and any(child.get("agent") in REGRESSION_AGENTS and child["status"] != STATUS_DONE for child in _below(step))
+        and any(
+            below.get("agent") in REGRESSION_AGENTS and below["status"] != STATUS_DONE
+            for below in step_journal.steps_in_order_from(step)
+        )
     ]
 
 
-def migrate(journal: Journal, registry: Registry) -> list[StepId]:
-    """Drop the retired regression steps not done, and the policy steps a regression agent still holds.
+def _unstarted_upfront(journal: Journal) -> list[StepId]:
+    """Find each up-front step that never started.
+
+    Returns:
+        The ids of the outermost planned steps of an up-front kind that no step records planning
+        and that no started outermost step follows.
+
+    """
+    order: tuple[str, ...] = pipeline_steps.definition(PIPELINE_BUILD).plan
+    planned: set[StepId] = {
+        named for step in step_journal.steps_in_order(journal) for named in step_journal.planned_by(step)
+    }
+    started: list[int] = [place for place, step in enumerate(journal["steps"]) if step["status"] != STATUS_PLANNED]
+    last_started: int = started[-1] if started else -1
+    return [
+        step["id"]
+        for place, step in enumerate(journal["steps"])
+        if place > last_started and step.get("script") in order and step["id"] not in planned
+    ]
+
+
+def removals(journal: Journal) -> list[StepId]:
+    """Name every step the migration takes out of a build journal.
+
+    Args:
+        journal: A build journal.
+
+    Returns:
+        The retired steps not done, the policy steps a regression agent still holds and the
+        up-front steps that never started; empty for a journal of another pipeline.
+
+    """
+    if journal["pipeline"] != PIPELINE_BUILD:
+        return []
+    named: list[StepId] = [
+        *pipeline_steps.retired_steps(journal),
+        *_stale_policies(journal),
+        *_unstarted_upfront(journal),
+    ]
+    return list(dict.fromkeys(named))
+
+
+def migrate(journal: Journal) -> list[StepId]:
+    """Take out of a build journal every step :func:`removals` names, with the steps below them.
 
     Args:
         journal: The journal; changed in place.
-        registry: A registry that names the retired regression steps as removed.
 
     Returns:
-        The ids of the steps dropped.
+        The ids of the steps taken out, those below them included.
 
     """
-    dropped: list[StepId] = drop_removed(journal, registry)
-    policies: list[StepId] = _stale_policies(journal)
-    if policies:
-        step_journal.remove_steps(journal, policies, step_journal.timestamp())
-    return [*dropped, *policies]
+    named: list[StepId] = removals(journal)
+    if not named:
+        return []
+    return step_journal.remove_steps(journal, named, step_journal.timestamp())["removed"]
 
 
 def _needs_change(path: Path) -> bool:
-    """Tell whether a journal holds a step the migration drops, without taking its lock.
+    """Tell whether a journal holds a step the migration takes out, without taking its lock.
 
     Returns:
-        True when it holds a retired regression step or a policy step a regression agent holds, not done.
+        True when it does.
 
     """
-    journal: Journal = step_journal.read_journal(path)
-    retired: bool = any(
-        step.get("script") in RETIRED_REGRESSION and step["status"] != STATUS_DONE
-        for step in step_journal.steps_in_order(journal)
-    )
-    return retired or bool(_stale_policies(journal))
+    return bool(removals(step_journal.read_journal(path)))
 
 
 def validate(paths: list[Path]) -> dict[str, object]:
@@ -161,7 +194,7 @@ def validate(paths: list[Path]) -> dict[str, object]:
 
 
 def main() -> int:
-    """Migrate the step journals of every Task not closed, then validate the changed ones.
+    """Migrate the build journals of every Task not closed, then validate the changed ones.
 
     Returns:
         0 when every changed journal validates, otherwise 1.
@@ -170,18 +203,14 @@ def main() -> int:
     parser: argparse.ArgumentParser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", type=Path, required=True, help="the control repository")
     project: Path = check_type(parser.parse_args().project, Path).resolve()
-    registry: Registry = Registry()
-    registry.removed(*RETIRED_REGRESSION)
     tasks: set[str] = open_tasks(project)
     folder: Path = project / JOURNALS
     candidates: list[Path] = sorted(
         path for path in folder.glob(f"*{SUFFIX}") if path.name.removesuffix(SUFFIX) in tasks and _needs_change(path)
     )
-    changed: dict[str, list[StepId]] = {
-        str(path): step_journal.update_journal(path, lambda journal: migrate(journal, registry)) for path in candidates
-    }
+    changed: dict[str, int] = {str(path): len(step_journal.update_journal(path, migrate)) for path in candidates}
     checked: dict[str, object] = validate(candidates)
-    sys.stdout.write(json.dumps({"changed": changed, "validation": checked}, indent=2) + "\n")
+    sys.stdout.write(json.dumps({"changed": len(changed), "stepsRemoved": changed, "validation": checked}) + "\n")
     return 0 if checked["exitCode"] == 0 else 1
 
 

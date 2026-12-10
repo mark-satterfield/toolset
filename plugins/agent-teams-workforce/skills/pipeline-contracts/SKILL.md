@@ -70,9 +70,15 @@ which it declines to add another correction, and what it waits for. `plan` lists
 up front; `inner` lists the child steps a workflow script plans under a step it performs.
 
 - Python: `orchestrator/core/pipeline_steps.py` gives the up-front plan (`plans`), the plan of one
-  step a result adds (`step_plan`) and `open_journal`, which makes a bead's journal hold its plan
-  whether elaboration created the journal, an earlier dispatch did, or none exists.
-  `journal_changes.create_child_journal` plans the same steps when elaboration creates the bead.
+  step a result adds (`step_plan`) and `open_journal`, which opens a bead's journal for its pipeline.
+- The build owns its steps (`CODE_PLANNED`): a Task's journal records only the steps that ran and
+  the steps a result added at run time. `plan_next` adds the next up-front kind from the current
+  plan once no step is left to run (the kind after the furthest up-front kind the journal holds; an
+  up-front step is an outermost step of a plan kind no step records planning), `coming` lists the
+  up-front steps still to reach for the dashboard's count, and `retired_steps` names the steps not
+  done whose kind the definition no longer has, which the build takes out and the preflight does
+  not report. `journal_changes.create_child_journal` creates a Task's journal with the creating
+  step alone, and a Story's with the deploy pipeline's up-front plan after it.
 - Workflow scripts: the `step-journal` shared block (`scripts/shared-blocks/step-journal.js`) holds a
   copy of the journal, runs its steps from the next one with a table from step kind to function,
   and reports each change as a log line.

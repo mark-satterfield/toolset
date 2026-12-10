@@ -7,8 +7,13 @@ A step of these pipelines carries its kind as the journal step's ``script`` text
 
 This module reads that file for the plugin and for the driver: :func:`plans` gives the up-front
 steps as step plans, :func:`step_plan` the plan of one step a result adds, and
-:func:`open_journal` makes a bead's journal hold its up-front steps, whether elaboration created
-the journal, an earlier dispatch did, or no journal exists yet.
+:func:`open_journal` opens a bead's journal for its pipeline.
+
+The build owns its steps: a Task's journal records only the steps that ran and the steps a
+step's result added at run time. Its up-front steps come from this definition each time the run
+reaches the next one (:func:`plan_next`), and a step not done whose kind the definition no longer
+has is ignored (:func:`retired_steps`), so a change to the build's steps needs no change to any
+journal. A Story's journal holds the deploy pipeline's up-front steps from the start.
 """
 
 from __future__ import annotations
@@ -33,6 +38,7 @@ from step_journal_contract import (
     BEAD_TYPE_TASK,
     PIPELINE_BUILD,
     PIPELINE_DEPLOY,
+    STATUS_DONE,
     STATUS_PLANNED,
     BeadId,
     BeadType,
@@ -40,6 +46,7 @@ from step_journal_contract import (
     JsonValue,
     Pipeline,
     Step,
+    StepId,
     StepJournalError,
     StepPlan,
     json_value,
@@ -51,6 +58,9 @@ SCHEMA_PATH: Final[Path] = SCHEMAS_DIRECTORY / "pipeline-steps.schema.json"
 PLACEHOLDER: Final[re.Pattern[str]] = re.compile(r"\{([A-Za-z][A-Za-z0-9]*)\}")
 
 type StepPipeline = Literal["build", "deploy"]
+
+CODE_PLANNED: Final[frozenset[str]] = frozenset({PIPELINE_BUILD})
+"""The pipelines that own their steps: each up-front step comes from the definition as a run reaches it."""
 
 
 class PipelineStepsError(StepJournalError):
@@ -535,15 +545,161 @@ def replan(journal: Journal, moment: str) -> list[Step]:
     return step_journal.add_steps(journal, plans(journal["pipeline"]), moment)
 
 
+def _kind_of(step: Step) -> str:
+    """Read the kind a step carries as its ``script`` text.
+
+    Returns:
+        The kind; empty for a step without a script.
+
+    """
+    return step.get("script") or ""
+
+
+def _upfront(journal: Journal) -> list[Step]:
+    """List the outermost steps of a journal that its pipeline planned up front.
+
+    Such a step carries a kind of the pipeline's up-front plan and no step records planning it.
+    A step a result added (``step_journal.planned_by``) is never one, even when it carries an
+    up-front kind; a ``build:integrate`` the run put first to settle the worktree before the
+    plan's own ran does that step's work, and is one.
+
+    Returns:
+        Those steps, in order.
+
+    """
+    order: tuple[str, ...] = definition(journal["pipeline"]).plan
+    planned: set[StepId] = {
+        named for step in step_journal.steps_in_order(journal) for named in step_journal.planned_by(step)
+    }
+    return [step for step in journal["steps"] if _kind_of(step) in order and step["id"] not in planned]
+
+
+def _reached(journal: Journal) -> int:
+    """Find how far through its pipeline's up-front plan a journal has come.
+
+    The furthest kind counts, not a count of kinds, so a journal begun under an earlier plan
+    goes on from where it stands and never goes back for a kind that plan lacked.
+
+    Returns:
+        The place in the plan of the furthest up-front kind the journal holds; -1 for none.
+
+    """
+    places: dict[str, int] = {key: place for place, key in enumerate(definition(journal["pipeline"]).plan)}
+    return max((places[_kind_of(step)] for step in _upfront(journal)), default=-1)
+
+
+@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
+def coming(journal: Journal) -> list[StepPlan]:
+    """List the up-front steps a journal's run has still to reach, for a count of its steps.
+
+    Args:
+        journal: The journal of a Story or a Task.
+
+    Returns:
+        For a pipeline that owns its steps (:data:`CODE_PLANNED`), the plan of each up-front kind
+        after the furthest one the journal holds, in order; empty for any other pipeline, whose
+        journal already holds its plan.
+
+    """
+    if journal["pipeline"] not in CODE_PLANNED:
+        return []
+    return [
+        step_plan(journal["pipeline"], key) for key in definition(journal["pipeline"]).plan[_reached(journal) + 1 :]
+    ]
+
+
+@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
+def next_plan(journal: Journal) -> StepPlan | None:
+    """Build the plan of the up-front step a journal's run reaches next.
+
+    Its inputs are the up-front steps already in the journal, the latest of each earlier kind,
+    that record an artifact it reads.
+
+    Args:
+        journal: The journal of a Story or a Task.
+
+    Returns:
+        The plan of the kind after the furthest up-front kind the journal holds; None when the
+        journal holds the last one, or its pipeline does not own its steps.
+
+    """
+    if journal["pipeline"] not in CODE_PLANNED:
+        return None
+    found: PipelineDefinition = definition(journal["pipeline"])
+    after: int = _reached(journal) + 1
+    if after >= len(found.plan):
+        return None
+    key: str = found.plan[after]
+    latest: dict[str, StepId] = {_kind_of(step): step["id"] for step in _upfront(journal)}
+    wanted: set[str] = set(found.kinds[key].reads)
+    inputs: list[str] = [
+        latest[earlier]
+        for earlier in found.plan[:after]
+        if earlier in latest and wanted & {recorded.name for recorded in found.kinds[earlier].records}
+    ]
+    plan: StepPlan = step_plan(journal["pipeline"], key)
+    if inputs:
+        plan["inputs"] = inputs
+    return plan
+
+
+@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
+def plan_next(journal: Journal, moment: str) -> list[Step]:
+    """Add the up-front step a run reaches next, once no step of the journal is left to run.
+
+    A step a result added, or one set back to run again, always runs before the next up-front
+    step: while the journal holds a step not done, nothing is added.
+
+    Args:
+        journal: The journal of a Story or a Task; changed in place.
+        moment: The present date-time, as ``step_journal.timestamp`` gives it.
+
+    Returns:
+        The step added after the last outermost step; empty when a step is left to run, the
+        journal holds its last up-front step, or its pipeline does not own its steps.
+
+    """
+    if step_journal.next_step(journal) is not None or step_journal.unclosed_steps(journal):
+        return []
+    plan: StepPlan | None = next_plan(journal)
+    return [] if plan is None else step_journal.add_steps(journal, [plan], moment)
+
+
+@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
+def retired_steps(journal: Journal) -> list[StepId]:
+    """Name each step not done whose kind its pipeline no longer has.
+
+    Such a step never runs and never fails the run: the run takes it out of the journal, with the
+    steps below it. A done step stays as the record of what ran.
+
+    Args:
+        journal: The journal of a Story or a Task.
+
+    Returns:
+        The ids of those steps in walk order, for a pipeline that owns its steps
+        (:data:`CODE_PLANNED`); empty for any other pipeline.
+
+    """
+    if journal["pipeline"] not in CODE_PLANNED:
+        return []
+    kinds: Mapping[str, StepKind] = definition(journal["pipeline"]).kinds
+    return [
+        step["id"]
+        for step in step_journal.steps_in_order(journal)
+        if step["status"] != STATUS_DONE and "script" in step and _kind_of(step) not in kinds
+    ]
+
+
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
 def open_journal(directory: Path, bead: BeadId, bead_type: BeadType) -> Path:
-    """Make the journal of a Story or a Task hold its pipeline's up-front steps.
+    """Open the journal of a Story or a Task for its pipeline.
 
-    A bead with no journal gets one whose steps are the up-front plan. A journal that holds only
-    the step that created the bead gets the plan after that step. A journal whose plan no step
-    has started, and whose plan is not the one the pipeline makes now, gets the present plan in
-    its place. A journal that already holds the present plan, or a plan a step of has started,
-    is not written. No step's status changes.
+    A Task with no journal gets one whose one step is the build's first up-front step; a Task's
+    journal that exists is not written, since its run adds each up-front step as it reaches it
+    (:func:`plan_next`). A Story with no journal gets one whose steps are the deploy pipeline's
+    up-front plan. A Story's journal that holds only the step that created the bead gets the plan
+    after that step, and one whose plan no step has started, and whose plan is not the one the
+    pipeline makes now, gets the present plan in its place. No step's status changes.
 
     Args:
         directory: The directory that holds step journals (``step_journal.journals_directory``).
@@ -560,12 +716,15 @@ def open_journal(directory: Path, bead: BeadId, bead_type: BeadType) -> Path:
     pipeline: StepPipeline = pipeline_of(bead_type)
     path: Path = step_journal.journal_path(directory, bead)
     if not path.is_file():
-        step_journal.create_journal(path, step_journal.new_journal(bead, bead_type, pipeline, plans(pipeline)))
+        first: list[StepPlan] = plans(pipeline)[:1] if pipeline in CODE_PLANNED else plans(pipeline)
+        step_journal.create_journal(path, step_journal.new_journal(bead, bead_type, pipeline, first))
         return path
     existing: Journal = step_journal.read_journal(path)
     if existing["pipeline"] != pipeline:
         message: str = f"the journal {path} lists {existing['pipeline']} steps, not {pipeline} steps"
         raise PipelineStepsError(message)
+    if pipeline in CODE_PLANNED:
+        return path
     if not is_planned(existing):
         step_journal.update_journal(path, lambda journal: ensure_planned(journal, step_journal.timestamp()))
     elif outdated_plan(existing):

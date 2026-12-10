@@ -19,7 +19,7 @@ from orchestrator.core.agents import AgentRunner
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.io import JsonValue, json_object, write_json
 from orchestrator.core.journal_registry import Registry
-from orchestrator.core.journal_run import JournalRunner, drop_removed, require_handled
+from orchestrator.core.journal_run import JournalRunner, require_handled
 from orchestrator.core.journal_steps import (
     Completion,
     NewStep,
@@ -76,7 +76,6 @@ from orchestrator.flows.build_sessions import (
 from orchestrator.flows.build_state import (
     CONTRACTS,
     PLUGIN,
-    RETIRED_REGRESSION,
     TEST_LEAD,
     TEST_SELECTION,
     build_rounds,
@@ -2195,7 +2194,7 @@ def _commit(run: StepRun) -> Completion:
 
 
 def _registry() -> Registry:
-    """Register every current and migration-compatible build script key.
+    """Register the code of every build script key.
 
     Returns:
         A registry isolated from elaboration and deploy.
@@ -2215,7 +2214,6 @@ def _registry() -> Registry:
         "build:tests-authored": _tests_authored,
         "build:red-check": _red_check,
         "build:suite-reviewed": _suite_reviewed,
-        "build:test-ruling": _tests,
         "build:select-implementers": _select_implementers,
         "build:code-reviewed": _code_reviewed,
         "build:audit-reviewed": _audit_reviewed,
@@ -2252,12 +2250,17 @@ def _registry() -> Registry:
     }
     for key, handler in handlers.items():
         registry.script_step(key)(handler)
-    registry.removed(*RETIRED_REGRESSION)
     return registry
 
 
 def run(context: RunContext) -> dict[str, JsonValue]:
-    """Resume one Task's Python build from its existing journal.
+    """Run one Task's build: the steps its journal holds that are not done, then each up-front step it reaches.
+
+    The journal records only the steps that ran and the steps a result added. A step not done
+    whose kind the build no longer has is taken out first (``pipeline_steps.retired_steps``).
+    The next step is the journal's first step not done; when none is left, the build's next
+    up-front step is added (``pipeline_steps.plan_next``), and after the last one a release
+    Task's release.
 
     Args:
         context: The driver's validated dispatch context.
@@ -2277,9 +2280,9 @@ def run(context: RunContext) -> dict[str, JsonValue]:
     agents: AgentRunner = AgentRunner(context)
     tools: Tools = Tools(context.work / "build-evidence")
     pipeline_steps.open_journal(path.parent, BeadId(context.bead), BEAD_TYPE_TASK)
+    if pipeline_steps.retired_steps(step_journal.read_journal(path)):
+        step_journal.update_journal(path, _drop_retired)
     runner: JournalRunner = JournalRunner(path, agents, tools, _registry())
-    if drop_removed(step_journal.read_journal(path), runner.registry):
-        step_journal.update_journal(path, lambda journal: drop_removed(journal, runner.registry))
     require_handled(step_journal.read_journal(path), runner.registry)
     lock: build_tree.WorktreeLock = build_tree.WorktreeLock()
     while True:
@@ -2293,9 +2296,28 @@ def run(context: RunContext) -> dict[str, JsonValue]:
         ran: dict[str, JsonValue] | bool = _run_next(runner, context, path)
         if isinstance(ran, dict):
             return ran
-        if not ran and not _release_planned(context, path):
+        if not ran and not _planned_next(path) and not _release_planned(context, path):
             break
     return _built(context, path)
+
+
+def _drop_retired(journal: Journal) -> None:
+    """Take out each step not done whose kind the build no longer has, with the steps below it."""
+    step_journal.remove_steps(journal, pipeline_steps.retired_steps(journal), step_journal.timestamp())
+
+
+def _planned_next(path: Path) -> bool:
+    """Add the build's next up-front step once no step of the journal is left to run.
+
+    Returns:
+        True when a step was added; False when the journal holds the last up-front step.
+
+    """
+    added: list[Step] = step_journal.update_journal(
+        path,
+        lambda held: pipeline_steps.plan_next(held, step_journal.timestamp()),
+    )
+    return bool(added)
 
 
 def _waiting(

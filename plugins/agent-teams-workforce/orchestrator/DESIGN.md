@@ -261,7 +261,9 @@ a new journal for a bead that has one and never sets a done step back.
 When a spec step creates a Story bead and a Task step creates Task beads, the same step creates
 that bead's journal in the same directory (pipeline `deploy` for a Story, `build` for a Task), with
 the creating step as its first, done step and the files the bead's later steps are handed as its
-artifacts.
+artifacts. A Story's journal holds the deploy pipeline's up-front steps after it. A Task's journal
+holds no build step: the build owns its steps (`pipelines-build.md`, "Execution and resumption"),
+so elaboration plans none of them.
 
 The dispatch result (the handback, section 4.4) is assembled from the journal's artifacts
 (`flows/elaboration_result.py`), so it is the same whichever dispatch ran a step.
