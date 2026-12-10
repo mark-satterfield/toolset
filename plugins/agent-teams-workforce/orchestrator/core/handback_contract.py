@@ -246,12 +246,17 @@ class Refusal(TypedDict):
 
 
 class DeployMechanism(TypedDict):
-    """Whether a Story's repository has anything to deploy to AWS, and ``task deploy`` when its Taskfile deploys it."""
+    """Whether a Story's repository has anything to deploy to AWS, and ``task deploy`` when its Taskfile deploys it.
+
+    ``correction`` is the correction record of a repository that must deploy and has neither a root
+    CDK app nor a ``deploy`` task (``no-deploy-task``): the Story's deploy waits for its code to gain one.
+    """
 
     repository: str
     deploys: bool
     commands: list[str]
     reason: str
+    correction: NotRequired[str]
 
 
 class ToolingRecommendation(TypedDict):

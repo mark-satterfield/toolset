@@ -743,7 +743,9 @@ Decisions in this diagram, each for one reason:
 ## 9. Corrections: missing work and wrong text
 
 **Subject:** what the elaboration lane does with one correction record.
-**Scope:** from a record a build or the repository span made to its recorded result.
+**Scope:** from a record a build, a Story deploy's mechanism step (a repository that must deploy and
+has no `deploy` task, [deploy](pipelines-deploy.md) section 1) or the repository span made to its
+recorded result.
 **Purpose:** missing work is added, or wrong text corrected, in place, while the owning Epic stays done.
 **Boundary:** what the build records and how its Task waits are in [build](pipelines-build.md);
 attempts, relevant inputs and the owner Epic are in [driver](pipelines-driver.md) section 5; the

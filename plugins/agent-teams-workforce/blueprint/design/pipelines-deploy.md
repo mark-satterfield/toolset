@@ -83,7 +83,11 @@ flowchart TD
     start(["keeper.py runs supervisor.py, whose deploy lane takes a Story whose Tasks are all built"]) --> look["deploy-mechanism: read whether its code holds a CDK app and whether its Taskfile declares deploy"]
     look --> what{"Does the repository have anything to deploy to AWS?"}
     what -->|"yes"| dep
-    what -->|"no"| none["Record nothing to deploy"]
+    what -->|"no"| must{"Does its type deploy through a deploy task, or does its Taskfile name one otherwise?"}
+    must -->|"no"| none["Record nothing to deploy"]
+    must -->|"yes: no-deploy-task"| corr["Record the repository's correction record: the elaboration lane writes a Task that adds its deploy task, and the build lane builds it"]
+    corr --> waitC(["Story waits at the mechanism step until its branch or develop changes, or the supervisor starts"])
+    waitC --> look
     dep["Take in what other Stories deployed - section 2 - and deploy with CDK - section 3"]
     merge2(("integration"))
     dep --> works{"Every stack complete and the smoke tests passing?"}
@@ -111,14 +115,25 @@ Notes on the diagram:
   when three fix-and-redeploy attempts are spent, or when the fix would change the design.
 - A script runs `cdk deploy`, and an agent works only on a failure, because running a named command
   needs no reasoning.
-- A repository deploys when the Story's branch (develop while it has none) holds a root `cdk.json`, or
-  when its Taskfile declares the standard `deploy` task, because the repository's own files are the one
-  source of how it deploys. Whether it publishes a package plays no part. A worktree with no root
-  `cdk.json`, for example a static site's, is deployed by `task deploy` (section 3). A repository with
-  neither whose Taskfile declares a deploy task under another name (`cdk:deploy`, for example) fails the
-  mechanism step as having no `deploy` task, rather than run a task the pipeline guesses at. The build
-  of each Task gives its repository the `deploy` task its type requires before the Story reaches the
-  deploy ([build](pipelines-build.md), "Delivery entry points"), so this lane never adds one.
+- A repository deploys when the Story's branch (develop while it has none), or develop, which the
+  deploy merges into the branch before every synth, holds a root `cdk.json`, or a Taskfile that declares
+  the standard `deploy` task, because the repository's own files are the one source of how it deploys.
+  Whether it publishes a package plays no part. A worktree with no root `cdk.json`, for example a static
+  site's, is deployed by `task deploy` (section 3). The build of each Task gives its repository the
+  `deploy` task its type requires before the Story reaches the deploy ([build](pipelines-build.md),
+  "Delivery entry points"), so this lane never adds one.
+- A repository with neither is `no-deploy-task` when its type, the suffix of its name, delivers through a
+  `deploy` task (`-service`, `-infra` and `-web`; the types and their entry points are
+  `build_delivery.ENTRY_POINTS`), or when its Taskfile declares a deploy task under another name
+  (`cdk:deploy`, for example), which the pipeline never guesses at. That is missing work in the
+  repository, not a failed deploy, so it never reaches the deploy-failure fixer and starts no backoff.
+  The mechanism step records it as one `missing-work` correction record for the repository (output key
+  `deploy-entry-point`, every Task of the Story a non-blocking waiting row), the same record the build
+  lane writes for missing work, and the elaboration lane turns it into a Task of that repository whose
+  build adds the `deploy` task. The Story waits at its mechanism step (`waiting-for-correction`) while
+  its branch and the head of develop on GitHub are unchanged, because nothing else can change the
+  answer; once either changes, or the supervisor starts, the step reads the code again and the deploy
+  goes on when it holds the `deploy` task.
 - A repository with nothing to deploy records that and goes on to its pull request, because not every
   repository has a stack and the Story still needs its code merged. A branch that would change no file
   on develop, whose work another Story's pull request already merged, closes with no pull request.
@@ -727,7 +742,7 @@ knows to deploy a story."; `ops/sdlc-automation/keeper.py`, `supervisor.py`, `se
 | Role | Who fills it | Reason it is used |
 |---|---|---|
 | Starts the deploy of a Story, starts the verification of what it built, and closes the Story bead | The deploy lane of `supervisor.py`, which `keeper.py` runs (the owner: "keeper is what knows to deploy a story"; `selection.select_deploy`, `storydeploy.py`) | Knows the Story's Tasks are all built, and is the one setter of bead states |
-| Reads whether the repository has anything to deploy to AWS | `orchestrator/flows/deploy_mechanism.py` | Whether the Story's branch holds a CDK app, and whether its Taskfile declares `deploy` (`task --list-all --json`) |
+| Reads whether the repository has anything to deploy to AWS, and records the correction of a `no-deploy-task` | `orchestrator/flows/deploy_mechanism.py` | Whether the Story's branch or develop holds a CDK app, whether their Taskfiles declare `deploy` (`task --list-all --json`), and whether the repository's type deploys through one (`build_delivery`) |
 | Takes in what other Stories deployed | `orchestrator/flows/deploy_integration.py` | A deployment removes what its branch lacks |
 | Runs `cdk deploy`, or `task deploy` when there is no root `cdk.json` | A script | Running a named command needs no reasoning |
 | Writes the smoke tests | `smoke-test-author`, before the deploy | Its subject: smoke tests of a change's critical paths, parameterized by environment variables so they run against the deployment |
