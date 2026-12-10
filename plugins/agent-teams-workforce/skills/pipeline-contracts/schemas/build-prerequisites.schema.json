@@ -145,8 +145,8 @@
         "properties": {
           "file": {
             "type": "string",
-            "pattern": "^/",
-            "description": "The absolute path of the specification or design document, in the vault or among the pipeline's run files. Never a requirements document (a BRD or PRD) or arc42 section 2; either can be the authority."
+            "pattern": "^/.*(\\.md|/tasks-[^/]+\\.json)$",
+            "description": "The absolute path of the specification or design document (a Markdown file), in the vault or among the pipeline's run files, or of the Epic's Tasks file (tasks-<slug>.json) when the wrong text is a Task's: the correction changes the beads that quote it. Never a requirements document (a BRD or PRD) or arc42 section 2; either can be the authority."
           },
           "wrongText": {
             "type": "string",

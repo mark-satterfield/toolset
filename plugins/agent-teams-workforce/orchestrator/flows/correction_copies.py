@@ -1,11 +1,15 @@
 """Find every live copy of a wrong text, and tell which files and beads a correction may change.
 
 A copy is a file or a bead field. A saved revision is live while an open Task names it, or when the
-record names it. Nothing here changes a document or a bead.
+record names it. A Tasks file (``tasks-<slug>.json`` in an Epic's artifact folder) is the record the
+Task beads were written from: its text lives on in the beads, so a wrong text it names is corrected
+in the bead fields that quote it, and the file itself is never a place. Nothing here changes a
+document or a bead.
 """
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
@@ -27,6 +31,9 @@ QUOTING_METADATA: Final = ("definition_of_done",)
 FIELD_SEPARATOR: Final = "#"
 REVISIONS_FOLDER: Final = "revisions"
 CHANGEABLE_KINDS: Final = frozenset({"story", "task"})
+TASKS_FILE: Final = re.compile(r"tasks-[^/]+\.json")
+"""The name of an Epic's Tasks file, whose Tasks are beads."""
+ARTIFACTS_FOLDER: Final = "artifacts"
 
 
 def holds(content: str, wrong: str) -> bool:
@@ -57,6 +64,21 @@ def wrong_text(record: Correction) -> tuple[Path, str] | None:
         return None
     need: dict[str, JsonValue] = json_object(record["need"])
     return Path(str(need["file"])).resolve(), str(need["wrongText"])
+
+
+def tasks_file_epic(file: Path) -> str | None:
+    """Name the Epic whose Tasks file a path is.
+
+    Args:
+        file: The path.
+
+    Returns:
+        The Epic, the name of the artifact folder that holds the file; None when it is no Tasks file.
+
+    """
+    if TASKS_FILE.fullmatch(file.name) is None or file.parent.parent.name != ARTIFACTS_FOLDER:
+        return None
+    return file.parent.name
 
 
 def quotes(owners: Owners, epics: Collection[str], wrong: str, waiting: Collection[str]) -> list[Draft]:
@@ -104,7 +126,7 @@ def places_of(owners: Owners, record: Correction, runs: Path, epic: str) -> list
     Returns:
         The copies of the record's own document, when it is a specification document, then the
         other specification documents and the bead fields that hold the same words, in the Epics
-        concerned.
+        concerned. A Tasks file has no copies: the Epic whose file it is is among those concerned.
 
     Raises:
         StepError: The record names no document a correction may change, or one that is missing.
@@ -115,16 +137,17 @@ def places_of(owners: Owners, record: Correction, runs: Path, epic: str) -> list
         message: str = f"{record['id']} is of no wrong text"
         raise StepError(SPECIFICATION, OTHER_CAUSE, (message,))
     file, wrong = stated
+    tasks_of: str | None = tasks_file_epic(file)
     in_design: bool = file.is_relative_to(owners.facts.architecture.resolve())
-    copies: list[Path] = [] if in_design else owners.copies(file, runs)
-    if not in_design and not copies:
+    copies: list[Path] = [] if in_design or tasks_of is not None else owners.copies(file, runs)
+    if not in_design and tasks_of is None and not copies:
         raise StepError(SPECIFICATION, OTHER_CAUSE, (f"{file} is no specification document that exists",))
     waiting: set[str | None] = {
         None if found is None else found.id
         for row in record["waiting"]
         if (found := owners.facts.graph.epic_of(row["task"])) is not None
     }
-    epics: set[str] = {name for name in (epic, owners.specification_epic(file), *waiting) if name is not None}
+    epics: set[str] = {name for name in (epic, tasks_of, owners.specification_epic(file), *waiting) if name is not None}
     others: set[Path] = {
         copy
         for found in owners.open_specifications(epics)
@@ -148,14 +171,15 @@ def still_wrong(owners: Owners, record: Correction, runs: Path, epic: str) -> bo
         epic: The Epic whose correction this is.
 
     Returns:
-        False when the record's document, its copies and the quotes of it are all corrected.
+        False when the record's document, its copies and the quotes of it are all corrected. A
+        Tasks file is no copy: only the beads that quote it count.
 
     """
     stated: tuple[Path, str] | None = wrong_text(record)
     if stated is None:
         return False
     file, wrong = stated
-    if file.is_file() and holds(file.read_text(encoding="utf-8"), wrong):
+    if tasks_file_epic(file) is None and file.is_file() and holds(file.read_text(encoding="utf-8"), wrong):
         return True
     return any(holds(draft.content or "", wrong) for draft in places_of(owners, record, runs, epic))
 

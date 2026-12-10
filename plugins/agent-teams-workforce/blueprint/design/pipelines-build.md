@@ -331,7 +331,10 @@ An upstream or environment judgment appends one targeted `task-dependency-mapper
 current tracker, repository and readiness evidence. The result names, each by itself and on any
 route, every real producer Task with its parent Story and whether its output must be built or its
 package published, every consumed output no Task builds (`missing`), and every exact specification
-text that is wrong (`wrongSpecs`). A real producer is named even when depending on it would close a
+text that is wrong (`wrongSpecs`). A wrong text's file is a specification or design document, or the
+Epic's Tasks file (`tasks-<slug>.json`) when the text is a Task's; the output check refuses any other
+file, and the correction of a Tasks file's text changes the bead fields that quote it
+(`correction_copies.py`). A real producer is named even when depending on it would close a
 cycle; the elaboration lane decides that case: it refuses the dependency, because the producer
 already waits for the consumer, and records the refusal for the consumer.
 

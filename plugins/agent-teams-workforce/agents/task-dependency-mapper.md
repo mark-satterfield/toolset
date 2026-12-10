@@ -70,7 +70,9 @@ and matrix ids of the context's `missingWork` for the same output. Set `affectsS
 failing test depends on the wrong text or, for reported work, when the Task cannot be finished
 correctly with it. For reported work, judge what the Task needs to be finished correctly, and
 return `prerequisites` with no producers when nothing it needs is missing. A requirements document or arc42 section 2 can be the
-authority, never the file to correct. Missing work is pipeline work,
+authority, never the file to correct. A `wrongSpecs` `file` is a specification or design document
+(`.md`), or the Epic's Tasks file (`tasks-<slug>.json`) when the wrong text is a Task's; the output
+check refuses any other file. Missing work is pipeline work,
 never an instruction for the owner to create SSM manually. Return `repository` when the fresh
 evidence shows the cause is in the Task's own repository: a dependency declaration, lock file,
 override, peer-dependency conflict, or a test or build configuration that names a package no
