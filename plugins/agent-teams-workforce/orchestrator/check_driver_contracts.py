@@ -33,10 +33,11 @@ import fablewall
 import breaker
 import childproc
 import findingrecord
+import storydeploy
 import finding_contract
 import handbackcontract
 from orchestrator.core import handback_contract
-from orchestrator.core.driver_contracts import HeadlessEnvironment, FableWall, Breaker, ChildProcess
+from orchestrator.core.driver_contracts import HeadlessEnvironment, FableWall, Breaker, ChildProcess, StoryDeploy
 
 arguments_parser: Callable[[object, str], dispatchargs.TransportArguments] = dispatchargs.parse_arguments
 consumer_parser: Callable[[object, str], Mapping[str, object]] = arguments_parser
@@ -50,6 +51,7 @@ headless: HeadlessEnvironment = headlessenv
 wall: FableWall = fablewall
 quota: Breaker = breaker
 process: ChildProcess = childproc
+deploy_surface: StoryDeploy = storydeploy
 handback_module: handbackcontract.HandbackModule = handback_contract
 findings: findingrecord.FindingContract = finding_contract
 handback_rules: handbackcontract.HandbackContract = handbackcontract.HandbackContract(
@@ -426,6 +428,7 @@ def check_contracts(control_root: Path, plugin_root: Path) -> int:
             "findingrecord",
             "breaker",
             "childproc",
+            "storydeploy",
             "handbackcontract",
             "dispatchargs",
             "orchestrated",

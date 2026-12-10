@@ -284,6 +284,20 @@ class Hold(TypedDict):
     """Ref patterns, as ``git for-each-ref`` takes them; empty when only the worktree matters."""
 
 
+class ParameterHold(TypedDict):
+    """The SSM parameters another repository publishes that a held Task's repository's deploy reads.
+
+    AWS dev lacks each, and each producer is being deployed now or waits for its own producers. The driver's
+    ``storydeploy.parameter_wait_state`` of the two is ``state``; the hold ends when it changes.
+    """
+
+    parameters: list[str]
+    """Each parameter's name, with ``@<region>`` when its stack names a region."""
+    producers: list[str]
+    """The repositories whose stacks publish them."""
+    state: str
+
+
 class HoldInputs(TypedDict):
     """What else ends a Task's hold: a change of one of these.
 
@@ -304,6 +318,8 @@ class HoldInputs(TypedDict):
     The driver compares with this, so a change made between that decision and its record of the
     hold ends the hold.
     """
+    parameters: NotRequired[ParameterHold]
+    """The SSM parameters it waits for; absent when it waits for none."""
 
 
 class PackageRegistry(TypedDict):

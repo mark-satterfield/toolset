@@ -7,12 +7,27 @@ build runs the repository's declared lint task
 the Task's changed product paths (``pre-commit run --files <paths>``, kind ``hooks``: every rule the
 commit enforces, so no finding first appears at commit), a dry run (``task --dry``) of every delivery
 entry point the repository's type requires (``build_delivery``: a missing or broken one is the Task's
-own work) and, for an infrastructure Task, a real
+own work) and, for every Task whatever its type or labels, a real
 ``cdk synth --profile $ATW_DEPLOY_ENV --context env=$ATW_DEPLOY_ENV`` of every CDK app the repository
-declares, each followed by the repository's template check (``.code-checks/template_check.py`` on the
-synthesized assembly, kind ``template-check``: EC2 security group texts and cfn-lint errors AWS
-refuses only at deploy): the environment's name is also the AWS profile the CDK CLI resolves the app's
-account and region from.
+declares (:func:`cdk_apps`), each followed by the repository's template check
+(``.code-checks/template_check.py`` on the synthesized assembly, kind ``template-check``: EC2 security
+group texts and cfn-lint errors AWS refuses only at deploy): the environment's name is also the AWS
+profile the CDK CLI resolves the app's account and region from. Any change can alter what an app
+synthesizes, and a defect already on the integration branch that the Task did not write fails the
+deploy all the same, so a failing synth or template check is the Task's own work: the build routes it
+to the CDK implementer, never to a correction record.
+
+When every check passes, the build runs the Story deploy's SSM check (:func:`parameter_wait`, the
+driver's ``storydeploy.build_parameter_wait``; a release's checks skip it, because a release deploys
+nothing): the SSM parameters the root CDK app's synthesized stacks read, or those the ``deploy``
+task's dry run names literally when the repository has no root app. A parameter AWS dev lacks that
+another repository publishes, while every producer of it is being deployed now or waits for its own
+producers, holds the Task (``build_waits.parameters_held``): it waits for the producer, no failure and
+no correction. The driver ends that hold when AWS dev holds one of the parameters or where a producer
+stands changes: its deploy ends, its own wait ends, its develop branch moves or a Story of it deploys.
+Every other missing parameter is the Story deploy's SSM check's, so the build does not wait for it: a
+due producer is deployed there, and a producer whose deploy from the same inputs failed or left the
+parameter missing, or a parameter no other repository publishes, is corrected from there.
 
 The hooks check runs when the worktree holds a committed ``.pre-commit-config.yaml`` and the Task
 changed product paths; when every failed hook only changed the files it checked, it runs once more
@@ -22,9 +37,9 @@ run. A failing lint or hooks check goes to ``build_lint_fix`` with no judgment; 
 through the failing-suite correction loop to the specialist that owns it, and when that loop's
 rounds are spent the Task is held, never committed. :func:`run_lint` runs the declared lint task
 alone, so ``build:tests-authored`` can hand a test writer the findings in its own test files. A
-failing check is never carried as a review finding. With ``ATW_DEPLOY_ENV`` unset an infrastructure
-Task's synth check fails with ``LANE_WIDE_CAUSE``: the build never guesses an environment, and every
-infrastructure Task of the lane meets the same unset variable, so the driver stops the lane instead of
+failing check is never carried as a review finding. With ``ATW_DEPLOY_ENV`` unset the synth check of a
+repository with a CDK app fails with ``LANE_WIDE_CAUSE``: the build never guesses an environment, and
+every such Task of the lane meets the same unset variable, so the driver stops the lane instead of
 retrying it Task by Task. A malformed
 ``.code-checks/checks.json`` is a ``tooling-finding`` (``build_carried.record_tooling``) as well as the step's failure.
 """
@@ -40,19 +55,22 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from driver_surface_types import DEPLOY_ENV_ENV
-from typeguard import check_type
+from typeguard import CollectionCheckStrategy, check_type
 
-from orchestrator.core.handback_contract import LANE_WIDE_CAUSE, OTHER_CAUSE
+from orchestrator.core import driver_contracts
+from orchestrator.core.handback_contract import LANE_WIDE_CAUSE, OTHER_CAUSE, ParameterHold
 from orchestrator.core.io import JsonValue, json_object
 from orchestrator.core.journal_steps import value_artifact
 from orchestrator.core.models import StepError
-from orchestrator.flows import build_carried, build_delivery, build_findings, build_policy
+from orchestrator.flows import build_carried, build_delivery, build_findings, build_policy, build_waits
 from orchestrator.flows.build_sessions import latest
 from orchestrator.flows.build_state import argument_object, workspace_of
 from orchestrator.flows.build_suite import SuiteResult, declared_task, run_suite
 from orchestrator.flows.build_workspace import CHECKPOINT_STAGE, HOOK_CONFIGURATION, classify_tooling_paths
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from step_journal_contract import ValueArtifact
 
     from orchestrator.core.journal_steps import StepRun
@@ -68,12 +86,22 @@ SYNTH_CHECK: Final = "cdk-synth"
 TEMPLATE_CHECK: Final = "template-check"
 """The repository's check of a synthesized assembly for what AWS refuses only at deploy."""
 TEMPLATE_SCRIPT: Final = Path(".code-checks") / "template_check.py"
+ASSEMBLY_KINDS: Final = frozenset({SYNTH_CHECK, TEMPLATE_CHECK})
+"""The checks of a CDK app's synthesized assembly, whose failures the CDK implementer corrects."""
 FINDINGS_FILE: Final = "findings.json"
 LINT_KINDS: Final = frozenset({LINT_CHECK, HOOKS_CHECK})
 """The checks whose findings the lint finding fixer fixes (``build_lint_fix``)."""
 CDK_JSON: Final = "cdk.json"
 CHECKS_JSON: Final = Path(".code-checks") / "checks.json"
 CDK_APPS_KEY: Final = "cdk_apps"
+RELEASE_STAGE: Final = "release-checks"
+"""The stage of a release's checks, which skip the deploy's SSM check: a release deploys nothing."""
+
+
+class ParameterWait(ParameterHold):
+    """The driver's answer that a Task's build waits for SSM parameters, with what it waits for in words."""
+
+    headline: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -224,17 +252,27 @@ def synth_command(environment: str, output: Path) -> str:
     return f"cdk synth --profile {named} --context env={named} --quiet --output {shlex.quote(str(output))}"
 
 
-def _planned(run: StepRun, stage: str, *, infra: bool, environment: str) -> list[Check]:
+def _assemblies(run: StepRun, stage: str) -> Path:
+    """Name the folder the CDK apps of one stage's checks are synthesized into, one subfolder per app.
+
+    Returns:
+        The folder, beside the step's other evidence.
+
+    """
+    return run.context.work / "build" / str(run.step["id"]) / f"{stage}-cdk-out"
+
+
+def _planned(run: StepRun, stage: str, apps: list[Path], environment: str) -> list[Check]:
     """Plan the deterministic checks of the current worktree.
 
     Returns:
         The lint check when the repository declares it, the hooks check, one dry run per delivery
-        entry point the repository's type requires, then for each CDK app of an infrastructure Task
-        its synth check and its template check.
+        entry point the repository's type requires, then for each CDK app its synth check and its
+        template check.
 
     Raises:
-        StepError: An infrastructure Task has CDK apps to synthesize and ``ATW_DEPLOY_ENV`` is unset
-            (cause ``LANE_WIDE_CAUSE``).
+        StepError: The repository has CDK apps to synthesize and ``ATW_DEPLOY_ENV`` is unset (cause
+            ``LANE_WIDE_CAUSE``).
 
     """
     tree: Path = workspace_of(run).tree
@@ -245,14 +283,13 @@ def _planned(run: StepRun, stage: str, *, infra: bool, environment: str) -> list
         Check(f"{build_delivery.CHECK_PREFIX}{task}", f"task --dry {task}", tree)
         for task in build_delivery.required(build_delivery.repository_name(tree, str(run.step["script"])), tree)
     )
-    apps: list[Path] = cdk_apps(run, tree) if infra else []
     if apps and not environment:
         detail: str = (
             f"{DEPLOY_ENV_ENV} is unset, so the CDK synth check cannot name the environment it targets "
             f"(cdk synth --profile <name> --context env=<name>); the build never guesses one"
         )
         raise StepError(str(run.step["script"]), LANE_WIDE_CAUSE, (detail,))
-    scratch: Path = run.context.work / "build" / str(run.step["id"]) / f"{stage}-cdk-out"
+    scratch: Path = _assemblies(run, stage)
     planned.extend(
         check
         for index, app in enumerate(apps)
@@ -326,6 +363,51 @@ def _failure(
     }
 
 
+def parameter_wait(run: StepRun, stage: str, apps: list[Path]) -> None:
+    """Run the Story deploy's SSM check on the Task's worktree, holding the Task while it waits for a producer.
+
+    The reads are the deploy's: the stacks of the root CDK app, synthesized by this stage's synth
+    check, otherwise the repository's ``deploy`` task. ``TaskHeldError`` propagates from
+    ``build_waits.parameters_held`` while AWS dev lacks a parameter another repository publishes and
+    every producer of it is being deployed now or waits for its own producers.
+
+    Args:
+        run: The step whose checks all passed.
+        stage: The verifying stage, whose synth check wrote the assemblies.
+        apps: The CDK apps the checks synthesized, in order.
+
+    Raises:
+        StepError: AWS dev, the matrix, a producer's develop branch or the dry run could not be read.
+
+    """
+    tree: Path = workspace_of(run).tree
+    root: Path = tree / CDK_JSON
+    assembly: Path | None = _assemblies(run, stage) / str(apps.index(root)) if root in apps else None
+    deploy: str | None = None if root.is_file() else declared_task(tree, build_delivery.DEPLOY)
+    commands: list[str] = [deploy] if deploy is not None else []
+    if assembly is None and not commands:
+        return
+    script: str = str(run.step["script"])
+    try:
+        found: Mapping[str, object] | None = driver_contracts.build_parameter_wait(
+            tree,
+            build_delivery.repository_name(tree, script),
+            assembly,
+            commands,
+        )
+    except driver_contracts.DriverOperationError as error:
+        raise StepError(script, OTHER_CAUSE, (str(error),)) from error
+    if found is None:
+        return
+    wait: ParameterWait = check_type(
+        dict(found),
+        ParameterWait,
+        collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS,
+    )
+    held: ParameterHold = {"parameters": wait["parameters"], "producers": wait["producers"], "state": wait["state"]}
+    build_waits.parameters_held(run, wait["headline"], held)
+
+
 def run_checks(run: StepRun, stage: str) -> Checks:
     """Run the deterministic checks on the current content tree, or reuse the ones that passed on it.
 
@@ -336,8 +418,10 @@ def run_checks(run: StepRun, stage: str) -> Checks:
     Returns:
         The checks, with the first failing check's suite-shaped result as ``failure``.
 
+    ``TaskHeldError`` propagates from :func:`parameter_wait` when every check passed and the
+    repository's deploy waits for another repository's SSM parameters.
+
     """
-    infra: bool = infrastructure(run)
     environment: str = os.environ.get(DEPLOY_ENV_ENV, "").strip()
     tree: Path = workspace_of(run).tree
     name: str = build_delivery.repository_name(tree, str(run.step["script"]))
@@ -345,14 +429,14 @@ def run_checks(run: StepRun, stage: str) -> Checks:
     identity: dict[str, JsonValue] = {
         "tree": build_policy.content_tree(run),
         "environment": environment,
-        "infrastructure": infra,
         "delivery": list(needed),
     }
     prior: JsonValue = latest(run, CHECKS)
     if isinstance(prior, dict) and prior.get("identity") == identity:
         commands: list[str] = check_type(prior["commands"], list[str])
         return Checks(identity, tuple(commands), prior.get("lintDeclared") is True, None)
-    planned: list[Check] = _planned(run, stage, infra=infra, environment=environment)
+    apps: list[Path] = cdk_apps(run, tree)
+    planned: list[Check] = _planned(run, stage, apps, environment)
     outcomes = ((check, _executed(run, stage, index, check)) for index, check in enumerate(planned))
     failed: tuple[Check, SuiteResult] | None = next(
         ((check, result) for check, result in outcomes if result.exit_code != 0),
@@ -361,6 +445,8 @@ def run_checks(run: StepRun, stage: str) -> Checks:
     lint_declared: bool = any(check.kind == LINT_CHECK for check in planned)
     passed: tuple[str, ...] = tuple(check.command for check in planned)
     if failed is None:
+        if stage != RELEASE_STAGE:
+            parameter_wait(run, stage, apps)
         return Checks(identity, passed, lint_declared, None)
     failure: dict[str, JsonValue] = _failure(run, stage, failed, identity["tree"])
     if failed[0].kind.startswith(build_delivery.CHECK_PREFIX):

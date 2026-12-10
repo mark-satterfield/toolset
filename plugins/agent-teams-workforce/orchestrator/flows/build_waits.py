@@ -4,7 +4,9 @@ A step that finds the Task needs an open Task holds it (:func:`wait_for`). The b
 ``stopped-until-changed`` with hold inputs that name those Tasks, and the next dispatch runs the
 step again. No Story or branch plays a part, and the build writes no dependency. A selection that
 names no specialist after it was asked for at least one holds the Task until the agent roster
-changes, with a ``roster-finding`` (:func:`roster_held`).
+changes, with a ``roster-finding`` (:func:`roster_held`). A Task whose repository's deploy reads SSM
+parameters another repository publishes and AWS dev lacks waits for their producers
+(:func:`parameters_held`).
 """
 
 from __future__ import annotations
@@ -27,7 +29,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
     from pathlib import Path
 
-    from orchestrator.core.handback_contract import HoldInputs
+    from orchestrator.core.handback_contract import HoldInputs, ParameterHold
     from orchestrator.core.io import JsonValue
     from orchestrator.core.journal_steps import StepRun
 
@@ -135,4 +137,39 @@ def roster_held(run: StepRun, selector: str, detail: str) -> NoReturn:
         StepError(run.step["script"], OTHER_CAUSE, (headline,)),
         {"worktree": str(tree), "refs": []},
         inputs,
+    )
+
+
+def parameters_held(run: StepRun, headline: str, parameters: ParameterHold) -> NoReturn:
+    """Hold the Task until the SSM parameters its repository's deploy reads stand somewhere else.
+
+    The hold also names what ends every other hold with inputs; the driver ends it when the state of
+    the parameters changes: AWS dev holds one of them, or a producer's deploy or own wait ends, its
+    develop branch moves or a Story of it deploys.
+
+    Args:
+        run: The step whose checks found the wait.
+        headline: What the Task waits for, naming where each producer stands.
+        parameters: The parameters, their producers and their state.
+
+    Raises:
+        TaskHeldError: Always.
+
+    """
+    graph: beadgraph.Graph = run.tools.portfolio_read(
+        run.step["script"],
+        beadgraph.load,
+        control_repo(),
+        with_description=True,
+    )
+    tree: Path = workspace_of(run).tree
+    records = corrections.blocking_records(run.journal_path.parent.parent, str(run.bead))
+    held: HoldInputs = hold_inputs(graph, str(run.bead), tree, records)
+    held["parameters"] = parameters
+    stated: str = f"{run.bead} {headline}"
+    raise build_hooks.TaskHeldError(
+        stated,
+        StepError(run.step["script"], OTHER_CAUSE, (stated,)),
+        {"worktree": str(tree), "refs": []},
+        held,
     )
