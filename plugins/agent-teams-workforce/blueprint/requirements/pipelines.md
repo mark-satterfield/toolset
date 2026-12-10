@@ -269,6 +269,10 @@ The owner, 2026-10-22: "No. Not just knowledge. Agents ignore knowledge. I need 
 
 The skill is `python-lambda-packaging`.
 
+#### Coding skills are loaded before code is edited
+
+Required by the owner on 2026-12-10 (paraphrased): every agent that edits code has loaded the plugin's coding skill for that code first, including agents with no definition (general-purpose subagents, Workflow agents and the main session). Python files need `python-coding`; web files (TypeScript, JavaScript, HTML and CSS) need `web-coding`; shell scripts need `shell-coding`; a Python or web file of a CDK app also needs `cdk-coding`. An edit made without them is refused until they are loaded. The plugin hook `hooks/pre-tool-coding-skill-guard.py` enforces it.
+
 ## Bugs
 
 A Bug bead is a report that something is wrong. It is not pipeline work, and the driver
