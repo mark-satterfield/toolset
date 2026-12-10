@@ -251,8 +251,9 @@ planned; the same request malformed twice in one dispatch fails the helper's ste
 step of it keeps a result already at the result path, so a new session continues from the partial
 result and the design work done before the stop is not done again. Any other agent step that
 starts a new session while its output is already on disk is handed that output as its earlier
-output and asked to correct or complete it in place; only when that correction fails for its
-content is the output written fresh (`JournalRunner._launch`). A planned step whose script key or
+output and asked to correct or complete it in place; when that correction fails, its failure
+stands and the step's next session is handed it as the previous failure, and no session rewrites
+the output from nothing (`JournalRunner._launch`). A planned step whose script key or
 agent was retired is removed and the step that planned it keeps its state
 (`journal_run.drop_retired`). A plugin version change or a change to the step plan never creates
 a new journal for a bead that has one and never sets a done step back.

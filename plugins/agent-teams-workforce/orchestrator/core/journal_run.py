@@ -1767,16 +1767,16 @@ class JournalRunner:
         """Run one session of an agent step, correcting the step's earlier output in place when one exists.
 
         A new session of a step whose output file is already on disk is handed that file as its
-        earlier output and asked to correct or complete it in place (``fresh_output`` False). Only
-        when that correction fails for its content (a ``StepError`` of ``OTHER_CAUSE``) does a new
-        session write the output fresh. A resumed session, a launch that keeps its output, and a
-        step with no output on disk run as asked.
+        earlier output and asked to correct or complete it in place (``fresh_output`` False). When
+        that correction fails, its failure stands: the step's next session is handed it as the
+        previous failure (:func:`_previous_failure`), and no session rewrites the output from
+        nothing. A resumed session, a launch that keeps its output, and a step with no output on
+        disk run as asked.
 
         Returns:
             The validated output path.
 
-        Raises:
-            StepError: The session failed for a cause other than its output's content.
+        ``StepError`` propagates when the session or its output fails.
 
         """
         if resume or not launch.fresh_output or not launch.output.is_file():
@@ -1792,17 +1792,12 @@ class JournalRunner:
             inputs=(*request.inputs, str(launch.output)),
             request=f"{request.request or request.outcome}. {EARLIER_OUTPUT_REQUEST}",
         )
-        try:
-            return self.agents.run_session(
-                correcting,
-                [*labelled, (EARLIER_OUTPUT_LABEL, launch.output)],
-                session=session,
-                fresh_output=False,
-            )
-        except StepError as failed:
-            if type(failed) is not StepError or failed.cause != OTHER_CAUSE:
-                raise
-        return self.agents.run_session(request, labelled, session=self._new_session(request), fresh_output=True)
+        return self.agents.run_session(
+            correcting,
+            [*labelled, (EARLIER_OUTPUT_LABEL, launch.output)],
+            session=session,
+            fresh_output=False,
+        )
 
 
 DECISION_ARTIFACT: Final = "stageDecision"
