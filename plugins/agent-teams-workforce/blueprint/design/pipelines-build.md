@@ -216,8 +216,15 @@ hook or check, file, line, rule, message, for the Ruff, mypy, tsc, ESLint, Shell
 formatter and large-file formats, and each other reported line as a finding with no rule), written whole to
 the step's findings file, and its result names that file (`findings`) and whether the checker could not
 run (`unrunnable`: an exit status other than 0 or 1, a traceback, a missing file or command, with no finding
-carrying a rule). A failing `lint` or `hooks` check (`build_checks.LINT_KINDS`) needs no judgment:
-`build_lint_fix.route` records `checkFindings` and corrects it in rounds. A checker that could not run gets
+carrying a rule). The checks run on every passing suite of `build:green-check`, of `build:red-check`
+once implementers have worked on the Task, of the restored suite and of the final suite. When the
+implementers or the refactoring reported in `specConflicts` (their `codeWork` or `refactorWork` since
+the Task last waited for a specification correction) a finding the failing check's output names, those
+conflicts are gathered as `implementationConflicts` and `build:hook-spec` records the specification
+text for the elaboration lane; the Task waits at `build:correction-ready` before any commit and resumes
+at its green judgment. Every implementer and the refactoring are asked for `specConflicts`
+(`build_hooks.CONFLICTS_REQUEST`). A failing `lint` or `hooks` check (`build_checks.LINT_KINDS`) needs no
+judgment: `build_lint_fix.route` records `checkFindings` and corrects it in rounds. A checker that could not run gets
 one repair of the worktree's environment per failure in any dispatch (`checkRepair`), and the same failure
 after that repair records a `tooling-finding` and holds the Task. Otherwise the first failure since the
 Task last waited for a specification correction plans `build:lint-fix`, which hands the findings file,
@@ -228,8 +235,10 @@ fewer distinct findings than the round before (the line number left out), within
 `check-rejected` finding listing every remaining finding and the Task held until its worktree changes. Any
 other failing check stands in for the suite as the failing result: it goes to
 the suite judge and, routed to implementation, to the implementation lead, which selects the
-specialist that owns it (the CDK implementer for a synth or cdk-nag failure), then the suite and
-the checks run again, within the build correction allowance. When the allowance is spent the Task
+specialist that owns it (the CDK implementer for a synth or cdk-nag failure); each selected
+implementer is given the check's command, evidence and findings file (`failedCheck`), and a failing
+delivery entry point's work is given its dry run's output. Then the suite and the checks run again,
+within the build correction allowance. When the allowance is spent the Task
 is held and not committed, as for a failing suite. A failing deterministic check is never carried
 as a tooling or contract review finding; only findings whose correction lies outside the build
 are carried. Checks that passed on a content tree are recorded and reused while the tree, the
@@ -237,7 +246,12 @@ environment and the infrastructure classification are unchanged. The
 acceptance criteria's tests are proved by the regression verification, a script, before the
 commit; `acceptance-criteria-coverage-assessor` judges only a failing suite. The test writers
 review the tests of the components the Task changes (the policy's `affectedComponents`), not the
-whole suite. Infrastructure work is verified with CDK assertions
+whole suite; each acceptance criterion and definition-of-done item the Task cites has a test that
+asserts it, and every test file passes the repository's `task lint`. `build:tests-authored` runs
+`task lint` after each writer: findings in the files the writer names in `testFiles` go back to that
+writer once, with the findings file, and what remains reaches `lint-finding-fixer` at the next
+deterministic checks. A test repair the suite judge asks for (`correction` `suiteReview`) repairs
+exactly the test defects the latest `suiteReview` names and changes no other test. Infrastructure work is verified with CDK assertions
 and synthesis checks rather than invented application unit tests, and no verification method is
 an AWS action.
 
@@ -285,11 +299,17 @@ allowance; the mapping is made again only as a correction when that review does 
 Once a regression allowance is spent, what the scope validation or the final verification still
 finds is carried: each error is a `regression-carried` finding for the Task and a carried contract
 finding, and the step completes as a passing one does. Running ancestors count only with their own
-completed outcome or their immediate agent child's accepted result. A fresh suite of this dispatch
-with the same evidence identity and failures after product or test correction stops before another
-agent round;
-environment recovery and changed requirement, setup or runtime identities remain eligible. Only an
-error stops a build: a failed command or suite, a crash, an exhausted retry of failing work, or a
+completed outcome or their immediate agent child's accepted result. A correction round continues
+only while it shrinks the failures: a green run of this dispatch that, after a test-repair or
+implementation round, fails on the same failing tests or findings as the previous green run of the
+dispatch, or more, whatever the round changed in the tree, and a test repair round after which the
+red suite fails on as many tests or more, record a `rounds-without-progress` finding that names them and
+hold the Task at `build:prerequisites-suite` (`build_correction_wait.stop`): each later dispatch runs the
+suite again, and an agent judges it only when its failures or the Task's inputs changed. A runner that
+names no failing test is compared by its whole evidence identity. When a step's correction rounds, or
+this dispatch's diagnoses, are spent, the step fails with the message `correction rounds spent;
+failing tests: <sorted ids>` (or `findings: <sorted ids>`) and the evidence path, never an agent's
+wording, so the same failure always reads the same. Only an error stops a build: a failed command or suite, a crash, an exhausted retry of failing work, or a
 missing input; the Task closes only when its tests pass, and a stopped build is dispatched again
 after the driver's backoff, resuming at the failed step. A review finding is a judgment that something should
 change, never an error: an unresolved failing suite or scope check records its evidence and stops,
@@ -297,14 +317,20 @@ and a review finding still open when its correction allowance is spent is carrie
 gate is bypassed and none is turned into a stop. An empty implementation selection
 accepted before the latest suite judgment or code review is replaced by one fresh selection for
 the current failures and findings. An empty implementation selection made for the current
-judgment and review while the suite fails goes back to the implementation lead, which selects at
-least one specialist; only once this dispatch's correction rounds are spent does the build stop,
-and the next dispatch asks again with a fresh allowance. With the whole suite passing, what remains is review findings, so the implementation findings are
+judgment and review while the suite fails goes back to the implementation lead once, which is asked
+to select at least one specialist; when it selects none again, no agent in the roster covers the
+failing tests: a `roster-finding` names them and the Task is held until an agent definition under
+`agents/`, its inputs or its worktree changes (`build_waits.roster_held`). The repository-setup
+selection is asked again the same way. With the whole suite passing, what remains is review findings, so the implementation findings are
 carried with that rationale and the build continues to Green. Passing tests alone do not override
 an unapproved review while an implementer is selected for its implementation findings.
 
 Code review findings identify the owner of each required correction: implementation, tests,
-documentation, tooling or contract. Legacy findings receive one fresh ownership review, never a filename-based
+documentation, tooling or contract. A re-review judges only the artifacts changed since the previous
+review against its unresolved findings, and does not raise again a finding that was carried or that
+the contract or the tooling owns. Each review records how many required findings it leaves for the
+Task's test, documentation and implementation specialists (`codeReviewOpen`); a re-review that leaves
+as many, or more, ends the correction rounds, and its findings are carried. Legacy findings receive one fresh ownership review, never a filename-based
 classification. Test findings receive a fresh test-specialist selection, author fingerprints,
 factual suite execution and independent re-review, within the build correction allowance. An empty
 test-specialist selection with its rationale is the judgment that no test specialist can make the
@@ -355,6 +381,9 @@ review, update and refactor existing tests as well as add new tests. Tests are c
 written tests can be poor. A failing suite therefore receives a quality judgment before its
 failure is treated as missing product behavior. The accepted route distinguishes test repair,
 product implementation within the Task, missing upstream producer output and environment failure.
+When the failing tests belong to more than one route, the judgment lists each route with its failing
+tests (`groups`) and the failures this Task owns go first: test repair, then implementation; an
+upstream or environment group is diagnosed only once the owned groups pass.
 An upstream judgment cites the actual failed execution and missing producer output, names its
 owning component or repository, and says whether it must be built or its package published.
 It does not invent producer Task IDs or send the consumer implementers work owned by a producer.
@@ -438,8 +467,11 @@ failing setup with nothing left to correct does not stop the build: the baseline
 without it.
 
 `build:prerequisites-diagnosed` records each applied diagnosis's inputs fingerprint as
-`prerequisiteFingerprint`: the hash of the phase, the work tree, the Task's content, blockers and
-specification files, and the settled records it waited for, never the judgment's wording. A failure
+`prerequisiteFingerprint`: the hash of the phase, what fails (the sorted failing test ids, or the
+failing check's finding keys; the work tree for a failing baseline setup or a runner that names no
+failing test), the Task's content, blockers and specification files, and the settled records it
+waited for, never the judgment's wording. An implementer's edit that leaves the same tests failing
+is the same failure. Each dispatch makes at most `build_rounds()` diagnoses. A failure
 on inputs already diagnosed, in any dispatch, is not diagnosed again, and an unrelated bead change
 is no new input. A new round is placed directly after the round that started it, under the nearest
 ancestor outside every prerequisite round, so it runs before the steps already planned there and
@@ -454,21 +486,26 @@ each corrects only those declarations in a `build:repository-setup-work` step, a
 baseline then reassesses, reviews and validates the regression scope, so each run's setup installs
 the declared dependencies with its locked install, re-derives the execution policy and reruns the
 baseline; a failure a suite judgment routed reruns and reassesses the suite when the correction
-changed the work tree, and is handed to the implementers when it changed no file. For a report,
+changed the work tree, and is handed to the implementers when it changed no file.
 `build:repository-setup` records the work tree's content before the correction
-(`repositorySetupTree`). When the content changed, or a journal recorded none, the Task continues as
+(`repositorySetupTree`), which tells whether the correction changed a file. When the content changed, or a journal recorded none, the Task continues as
 it does when missing work has arrived, so the changed tree is reviewed and its suite is run before
 it counts as reviewed. Unchanged content is handed off as when nothing is missing. An empty
-selection stops the Task. `environment` remains for a cause outside the repository (a missing tool
+selection is asked again for at least one specialist, and a second one holds the Task with a
+`roster-finding`. `environment` remains for a cause outside the repository (a missing tool
 or runtime, credentials, network or service availability); fresh readiness evidence that shows it
-unready is a `prerequisite-carried` finding and the Task is held, with no implementer. A
+unready is a `prerequisite-carried` finding and the Task is held, with no implementer. When the
+observation names the producer stack another repository has not deployed yet, with that repository
+and the open Story whose deployment creates it (`producer`), the finding names them and the held
+suite names the Story (`awaited`), so the hold also ends when that Story closes. A
 regression setup failure at the baseline on inputs already diagnosed is a `prerequisite-carried`
 finding, and the baseline is measured without it.
 
 A `built` or `published` producer holds the Task only while the producer Task is open: a release
 Task closes only on the proof of what its published version holds ("Releasing a package"). Tests
-that need deployed resources run at the Story's deployment, so they hold nothing. Nothing reads a
-Story's status or its deploy. For the `environment` route, a read-only
+that need deployed resources run at the Story's deployment, so they hold nothing. Only a held
+environment failure whose readiness observation names a producer Story reads whether that Story is
+closed. For the `environment` route, a read-only
 `test-environment-provisioner` observation precedes the exact original suite and a fresh
 independent assessment in the original phase. Accepted history is retained.
 
@@ -551,8 +588,9 @@ The build checkpoints a verified Green state before refactoring. A regressing re
 that snapshot and verifies the suite again. Before final commit, an independent reviewer inspects
 the resulting code and test diff, the complete suite passes, and the cumulative regression tools
 verify the mapped evidence. A restored or final suite that fails is never rerun as it stands: it is
-judged and routed as Green routes it, to the specialist that owns the failure, and the final suite
-runs again after the correction. Only once this dispatch's correction rounds are spent does the
+judged and routed as Green routes it, to the specialist that owns the failure (a failing lint or hooks
+check goes to `lint-finding-fixer` with no judgment), and the final suite runs again after the
+correction. Only once this dispatch's correction rounds are spent does the
 build stop, and the next dispatch starts again at the implementer with a fresh allowance.
 
 The regression gate holds a Task to its own requirements (origin task) in full and to existing
