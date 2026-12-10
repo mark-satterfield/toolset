@@ -23,7 +23,7 @@ documentation are editable implementations of the owner's requirements.
 | `task-to-deploy` | Python orchestrator | Code and tests committed on the Story branch with the complete suite passing |
 | `story-deploy` | Control repository's Python driver | Deployment to AWS, verification, pull request and Story completion |
 | `deploy-mechanism` | Python orchestrator leaf | Whether the repository has anything to deploy to AWS, and by which recorded commands, read from the matrix and its code |
-| `story-deploy-fix` | Python orchestrator leaf | Genuine diagnosis and code correction, measured tests and normal-hook commit |
+| `story-deploy-fix` | Python orchestrator leaf | Genuine diagnosis and a resolution with its evidence: a code correction with measured tests and a normal-hook commit, a rerun the flow repeats, or a correction record for whoever must act |
 | `built-version` | Python orchestrator leaf | Measured built/effective architecture comparison and independently reviewed reconciliation |
 
 `orchestrator/run.py` dispatches Python composites. The composite and phase vocabulary is

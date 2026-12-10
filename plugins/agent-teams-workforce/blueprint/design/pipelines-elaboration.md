@@ -758,8 +758,11 @@ Decisions in this diagram, each for one reason:
 ## 9. Corrections: missing work and wrong text
 
 **Subject:** what the elaboration lane does with one correction record.
-**Scope:** from a record a build, a Story deploy's mechanism step (a repository that must deploy and
-has no `deploy` task, [deploy](pipelines-deploy.md) section 1), the repository span or an
+**Scope:** from a record a build, a Story deploy (`orchestrator/flows/deploy_corrections.py`: a
+repository that must deploy and has no `deploy` task, a Story whose Tasks' work is missing, a fix whose
+resolution is `design` or `outside`, a resource name or removal policy stack recovery refuses, a
+producer that cannot deploy, a parameter the matrix's publisher does not publish, or a ledger that owes
+no deployed run; [deploy](pipelines-deploy.md) sections 1 to 4), the repository span or an
 architecture check (a matrix problem, section 2) made to its recorded result.
 **Purpose:** missing work is added, or wrong text corrected, in place, while the owning Epic stays done.
 **Boundary:** what the build records and how its Task waits are in [build](pipelines-build.md);
