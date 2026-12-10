@@ -52,7 +52,7 @@ if TYPE_CHECKING:
     import beadgraph
     from bead_metadata import BuildContract
     from jsonschema.protocols import Validator
-    from matrix_contract import Entry
+    from matrix_contract import Entry, Relationship
 
 FOLDER: Final = "corrections"
 LOCK_FILE: Final = ".lock"
@@ -63,7 +63,7 @@ SCHEMA: Final[Path] = (
     Path(__file__).resolve().parents[2] / "skills" / "pipeline-contracts" / "schemas" / "correction-request.schema.json"
 )
 
-type Kind = Literal["edge", "missing-work", "wrong-spec", "release", "repository"]
+type Kind = Literal["edge", "missing-work", "wrong-spec", "release", "repository", "architecture"]
 type Status = Literal["open", "done", "failed"]
 type Outcome = Literal["done", "failed"]
 type Action = Literal["correct", "apply"]
@@ -156,9 +156,26 @@ class RepositoryNeed(TypedDict):
     evidence: list[str]
 
 
-type Key = EdgeKey | MissingWorkKey | WrongSpecKey | ReleaseKey | RepositoryKey
-type AnyNeed = Need | WrongSpecNeed | ReleaseNeed | RepositoryNeed
-WHOLE: Final[frozenset[Kind]] = frozenset({"wrong-spec", "repository"})
+class ArchitectureKey(TypedDict):
+    """Identify one matrix problem of one Epic's architecture."""
+
+    epic: str
+    problem: str
+
+
+class ArchitectureNeed(TypedDict):
+    """Describe a matrix problem the architecture check reports, and the Epic whose architecture corrects it."""
+
+    epic: str
+    problem: str
+    matrixIds: list[str]
+    statement: str
+    evidence: list[str]
+
+
+type Key = EdgeKey | MissingWorkKey | WrongSpecKey | ReleaseKey | RepositoryKey | ArchitectureKey
+type AnyNeed = Need | WrongSpecNeed | ReleaseNeed | RepositoryNeed | ArchitectureNeed
+WHOLE: Final[frozenset[Kind]] = frozenset({"wrong-spec", "repository", "architecture"})
 """The kinds whose done record serves every Task at once."""
 
 
@@ -383,6 +400,20 @@ def unfinished_repository(need: RepositoryNeed) -> Problem:
     return Problem("repository", key, need)
 
 
+def architecture_problem(need: ArchitectureNeed) -> Problem:
+    """Describe a matrix problem an Epic's architecture corrects, found by another Epic's check or by its own.
+
+    The key is the Epic and the problem's sentence, which names the link and the heading, so the
+    same problem found again adds to its record and never makes a second one.
+
+    Returns:
+        The problem.
+
+    """
+    key: ArchitectureKey = {"epic": need["epic"], "problem": need["problem"]}
+    return Problem("architecture", key, need)
+
+
 def waiting(task: str, story: str, evidence: str, *, blocking: bool) -> Waiting:
     """Describe a Task a problem concerns.
 
@@ -450,6 +481,8 @@ def _expected_key(record: Correction) -> Key:
             return release_needed(check_type(record["need"], ReleaseNeed)).key
         case "repository":
             return unfinished_repository(check_type(record["need"], RepositoryNeed)).key
+        case "architecture":
+            return architecture_problem(check_type(record["need"], ArchitectureNeed)).key
 
 
 def _status_of(finished: Sequence[Attempt]) -> Status:
@@ -797,6 +830,27 @@ def _entry_facts(facts: Facts, name: str) -> dict[str, object] | None:
     }
 
 
+def _link_facts(matrix: Matrix, name: str) -> dict[str, object] | None:
+    """Read a matrix entry's attributes and every relationship at either end of it.
+
+    Returns:
+        The attributes, and each relationship's start, kind, end, side and attributes; None for an
+        entry the matrix does not hold.
+
+    """
+    found: Entry | None = matrix.find(EntryId(name))
+    if found is None:
+        return None
+    links: list[Relationship] = [*matrix.outgoing(found.id), *matrix.incoming(found.id)]
+    return {
+        "attributes": dict(found.attributes),
+        "links": sorted(
+            json.dumps([link.start, link.kind, link.end, link.side, dict(link.attributes)], sort_keys=True)
+            for link in links
+        ),
+    }
+
+
 def _stack_facts(matrix: Matrix, name: str) -> list[object] | None:
     """Read what of a stack decides how its repository is created.
 
@@ -863,7 +917,9 @@ def relevant_inputs(record: Correction, facts: Facts, tasks: Sequence[str] | Non
     with no effect on the correction, so none of them is covered; neither is any other bead.
     For a record whose output must be published it also covers whether the repository publishes a
     package, so a repository whose Taskfile gains a ``publish`` task starts a new attempt. For a
-    ``repository`` record it covers only the name and each stack's app and repository.
+    ``repository`` record it covers only the name and each stack's app and repository. For an
+    ``architecture`` record it covers only the problem and each named entry's attributes and
+    relationships (:func:`_link_facts`), so a changed link or heading starts a new attempt.
 
     Args:
         record: The record.
@@ -877,6 +933,9 @@ def relevant_inputs(record: Correction, facts: Facts, tasks: Sequence[str] | Non
     if record["kind"] == "repository":
         stacks: list[str] = sorted(record["need"]["matrixIds"])
         return _hashed([record["key"], {name: _stack_facts(facts.matrix, name) for name in stacks}])
+    if record["kind"] == "architecture":
+        named_entries: list[str] = sorted(record["need"]["matrixIds"])
+        return _hashed([record["key"], {name: _link_facts(facts.matrix, name) for name in named_entries}])
     covered: list[str] = sorted([row["task"] for row in record["waiting"]] if tasks is None else tasks)
     need: dict[str, JsonValue] = {
         name: value for name, value in json_object(record["need"]).items() if name != "evidence"

@@ -3,7 +3,9 @@
 There are four plans. ``edge``: Tasks already provide the output, so only the dependencies are
 missing. ``text``: one wrong text is corrected with its copies. ``specified``: a specification
 already states the missing work. ``unspecified``: none does. A repository whose creation is
-unfinished needs no plan: its creation is attempted at once.
+unfinished needs no plan: its creation is attempted at once. A matrix problem of an Epic's
+architecture needs no plan either: one session of the solutions architect corrects it
+(``correction_architecture``).
 """
 
 from __future__ import annotations
@@ -34,7 +36,7 @@ from orchestrator.core.journal_steps import (
 )
 from orchestrator.core.models import StepError
 from orchestrator.core.tools import env_path
-from orchestrator.flows import producers, repository_creation
+from orchestrator.flows import correction_architecture, producers, repository_creation
 from orchestrator.flows.correction_copies import still_wrong
 from orchestrator.flows.correction_state import (
     APPLY,
@@ -278,6 +280,8 @@ def resolve(run: StepRun) -> Completion:
         if tried["status"] != "done":
             raise StepError(RESOLVE, OTHER_CAUSE, (tried["attempts"][-1]["detail"],))
         return Completion(artifacts=(attempt,))
+    if record["kind"] == "architecture":
+        return Completion(artifacts=(attempt,), add=correction_architecture.fix_step().add)
     facts: Facts = read_facts(run.tools, RESOLVE)
     if record["kind"] == "wrong-spec":
         design: bool = Path(str(json_object(record["need"])["file"])).is_relative_to(facts.architecture)

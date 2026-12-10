@@ -10,10 +10,10 @@
     "id": {"type": "string", "pattern": "^[0-9a-f]{16}$", "description": "The first 16 hex characters of the SHA-256 of the kind and the key."},
     "createdAt": {"$ref": "#/definitions/moment"},
     "updatedAt": {"$ref": "#/definitions/moment"},
-    "kind": {"enum": ["edge", "missing-work", "wrong-spec", "release", "repository"], "description": "edge: an existing Task builds the output and its dependency is missing. missing-work: nothing builds it. wrong-spec: text is wrong. release: finished code needs a release Task. repository: a repository's creation is unfinished."},
+    "kind": {"enum": ["edge", "missing-work", "wrong-spec", "release", "repository", "architecture"], "description": "edge: an existing Task builds the output and its dependency is missing. missing-work: nothing builds it. wrong-spec: text is wrong. release: finished code needs a release Task. repository: a repository's creation is unfinished. architecture: the matrix check reports a problem of an Epic's architecture, such as a link that names a heading its document does not have."},
     "key": {"type": "object"},
     "need": {"type": "object"},
-    "waiting": {"type": "array", "items": {"$ref": "#/definitions/waiting"}, "description": "One row for each Task the problem concerns. Only a repository record may have none."},
+    "waiting": {"type": "array", "items": {"$ref": "#/definitions/waiting"}, "description": "One row for each Task the problem concerns. Only a repository or an architecture record may have none."},
     "status": {"enum": ["open", "done", "failed"], "description": "open: no attempt has finished. Otherwise the outcome of the last finished attempt. It does not change while an attempt runs."},
     "releasedAt": {"anyOf": [{"$ref": "#/definitions/moment"}, {"type": "null"}], "description": "When a supervisor start allowed a failed record one more attempt; null once that attempt starts."},
     "attempts": {"type": "array", "items": {"$ref": "#/definitions/attempt"}, "description": "Every attempt, oldest first. Only the last can be unfinished, and it is resumed."},
@@ -27,7 +27,14 @@
     {"if": {"properties": {"kind": {"const": "release"}}}, "then": {"properties": {"key": {"$ref": "#/definitions/releaseKey"}, "need": {"$ref": "#/definitions/releaseNeed"}}}},
     {
       "if": {"properties": {"kind": {"const": "repository"}}},
-      "then": {"properties": {"key": {"$ref": "#/definitions/repositoryKey"}, "need": {"$ref": "#/definitions/repositoryNeed"}}},
+      "then": {"properties": {"key": {"$ref": "#/definitions/repositoryKey"}, "need": {"$ref": "#/definitions/repositoryNeed"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "architecture"}}},
+      "then": {"properties": {"key": {"$ref": "#/definitions/architectureKey"}, "need": {"$ref": "#/definitions/architectureNeed"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"enum": ["repository", "architecture"]}}},
       "else": {"properties": {"waiting": {"minItems": 1}}}
     }
   ],
@@ -45,6 +52,19 @@
     "wrongSpecKey": {"type": "object", "additionalProperties": false, "required": ["file", "textHash"], "properties": {"file": {"$ref": "#/definitions/path"}, "textHash": {"$ref": "#/definitions/digest"}}},
     "releaseKey": {"type": "object", "additionalProperties": false, "required": ["repository", "tasks"], "properties": {"repository": {"$ref": "#/definitions/text"}, "tasks": {"$ref": "#/definitions/someTexts"}}},
     "repositoryKey": {"type": "object", "additionalProperties": false, "required": ["repository"], "properties": {"repository": {"$ref": "#/definitions/text"}}},
+    "architectureKey": {"type": "object", "additionalProperties": false, "required": ["epic", "problem"], "properties": {"epic": {"$ref": "#/definitions/text"}, "problem": {"$ref": "#/definitions/text"}}},
+    "architectureNeed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["epic", "problem", "matrixIds", "statement", "evidence"],
+      "properties": {
+        "epic": {"$ref": "#/definitions/text", "description": "The Epic whose architecture corrects the problem: the Epic of the requirement the problem names, else the Epic the matrix records as driving its first entry, else the Epic whose check found it."},
+        "problem": {"$ref": "#/definitions/text", "description": "The problem exactly as atw-matrix check reports it."},
+        "matrixIds": {"$ref": "#/definitions/someTexts", "description": "The entries the problem names, at both ends of its link."},
+        "statement": {"$ref": "#/definitions/text"},
+        "evidence": {"$ref": "#/definitions/evidence"}
+      }
+    },
     "repositoryNeed": {
       "type": "object",
       "additionalProperties": false,

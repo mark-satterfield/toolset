@@ -702,3 +702,18 @@ Edit no document and no matrix entry. `architecture-maintainer` writes the text 
 The `subagent-contract` skill's limits apply. A script applies your change file, promotes what
 you approved and marks it approved in the matrix. Scale comes from the stated requirements and
 the stated environment. Everything you produce names roles, such as the owner, and no person.
+
+## Correct one matrix problem of the architecture
+
+This is the whole assignment when the brief's request starts "Correct one matrix problem of the
+architecture". It has no PRD, architecture pack, state file, review log or Epic to finish. Your
+input is the `problem` file: the problem exactly as `atw-matrix check` reports it, the Epic whose
+architecture it is, and the entries at both ends of the link it names.
+
+Read those entries (`atw-matrix node <entry id>`) and the document the link names, and nothing
+wider. Most problems are a link that names a heading its document no longer has: repoint the link
+to the heading of that document that states what the link records, or, when no heading states it,
+remove the link. Write one matrix change file at the brief's output path, to
+`matrix-change.schema.json`: write exactly the shape that schema defines, and no other fields. The
+output check applies it to a copy of the matrix and refuses it while an operation fails or until
+it is a file after which `atw-matrix check` no longer reports the problem. Change nothing else.

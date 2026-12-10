@@ -25,7 +25,7 @@ from step_journal_contract import JOURNAL_SUFFIX, BeadId
 from typeguard import check_type
 
 from . import step_journal
-from .corrections import EdgeKey, ReleaseNeed, RepositoryNeed, WrongSpecNeed, specification_files
+from .corrections import ArchitectureNeed, EdgeKey, ReleaseNeed, RepositoryNeed, WrongSpecNeed, specification_files
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable, Sequence
@@ -338,6 +338,8 @@ class Owners:
             return self._epic_of(check_type(record["need"], ReleaseNeed)["tasks"][0])
         if record["kind"] == "repository":
             return check_type(record["need"], RepositoryNeed)["epic"]
+        if record["kind"] == "architecture":
+            return check_type(record["need"], ArchitectureNeed)["epic"]
         entries: list[str] = record["need"]["matrixIds"]
         if record["kind"] == "wrong-spec":
             file: Path = Path(check_type(record["need"], WrongSpecNeed)["file"])

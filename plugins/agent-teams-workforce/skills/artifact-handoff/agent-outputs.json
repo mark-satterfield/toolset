@@ -378,6 +378,30 @@
       ]
     },
     {
+      "output": "architect's matrix change file for an architecture correction record",
+      "agents": [
+        "aws-solutions-architect"
+      ],
+      "schema": "skills/artifact-handoff/schemas/matrix-change.schema.json",
+      "named": "matrix-change.schema.json",
+      "pointer": "file",
+      "code": "orchestrator/flows/correction_architecture.py",
+      "anchors": [
+        "apply_changes",
+        "matrix-changes.json"
+      ],
+      "skills": [
+        "matrix"
+      ],
+      "tolerate": [
+        "noFeature",
+        "noSource"
+      ],
+      "launches": [
+        "fix"
+      ]
+    },
+    {
       "output": "correction design",
       "agents": [
         "aws-solutions-architect"

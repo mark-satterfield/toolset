@@ -472,7 +472,9 @@ Notes on the diagram:
   again only on inputs no attempt worked from or left behind, or once after a supervisor start. A
   Task that starts waiting after a result exists gets only its dependency.
 - `orchestrator/core/correction_owner.py` chooses the Epic that owns a record. A missing dependency
-  belongs to its consumer's Epic, and a missing release Task to the first producing Task's. Wrong text
+  belongs to its consumer's Epic, and a missing release Task to the first producing Task's. A
+  repository to finish, and a matrix problem of an Epic's architecture (an `architecture` record),
+  belong to the Epic the record names. Wrong text
   belongs to the Epic whose working folder, filed specification folder or TRD holds the file.
   Otherwise the record's matrix entries decide: the Epic of their owner Tasks (the most entries,
   then the earliest owner Task, then the lowest id), else, of the Epics that reach one, the one a

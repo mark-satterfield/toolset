@@ -697,6 +697,26 @@
       ]
     },
     {
+      "checker": "architecture correction",
+      "output": "the architect's matrix change file for an architecture correction record",
+      "agents": [
+        "aws-solutions-architect"
+      ],
+      "functions": [
+        "orchestrator/flows/correction_architecture.py#fix.check",
+        "orchestrator/flows/correction_architecture.py#remaining",
+        "orchestrator/flows/correction_architecture.py#_failures"
+      ],
+      "rules": [
+        {
+          "id": "problem-gone",
+          "enforced": "atw-matrix check still reports the problem",
+          "home": "agents/aws-solutions-architect.md",
+          "stated": "after which `atw-matrix check` no longer reports the problem"
+        }
+      ]
+    },
+    {
       "checker": "correction text",
       "output": "the exact edits of a correction",
       "agents": [
@@ -1405,7 +1425,7 @@
         "orchestrator/flows/architecture_check.py#is_own_problem",
         "orchestrator/flows/architecture_check.py#problem_owner",
         "orchestrator/flows/architecture_check.py#problem_entries",
-        "orchestrator/flows/architecture_check.py#_carry",
+        "orchestrator/flows/architecture_check.py#_spent",
         "orchestrator/flows/architecture_check.py#check_step",
         "scripts/portfolio/matrixstore.py#file_problems",
         "orchestrator/flows/architecture_check.py#_reach_problems",
@@ -1485,6 +1505,7 @@
         }
       ],
       "notRules": [
+        "corrections the solutions architect's result for",
         "the matrix has no entry for the Epic",
         "its verdict is",
         "it has no verdict",

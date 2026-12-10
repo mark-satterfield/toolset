@@ -263,6 +263,12 @@ Notes on the diagram:
   on a copy of the matrix with its change file applied) and finishes with a result that passes
   them. The Epic never fails for it: what is left after the bound is no longer
   a problem of the check, and a spec leaves out what the architecture does not state. A journal whose architecture was promoted before the checklist existed is not held to it.
+- Once the architecture check's 3 corrections are spent, each problem of the matrix file left
+  becomes an `architecture` correction record for the Epic (section 9), and any other problem left
+  (a reach verdict, a criterion answer, the review log) stops the Epic's architecture with the
+  result and each problem named, because no later step corrects the result. A matrix problem that
+  names none of the Epic's entries is never its problem: it becomes one `architecture` record for
+  the Epic that owns it, whichever Epic's check finds it.
 - How the architect reaches a specialist is drawn in section 3: it names the agent and its
   request in a round of its requests, and the script starts the agent. The architect starts no
   agent, and each of its steps is a fresh session (`orchestrator/DESIGN.md`, section 11.1): one
@@ -753,8 +759,8 @@ Decisions in this diagram, each for one reason:
 
 **Subject:** what the elaboration lane does with one correction record.
 **Scope:** from a record a build, a Story deploy's mechanism step (a repository that must deploy and
-has no `deploy` task, [deploy](pipelines-deploy.md) section 1) or the repository span made to its
-recorded result.
+has no `deploy` task, [deploy](pipelines-deploy.md) section 1), the repository span or an
+architecture check (a matrix problem, section 2) made to its recorded result.
 **Purpose:** missing work is added, or wrong text corrected, in place, while the owning Epic stays done.
 **Boundary:** what the build records and how its Task waits are in [build](pipelines-build.md);
 attempts, relevant inputs and the owner Epic are in [driver](pipelines-driver.md) section 5; the
@@ -766,6 +772,7 @@ correction of what a build finds missing or wrong".
 flowchart TD
     rec(["A record has something to run, and its owner Epic is done"]) --> kind{"What is needed?"}
     kind -->|"a repository to finish"| create["Attempt the repository's creation"] --> done(["Record done"])
+    kind -->|"a matrix problem of an Epic's architecture"| fixlink["correction_architecture: aws-solutions-architect writes one matrix change file; the output check refuses it until atw-matrix check no longer reports the problem"] --> done
     kind -->|"only a dependency"| apply["correction.apply: write, read back, finish the record"]
     kind -->|"anything else"| resolve["correction.resolve: a script looks for Tasks that provide the output; when none does, task-dependency-mapper finds what exists and a script checks each citation"]
     resolve -->|"Tasks already provide it, or the text is no longer wrong"| apply
@@ -784,6 +791,15 @@ flowchart TD
   the Epic's state or journal. Each record has its own journal and work folder,
   `.claude/workflow-runs/correction-journals/<record id>/`. Nothing is written outside that folder
   before `correction.apply`, except the creation of a repository and the matrix entries it needs.
+- **An architecture record** (`correction_architecture.py`, kind `architecture`, keyed by the
+  owning Epic and the problem's sentence, which names the link and its heading): an Epic's
+  architecture check records each problem `atw-matrix check` reports that names no entry of that
+  Epic for the Epic that owns it, and each problem of its own matrix left once its corrections are
+  spent for itself, so a problem every Epic's check finds is one record. `aws-solutions-architect`
+  repoints or removes the link in one matrix change file; the output check applies it to a copy of
+  the matrix and refuses it while `atw-matrix check` still reports the problem, and the accepted
+  file is applied in one locked update. Its relevant inputs are the problem and each named entry's
+  attributes and relationships.
 - **Design:** `aws-solutions-architect` decides the facts and `architecture-maintainer` writes
   their text. **Specification:** `api-specification-author` writes the contracts and criteria, and
   `data-model-specification-author` the data model. **Tasks:** `task-decomposer` returns only new

@@ -1105,7 +1105,8 @@ specification is `<plugin>/blueprint/design/matrix.md`.
 
 The Architecture container holds, in order: the pack; the TRD seed; the architect's Analyze step;
 the steps it plans after itself; the index step; the check step; then either a correction by the
-architect, an index and a new check, or the lead, an index and a new check, or the TRD write
+architect and, for decided element values their homes do not state, one `architecture-maintainer`
+write, an index and a new check, or the lead, an index and a new check, or the TRD write
 (when its changes are not yet written) and the promotion step. The architect reviews and approves
 its own architecture against the criteria; nothing else reviews it.
 
@@ -1140,8 +1141,11 @@ its own architecture against the criteria; nothing else reviews it.
   `architecture/index/<step id>/index.json` and does not fail the step.
 - **The check step** (`flows/architecture_check.py`) judges nothing; every branch is a rule over
   the matrix, the criteria file, the architect's result and the Epic's review log. It writes
-  `architecture/checks/<step id>/check.json`. A problem plans one correction by the architect and
-  a new check, at most 3 times; after that the step fails. A problem is a matrix defect, an
+  `architecture/checks/<step id>/check.json`. A problem plans one correction by the agent that
+  corrects it and a new check, at most 3 times; after that each matrix defect left becomes an
+  `architecture` correction record for the Epic (`flows/correction_architecture.py`) and any other
+  problem left fails the step. A matrix defect that names no entry of the Epic is recorded once as
+  an `architecture` record for the Epic that owns it, never as this Epic's problem. A problem is a matrix defect, an
   architecture or technical-requirement criterion with no answer, or a problem of the review log
   at the context's `reviewLogPath` as the `log-architecture-review` skill's check reports it: a
   missing or malformed log, a decision without two options, its choice or its reason, an AWS

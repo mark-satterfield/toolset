@@ -179,7 +179,7 @@ class CheckResult(TypedDict):
     stateValues: NotRequired[list[str]]
     unansweredCriteria: list[str]
     corrections: int
-    carried: NotRequired[list[str]]
+    recorded: NotRequired[list[str]]
     otherEpics: NotRequired[list[str]]
 
 

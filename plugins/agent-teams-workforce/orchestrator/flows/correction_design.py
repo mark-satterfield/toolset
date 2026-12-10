@@ -22,6 +22,7 @@ from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.io import JsonValue
 from orchestrator.core.journal_steps import AgentLaunch, Completion, NewStep, StepGroup, StepRun, file_artifact
 from orchestrator.core.models import StepError
+from orchestrator.flows import correction_architecture
 from orchestrator.flows.architecture_files import ARCHITECT, MAINTAINER
 from orchestrator.flows.correction_copies import wrong_text
 from orchestrator.flows.correction_matrix import Element, add_elements
@@ -308,12 +309,15 @@ def read_decision(document: dict[str, JsonValue]) -> Decision:
 
 
 def architect(run: StepRun) -> AgentLaunch:
-    """Build the session that decides the facts a correction needs.
+    """Build the session that decides the facts a correction needs, or corrects an ``architecture`` record.
 
     Returns:
-        The launch, whose result plans the step that finds the homes.
+        The launch, whose result plans the step that finds the homes; for the step
+        ``correction_architecture.fix_step`` plans, that module's launch (``correction_architecture.fix``).
 
     """
+    if run.step["description"] == correction_architecture.FIX_DESCRIPTION:
+        return correction_architecture.fix(run)
     scope: JsonValue = run.params()["scope"]
     record: Correction = corrections.read(record_file(run))
     problem: Path = problem_file(run, record)
