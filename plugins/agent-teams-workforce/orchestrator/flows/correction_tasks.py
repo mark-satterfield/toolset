@@ -33,6 +33,7 @@ from orchestrator.core.journal_steps import (
 )
 from orchestrator.core.models import StepError
 from orchestrator.flows.build_sessions import latest
+from orchestrator.flows.correction_loops import LOOPS_PARAM, resplitter
 from orchestrator.flows.correction_new_story import complete_story
 from orchestrator.flows.correction_replaced import needs_no_work
 from orchestrator.flows.correction_resolve import SCOPE, Plan, finished_code, plan_steps, required_stage, task_key
@@ -441,9 +442,12 @@ def decomposer(run: StepRun) -> AgentLaunch:
     """Build the session that writes only the missing Tasks.
 
     Returns:
-        The launch: the new Tasks as output, checked against the Story and the record.
+        The launch: the new Tasks as output, checked against the Story and the record; for a step
+        planned with dependency loops, the re-split of the work of the Tasks on them.
 
     """
+    if LOOPS_PARAM in run.params():
+        return resplitter(run)
     path: Path = Path(check_type(run.params()["missing"], str))
     missing: Missing = check_type(strict_json(path), Missing)
     record: Correction = corrections.read(record_file(run))

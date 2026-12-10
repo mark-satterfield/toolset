@@ -61,8 +61,8 @@ if TYPE_CHECKING:
 GATE: Final = "build:correction-ready"
 WAIT: Final = "correctionWait"
 CORRECTED: Final = "correctedText"
-REFUSED: Final = "refusedDependencies"
-"""The dependencies on other Tasks the elaboration lane refused this Task because each would close a cycle."""
+MOVED: Final = "movedWork"
+"""The work the elaboration lane moved out of or into this Task, because a dependency it needed closed a cycle."""
 HELD_PARAM: Final = "held"
 """The parameter of ``build:prerequisites-suite`` that names the held failure's inputs fingerprint."""
 AWAITED_PARAM: Final = "awaited"
@@ -265,8 +265,8 @@ def ready(run: StepRun) -> Completion:
 
     The integration also plans the upgrade to a package its producers released. Corrected text is
     recorded, so the next judgment of the suite sends a test that holds the old text to its author;
-    so is each dependency refused for a cycle, so it sends a test that needs that producer's output
-    to its author too: the producer waits for this Task and builds that output after it.
+    so is the work moved out of or into this Task to open a dependency cycle, so it sends a test of
+    work moved out to its author too: the Task the work moved to builds and tests it.
 
     Returns:
         The integration, then the suite or the baseline again.
@@ -279,16 +279,11 @@ def ready(run: StepRun) -> Completion:
     corrected: list[JsonValue] = [
         {"record": record["id"], **json_object(record["need"])} for record in found if record["kind"] == "wrong-spec"
     ]
-    refused: list[JsonValue] = [
-        {
-            "record": record["id"],
-            "producer": row["producer"],
-            "output": json_object(record["need"]).get("output"),
-            "cycle": list(row["cycle"]),
-        }
+    moved: list[JsonValue] = [
+        {"record": record["id"], "from": row["from"], "to": row["to"], "work": row["work"]}
         for record in found
-        for row in (record["result"]["refused"] if record["result"] else [])
-        if row["consumer"] == run.bead
+        for row in (record["result"]["moved"] if record["result"] else [])
+        if run.bead in {row["from"], row["to"]}
     ]
     integration: NewStep = new_step(
         build_integrate.STAGE,
@@ -296,7 +291,7 @@ def ready(run: StepRun) -> Completion:
         {"again": again},
     )
     planned: Completion = build_prerequisite_round.continuation(run, again, integration)
-    recorded: tuple[tuple[str, list[JsonValue]], ...] = ((CORRECTED, corrected), (REFUSED, refused))
+    recorded: tuple[tuple[str, list[JsonValue]], ...] = ((CORRECTED, corrected), (MOVED, moved))
     return Completion(
         artifacts=tuple(value_artifact(name, value) for name, value in recorded if value),
         add=planned.add,

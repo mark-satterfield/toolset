@@ -1,7 +1,9 @@
 """``correction.apply``: write everything a correction prepared, read it back, and finish its record.
 
 Each stage finds what it already wrote, by its hash or in the tracker, so a stopped apply goes on
-and repeats nothing. No closed bead, accepted review or finished step is changed.
+and repeats nothing. No closed bead, accepted review or finished step is changed. A re-split
+(``correction_loops``) writes its moved text with the other texts, and its dependencies with the
+others in one write that refuses a cycle.
 """
 
 from __future__ import annotations
@@ -27,11 +29,22 @@ from orchestrator.core.handback_contract import CONTENTION_CAUSE, OTHER_CAUSE
 from orchestrator.core.io import JsonValue, json_object, write_json
 from orchestrator.core.journal_steps import Completion, StepRun
 from orchestrator.core.models import StepError
-from orchestrator.core.step_findings import record_for_run
 from orchestrator.core.tool_locks import LockTimeoutError, file_lock, seconds
 from orchestrator.flows.build_sessions import latest
 from orchestrator.flows.correction_copies import live_bead, live_document
 from orchestrator.flows.correction_design import is_home, read_decision
+from orchestrator.flows.correction_loops import (
+    LOOPS,
+    RESPLIT,
+    LoopsFile,
+    Resplit,
+    excused,
+    needed_edges,
+    read_loops,
+    read_resplit,
+    resplit_texts,
+    waits_of,
+)
 from orchestrator.flows.correction_matrix import Element, add_elements
 from orchestrator.flows.correction_new_story import own_stories
 from orchestrator.flows.correction_replaced import needs_no_work, record_replaced
@@ -63,7 +76,7 @@ from orchestrator.flows.correction_writes import (
 from orchestrator.flows.elaboration_files import control_repository
 
 if TYPE_CHECKING:
-    from orchestrator.core.corrections import Attempt, ChangedFile, Correction, EdgeKey, Facts, RefusedEdge, Result
+    from orchestrator.core.corrections import Attempt, ChangedFile, Correction, EdgeKey, Facts, MovedWork, Result
     from orchestrator.core.journal_registry import Registry
     from orchestrator.flows.correction_review import Part
 
@@ -93,6 +106,14 @@ class Texts:
     contents: dict[str, str] = field(default_factory=dict)
     places: dict[str, Place] = field(default_factory=dict)
     design: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class Split:
+    """The re-split of an attempt: its loops and what it changes."""
+
+    loops: LoopsFile
+    resplit: Resplit
 
 
 @dataclass(frozen=True)
@@ -141,14 +162,27 @@ def _refused(owners: Owners, record: Correction, texts: Texts) -> list[str]:
     )
 
 
+def _split(run: StepRun) -> Split | None:
+    """Read the re-split an attempt decided.
+
+    Returns:
+        It; None when the attempt's dependencies close no cycle.
+
+    """
+    loops, resplit = latest(run, LOOPS), latest(run, RESPLIT)
+    if not isinstance(loops, str) or not isinstance(resplit, str):
+        return None
+    return Split(read_loops(Path(loops)), read_resplit(Path(resplit)))
+
+
 def _texts(run: StepRun) -> Texts:
     """Read a correction's settled texts; a new Story's documents are written with its other files.
 
     Returns:
-        The design's and the specification's texts together; either can be absent.
+        The design's, the specification's and a re-split's texts together; any can be absent.
 
     Raises:
-        StepError: Both parts change the same place.
+        StepError: Two parts change the same place.
 
     """
     found: Texts = Texts()
@@ -163,6 +197,14 @@ def _texts(run: StepRun) -> Texts:
         found.contents.update(proposed(read_text(Path(text)), places) if isinstance(text, str) else {})
         found.places.update(places)
         found.design.extend(path for place in places.values() if part == "design" for path in place["paths"])
+    split: Split | None = _split(run)
+    if split is None:
+        return found
+    contents, moved = resplit_texts(split.resplit, split.loops)
+    if set(moved) & set(found.places):
+        raise StepError(APPLY, OTHER_CAUSE, tuple(sorted(set(moved) & set(found.places))))
+    found.contents.update(contents)
+    found.places.update(moved)
     return found
 
 
@@ -260,37 +302,56 @@ def _missing(facts: Facts, consumers: list[str], producers: list[str]) -> dict[s
     return {task: names for task, names in lacking.items() if names}
 
 
-def _write_edges(run: StepRun, missing: dict[str, list[str]]) -> list[RefusedEdge]:
-    """Add the missing dependencies, and refuse only one that would close a cycle.
+def _edges(
+    missing: dict[str, list[str]],
+    split: Split | None,
+    facts: Facts,
+) -> tuple[dict[str, list[str]], list[EdgeKey]]:
+    """Name the dependencies to add, and those a re-split removes.
 
     Returns:
-        Each dependency refused, with its loop: its producer already waits for its consumer, so the
-        consumer is built first and needs nothing more from the record.
+        Each dependent's new blockers, less those the moved work made unneeded and with the
+        re-split's own; and the dependencies it removes that are still there.
 
     """
+    if split is None:
+        return missing, []
+    waits: dict[str, set[str]] = waits_of(facts.graph)
+    resplit: Resplit = split.resplit
+    extra: dict[str, list[str]] = needed_edges(split.loops["loops"], resplit, waits)
+    final: dict[str, set[str]] = {task: waits.get(task, set()) | set(names) for task, names in extra.items()}
+    free: set[tuple[str, str]] = excused(split.loops["loops"], resplit["moved"], {**waits, **final})
+    added: dict[str, list[str]] = {
+        task: [name for name in names if (task, name) not in free] for task, names in missing.items()
+    }
+    for task, names in extra.items():
+        added.setdefault(task, []).extend(name for name in names if name not in added[task])
+    removed: list[EdgeKey] = [
+        {"consumer": row["dependent"], "producer": row["blocker"]}
+        for row in resplit["removedEdges"]
+        if row["blocker"] in waits.get(row["dependent"], set())
+    ]
+    return {task: names for task, names in added.items() if names}, removed
+
+
+def _write_edges(run: StepRun, missing: dict[str, list[str]], split: Split | None, facts: Facts) -> None:
+    """Add the missing dependencies and a re-split's, and remove those it removes, in one write.
+
+    A dependency that would close a cycle fails the write, and nothing is written.
+    """
+    added, removed = _edges(missing, split, facts)
     planned: Path = _folder(run) / EDGES
     if not planned.is_file():
         rows: list[dict[str, str]] = [
-            {"consumer": task, "producer": name} for task, names in missing.items() for name in names
+            {"consumer": task, "producer": name} for task, names in added.items() for name in names
         ]
         write_json(planned, json_object({"edges": rows}))
-    if not missing:
-        return []
+    if not added and not removed:
+        return
     starts_writing(run)
-    writer: beadgraph.Writer = beadgraph.Writer(control_repository(), skip_cycles=True)
-    run.tools.portfolio(APPLY, writer.write_blocks, missing)
-    for row in writer.skipped_cycles:
-        record_for_run(
-            run,
-            str(run.bead),
-            kind="completion-cycle",
-            detail=f"{row['dependent']} cannot wait for {row['blocker']}: {' -> '.join(row['cycle'])}",
-            evidence=(str(record_file(run)),),
-        )
-    return [
-        {"consumer": row["dependent"], "producer": row["blocker"], "cycle": row["cycle"]}
-        for row in writer.skipped_cycles
-    ]
+    writer: beadgraph.Writer = beadgraph.Writer(control_repository())
+    pairs: list[tuple[str, str]] = [(row["consumer"], row["producer"]) for row in removed]
+    run.tools.portfolio(APPLY, writer.write_blocks, added, pairs)
 
 
 def _story_hashes(facts: Facts, writes: list[Write]) -> list[tuple[str, str, str]]:
@@ -381,30 +442,32 @@ def _result(  # ruff: ignore[too-many-arguments, too-many-positional-arguments] 
     work: Work,
     texts: Texts,
     facts: Facts,
-    refused: list[RefusedEdge],
+    split: Split | None,
 ) -> Result:
-    """State everything the record's attempts wrote and refused, from what is there now.
+    """State everything the record's attempts wrote and moved, from what is there now.
 
     Returns:
-        The result; a consumer that lacks a dependency it was not refused is not served.
+        The result; a consumer that lacks a dependency its moved work did not make unneeded is
+        not served.
 
     """
     earlier: Result = record["result"] or {
         "tasks": [],
         "stories": [],
         "edges": [],
-        "refused": [],
+        "moved": [],
         "files": [],
         "documents": [],
         "served": [],
     }
     consumers: list[str] = _attempt(run)["consumers"]
-    kept: list[RefusedEdge] = [*(row for row in earlier["refused"] if row not in refused), *refused]
-    excused: set[tuple[str, str]] = {(row["consumer"], row["producer"]) for row in kept}
+    moved: list[MovedWork] = split.resplit["moved"] if split else []
+    kept: list[MovedWork] = [*(row for row in earlier["moved"] if row not in moved), *moved]
+    free: set[tuple[str, str]] = excused(split.loops["loops"], kept, waits_of(facts.graph)) if split else set()
     missing: dict[str, list[str]] = {
         task: lacking
         for task, names in _missing(facts, consumers, work.producers).items()
-        if (lacking := [name for name in names if (task, name) not in excused])
+        if (lacking := [name for name in names if (task, name) not in free])
     }
     folder: Path = run.journal_path.parent / APPLIED
     rows: list[EdgeKey] = [
@@ -419,7 +482,7 @@ def _result(  # ruff: ignore[too-many-arguments, too-many-positional-arguments] 
         "tasks": sorted({*earlier["tasks"], *work.tasks}),
         "stories": sorted({*earlier["stories"], *work.stories}),
         "edges": [*(row for row in earlier["edges"] if row not in edges), *edges],
-        "refused": kept,
+        "moved": kept,
         "files": _changed_files(folder),
         "documents": sorted({*earlier["documents"], *documents}),
         "served": sorted({*earlier["served"], *(task for task in consumers if task not in missing)}),
@@ -463,7 +526,7 @@ def _added(run: StepRun) -> list[Element]:
 def _finish(run: StepRun, work: Work, result: Result, after: Facts) -> None:
     """Finish the record: done when every consumer is served, else failed for the others alone.
 
-    A consumer whose dependency was refused for a cycle is served: it is built before its producer.
+    A consumer whose work that needed the output moved to another Task needs no dependency on it.
 
     Raises:
         StepError: A consumer still lacks a dependency. The result still serves every other consumer.
@@ -471,8 +534,8 @@ def _finish(run: StepRun, work: Work, result: Result, after: Facts) -> None:
     """
     unserved: list[str] = sorted(set(_attempt(run)["consumers"]) - set(result["served"]))
     if not unserved:
-        refused: str = f"; {len(result['refused'])} dependencies refused for a cycle" if result["refused"] else ""
-        detail: str = f"{len(result['files'])} files corrected; {len(result['served'])} Tasks served{refused}"
+        moved: str = f"; {len(result['moved'])} pieces of work moved to open a cycle" if result["moved"] else ""
+        detail: str = f"{len(result['files'])} files corrected; {len(result['served'])} Tasks served{moved}"
         corrections.finish(record_file(run), "done", detail, result)
         return
     detail = f"{', '.join(unserved)} still lacks a dependency on {', '.join(work.producers)}"
@@ -506,14 +569,15 @@ def _apply(run: StepRun) -> Completion:
     work: Work = _write_work(run, record, plan, copies)
     now: Facts = read_facts(run.tools, APPLY)
     missing: dict[str, list[str]] = _missing(now, _attempt(run)["consumers"], work.producers)
-    refused: list[RefusedEdge] = _write_edges(run, missing)
+    split: Split | None = _split(run) if corrects else None
+    _write_edges(run, missing, split, now)
     _refresh_hashes(run, now, writes)
     _commit(run, writes, before.architecture)
     done: Completion = Completion(artifacts=(attempt_artifact(run),))
     after: Facts = read_facts(run.tools, APPLY)
     _read_back(run, after, work, added)
     record_replaced(run, record)
-    _finish(run, work, _result(run, record, work, texts, after, refused), after)
+    _finish(run, work, _result(run, record, work, texts, after, split), after)
     return done
 
 

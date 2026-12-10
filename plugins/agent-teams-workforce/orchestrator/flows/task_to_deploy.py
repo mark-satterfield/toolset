@@ -1821,8 +1821,8 @@ def _prerequisites_assess(run: StepRun) -> Completion:
         "naming the exact suite JSON evidence path as suiteEvidence; otherwise distinguish test defects, product work "
         "upstream readiness and environment failures. Never reuse the old judgment. When correctedText names "
         "corrected specification text, judge the tests by the corrected text: one that holds the old text is a "
-        "test defect. When refusedDependencies names a producer Task, that Task waits for this one and builds its "
-        "output after it: a test that needs that output is a test defect, since the producer's own tests cover it.",
+        "test defect. When movedWork names work moved from this Task to another, a test of that work is a test "
+        "defect, since the Task it moved to builds and tests it; work moved into this Task is its own product work.",
         followups=(_new(again, "Act on the fresh suite assessment", {"upstreamClassified": True}),),
     )
 

@@ -149,12 +149,12 @@
     "result": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["tasks", "stories", "edges", "refused", "files", "documents", "served"],
+      "required": ["tasks", "stories", "edges", "moved", "files", "documents", "served"],
       "properties": {
         "tasks": {"$ref": "#/definitions/texts", "description": "The Tasks written."},
         "stories": {"$ref": "#/definitions/texts", "description": "The Stories written."},
         "edges": {"type": "array", "items": {"$ref": "#/definitions/edge"}, "uniqueItems": true, "description": "The dependencies written."},
-        "refused": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["consumer", "producer", "cycle"], "properties": {"consumer": {"$ref": "#/definitions/text"}, "producer": {"$ref": "#/definitions/text"}, "cycle": {"type": "array", "items": {"$ref": "#/definitions/text"}, "minItems": 3, "description": "The loop the dependency would close: the consumer, the producer, the path from the producer back to the consumer."}}}, "description": "The dependencies refused because each would close a cycle: the producer already waits for the consumer, so the consumer is built first and its work that needs the producer's output belongs to the producer. Its consumer is served."},
+        "moved": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["from", "to", "work"], "properties": {"from": {"$ref": "#/definitions/text"}, "to": {"$ref": "#/definitions/text"}, "work": {"$ref": "#/definitions/text", "description": "The work moved, in one sentence."}}}, "description": "The work moved from one Task to another because the dependency the record needed would have closed a cycle: the Tasks' split of work is corrected so every dependency is acyclic. A waiting Task whose work that needed the output moved out needs no dependency on it."},
         "files": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["file", "before", "after"], "properties": {"file": {"$ref": "#/definitions/path"}, "before": {"anyOf": [{"$ref": "#/definitions/digest"}, {"type": "null"}]}, "after": {"$ref": "#/definitions/digest"}}}, "description": "Each changed file, with the SHA-256 of its content before (null when it did not exist) and after."},
         "documents": {"type": "array", "items": {"$ref": "#/definitions/path"}, "uniqueItems": true, "description": "The specification and design documents that state the result."},
         "served": {"$ref": "#/definitions/texts", "description": "The waiting Tasks that need nothing more: the dependency is in beads, or the Task needs none."}
