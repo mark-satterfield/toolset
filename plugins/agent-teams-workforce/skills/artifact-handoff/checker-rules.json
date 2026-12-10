@@ -1399,6 +1399,7 @@
       "functions": [
         "orchestrator/flows/architecture_check.py#check",
         "orchestrator/flows/architecture_check.py#_mechanical",
+        "orchestrator/flows/architecture_check.py#mechanical_problems",
         "orchestrator/flows/architecture_check.py#_matrix",
         "orchestrator/flows/architecture_check.py#split_matrix_problems",
         "orchestrator/flows/architecture_check.py#is_own_problem",
@@ -1411,6 +1412,8 @@
         "orchestrator/flows/architecture_check.py#_checklist",
         "orchestrator/flows/architecture_check.py#checklist_applies",
         "orchestrator/flows/architecture_check.py#_element_checklist",
+        "orchestrator/flows/architecture_check.py#element_values",
+        "orchestrator/flows/architecture_check.py#split_unfilled",
         "scripts/portfolio/matrixchecklist.py#value_problems",
         "scripts/portfolio/matrixchecklist.py#_entry_problem",
         "scripts/portfolio/matrixchecklist.py#sentence",
@@ -1466,13 +1469,13 @@
           "id": "element-value-heading",
           "enforced": "which does not exist",
           "home": "agents/aws-solutions-architect.md",
-          "stated": "a heading that does not exist or does not state"
+          "stated": "a filled entry whose home heading does not exist or does not state"
         },
         {
           "id": "element-value-stated",
           "enforced": "which does not state the value",
           "home": "agents/aws-solutions-architect.md",
-          "stated": "the value word for word comes back to you as a mechanical defect"
+          "stated": "word for word goes to the architecture maintainer, which states it there"
         },
         {
           "id": "element-value-reason",

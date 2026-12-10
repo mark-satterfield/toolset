@@ -223,8 +223,10 @@ and dispatches again. A missing architecture pack is assembled in place for the 
 checklist (`elementValues`, `scripts/portfolio/matrixchecklist.py`, from
 `skills/effective-architecture/element-checklist.json` and the criteria A15 to A20) to the values
 each element the Epic adds or changes must state, and sends each one with no entry, an empty entry
-or a home heading that does not exist or does not state it back to the architect through the
-mechanical correction, while corrections remain. A journal whose architecture was promoted before
+or no home back to the architect through the mechanical correction, and each filled one whose home
+heading does not exist or does not state it to one `architecture-maintainer` step in the same
+round, while corrections remain. The architect runs those checks itself before it finishes
+(`atw-architecture-check`). A journal whose architecture was promoted before
 any check listed the checklist is never held to it (`architecture_check.checklist_applies`). A spec
 includes every fact the architecture and design state and leaves out what they do not, writing
 nothing about it. When the same writer of a

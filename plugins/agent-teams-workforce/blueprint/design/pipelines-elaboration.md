@@ -254,9 +254,14 @@ Notes on the diagram:
   listed and never filled). The architect fills each value, with the heading that states it, in
   the result's `elementValues` in the session that decides the design; a value no heading states
   yet is written by the architecture maintainer as a fact. The check step finds each listed
-  value with no entry, an empty entry, or a heading that does not exist or does not state it word
-  for word, and sends those back to the architect through the mechanical correction, bounded as
-  that correction is (3). The Epic never fails for it: what is left after the bound is no longer
+  value with no entry, an empty entry or no home, and sends those back to the architect through
+  the mechanical correction; a filled value whose home heading does not exist or does not state it
+  word for word goes, in the same round, to one `architecture-maintainer` step handed those values
+  as facts for their homes (`architecture_check._value_write`), because the decision is made and
+  only the document lacks it. Both are bounded as that correction is (3). The architect runs the
+  same checks in its own session (`atw-architecture-check`, `orchestrator/flows/architecture_self_check.py`,
+  on a copy of the matrix with its change file applied) and finishes with a result that passes
+  them. The Epic never fails for it: what is left after the bound is no longer
   a problem of the check, and a spec leaves out what the architecture does not state. A journal whose architecture was promoted before the checklist existed is not held to it.
 - How the architect reaches a specialist is drawn in section 3: it names the agent and its
   request in a round of its requests, and the script starts the agent. The architect starts no

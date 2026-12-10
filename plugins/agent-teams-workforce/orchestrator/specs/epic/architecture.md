@@ -254,7 +254,13 @@ holds the result's filled element checklist (`elementValues`) to the values each
 matrix kind, resource type and execution use; a name the naming command builds is listed and
 never filled): a listed value with no entry, an empty entry, an entry with no home, or a home
 heading that does not exist or does not state the value word for word in the vault's working
-tree (`matrixchecklist.value_problems`) is a mechanical defect. It writes the expected and the
+tree (`matrixchecklist.value_problems`) is a mechanical defect. A defect of a filled entry (it
+applies and names a value and a home) is the document writer's, not the architect's
+(`architecture_check.split_unfilled`): it is written under `stateValues` in the check result, not
+under `problems`. The architect runs the same checks in its session with `atw-architecture-check
+--context <context file>` (`architecture_self_check.py`), on a copy of the matrix with its change
+file applied, which prints `ok`, `problems`, `stateValues` and `otherEpics` and exits 1 while a
+problem is left. It writes the expected and the
 unfilled values to `<arch-work>/checks/<step id>/element-checklist.json` (file `element
 checklist`). A journal whose promotion is done and none of whose done checks recorded that file
 is not held to the checklist (`architecture_check.checklist_applies`): its architecture was
@@ -265,7 +271,7 @@ follows by rule over the matrix, the criteria file, the architect's result and t
 
 | What the check finds | What it plans |
 |---|---|
-| a mechanical defect | a correction step for the architect, handed the check result, an index and a new check; after 3 corrections each defect left is recorded as an `architecture-check-carried` finding for the Epic, written under `carried` in the check result, and the check plans what follows as with no defect; it never fails the step |
+| a mechanical defect | a correction step for the architect, handed the check result, when `problems` is not empty; one `architecture-maintainer` step handed a write request in the check's folder (`element-values.request.json`) with each `stateValues` value as a fact for its home (`architecture_rounds.value_facts`), when `stateValues` is not empty; the two run together, then an index and a new check; after 3 corrections each defect left is recorded as an `architecture-check-carried` finding for the Epic, written under `carried` in the check result, and the check plans what follows as with no defect; it never fails the step |
 | a problem `atw-matrix check` reports for the matrix file that names no entry the result adds or changes, no entry of this Epic and none of its requirements | never a defect of this Epic: a `matrix-problem` finding for the Epic of the requirement it names, else the Epic the matrix records as driving its first entry, else this Epic, written under `otherEpics` in the check result (`architecture_check.split_matrix_problems`); the reach, criteria and review-log checks run whatever the file's problems |
 | after 3 corrections, unfilled element values and no other defect | the values are no longer problems of the check, and the check plans what follows as with no defect |
 | no defect, the result's conclusion is `unsettled`, and no lead has run in the container | the step of `architecture-team-lead`, an index and a new check |

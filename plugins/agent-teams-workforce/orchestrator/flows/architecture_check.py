@@ -32,6 +32,7 @@ from architecture_work_contract import (
     VERDICT_KEPT,
     VERDICT_PRUNED,
     CheckResult,
+    validate_write_request,
 )
 from matrix_contract import (
     KIND_COMPONENT,
@@ -82,6 +83,8 @@ from orchestrator.flows.architecture_files import (
     CHECK_PURPOSE,
     LABEL_SCOPE,
     LEAD,
+    MAINTAINER,
+    PARAM_REQUEST,
     PROMOTE,
     ArchitectureContext,
     held_file,
@@ -91,21 +94,34 @@ from orchestrator.flows.architecture_files import (
     read_result,
 )
 from orchestrator.flows.architecture_index import index_step
+from orchestrator.flows.architecture_rounds import value_facts
 from orchestrator.flows.spec_review import CRITERIA_FILE
 from orchestrator.flows.trd_steps import write_current, write_plan
 
 if TYPE_CHECKING:
-    from architecture_work_contract import ArchitectureResult, ElementValue
+    from architecture_work_contract import (
+        ArchitectureResult,
+        ElementValue,
+        FactEntry,
+        SourceHeading,
+        WriteRequest,
+    )
     from matrix_contract import Entry, EntryId, EntryKind
     from matrixquery import EpicView
     from matrixstore import Matrix
     from matrixtraverse import ArchitectureReviewScope
     from step_journal_contract import Artifact, Step, StepPlan
 
+CORRECTION_REF: Final = "correction"
+"""The reference of the architect's correction step among the steps a check plans."""
 CORRECTION_DESCRIPTION: Final = "Correct what the mechanical check found"
 CORRECTION_PURPOSE: Final = (
     "A defect a script can find is corrected by the architect before the architecture is promoted"
 )
+VALUES_REF: Final = "values"
+"""The reference of the step that states the decided element values among the steps a check plans."""
+VALUES_DESCRIPTION: Final = "State the decided element values their home headings do not state"
+VALUES_PURPOSE: Final = "Each value the solutions architect decided is stated word for word under the heading it cites"
 LEAD_DESCRIPTION: Final = "Route what the architect could not settle"
 LEAD_PURPOSE: Final = "The team settles an open matter before the architecture is promoted"
 PROMOTE_DESCRIPTION: Final = "Set the approved documents effective and record architecture approval"
@@ -337,38 +353,49 @@ def _matrix(path: Path) -> tuple[Matrix | None, list[str]]:
     return matrix, file_problems(path)
 
 
-def _mechanical(
-    run: StepRun,
+def mechanical_problems(
+    bead: str,
+    matrix: Matrix | None,
+    found: list[str],
     result: ArchitectureResult,
-    criteria: Criteria,
-    log: Path,
+    inputs: tuple[Criteria, Path],
 ) -> tuple[CheckResult, list[tuple[str, str]]]:
-    """Run every check code can make on the matrix, the architect's result and the review log.
+    """Run every check code can make on a matrix, the architect's result and the review log.
+
+    The check step runs it on the matrix file; ``atw-architecture-check`` runs it on a copy of
+    the matrix with the architect's change file applied, so the architect sees in its session what
+    the check step will find.
+
+    Args:
+        bead: The Epic.
+        matrix: The matrix, or None when its shape cannot be read.
+        found: Every problem ``atw-matrix check`` reports for that matrix.
+        result: The architect's result.
+        inputs: The review criteria, and the Epic's review log.
 
     Returns:
-        The check result: the problems ``atw-matrix check`` reports for the matrix file that are
-        this Epic's (:func:`split_matrix_problems`), an Epic the matrix does not hold, each reach
+        The check result with no correction counted: the problems of the matrix that are this
+        Epic's (:func:`split_matrix_problems`), an Epic the matrix does not hold, each reach
         verdict and exclusion :func:`_reach_problems` finds, each architecture or
         technical-requirement criterion the result leaves unanswered, and each problem of the
         Epic's review log; and each matrix problem of another Epic with the Epic it is addressed
         to. The reach, criteria and review-log checks run on the matrix whatever its file problems.
 
     """
-    path: Path = matrix_file()
-    matrix: Matrix | None
-    found: list[str]
-    matrix, found = _matrix(path)
+    criteria: Criteria
+    log: Path
+    criteria, log = inputs
     problems: list[str]
     others: list[tuple[str, str]]
     problems, others = (
-        (found, [])
+        (list(found), [])
         if matrix is None
-        else split_matrix_problems(found, str(run.bead), result["addedOrChangedElements"], matrix)
+        else split_matrix_problems(found, bead, result["addedOrChangedElements"], matrix)
     )
-    if matrix is not None and matrix.find(epic_id(str(run.bead))) is None:
-        problems.append(f"the matrix has no entry for the Epic {run.bead}")
+    if matrix is not None and matrix.find(epic_id(bead)) is None:
+        problems.append(f"the matrix has no entry for the Epic {bead}")
     elif matrix is not None:
-        problems.extend(_reach_problems(matrix, str(run.bead), result))
+        problems.extend(_reach_problems(matrix, bead, result))
     answered: set[str] = {answer["criterion"] for answer in result["criteria"]}
     unanswered: list[str] = [
         entry.id
@@ -377,17 +404,39 @@ def _mechanical(
         if entry.id not in answered
     ]
     problems.extend(f"criterion {name} has no answer in the architecture result" for name in unanswered)
-    problems.extend(review_log_findings(str(run.bead), log, matrix, result))
-    corrections: JsonValue = run.params().get(CORRECTIONS, 0)
+    problems.extend(review_log_findings(bead, log, matrix, result))
     checked: CheckResult = {
         "valid": not problems,
         "problems": problems,
         "unansweredCriteria": unanswered,
-        "corrections": corrections if isinstance(corrections, int) else 0,
+        "corrections": 0,
     }
     if others:
         checked["otherEpics"] = [problem for _owner, problem in others]
     return checked, others
+
+
+def _mechanical(
+    run: StepRun,
+    result: ArchitectureResult,
+    criteria: Criteria,
+    log: Path,
+) -> tuple[CheckResult, list[tuple[str, str]]]:
+    """Run :func:`mechanical_problems` on the matrix file, counting the corrections before this check.
+
+    Returns:
+        The check result with the step's ``corrections`` parameter, and each matrix problem of
+        another Epic with the Epic it is addressed to.
+
+    """
+    matrix: Matrix | None
+    found: list[str]
+    matrix, found = _matrix(matrix_file())
+    checked: CheckResult
+    others: list[tuple[str, str]]
+    checked, others = mechanical_problems(str(run.bead), matrix, found, result, (criteria, log))
+    corrections: JsonValue = run.params().get(CORRECTIONS, 0)
+    return {**checked, "corrections": corrections if isinstance(corrections, int) else 0}, others
 
 
 def handed_checklist(context: ArchitectureContext) -> Path:
@@ -446,7 +495,8 @@ def checklist_applies(run: StepRun) -> bool:
     return listed or not promoted
 
 
-def _element_checklist(
+def element_values(
+    matrix: Matrix,
     result: ArchitectureResult,
     arch: Path,
 ) -> tuple[list[ExpectedValue], list[UnfilledValue]]:
@@ -454,17 +504,100 @@ def _element_checklist(
 
     Returns:
         The expected values (``matrixchecklist.expected_values``) of the result's
-        ``addedOrChangedElements``, and each one ``matrixchecklist.value_problems`` finds in its
-        ``elementValues``.
+        ``addedOrChangedElements`` in the matrix, and each one ``matrixchecklist.value_problems``
+        finds in its ``elementValues``.
 
     """
-    expected: list[ExpectedValue] = expected_values(
-        read_matrix(matrix_file()),
-        result["addedOrChangedElements"],
-        load_checklist(),
-    )[0]
+    expected: list[ExpectedValue] = expected_values(matrix, result["addedOrChangedElements"], load_checklist())[0]
     given: list[ElementValue] = result.get("elementValues", [])
     return expected, value_problems(expected, given, arch)
+
+
+def _element_checklist(
+    result: ArchitectureResult,
+    arch: Path,
+) -> tuple[list[ExpectedValue], list[UnfilledValue]]:
+    """Run :func:`element_values` on the matrix file.
+
+    Returns:
+        The expected values and the unfilled ones.
+
+    """
+    return element_values(read_matrix(matrix_file()), result, arch)
+
+
+def _value_key(entry: ElementValue | UnfilledValue) -> tuple[str, str, str]:
+    """Name one element value by its element, criterion and item.
+
+    Returns:
+        The three names.
+
+    """
+    return entry["element"], entry["criterion"], entry["item"]
+
+
+def _filled(entry: ElementValue) -> bool:
+    """Tell whether an ``elementValues`` entry states a value and the home heading that states it.
+
+    Returns:
+        True when the entry applies and has a value, a home document and a home heading.
+
+    """
+    home: SourceHeading | None = entry.get("home")
+    return entry["applies"] and bool(entry["value"]) and home is not None and bool(home["source"] and home["heading"])
+
+
+def split_unfilled(
+    result: ArchitectureResult,
+    unfilled: list[UnfilledValue],
+) -> tuple[list[UnfilledValue], list[ElementValue]]:
+    """Split the unfilled values into the architect's and the document writer's.
+
+    A value whose ``elementValues`` entry is filled (:func:`_filled`) is decided: only its home
+    heading does not exist yet or does not state it word for word, which writing the document
+    corrects. Every other unfilled value is the architect's to fill.
+
+    Returns:
+        The unfilled values the architect corrects, and the filled entries whose home heading
+        must be written to state them.
+
+    """
+    filled: dict[tuple[str, str, str], ElementValue] = {
+        _value_key(entry): entry for entry in result.get("elementValues", []) if _filled(entry)
+    }
+    architect: list[UnfilledValue] = [value for value in unfilled if _value_key(value) not in filled]
+    unstated: list[ElementValue] = [filled[_value_key(value)] for value in unfilled if _value_key(value) in filled]
+    return architect, unstated
+
+
+def _value_write(bead: str, facts: list[FactEntry], folder: Path) -> NewStep:
+    """Write the request that states the decided values their homes do not state, and plan its writer.
+
+    Returns:
+        One ``architecture-maintainer`` step, referenced as :data:`VALUES_REF`, handed the request
+        written in the check's folder as its parameter ``request``: each value as a fact for its
+        home (``architecture_rounds.value_facts``).
+
+    """
+    asked: Path = folder / "element-values.request.json"
+    request: WriteRequest = validate_write_request(
+        {
+            "bead": bead,
+            "facts": facts,
+            "restatements": [],
+            "settlements": [],
+            "diagrams": [],
+            "resultPath": str(folder / "element-values.result.json"),
+        },
+    )
+    write_json(asked, json_object(request))
+    plan: StepPlan = {
+        "ref": VALUES_REF,
+        "description": VALUES_DESCRIPTION,
+        "purpose": VALUES_PURPOSE,
+        "agent": MAINTAINER,
+    }
+    return NewStep(plan, {PARAM_REQUEST: str(asked)})
 
 
 def _checklist(
@@ -472,20 +605,22 @@ def _checklist(
     result: ArchitectureResult,
     checked: CheckResult,
     folder: Path,
-) -> tuple[CheckResult, list[Artifact]]:
+) -> tuple[CheckResult, list[Artifact], list[FactEntry]]:
     """Hold the architect's result to the element checklist, when the journal is held to it.
 
-    Each value left unfilled is a problem of the check while corrections remain; once
+    While corrections remain, each value left unfilled is a problem of the check: the
+    architect's under ``problems``, and a decided value its home heading does not state under
+    ``stateValues`` (:func:`split_unfilled`), which the document writer corrects. Once
     :data:`MAX_CORRECTIONS` corrections are spent it is no problem.
 
     Returns:
-        The check result with each unfilled value's problem added while corrections remain, and
-        the checklist file as the artifact to record, none when the journal is not held to the
-        checklist (:func:`checklist_applies`).
+        The check result with each unfilled value added while corrections remain; the checklist
+        file as the artifact to record, none when the journal is not held to the checklist
+        (:func:`checklist_applies`); and the decided values to write at their homes, as facts.
 
     """
     if not checklist_applies(run):
-        return checked, []
+        return checked, [], []
     context: ArchitectureContext = read_context(run)
     expected: list[ExpectedValue]
     unfilled: list[UnfilledValue]
@@ -495,14 +630,21 @@ def _checklist(
         result,
         Path(context["architectureRoot"]),
     )
-    spent: bool = checked["corrections"] >= MAX_CORRECTIONS
     path: Path = folder / "element-checklist.json"
     write_json(path, {"expected": expected, "unfilled": unfilled})
     artifacts: list[Artifact] = [file_artifact(ARTIFACT_CHECKLIST, path)]
-    if spent:
-        return checked, artifacts
-    problems: list[str] = [*checked["problems"], *(sentence(value) for value in unfilled)]
-    return {**checked, "valid": not problems, "problems": problems}, artifacts
+    if checked["corrections"] >= MAX_CORRECTIONS:
+        return checked, artifacts, []
+    architect: list[UnfilledValue]
+    unstated: list[ElementValue]
+    architect, unstated = split_unfilled(result, unfilled)
+    problems: list[str] = [*checked["problems"], *(sentence(value) for value in architect)]
+    stated: CheckResult = {**checked, "valid": not problems and not unstated, "problems": problems}
+    keys: set[tuple[str, str, str]] = {_value_key(entry) for entry in unstated}
+    if unstated:
+        stated["stateValues"] = [sentence(value) for value in unfilled if _value_key(value) in keys]
+    arch: Path = Path(context["architectureRoot"])
+    return stated, artifacts, value_facts(arch, result) if unstated else []
 
 
 def _open_review(bead: str, added_or_changed: list[str]) -> tuple[ReviewScope, EpicView]:
@@ -562,23 +704,35 @@ def _carry(run: StepRun, check: CheckResult, path: Path) -> CheckResult:
     return {**check, "valid": True, "problems": [], "carried": list(check["problems"])}
 
 
-def _correction(run: StepRun, check: CheckResult) -> Completion:
-    """Send mechanical defects back to the architect, and check again after the correction.
+def _correction(run: StepRun, check: CheckResult, unstated: list[FactEntry], folder: Path) -> Completion:
+    """Send each defect to the agent that corrects it, and check again after the corrections.
+
+    The architect corrects the check's ``problems``; one ``architecture-maintainer`` states the
+    decided values their home headings do not state (``stateValues``, :func:`_value_write`). Each
+    is planned only when it has something to correct, and they run together.
 
     Returns:
-        The completion that plans one architect step, one index step and one check step after this one.
+        The completion that plans the architect's correction and the value write, as needed, then
+        one index step and one check step after this one.
 
     """
-    architect: str = ARCHITECT
-    plan: StepPlan = {
-        "ref": "correction",
-        "description": CORRECTION_DESCRIPTION,
-        "purpose": CORRECTION_PURPOSE,
-        "agent": architect,
-        "inputs": [run.step["id"]],
-    }
-    again: NewStep = check_step(["correction"], corrections=check["corrections"] + 1)
-    return Completion(add=(StepGroup((NewStep(plan), index_step(["correction"]), again)),))
+    steps: list[NewStep] = []
+    refs: list[str] = []
+    if unstated:
+        steps.append(_value_write(str(run.bead), unstated, folder))
+        refs.append(VALUES_REF)
+    if check["problems"]:
+        plan: StepPlan = {
+            "ref": CORRECTION_REF,
+            "description": CORRECTION_DESCRIPTION,
+            "purpose": CORRECTION_PURPOSE,
+            "agent": ARCHITECT,
+            "inputs": [run.step["id"]],
+        }
+        steps.append(NewStep(plan))
+        refs.append(CORRECTION_REF)
+    again: NewStep = check_step(refs, corrections=check["corrections"] + 1)
+    return Completion(add=(StepGroup((*steps, index_step(refs), again)),))
 
 
 def _review_files(folder: Path, scope: ReviewScope, unlinked: EpicView) -> list[Artifact]:
@@ -628,7 +782,8 @@ def check(run: StepRun) -> Completion:
         Path(context["reviewLogPath"]),
     )
     listed: list[Artifact]
-    checked, listed = _checklist(run, result, checked, folder)
+    unstated: list[FactEntry]
+    checked, listed, unstated = _checklist(run, result, checked, folder)
     check_path: Path = folder / "check.json"
     owner: str
     problem: str
@@ -639,7 +794,7 @@ def check(run: StepRun) -> Completion:
     write_json(check_path, checked)
     recorded: list[Artifact] = [file_artifact(ARTIFACT_CHECK, check_path), *listed]
     if not checked["valid"]:
-        return Completion(artifacts=tuple(recorded), add=_correction(run, checked).add)
+        return Completion(artifacts=tuple(recorded), add=_correction(run, checked, unstated, folder).add)
     scope: ReviewScope
     unlinked: EpicView
     scope, unlinked = run.tools.portfolio(

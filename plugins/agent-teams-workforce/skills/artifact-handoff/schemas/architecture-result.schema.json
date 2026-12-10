@@ -103,13 +103,14 @@
       }
     },
     "CheckResult": {
-      "description": "What the check step of the architecture part found before promotion: every defect a script can find in the matrix, in the documents it indexes, in the solutions architect's result and in its review log. The script writes it; when `valid` is false the solutions architect is handed it as `findings` and corrects each problem.",
+      "description": "What the check step of the architecture part found before promotion: every defect a script can find in the matrix, in the documents it indexes, in the solutions architect's result and in its review log. The script writes it; when `valid` is false the solutions architect is handed it as `findings` and corrects each of `problems`, and an architecture-maintainer step states each of `stateValues`. `atw-architecture-check` prints the same `problems` in the architect's session.",
       "type": "object",
       "additionalProperties": false,
       "required": ["valid", "problems", "unansweredCriteria", "corrections"],
       "properties": {
         "valid": {"description": "True when the check found no problem.", "type": "boolean"},
-        "problems": {"description": "One sentence for each defect.", "type": "array", "items": {"type": "string"}},
+        "problems": {"description": "One sentence for each defect the solutions architect corrects.", "type": "array", "items": {"type": "string"}},
+        "stateValues": {"description": "One sentence for each element value whose `elementValues` entry is filled (it applies and names a value and a home document and heading) while that heading does not exist or does not state the value word for word. The check hands these to one architecture-maintainer step, as facts to state at those homes, not to the solutions architect; absent when there is none.", "type": "array", "items": {"type": "string"}},
         "unansweredCriteria": {"description": "The ids of the architecture and technical-requirement criteria the result gives no answer for.", "type": "array", "items": {"type": "string"}},
         "corrections": {"description": "How many corrections of mechanical defects came before this check.", "type": "integer", "minimum": 0},
         "carried": {"description": "The problems left when the corrections were spent, each recorded as an architecture-check-carried finding for this Epic; the step continues with them.", "type": "array", "items": {"type": "string"}},

@@ -176,6 +176,7 @@ class CheckResult(TypedDict):
 
     valid: bool
     problems: list[str]
+    stateValues: NotRequired[list[str]]
     unansweredCriteria: list[str]
     corrections: int
     carried: NotRequired[list[str]]

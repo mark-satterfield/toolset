@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# atw-architecture-check --context <architecture context file> [--result <path>] — runs on the
+# solutions architect's result, in its session, the mechanical checks the architecture check step
+# runs once the result is accepted, on a copy of the matrix with the Epic's change file applied, so
+# the architect finishes with a result that already passes. orchestrator/flows/architecture_self_check.py
+# is the command. Prints one JSON object on stdout and exits 1 when the architect has a problem to
+# correct. The command needs typeguard, jsonschema and PyYAML (scripts/requirements.txt), which the
+# python3 on PATH does not always have, so uv supplies them.
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+exec uv run --no-project --python 3.14 --with 'typeguard>=4.4' --with 'jsonschema>=4.18' --with 'pyyaml>=6' \
+  python -P "$here/../orchestrator/flows/architecture_self_check.py" "$@"

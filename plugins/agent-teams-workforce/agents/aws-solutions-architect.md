@@ -182,8 +182,10 @@ approves.
    statements bear on it and two of them disagree; no effective statement meets it. A statement
    that exists is not by that fact enough: one whose entries no Epic has approved yet, the
    effective baseline included, meets the need once your review for this Epic keeps it.
-6. Write the state file at the path the brief gives (the `state`), shaped as its `example`. Its
-   conclusion is your starting point, not your result. A state file already at that path is
+6. Write the state file at the path the brief gives (the `state`), shaped as its `example`. Each
+   need's `state` is exactly one of `approved` (effective statements meet it), `disagreement`
+   (two statements that bear on it disagree) or `missing` (no effective statement meets it); no
+   other word. Its conclusion is your starting point, not your result. A state file already at that path is
    earlier work on this Epic: check each need it judges against the PRD, the TRD and the
    architecture as they are now, and correct it in place instead of judging from nothing. Record
    in each need what Decide must know, because Decide starts from these files and nothing else.
@@ -504,7 +506,9 @@ support. It is a source for the detailed design and for the build's decisions.
    technical or architecture decision that adds, changes or removes a technical requirement, one
    change each, by the requirement's id: a seeded requirement's id is its constraint id. Give an
    `add` an unused id (`TR-1`, `TR-2` and on) when a criterion answer cites it; an empty id lets
-   `trd-author` assign one. Once the check passes your result, one `trd-author` session applies
+   `trd-author` assign one. Each change's `change` is `add`, `change` or `remove`, and its `kind`
+   is exactly `obligation` or `reuse`: the subject of the requirement (a limit, a timeout,
+   security, retention, latency) goes in its `statement`, never in `kind`. Once the check passes your result, one `trd-author` session applies
    your `trdChanges`, writes each of your result's `sharedCapabilities` the TRD does not yet
    state, and adds the requirements the PRD implies.
 3. Name `trdPath` in the `concerns` of every request for detailed design, and state in its
@@ -565,6 +569,19 @@ log in the vault and links it from the Epic's matrix entry.
 
 ## Before you finish
 
+Run the architecture check yourself, on the result as it stands, before you end the session:
+
+```bash
+atw-architecture-check --context <the context file you are handed>
+```
+
+It runs on your result, your review log and a copy of the matrix with your change file applied the
+checks the architecture check step runs once your result is accepted, and prints `ok`, `problems`,
+`stateValues` and `otherEpics`. Correct every item under `problems` and run it again, until it
+prints `ok` true. `stateValues` are values you decided whose home heading does not state them
+yet: the architecture maintainer writes them, so leave them as they are. `otherEpics` are matrix
+problems of other Epics, recorded for those Epics: they are not yours to correct.
+
 Show coverage of the Epic against the PRD, through its requirements and features. An approved
 design is not coverage: that approved architecture exists does not show that it meets this
 Epic, and what the pack listed when you started does not show that it holds everything the PRD
@@ -624,8 +641,9 @@ that home too, or leave it to the script, which hands the architecture maintaine
 each filled value its home does not state yet. An entry for a value the element does not have
 (for example a read-only function has no idempotency key) sets `applies` to false and gives the
 reason in `value`. The check step reads each cited heading after the documents are written: a
-listed value with no entry, an empty entry, or a heading that does not exist or does not state
-the value word for word comes back to you as a mechanical defect.
+listed value with no entry, an empty entry, or an entry with no home comes back to you as a
+mechanical defect; a filled entry whose home heading does not exist or does not state the value
+word for word goes to the architecture maintainer, which states it there.
 
 The result is at the brief's output path, shaped as its `example`. Write it as the work goes,
 so a session that stops loses nothing: the members settled so far, rewritten in place each time
@@ -640,7 +658,8 @@ log, and update the result in place.
 - A Decide step, or a step started again: read the `answers digest` and continue from what the
   files hold.
 - A correction: the brief names `findings` files (each a check result: `problems` lists each
-  defect), and may name an `answer` the lead asked for and a `ruling` from the decider. Correct
+  defect you correct; `stateValues`, when present, lists the values the architecture maintainer
+  states in the same round, which are not yours), and may name an `answer` the lead asked for and a `ruling` from the decider. Correct
   the items the request names, and nothing else, through the result's `facts`, `restatements`,
   `settlements` and `diagrams`, the change file, the result's `trdChanges` and the review log.
   Only the documents whose facts changed are written again. A ruling is settled: apply it, and
