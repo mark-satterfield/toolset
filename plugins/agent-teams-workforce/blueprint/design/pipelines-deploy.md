@@ -116,7 +116,9 @@ Notes on the diagram:
   source of how it deploys. Whether it publishes a package plays no part. A worktree with no root
   `cdk.json`, for example a static site's, is deployed by `task deploy` (section 3). A repository with
   neither whose Taskfile declares a deploy task under another name (`cdk:deploy`, for example) fails the
-  mechanism step as having no `deploy` task, rather than run a task the pipeline guesses at.
+  mechanism step as having no `deploy` task, rather than run a task the pipeline guesses at. The build
+  of each Task gives its repository the `deploy` task its type requires before the Story reaches the
+  deploy ([build](pipelines-build.md), "Delivery entry points"), so this lane never adds one.
 - A repository with nothing to deploy records that and goes on to its pull request, because not every
   repository has a stack and the Story still needs its code merged. A branch that would change no file
   on develop, whose work another Story's pull request already merged, closes with no pull request.

@@ -58,7 +58,7 @@
         "build:suite-reviewed": {"description": "Route the suite quality judgment", "purpose": "Distinguish test repair, product implementation and environment failure", "runBy": "task-to-deploy", "reads": ["suiteReview"], "records": [{"name": "prerequisiteHandoff", "kind": "value", "holds": "The inputs fingerprint whose failure went to the implementers because its diagnosis changed nothing"}], "adds": [{"kinds": ["build:integrate", "build:prerequisites-suite"], "when": "the failure would be diagnosed and the Task lacks work it depends on: that work is brought in and the suite runs fresh, with no diagnosis"}, {"kinds": ["build:plan-tests"], "when": "the judgment identifies test repair"}, {"kinds": ["build:plan-code"], "when": "the judgment identifies product implementation and implementers have already been selected"}, {"kinds": ["build:prerequisites-diagnosed"], "when": "a bounded current-Task environment diagnosis is accepted"}, {"kinds": ["build:plan-code"], "when": "the failure is on inputs already diagnosed, in any dispatch: it goes once to the implementers when its diagnosis left them something to change; otherwise the Task is held at build:prerequisites-suite, no failure"}]},
         "build:code-reviewed": {"description": "Apply the independent code review", "purpose": "Consider architecture, quality and best practices even when tests pass; a finding never stops the build", "runBy": "task-to-deploy", "reads": ["codeReview"], "records": [{"name": "greenRun", "kind": "value", "holds": "The factual suite result: command, exitCode, tail, failing, summary and evidence"}, {"name": "implementationSelection", "kind": "file", "holds": "The accepted implementationSelection evidence"}, {"name": "codeReviewTree", "kind": "value", "holds": "The git tree id of the work tree's content the accepted code review judged"}, {"name": "carriedFindings", "kind": "value", "holds": "The review findings carried instead of corrected: those owned by the contract or the tooling, and those still open when their correction allowance is spent, each with its review, owner, severity, detail and reason"}, {"name": "reviewDocumentationCorrection", "kind": "value", "holds": "The code review whose findings owned by documentation were handed to the documentation writers"}, {"name": "documentationSelection", "kind": "file", "holds": "The documentation lead's accepted selection for the code review's findings owned by documentation"}], "adds": [{"kinds": ["build:prerequisites-diagnosed"], "when": "the review has a blocking contract finding that names no exact wrong text, and no diagnosis saw that report on the Task's current inputs: it is diagnosed first, also when the suite passes. When its diagnosis says work is missing that could not be recorded, the Task is held here until an input changes, with no failure"}, {"kinds": ["build:docs-write", "build:select-implementers"], "when": "findings owned by documentation remain within the correction allowance (after any test correction): the documentation writers correct them, then the code is reviewed again"}, {"kinds": ["build:plan-code"], "when": "the suite fails or implementation findings require work, after specialist selection; a passing result with no implementation finding records Green without code work, with any contract or tooling findings carried"}]},
         "build:plan-code": {"description": "Plan the selected implementers", "purpose": "Develop missing behavior and warranted improvements", "runBy": "task-to-deploy", "reads": ["implementationSelection", "implementers"], "records": [{"name": "implementers", "kind": "value", "holds": "The accepted implementers evidence"}, {"name": "emptySelectionReselected", "kind": "value", "holds": "The failing suite an empty selection left uncorrected, handed to the implementation lead"}, {"name": "implementationSelection", "kind": "file", "holds": "The implementation lead's accepted selection"}], "adds": [{"kinds": ["build:implement", "build:green-check"], "when": "one step per selected implementer, followed by the whole-suite check"}, {"kinds": ["build:implementation-recheck"], "when": "an empty selection was made before an observable repository change and that digest was not reassessed"}, {"kinds": ["build:plan-code"], "when": "the suite fails after an empty selection, below this dispatch's correction bound: the implementation lead selects again"}]},
-        "build:green-reviewed": {"description": "Route the post-implementation suite judgment", "purpose": "Correct the artifact responsible for the failure", "runBy": "task-to-deploy", "reads": ["suiteReview", "greenRun"], "records": [{"name": "implementationSelection", "kind": "file", "holds": "The implementation lead's accepted selection of the specialists that own a failing deterministic check"}, {"name": "prerequisiteHandoff", "kind": "value", "holds": "The inputs fingerprint whose failure went to the implementers because its diagnosis changed nothing"}], "adds": [{"kinds": ["build:integrate", "build:prerequisites-suite"], "when": "the failure would be diagnosed and the Task lacks work it depends on: that work is brought in and the suite runs fresh, with no diagnosis"}, {"kinds": ["build:plan-tests"], "when": "the judgment identifies test repair"}, {"kinds": ["build:plan-code"], "when": "the judgment identifies product implementation; for a failing deterministic check (lint or CDK synth), after the implementation lead selects the specialists that own it, the CDK implementer for a synth or cdk-nag failure"}, {"kinds": ["build:prerequisites-diagnosed"], "when": "a bounded current-Task environment diagnosis is accepted"}, {"kinds": ["build:plan-code"], "when": "the failure is on inputs already diagnosed, in any dispatch: it goes once to the implementers when its diagnosis left them something to change; otherwise the Task is held at build:prerequisites-suite, no failure"}]},
+        "build:green-reviewed": {"description": "Route the post-implementation suite judgment", "purpose": "Correct the artifact responsible for the failure", "runBy": "task-to-deploy", "reads": ["suiteReview", "greenRun"], "records": [{"name": "implementationSelection", "kind": "file", "holds": "The implementation lead's accepted selection of the specialists that own a failing deterministic check"}, {"name": "prerequisiteHandoff", "kind": "value", "holds": "The inputs fingerprint whose failure went to the implementers because its diagnosis changed nothing"}], "adds": [{"kinds": ["build:integrate", "build:prerequisites-suite"], "when": "the failure would be diagnosed and the Task lacks work it depends on: that work is brought in and the suite runs fresh, with no diagnosis"}, {"kinds": ["build:plan-tests"], "when": "the judgment identifies test repair"}, {"kinds": ["build:plan-code"], "when": "the judgment identifies product implementation; for a failing deterministic check (lint or CDK synth), after the implementation lead selects the specialists that own it, the CDK implementer for a synth or cdk-nag failure"}, {"kinds": ["build:delivery-entry-points", "build:green-check"], "when": "the judgment identifies product implementation for a failing dry run of a delivery entry point: the entry point is added or repaired as the Task's own work, then the suite and checks run again"}, {"kinds": ["build:prerequisites-diagnosed"], "when": "a bounded current-Task environment diagnosis is accepted"}, {"kinds": ["build:plan-code"], "when": "the failure is on inputs already diagnosed, in any dispatch: it goes once to the implementers when its diagnosis left them something to change; otherwise the Task is held at build:prerequisites-suite, no failure"}]},
         "build:audit-reviewed": {"description": "Resolve the independent audit findings", "purpose": "Correct implementation, test and documentation findings in scope within the correction allowance; carry the rest and never stop on a finding. Every finding of review=reuseReview is a note: divergence from the matrix's guess is corrected in the matrix by build:matrix-follow, so that review adds nothing", "runBy": "task-to-deploy", "reads": [], "records": [{"name": "carriedFindings", "kind": "value", "holds": "The review findings carried instead of corrected: those owned by the contract or the tooling, and those still open when their correction allowance is spent, each with its review, owner, severity, detail and reason"}], "adds": [{"kinds": ["build:prerequisites-diagnosed"], "when": "the review is cdsReview and has a blocking contract finding that names no exact wrong text, and no diagnosis saw that report on the Task's current inputs: it is diagnosed first, also when the suite passes. When its diagnosis says work is missing that could not be recorded, the Task is held here until an input changes, with no failure"}, {"kinds": ["build:correct-findings", "build:cds-audit"], "when": "findings require correction and again names build:cds-audit; a clean review adds nothing"}], "params": ["review", "again"]},
         "build:docs-specialist": {"description": "Update stale documentation with {agent}", "purpose": "Keep the changed contracts documented by the selected specialist; with review, resolve that review's findings owned by documentation", "runBy": "task-to-deploy", "params": ["agent"], "optionalParams": ["review"], "reads": ["worktree", "documentationSelection"], "records": [{"name": "documentationWork", "kind": "file", "holds": "The accepted documentation work report under build-implementation.schema.json"}], "adds": []},
         "build:workspace": {
@@ -73,8 +73,48 @@
           ],
           "adds": [
             {"kinds": ["build:design-source"], "when": "the Task records cdsDesignSource as bundle or cds"},
-            {"kinds": ["build:infra-intent"], "when": "the Task's type or a label is in the infrastructure vocabulary"}
+            {"kinds": ["build:infra-intent"], "when": "the Task's type or a label is in the infrastructure vocabulary"},
+            {"kinds": ["build:delivery-entry-points"], "when": "always, after the steps above: before Red, the delivery entry points the repository lacks become the Task's work"}
           ]
+        },
+        "build:delivery-entry-points": {
+          "description": "Add the delivery entry points the repository lacks",
+          "purpose": "A repository delivers through the Taskfile tasks its type requires (the suffix of its name: service and infra test and deploy, lib test and publish and also deploy with a root cdk.json, web test and deploy, mobile and extension test, assets, docs and the control repository none); one it lacks is this Task's own work, never a hold",
+          "runBy": "task-to-deploy",
+          "optionalParams": ["entryPoint"],
+          "reads": ["worktree"],
+          "records": [
+            {"name": "deliveryEntryPoints", "kind": "value", "holds": "{ repository, type, required, missing }: the repository's name, its type from the suffix of its name or null, the entry points its type requires, and those its Taskfile (task --list-all --json) lacks, with entryPoint added when its dry run failed"},
+            {"name": "deliveryEntryPointSelection", "kind": "file", "holds": "The implementation lead's accepted selection of the specialists that add the entry points no fixed owner adds (a web deploy, a missing test)"}
+          ],
+          "adds": [
+            {"kinds": ["build:delivery-entry-points-work"], "when": "an entry point is missing or its dry run failed: one step for cdk-stack-author with a CDK deploy (service, infra, lib), one for python-library-implementer with a lib's publish; a repository that lacks nothing adds no work"},
+            {"kinds": ["build:delivery-entry-points-plan"], "when": "an entry point has no fixed owner, after the implementation lead's selection"}
+          ]
+        },
+        "build:delivery-entry-points-plan": {
+          "description": "Plan the selected entry point additions",
+          "purpose": "One addition per specialist the implementation lead selected",
+          "runBy": "task-to-deploy",
+          "params": ["entryPoints"],
+          "reads": ["deliveryEntryPointSelection"],
+          "records": [],
+          "adds": [
+            {"kinds": ["build:delivery-entry-points-work"], "when": "one step per selected specialist; an empty selection adds nothing, and the deterministic checks hand the entry point back"}
+          ]
+        },
+        "build:delivery-entry-points-work": {
+          "description": "Add the delivery entry points with {implementer}",
+          "purpose": "Declare exactly the named Taskfile tasks, confirmed with task --list-all and task --dry, never run for real",
+          "runBy": "task-to-deploy",
+          "params": ["implementer", "entryPoints"],
+          "reads": ["worktree", "deliveryEntryPoints"],
+          "records": [
+            {"name": "deliveryEntryPointWork", "kind": "file", "holds": "The accepted report under build-implementation.schema.json"},
+            {"name": "changedFiles", "kind": "value", "holds": "The accepted changedFiles field of build-implementation.schema.json"},
+            {"name": "prerequisites", "kind": "value", "holds": "The accepted prerequisites field of build-implementation.schema.json; the final suite takes it"}
+          ],
+          "adds": []
         },
         "build:design-source": {
           "description": "Select the design source the Task's web UI is built from",
@@ -312,14 +352,14 @@
         },
         "build:green-check": {
           "description": "Run the suite and judge whether it is green",
-          "purpose": "The Task is built only when the repository's whole suite exits 0, its deterministic checks (task lint, and an infrastructure Task's CDK synth) exit 0 on the same tree, and the implementers left the tests as they were written",
+          "purpose": "The Task is built only when the repository's whole suite exits 0, its deterministic checks (task lint, task --dry of each delivery entry point its type requires, and an infrastructure Task's CDK synth) exit 0 on the same tree, and the implementers left the tests as they were written",
           "runBy": "task-to-deploy",
           "reads": ["worktree", "suiteCommand", "testFiles", "testPrint", "greenRun"],
           "records": [
-            {"name": "greenRun", "kind": "value", "holds": "The factual suite result: command, exitCode, tail, failing, summary and evidence; on a passing suite whose deterministic check fails, that check's result in the same shape with its check (lint or cdk-synth) and tree"},
+            {"name": "greenRun", "kind": "value", "holds": "The factual suite result: command, exitCode, tail, failing, summary and evidence; on a passing suite whose deterministic check fails, that check's result in the same shape with its check (lint, delivery-<entry point> with missingEntryPoints, or cdk-synth) and tree"},
             {"name": "testPrint", "kind": "value", "holds": "The accepted testPrint evidence"},
             {"name": "suiteReview", "kind": "file", "holds": "The accepted suiteReview evidence"},
-            {"name": "deterministicChecks", "kind": "value", "holds": "The deterministic checks that passed on the suite's content tree (task lint, and an infrastructure Task's cdk synth --profile $ATW_DEPLOY_ENV --context env=$ATW_DEPLOY_ENV of each CDK app), with the identity (tree, environment, infrastructure) a later step reuses them for"},
+            {"name": "deterministicChecks", "kind": "value", "holds": "The deterministic checks that passed on the suite's content tree (task lint, task --dry of each delivery entry point the repository's type requires, and an infrastructure Task's cdk synth --profile $ATW_DEPLOY_ENV --context env=$ATW_DEPLOY_ENV of each CDK app), with the identity (tree, environment, infrastructure, delivery) a later step reuses them for"},
             {"name": "stageDecision", "kind": "value", "holds": "The stage decision: stage, action (run, omit or reuse), reason, and the policy step or the step whose evidence was reused"}
           ],
           "adds": [
@@ -400,7 +440,7 @@
           "reads": ["worktree", "suiteCommand", "refactorSnapshot", "design", "refactorWork", "codeReview", "codeReviewTree", "executionPolicy"],
           "records": [
             {"name": "refactorRun", "kind": "value", "holds": "The factual suite result: command, exitCode, tail, failing, summary and evidence; on a passing suite whose deterministic check fails, that check's result in the same shape"},
-            {"name": "deterministicChecks", "kind": "value", "holds": "The deterministic checks that passed on the suite's content tree (task lint, and an infrastructure Task's cdk synth --profile $ATW_DEPLOY_ENV --context env=$ATW_DEPLOY_ENV of each CDK app), with the identity (tree, environment, infrastructure) a later step reuses them for"},
+            {"name": "deterministicChecks", "kind": "value", "holds": "The deterministic checks that passed on the suite's content tree (task lint, task --dry of each delivery entry point the repository's type requires, and an infrastructure Task's cdk synth --profile $ATW_DEPLOY_ENV --context env=$ATW_DEPLOY_ENV of each CDK app), with the identity (tree, environment, infrastructure, delivery) a later step reuses them for"},
             {"name": "stageDecision", "kind": "value", "holds": "The stage decision: stage, action (run, omit or reuse), reason, and the policy step or the step whose evidence was reused"}
           ],
           "adds": [
@@ -421,7 +461,7 @@
             {"name": "refactorRestore", "kind": "value", "holds": "{ restored, ref }: the ref under refs/atw/set-aside/ that keeps the failed refactoring, empty when it changed no product file"},
             {"name": "greenRun", "kind": "value", "holds": "The factual suite result: command, exitCode, tail, failing, summary and evidence"},
             {"name": "restoreFailure", "kind": "value", "holds": "The failing restored suite, or its failing deterministic check, handed to its judge"},
-            {"name": "deterministicChecks", "kind": "value", "holds": "The deterministic checks that passed on the suite's content tree (task lint, and an infrastructure Task's cdk synth --profile $ATW_DEPLOY_ENV --context env=$ATW_DEPLOY_ENV of each CDK app), with the identity (tree, environment, infrastructure) a later step reuses them for"},
+            {"name": "deterministicChecks", "kind": "value", "holds": "The deterministic checks that passed on the suite's content tree (task lint, task --dry of each delivery entry point the repository's type requires, and an infrastructure Task's cdk synth --profile $ATW_DEPLOY_ENV --context env=$ATW_DEPLOY_ENV of each CDK app), with the identity (tree, environment, infrastructure, delivery) a later step reuses them for"},
             {"name": "suiteReview", "kind": "file", "holds": "The accepted suiteReview evidence"},
             {"name": "stageDecision", "kind": "value", "holds": "The stage decision: stage, action (run, omit or reuse), reason, and the policy step or the step whose evidence was reused"}
           ],
@@ -476,7 +516,7 @@
             {"name": "finalRun", "kind": "value", "holds": "The factual suite result: command, exitCode, tail, failing, summary and evidence"},
             {"name": "greenRun", "kind": "value", "holds": "The failing final suite, handed to its judge"},
             {"name": "finalFailure", "kind": "value", "holds": "The failing final suite, or its failing deterministic check, handed to its judge"},
-            {"name": "deterministicChecks", "kind": "value", "holds": "The deterministic checks that passed on the suite's content tree (task lint, and an infrastructure Task's cdk synth --profile $ATW_DEPLOY_ENV --context env=$ATW_DEPLOY_ENV of each CDK app), with the identity (tree, environment, infrastructure) a later step reuses them for"},
+            {"name": "deterministicChecks", "kind": "value", "holds": "The deterministic checks that passed on the suite's content tree (task lint, task --dry of each delivery entry point the repository's type requires, and an infrastructure Task's cdk synth --profile $ATW_DEPLOY_ENV --context env=$ATW_DEPLOY_ENV of each CDK app), with the identity (tree, environment, infrastructure, delivery) a later step reuses them for"},
             {"name": "suiteReview", "kind": "file", "holds": "The accepted suiteReview evidence"},
             {"name": "stageDecision", "kind": "value", "holds": "The stage decision: stage, action (run, omit or reuse), reason, and the policy step or the step whose evidence was reused"}
           ],

@@ -39,6 +39,7 @@ from orchestrator.flows import (
     build_checks,
     build_correction_wait,
     build_corrections,
+    build_delivery,
     build_follow,
     build_gate,
     build_hook_spec,
@@ -204,6 +205,14 @@ def _judgment_instruction(suite: dict[str, JsonValue]) -> str:
     check: JsonValue = suite.get("check")
     if not isinstance(check, str):
         return SUITE_JUDGMENT
+    if check.startswith(build_delivery.CHECK_PREFIX):
+        return (
+            f"The whole suite passes, but the dry run `{suite['command']}` of the delivery entry point "
+            f"{check.removeprefix(build_delivery.CHECK_PREFIX)} the repository's type requires exited "
+            f"{suite['exitCode']} (evidence {suite['evidence']}; missing from the Taskfile: "
+            f"{suite.get('missingEntryPoints')}). The entry point is this Task's own work, never a carried tooling "
+            "finding and never upstream: route it to implementation"
+        )
     return (
         f"The whole suite passes, but the repository's deterministic {check} check `{suite['command']}` exited "
         f"{suite['exitCode']} (evidence {suite['evidence']}); a failing deterministic check is never a pass and "
@@ -231,13 +240,14 @@ def _workspace_step(run: StepRun) -> Completion:
         additions.append(_new("build:design-source", "Carry the Task's recorded UI design source"))
     if build_checks.infrastructure(run):
         additions.append(_new("build:infra-intent", "Author concrete infrastructure intent"))
+    additions.append(_new(build_delivery.STAGE, "Add the delivery entry points the repository lacks"))
     return Completion(
         artifacts=(
             directory_artifact("worktree", workspace.tree),
             value_artifact("branch", workspace.branch),
             value_artifact("defaultBranch", workspace.default_branch),
         ),
-        add=(StepGroup(tuple(additions)),) if additions else (),
+        add=(StepGroup(tuple(additions)),),
     )
 
 
@@ -1308,7 +1318,18 @@ def _green_reviewed(run: StepRun) -> Completion:
         stage: str = "build:green-reviewed"
         raise StepError(stage, OTHER_CAUSE, (check_type(review["evidence"], str),))
     failed: dict[str, JsonValue] = _latest_suite(run)
-    if route == "implementation" and isinstance(failed.get("check"), str):
+    check: JsonValue = failed.get("check")
+    if route == "implementation" and isinstance(check, str) and check.startswith(build_delivery.CHECK_PREFIX):
+        entry: str = check.removeprefix(build_delivery.CHECK_PREFIX)
+        return Completion(
+            add=(
+                StepGroup((
+                    _new(build_delivery.STAGE, "Add or repair the failing delivery entry point", {"entryPoint": entry}),
+                    _new("build:green-check", "Run the whole suite and checks after the entry point work"),
+                )),
+            ),
+        )
+    if route == "implementation" and isinstance(check, str):
         return _check_selection(run, failed)
     key: str = "build:plan-tests" if route == "test-repair" else "build:plan-code"
     return Completion(add=(StepGroup((_new(key, "Correct the judged suite failure"),)),))
@@ -1833,6 +1854,7 @@ def _registry() -> Registry:
         **build_release.HANDLERS,
         **release_publish.HANDLERS,
         **build_repository_setup.HANDLERS,
+        **build_delivery.HANDLERS,
     }
     for key, handler in handlers.items():
         registry.script_step(key)(handler)

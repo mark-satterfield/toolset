@@ -100,7 +100,8 @@ ordinary helper steps keep their own contracts.
 ```mermaid
 flowchart TD
     start([Task under its Story]) --> workspace[Create or reuse and verify Story worktree]
-    workspace --> scope[Assess and independently review cumulative regression scope]
+    workspace --> delivery[Add the delivery entry points the repository's type requires and lacks]
+    delivery --> scope[Assess and independently review cumulative regression scope]
     scope --> policy[Write and validate the Task's execution policy]
     policy --> setup[Apply reviewed setup and record whole-suite baseline]
     setup --> tests[Select specialists; review, update, refactor or add suite tests]
@@ -125,6 +126,36 @@ flowchart TD
     commit --> follow[Correct the matrix from the committed code]
     follow --> done([Task built; driver closes Task])
 ```
+
+## Delivery entry points
+
+A repository delivers only through the Taskfile tasks its type requires, so a Task's build makes sure
+its repository has them before the Story deploys it (`orchestrator/flows/build_delivery.py`). The
+type is the suffix of the repository's name, the naming convention's one source; nothing else records
+it and nothing infers it from the files:
+
+| Type | Entry points |
+| --- | --- |
+| `-service`, `-infra` | `test`, `deploy` (its stacks through CDK) |
+| `-lib` | `test`, `publish` (to AWS CodeArtifact), and `deploy` when it has a root `cdk.json` (a Lambda layer) |
+| `-web` | `test`, `deploy` (install, build, `aws s3 sync` into the bucket and `aws cloudfront create-invalidation` on the distribution its paired `-infra` repository publishes to SSM; no CDK of its own) |
+| `-mobile`, `-extension` | `test` (they ship to app and browser stores, never to AWS) |
+| `-assets`, `-docs`, the control repository | none |
+
+`build:delivery-entry-points` runs after the workspace, before the regression scope and Red. It
+reads the declared tasks with `task --list-all --json` (`scripts/portfolio/declaredtasks.py`, the one
+Taskfile reader) and records `deliveryEntryPoints`. Each missing entry point becomes the Task's own
+work: a CDK `deploy` of a service, infra or library repository goes to `cdk-stack-author`, a
+library's `publish` to `python-library-implementer`, and every other one (a web `deploy`, a missing
+`test`) to the specialists the implementation lead selects. Each `build:delivery-entry-points-work`
+session is told the exact tasks to add and why, adds them to the repository itself (a template is
+never changed), and never runs them for real. A repository that declares them all adds no work.
+
+The deterministic checks then dry-run every required entry point on each passing suite, so the Task
+does not commit until each exists and compiles. A failing dry run stands in for the suite as any
+failing check does; routed to implementation, it plans `build:delivery-entry-points` again for that
+entry point (repaired even when the Taskfile declares it), then the suite and checks run again,
+within the build correction allowance. It is never a hold and never a carried finding.
 
 ## Execution policy and evidence reuse
 
@@ -154,7 +185,9 @@ before the final review for that reason, and a failing final suite goes to its j
 The deterministic checks (`orchestrator/flows/build_checks.py`) run on every passing suite of the
 green check, the refactor check, the refactor restoration and the final suite: the repository's
 `task lint` (lint, format, type checks, and cdk-nag with the template check of every synthesized
-template: EC2 security group descriptions and `cfn-lint` errors, `code_checks/template_check.py`), and for an infrastructure Task a real
+template: EC2 security group descriptions and `cfn-lint` errors, `code_checks/template_check.py`), a
+`task --dry <entry point>` of every delivery entry point the repository's type requires ("Delivery
+entry points" below), and for an infrastructure Task a real
 `cdk synth --profile $ATW_DEPLOY_ENV --context env=$ATW_DEPLOY_ENV --quiet --output <scratch>` of
 every CDK app the repository declares (the environment's name is also the AWS profile, so the
 check never depends on an inherited `AWS_PROFILE`) (`.code-checks/checks.json` `cdk_apps`, else `cdk.json`). With

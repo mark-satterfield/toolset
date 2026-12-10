@@ -2,10 +2,12 @@
 
 After the whole suite passes (``build:green-check``, ``build:refactor-check``,
 ``build:refactor-restore`` and the final suite), the build runs the repository's declared lint task
-(``task lint``: its lint, format and type checks, cdk-nag included) and, for an infrastructure
-Task, a real ``cdk synth --profile $ATW_DEPLOY_ENV --context env=$ATW_DEPLOY_ENV`` of every CDK app
-the repository declares: the environment's name is also the AWS profile the CDK CLI resolves the
-app's account and region from.
+(``task lint``: its lint, format and type checks, cdk-nag included), a dry run (``task --dry``) of every
+delivery entry point the repository's type requires (``build_delivery``: a missing or broken one is the
+Task's own work) and, for an infrastructure Task, a real
+``cdk synth --profile $ATW_DEPLOY_ENV --context env=$ATW_DEPLOY_ENV`` of every CDK app the repository
+declares: the environment's name is also the AWS profile the CDK CLI resolves the app's account and
+region from.
 A non-zero exit stands in for the suite as the failing result, so it goes through the failing-suite
 correction loop to the specialist that owns it, and when that loop's rounds are spent the Task is
 held, never committed. A failing check is never carried as a review finding. With
@@ -29,7 +31,7 @@ from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.io import JsonValue, json_object
 from orchestrator.core.journal_steps import value_artifact
 from orchestrator.core.models import StepError
-from orchestrator.flows import build_policy
+from orchestrator.flows import build_delivery, build_policy
 from orchestrator.flows.build_sessions import latest
 from orchestrator.flows.build_state import argument_object, workspace_of
 from orchestrator.flows.build_suite import SuiteResult, declared_task, run_suite
@@ -145,8 +147,8 @@ def _planned(run: StepRun, stage: str, *, infra: bool, environment: str) -> list
     """Plan the deterministic checks of the current worktree.
 
     Returns:
-        The lint check when the repository declares it, then one synth check per CDK app of an
-        infrastructure Task.
+        The lint check when the repository declares it, one dry run per delivery entry point the
+        repository's type requires, then one synth check per CDK app of an infrastructure Task.
 
     Raises:
         StepError: An infrastructure Task has CDK apps to synthesize and ``ATW_DEPLOY_ENV`` is unset.
@@ -155,6 +157,10 @@ def _planned(run: StepRun, stage: str, *, infra: bool, environment: str) -> list
     tree: Path = workspace_of(run).tree
     lint: str | None = declared_task(tree, LINT_TASK)
     planned: list[Check] = [Check(LINT_CHECK, lint, tree)] if lint is not None else []
+    planned.extend(
+        Check(f"{build_delivery.CHECK_PREFIX}{task}", f"task --dry {task}", tree)
+        for task in build_delivery.required(build_delivery.repository_name(run), tree)
+    )
     apps: list[Path] = cdk_apps(tree, str(run.step["script"])) if infra else []
     if apps and not environment:
         detail: str = (
@@ -194,10 +200,13 @@ def run_checks(run: StepRun, stage: str) -> Checks:
     """
     infra: bool = infrastructure(run)
     environment: str = os.environ.get(DEPLOY_ENV_ENV, "").strip()
+    tree: Path = workspace_of(run).tree
+    needed: tuple[str, ...] = build_delivery.required(build_delivery.repository_name(run), tree)
     identity: dict[str, JsonValue] = {
         "tree": build_policy.content_tree(run),
         "environment": environment,
         "infrastructure": infra,
+        "delivery": list(needed),
     }
     prior: JsonValue = latest(run, CHECKS)
     if isinstance(prior, dict) and prior.get("identity") == identity:
@@ -214,4 +223,7 @@ def run_checks(run: StepRun, stage: str) -> Checks:
     if failed is None:
         return Checks(identity, passed, lint_declared, None)
     failure: dict[str, JsonValue] = {**failed[1].document(), "check": failed[0].kind, "tree": identity["tree"]}
+    if failed[0].kind.startswith(build_delivery.CHECK_PREFIX):
+        absent: tuple[str, ...] = build_delivery.missing(tree, needed, str(run.step["script"]))
+        failure["missingEntryPoints"] = list(absent)
     return Checks(identity, passed, lint_declared, failure)
