@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --quiet --script
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["ruamel.yaml>=0.18", "pyyaml>=6", "tomlkit>=0.13", "jsonschema>=4.18"]
+# dependencies = ["ruamel.yaml>=0.18", "pyyaml>=6", "tomlkit>=0.13", "jsonschema>=4.18", "typeguard>=4.4"]
 # ///
 """polyrepo — live facts about the project's repositories, and the manifest kept true to them.
 
@@ -106,6 +106,7 @@ from ruamel.yaml.error import YAMLError
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "pipeline-contracts" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "resource-naming" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "artifact-handoff" / "scripts"))
+sys.path.append(str(Path(__file__).resolve().parents[3] / "scripts" / "portfolio"))
 from branch_landing import Landing, hooks_config, land, worktree_on
 from branch_landing import done as landed
 from branch_sweep import Branch, RepoSweep, outcome, sweep_all
@@ -125,6 +126,7 @@ from control_pointers import ControlPointerError, Pointer
 from control_pointers import environment as control_pointer_environment
 from control_pointers import patterns as control_pointer_patterns
 from control_pointers import scan as control_pointer_scan
+from declaredtasks import TaskfileError, publishes
 from driver_surface_types import CONTROL_REPO_ENV
 from gitnexus_setup import (
     GitHookSpec,
@@ -6347,7 +6349,7 @@ KIND_NOUNS: dict[str, str] = {
 
 @dataclasses.dataclass
 class _Subject:
-    """One repository whose names change: the names, the paths that move, the clone."""
+    """One repository whose names change: the names, the paths that move, the clone, and whether it publishes."""
 
     old: str
     new: str
@@ -6355,6 +6357,7 @@ class _Subject:
     changes: list[NameChange]
     moves: list[FileMove]
     notes: list[str]
+    publishes: bool
 
 
 @dataclasses.dataclass
@@ -6435,7 +6438,8 @@ def _names_subjects(st: State, pairs: list[tuple[str, str]], *, dry_run: bool) -
         The subjects, and the rules of all of them.
 
     Raises:
-        NameSweepError: when a repository has no local clone or a name cannot be planned.
+        NameSweepError: when a repository has no local clone, a name cannot be planned, or its
+            Taskfile cannot be read to tell whether it publishes a package.
 
     """
     cfg = st.cfg
@@ -6450,7 +6454,12 @@ def _names_subjects(st: State, pairs: list[tuple[str, str]], *, dry_run: bool) -
         before, after = cfg.repository_names(old), cfg.repository_names(new)
         facts = read_facts(_sweep_git, path, project_folders(before, after))
         changes, notes = plan_changes(old, facts, before, after, new)
-        subjects.append(_Subject(old, new, path, changes, planned_moves(changes, facts), notes))
+        try:
+            publishing = publishes(path)
+        except TaskfileError as exc:
+            msg = f"{old}: cannot tell whether it publishes a package: {exc}"
+            raise NameSweepError(msg) from exc
+        subjects.append(_Subject(old, new, path, changes, planned_moves(changes, facts), notes, publishing))
         rules.extend(build_rules(changes, new))
     return subjects, rules
 
@@ -6530,7 +6539,8 @@ def _waits_on(plan: _NamesPlan) -> dict[str, list[str]]:
     """Find the repositories whose edits use a name another repository publishes under a new name.
 
     Such a repository cannot install or import the new name until the other repository is
-    released, so its pull request waits on it.
+    released, so its pull request waits on it. Only a repository that publishes a package (its
+    Taskfile declares `publish`) is released; one that publishes none is waited on by no one.
 
     Returns:
         For each waiting repository, the repositories it waits on.
@@ -6543,6 +6553,7 @@ def _waits_on(plan: _NamesPlan) -> dict[str, list[str]]:
             if c.kind == "import-package" or (c.kind == "distribution" and normalize(c.old) != normalize(c.new))
         }
         for s in plan.subjects
+        if s.publishes
     }
     waits: dict[str, list[str]] = {}
     for name, found in plan.edits.items():
