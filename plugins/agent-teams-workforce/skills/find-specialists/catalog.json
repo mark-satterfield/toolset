@@ -878,6 +878,7 @@
         "agent-teams-workforce:code-reviewer",
         "agent-teams-workforce:python-coding",
         "agent-teams-workforce:web-coding",
+        "agent-teams-workforce:cdk-coding",
         "agent-teams-workforce:graphrag-lookup",
         "agent-teams-workforce:python-lambda-packaging"
       ],
@@ -906,6 +907,7 @@
         "agent-teams-workforce:graphrag-lookup",
         "agent-teams-workforce:python-coding",
         "agent-teams-workforce:web-coding",
+        "agent-teams-workforce:cdk-coding",
         "agent-teams-workforce:software-engineering",
         "agent-teams-workforce:python-lambda-packaging"
       ],
