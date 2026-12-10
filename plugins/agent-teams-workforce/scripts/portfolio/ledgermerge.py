@@ -1,6 +1,6 @@
 """Merge two versions of a regression ledger against the version both came from.
 
-Parallel Stories of a repository each write ``.agent-workforce/regression.json``. The merge is by
+Parallel Stories of a repository each write the regression ledger (``ledgerstore``). The merge is by
 entry and then by field, never by line: what only one side changed, added or removed is taken from
 that side, so an entry only the base and theirs hold stays out. Two changes of the same list of
 values are both applied. Any other two changes of one field keep ours, and an entry one side

@@ -61,6 +61,17 @@ The ledger keeps only the layers each requirement needs, which are all a later p
 to stay under the repository's file size check. `prepare` hands the assessor each layer the ledger
 leaves out as not required, so no session assesses it again.
 
+For the same file size check the ledger is stored split (`scripts/portfolio/ledgerstore.py`):
+`.agent-workforce/regression.json` is the index, holding every member but the requirements, mappings
+and proven tests, and `parts`, the names of its part files; `.agent-workforce/regression/<component>.json`
+holds the requirements, mappings and proven tests of one component, a requirement filed under its first
+component (`unbound` when it names none) and a mapping or proven test under its requirement's part.
+`regression.py` reads the index and its parts as one ledger, and a ledger still written as one file
+reads as it stands; each write of the ledger writes the index and every part, and removes a part no
+requirement fills any more. When a merge or pick conflicts on any ledger file, `conflict_rules` reads
+every version of the index and its parts, merges them by entry (`regression.py merge-ledger`) and
+writes and stages the merged index and parts.
+
 `regression.py` exits 0 with `ok` false for the problems it finds. A non-zero exit means the checker
 stopped before it could judge: it writes its error to the output file where it can, and the step fails
 with the command's whole output as its evidence. `step_journal.record_artifact`, through which every

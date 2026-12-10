@@ -484,7 +484,8 @@ def conflict(run: StepRun, what: str, paths: list[str]) -> Completion:
         RESOLUTION,
         f"Resolve the git conflict in the worktree: {what}, in {', '.join(paths)}. Read both sides "
         "(`git show :2:<path>` and `git show :3:<path>`) and keep the required behaviour of both. Edit only the "
-        "conflicting files and leave no conflict marker. In .agent-workforce/regression.json keep every entry of "
+        "conflicting files and leave no conflict marker. In the regression ledger "
+        "(.agent-workforce/regression.json and its parts in .agent-workforce/regression/) keep every entry of "
         "both. For uv.lock, resolve pyproject.toml first and then run `uv lock` without upgrading anything that "
         f"neither side upgraded. Do not stage, commit, abort, reset or stash{limit}",
         followups=(new_step(FINISH_STAGE, "Check the resolved conflict and continue", _resuming(run)),),

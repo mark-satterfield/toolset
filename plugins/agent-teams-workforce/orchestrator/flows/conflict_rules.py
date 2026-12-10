@@ -3,7 +3,9 @@
 Parallel Stories of a repository all change its regression ledger, its version line and its lock
 files. After a merge or a pick conflicts, :func:`settle` resolves and stages, in this order:
 
-- the regression ledger, merged by entry (``regression.py merge-ledger``);
+- the regression ledger (its index ``.agent-workforce/regression.json`` and its per-component
+  parts in ``.agent-workforce/regression/``, ``ledgerstore``), merged by entry
+  (``regression.py merge-ledger``) and written back as index and parts;
 - a ``pyproject.toml`` whose only conflict is the package version: the higher numeric version
   stays, and the release Task's build decides the real one;
 - a ``uv.lock``, once no ``pyproject.toml`` conflicts: our file, locked again with the versions
@@ -15,12 +17,14 @@ A path whose rule does not apply or fails keeps its conflict for the specialist.
 from __future__ import annotations
 
 import re
+import shutil
 import sys
 import tempfile
 import tomllib
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Final
 
+import ledgerstore
 from typeguard import check_type
 
 from orchestrator.flows import release_proof
@@ -31,11 +35,14 @@ if TYPE_CHECKING:
     from orchestrator.core.tools import CommandResult, Tools
 
 STAGE: Final = "build:integrate"
-LEDGER: Final = ".agent-workforce/regression.json"
+LEDGER: Final = ledgerstore.INDEX.as_posix()
+PARTS: Final = ledgerstore.PARTS.as_posix()
 LOCK: Final = "uv.lock"
 LOCK_SECONDS: Final = 600.0
 BASE, OURS, THEIRS = 1, 2, 3
 """The index stages of an unmerged path."""
+SIDES: Final[dict[str, int]] = {"base": BASE, "ours": OURS, "theirs": THEIRS}
+"""Each version of a conflicting ledger, by the index stage that holds it."""
 VERSION_LINE: Final = re.compile(r"(^\[project\]\s*$(?:\n(?!\[).*)*?\nversion\s*=\s*)([\"'])[^\"']*\2", re.MULTILINE)
 
 
@@ -60,36 +67,77 @@ def _stage(tools: Tools, tree: Path, path: str) -> None:
     tools.git(tree, ["add", "--", f":(literal){path}"], stage=STAGE)
 
 
+def _ledger_path(path: str) -> bool:
+    """Tell whether a path is one of the regression ledger's files.
+
+    Returns:
+        True for the index and for a part.
+
+    """
+    return path == LEDGER or PurePosixPath(path).parent == PurePosixPath(PARTS)
+
+
+def _ledger_files(tools: Tools, tree: Path) -> dict[str, dict[str, str]]:
+    """Read every version of the ledger's files from the index.
+
+    A file that does not conflict is the same in every version; a conflicting file has the version
+    each stage holds.
+
+    Returns:
+        By version (base, ours, theirs), each ledger file's text by its path.
+
+    """
+    listed: str = tools.git(tree, ["ls-files", "--stage", "-z", "--", LEDGER, PARTS], stage=STAGE).stdout
+    versions: dict[str, dict[str, str]] = {name: {} for name in SIDES}
+    for entry in (item for item in listed.split("\0") if item):
+        meta, path = entry.split("\t", 1)
+        stage: int = int(meta.split()[2])
+        if not _ledger_path(path):
+            continue
+        text: str | None = _side(tools, tree, stage, path)
+        named: list[str] = [name for name, number in SIDES.items() if stage in {0, number}]
+        for name in named:
+            versions[name].update({path: text} if text is not None else {})
+    return versions
+
+
+def _replace(merged: Path, tree: Path) -> None:
+    """Put the merged ledger's index and parts in place of the worktree's conflicting ones."""
+    if (tree / PARTS).is_dir():
+        shutil.rmtree(tree / PARTS)
+    if (merged / PARTS).is_dir():
+        shutil.copytree(merged / PARTS, tree / PARTS)
+    shutil.copyfile(merged / LEDGER, tree / LEDGER)
+
+
 def _ledger(tools: Tools, tree: Path) -> str:
-    """Merge the regression ledger's two versions by entry.
+    """Merge the regression ledger's two versions by entry, and stage it as its index and parts.
 
     Returns:
         Why the merge could not be made; empty when it is staged.
 
     """
-    texts: dict[str, str | None] = {
-        "base": _side(tools, tree, BASE, LEDGER),
-        "ours": _side(tools, tree, OURS, LEDGER),
-        "theirs": _side(tools, tree, THEIRS, LEDGER),
-    }
-    if texts["ours"] is None or texts["theirs"] is None:
+    versions: dict[str, dict[str, str]] = _ledger_files(tools, tree)
+    if LEDGER not in versions["ours"] or LEDGER not in versions["theirs"]:
         return f"{LEDGER} was removed on one side"
     with tempfile.TemporaryDirectory() as folder:
-        files: dict[str, Path] = {name: Path(folder) / f"{name}.json" for name, text in texts.items() if text}
-        for name, file in files.items():
-            file.write_text(texts[name] or "", encoding="utf-8")
-        output: Path = Path(folder) / "merged.json"
-        sides: list[str] = [part for name, file in files.items() for part in (f"--{name}", str(file))]
+        sides: list[str] = []
+        for name, files in versions.items():
+            for path, text in files.items():
+                (Path(folder) / name / path).parent.mkdir(parents=True, exist_ok=True)
+                (Path(folder) / name / path).write_text(text, encoding="utf-8")
+            sides.extend([f"--{name}", str(Path(folder) / name / LEDGER)] if LEDGER in files else [])
+        merged: Path = Path(folder) / "merged"
         done: CommandResult = _run(
             tools,
             tree,
             *(sys.executable, str(REGRESSION), "merge-ledger", *sides),
-            *("--tree", str(tree), "--output", str(output)),
+            *("--tree", str(tree), "--output", str(merged / LEDGER)),
         )
         if done.exit:
             return f"{LEDGER} could not be merged by entry: {(done.stdout + done.stderr)[-1000:]}"
-        (tree / LEDGER).write_text(output.read_text(encoding="utf-8"), encoding="utf-8")
-    _stage(tools, tree, LEDGER)
+        _replace(merged, tree)
+    tools.git(tree, ["add", "-A", "--", f":(literal){LEDGER}", f":(literal){PARTS}"], stage=STAGE)
     return ""
 
 
@@ -197,7 +245,7 @@ def settle(tools: Tools, tree: Path) -> list[str]:
 
     """
     paths: list[str] = unmerged(tools, tree)
-    notes: list[str] = [_ledger(tools, tree)] if LEDGER in paths else []
+    notes: list[str] = [_ledger(tools, tree)] if any(_ledger_path(path) for path in paths) else []
     for path in paths:
         if PurePosixPath(path).name == release_proof.PYPROJECT:
             _project(tools, tree, path)

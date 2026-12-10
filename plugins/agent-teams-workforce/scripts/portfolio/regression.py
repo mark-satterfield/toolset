@@ -18,6 +18,7 @@ from contracts import JsonObject, JsonValue, json_object
 from gitutils import GitError, cmd_hash_files, deadline_scope, main_repository, out, separate_group, stop_process
 from jsonartifact import read_artifact
 from ledgermerge import merge
+from ledgerstore import read_ledger, write_ledger
 from setuprules import SetupCommand, SetupFindings, setup_findings
 
 if TYPE_CHECKING:
@@ -2074,7 +2075,7 @@ def _verify(
             DEPLOYED_RUNS: deployed_obligations(plan, previous, effective, held),
             **_found(evidence, binding.absent),
         }
-        write(args.ledger, ledger)
+        write_ledger(Path(args.ledger), ledger)
     return errors, evidence
 
 
@@ -2137,7 +2138,7 @@ def _placed_ledger(path: str, repo: Repository) -> JsonObject:
         The ledger.
 
     """
-    ledger: JsonObject = read(path)
+    ledger: JsonObject = read_ledger(Path(path))
     placed: JsonObject = json_object(repo.placed(ledger))
     sources: list[JsonValue] = [*repo.stored(_optional_strs(ledger, SOURCE_FILES))]
     return {**placed, SOURCE_FILES: sources}
@@ -2145,6 +2146,9 @@ def _placed_ledger(path: str, repo: Repository) -> JsonObject:
 
 def _merge_ledger(args: CliArgs) -> None:
     """Merge two versions of a ledger (:mod:`ledgermerge`), write the result and report what was kept.
+
+    Each version is read whole from its index and the parts beside it (:mod:`ledgerstore`), and the
+    result is written as the ``--output`` index and its parts.
 
     Raises:
         ValueError: No ``--tree`` was given.
@@ -2156,7 +2160,7 @@ def _merge_ledger(args: CliArgs) -> None:
     repo: Repository = repository(Path(args.tree))
     base: JsonObject = _placed_ledger(args.base, repo) if args.base else {}
     merged, kept = merge(base, _placed_ledger(args.ours, repo), _placed_ledger(args.theirs, repo))
-    write(args.output, merged)
+    write_ledger(Path(args.output), merged)
     kept_values: list[JsonValue] = [*kept]
     _emit({"ok": True, "path": args.output, "kept": kept_values})
 
@@ -2166,7 +2170,7 @@ def _run_mode(args: CliArgs) -> None:
     if args.mode == "merge-ledger":
         _merge_ledger(args)
         return
-    previous: JsonObject | None = read(args.ledger) if Path(args.ledger).is_file() else None
+    previous: JsonObject | None = read_ledger(Path(args.ledger)) if Path(args.ledger).is_file() else None
     if args.mode == "deployed":
         _deployed(previous, args)
         return
