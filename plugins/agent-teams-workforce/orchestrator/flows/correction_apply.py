@@ -75,6 +75,8 @@ LOCK_CALLS: Final = 4
 """How many tracker calls a waiter allows the process that holds the lock."""
 WORK_PLANS: Final = frozenset({"specified", "unspecified"})
 HASH_KEYS: Final = (KEY_WSJF_CONTENT_HASH, KEY_SEQ_CONTENT_HASH)
+CONTENTION_SIGNS: Final = ("index.lock", "did not answer in")
+"""What a vault commit's failure says when another process held the vault's git, not when the commit is wrong."""
 
 
 @dataclass(frozen=True)
@@ -330,13 +332,26 @@ def _refresh_hashes(run: StepRun, facts: Facts, writes: list[Write]) -> None:
 
 
 def _commit(run: StepRun, writes: list[Write], architecture: Path) -> None:
-    """Commit and push the vault documents this attempt changed, and nothing else in the vault."""
+    """Commit and push the vault documents this attempt changed, and nothing else in the vault.
+
+    Raises:
+        StepError: The commit failed; its cause is ``contention`` when another process held the
+            vault's git (its index lock, or a git command that did not answer), which clears with
+            time and costs the record no attempt.
+
+    """
     vault: Path = run.tools.portfolio_read(APPLY, vault_root, architecture).resolve()
     targets: list[Path] = [Path(row["target"]) for row in writes if not bead_field(row["target"])[0]]
     files: list[Path] = [target for target in targets if target.is_relative_to(vault)]
-    if files:
-        message: str = f"docs(corrections): apply correction {record_file(run).stem}"
+    if not files:
+        return
+    message: str = f"docs(corrections): apply correction {record_file(run).stem}"
+    try:
         run.tools.portfolio(APPLY, commit_paths, vault, files, message)
+    except StepError as error:
+        if not any(sign in str(error) for sign in CONTENTION_SIGNS):
+            raise
+        raise StepError(APPLY, CONTENTION_CAUSE, error.evidence) from error
 
 
 def _changed_files(applied: Path) -> list[ChangedFile]:

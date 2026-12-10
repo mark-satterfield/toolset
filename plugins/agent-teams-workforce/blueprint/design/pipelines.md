@@ -181,8 +181,15 @@ that git tracks; a deleted one is committed as deleted), commits them on the vau
 the `Pipeline-Run:` trailer, and pushes; a rejected push is rebased onto `origin/main`
 (`--autostash`) and pushed again, and a git command another process blocks with the index lock
 waits for the lock file to go, checking every 2 seconds within a total budget of
-`ATW_GIT_LOCK_WAIT` seconds (default 120), and runs again (`archgit.run_git`). Another session's uncommitted edits elsewhere in the vault stay out
-of the commit. A commit or push that still fails fails the step. The writers:
+`ATW_GIT_LOCK_WAIT` seconds (default 120), and runs again (`archgit.run_git`). A lock no live git
+process can hold is removed once and the command runs again: the one a command of this process
+left when it outlived its timeout and was killed, and one older than the longest a git command may
+run. A git command may run `ATW_GIT_TIMEOUT` seconds (default 120), a commit, with its hooks,
+`ATW_GIT_COMMIT_TIMEOUT` (default 600). Another session's uncommitted edits elsewhere in the vault stay out
+of the commit. A commit or push that still fails fails the step; when the correction lane's commit
+fails on the index lock or on a git command that did not answer, the failure's cause is
+`contention`, which clears with time and costs the correction record no attempt
+(`correction_apply._commit`). The writers:
 
 | Step | What it writes | Where the commit is made |
 |---|---|---|

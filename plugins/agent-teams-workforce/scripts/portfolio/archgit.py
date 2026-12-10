@@ -28,6 +28,14 @@ GIT_LOCK_WAIT_DEFAULT: str = "120"
 """Environment variable, and its default in seconds, for the total wait for another process's index lock."""
 GIT_LOCK_POLL: float = 2.0
 """Seconds between checks of whether the index lock is gone."""
+GIT_TIMEOUT_ENV: str = "ATW_GIT_TIMEOUT"
+GIT_TIMEOUT_DEFAULT: str = "120"
+"""Environment variable, and its default in seconds, for how long one git command may run."""
+GIT_COMMIT_TIMEOUT_ENV: str = "ATW_GIT_COMMIT_TIMEOUT"
+GIT_COMMIT_TIMEOUT_DEFAULT: str = "600"
+"""Environment variable, and its default in seconds, for how long one ``git commit``, with its hooks, may run."""
+LOCK_REFUSAL: str = "index.lock"
+"""What git's message names when another process's index lock refused a command."""
 
 
 class ArchitectureGitError(RuntimeError):
@@ -121,8 +129,11 @@ def run_git(root: str | Path, *argv: str, execution_id: str = "") -> subprocess.
     A command that fails while another process holds the repository's index lock (a
     promotion's commit in the same vault, or a sync client on a synced folder, for two)
     waits until the lock file is gone, checking every ``GIT_LOCK_POLL`` seconds, and then
-    runs again. The waits share one budget of ``ATW_GIT_LOCK_WAIT`` seconds (default 120);
-    the command fails once the budget is spent with the lock still held.
+    runs again. The waits share one budget of ``ATW_GIT_LOCK_WAIT`` seconds (default 120).
+    A lock no live git process can hold is removed once and the command runs again: the lock
+    a command of this process left when it timed out and was killed, and a lock older than
+    the longest a git command may run. The command fails once the budget is spent with the
+    lock still held, its message naming the index lock.
 
     Returns:
         The completed successful Git command.
@@ -171,14 +182,17 @@ def _run_through_index_lock(
         The last completed command, whatever its exit status.
 
     Raises:
-        ArchitectureGitError: The index lock was still held when the wait budget was spent.
+        ArchitectureGitError: The index lock was still held when the wait budget was spent, or the
+            command timed out again after the lock it left was removed.
 
     """
     budget: float = float(os.environ.get(GIT_LOCK_WAIT_ENV, GIT_LOCK_WAIT_DEFAULT))
     deadline: float = time.monotonic() + budget
-    result: subprocess.CompletedProcess[str] = _attempt(executable, root, arguments)
-    while result.returncode and _index_locked(executable, root):
-        if not _wait_for_index_lock(executable, root, deadline):
+    cleared: bool = False
+    result: subprocess.CompletedProcess[str] = _attempt_once_more(executable, root, arguments)
+    while result.returncode and (_lock_refused(result) or _index_locked(executable, root)):
+        waited: bool = _wait_for_index_lock(executable, root, deadline) and time.monotonic() < deadline
+        if not waited and (cleared or not _clear_stale_lock(executable, root)):
             detail: str = (result.stderr or result.stdout).strip()
             raise ArchitectureGitError(
                 arguments[0],
@@ -186,8 +200,92 @@ def _run_through_index_lock(
                 False,
                 f"{detail}; the index lock was still held after waiting {budget:g} seconds",
             )
-        result = _attempt(executable, root, arguments)
+        cleared = cleared or not waited
+        result = _attempt_once_more(executable, root, arguments)
     return result
+
+
+def _lock_refused(result: subprocess.CompletedProcess[str]) -> bool:
+    """Tell whether git refused a command because the index lock existed.
+
+    Returns:
+        True when its message names the index lock.
+
+    """
+    return LOCK_REFUSAL in result.stderr or LOCK_REFUSAL in result.stdout
+
+
+def _attempt_once_more(
+    executable: str,
+    root: str | Path,
+    arguments: list[str],
+) -> subprocess.CompletedProcess[str]:
+    """Run one git command, and once more when it timed out after removing the index lock it left.
+
+    A command that times out is killed, so an index lock it took is left behind with no process
+    to remove it; a lock that exists since the command started is that one.
+
+    Returns:
+        The completed command, whatever its exit status.
+
+    Raises:
+        ArchitectureGitError: The command timed out again, or could not be started.
+
+    """
+    started: float = time.time()
+    try:
+        return _attempt(executable, root, arguments)
+    except ArchitectureGitError as error:
+        if not error.fact["timedOut"] or not _remove_lock(executable, root, newer_than=started):
+            raise
+    return _attempt(executable, root, arguments)
+
+
+def _clear_stale_lock(executable: str, root: str | Path) -> bool:
+    """Remove an index lock older than the longest a git command may run, which no live git process holds.
+
+    Returns:
+        True when such a lock was removed.
+
+    """
+    oldest: float = time.time() - max(_timeout(["commit"]), _timeout(["status"]))
+    return _remove_lock(executable, root, older_than=oldest)
+
+
+def _remove_lock(
+    executable: str,
+    root: str | Path,
+    *,
+    newer_than: float | None = None,
+    older_than: float | None = None,
+) -> bool:
+    """Remove the repository's index lock when its modification time is in the given range.
+
+    Returns:
+        True when the lock existed in the range and was removed.
+
+    """
+    found: subprocess.CompletedProcess[str] = _attempt(executable, root, ["rev-parse", "--git-path", "index.lock"])
+    lock: Path = Path(root) / found.stdout.strip()
+    if found.returncode or not lock.is_file():
+        return False
+    changed: float = lock.stat().st_mtime
+    if (newer_than is not None and changed < newer_than) or (older_than is not None and changed > older_than):
+        return False
+    lock.unlink(missing_ok=True)
+    return True
+
+
+def _timeout(arguments: list[str]) -> float:
+    """Read how long one git command may run: a commit runs its hooks, so it has its own, longer limit.
+
+    Returns:
+        The seconds.
+
+    """
+    if arguments[0] == "commit":
+        return float(os.environ.get(GIT_COMMIT_TIMEOUT_ENV, GIT_COMMIT_TIMEOUT_DEFAULT))
+    return float(os.environ.get(GIT_TIMEOUT_ENV, GIT_TIMEOUT_DEFAULT))
 
 
 def _wait_for_index_lock(executable: str, root: str | Path, deadline: float) -> bool:
@@ -232,7 +330,7 @@ def _attempt(executable: str, root: str | Path, arguments: list[str]) -> subproc
             capture_output=True,
             text=True,
             check=False,
-            timeout=float(os.environ.get("ATW_GIT_TIMEOUT", "120")),
+            timeout=_timeout(arguments),
         )
     except subprocess.TimeoutExpired as exc:
         raise ArchitectureGitError(
