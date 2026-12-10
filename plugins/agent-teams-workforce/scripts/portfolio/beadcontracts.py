@@ -95,6 +95,7 @@ class TaskPlan(TypedDict):
     uncited: list[str]
     uncitedItems: list[StoryBuild]
     unsized: list[str]
+    remediationMissing: bool
     tasks: list[PlannedTask]
     summary: TaskPlanSummary
 

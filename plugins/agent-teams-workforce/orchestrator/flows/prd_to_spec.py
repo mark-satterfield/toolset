@@ -55,6 +55,7 @@ from orchestrator.flows import (
     architecture_ruling,
     elaboration_steps,
     spec_review,
+    system_tests,
     task_decomposition,
     task_edges,
     trd_authoring,
@@ -80,6 +81,8 @@ from orchestrator.flows.elaboration_files import (
     SPECS_CONTAINER,
     STORY_WRITE,
     TASKS_CONTAINER,
+    TESTS_CONTAINER,
+    TESTS_CONTEXT,
 )
 from orchestrator.flows.elaboration_result import journal_result
 from orchestrator.flows.elaboration_support import (
@@ -113,6 +116,7 @@ REGISTERED: Final = (
     architecture_ruling,
     trd_authoring,
     spec_review,
+    system_tests,
     task_decomposition,
     task_edges,
     elaboration_steps,
@@ -134,10 +138,11 @@ class _Lifecycle(TypedDict):
 
 
 fills(ARCHITECTURE, OPEN_RUN)
-fills(TASKS_CONTAINER, SPAN, SPEC_CONTEXT, STORY_WRITE)
+fills(TASKS_CONTAINER, SPAN, SPEC_CONTEXT, TESTS_CONTEXT, STORY_WRITE)
 """The steps that fill the containers :func:`outermost_steps` plans empty: the open-run step plans
 the architecture steps; the span plans the repositories' containers, each repository's context
-step plans its Story bead write, and that write plans the repository's Tasks container."""
+step plans its Story bead write, as the system tests' context step plans the system test Story's, and
+that write plans the repository's Tasks container."""
 children_together(SPECS_CONTAINER, TASKS_CONTAINER)
 """The repositories' containers under Specs and Stories, and under Tasks, run at the same time."""
 
@@ -149,11 +154,18 @@ def outermost_steps() -> list[StepPlan]:
     Returns:
         The steps in the order they run. The Architecture and Tasks containers get their steps
         from the steps before them; the Specs and Stories container is created with the step
-        that reads the repository span, and the Task edges container with the step that derives
-        the edges the elements' requirements make.
+        that reads the repository span, the System tests container with the step that writes the
+        Epic's Story in the system test repository (``system_tests``), and the Task edges container
+        with the step that derives the edges the elements' requirements make.
 
     """
     span: StepPlan = {"description": SPAN_DESCRIPTION, "purpose": SPAN_PURPOSE, "script": SPAN, "inputs": ["trd"]}
+    tests: StepPlan = {
+        "description": "Gather what the Epic's system tests check",
+        "purpose": "The system test Story's files are written and its Story bead write is planned",
+        "script": TESTS_CONTEXT,
+        "inputs": ["trd", "specs"],
+    }
     closure: StepPlan = {
         "description": "Derive the Task edges the elements' requirements make",
         "purpose": "A Task that builds an element is blocked by the Tasks that build what it requires",
@@ -191,10 +203,17 @@ def outermost_steps() -> list[StepPlan]:
             "steps": [span],
         },
         {
+            "ref": "tests",
+            "description": TESTS_CONTAINER,
+            "purpose": "The Epic has one Story in the system test repository for its functional and integration tests",
+            "inputs": ["trd", "specs"],
+            "steps": [tests],
+        },
+        {
             "ref": "tasks",
             "description": TASKS_CONTAINER,
             "purpose": "Every Story has Tasks that name what to build and which shared capabilities to use",
-            "inputs": ["specs"],
+            "inputs": ["specs", "tests"],
         },
         {
             "ref": "edges",
@@ -215,7 +234,7 @@ def outermost_steps() -> list[StepPlan]:
             "description": "Apply the done rule",
             "purpose": "Every repository has its Story and its Tasks, and every Task is scored",
             "script": DONE_RULE_STEP,
-            "inputs": ["specs", "tasks", "score"],
+            "inputs": ["specs", "tests", "tasks", "score"],
         },
         {
             "description": "Mark the Epic elaborated",

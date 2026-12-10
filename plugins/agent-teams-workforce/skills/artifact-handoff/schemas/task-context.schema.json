@@ -79,6 +79,17 @@
         }
       }
     },
+    "remediation": {
+      "description": "Whether the Story's repository needs its legacy code remediated, from one read of the bead tracker. A repository is remediated once a Task carrying `remediates_repository` with its name has its build complete. `needed` is true when no Task of any Epic carries it: one Task of this Story then remediates it (`remediatesRepository` in the Tasks file), first, and every other Task of the Story depends on it. `pending` names the Tasks of other Stories that carry it and whose build is not complete; every Task of this Story is blocked by them. Absent for the system test repository's Story, whose repository holds no application, infrastructure or deployment code.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repository", "needed", "pending"],
+      "properties": {
+        "repository": {"type": "string", "minLength": 1},
+        "needed": {"type": "boolean"},
+        "pending": {"type": "array", "items": {"type": "string", "minLength": 1}}
+      }
+    },
     "producerCandidates": {
       "description": "Current real Tasks in the supplied own and upstream stacks, including closed Tasks. releaseTask is the Task of its Story that releases its package, or null; released is true when that Task is closed, which it is only when its publication is proved. Candidates are evidence, never automatic blockers.",
       "type": "array",

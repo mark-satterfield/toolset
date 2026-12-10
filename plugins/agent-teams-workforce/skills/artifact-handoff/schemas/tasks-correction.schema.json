@@ -70,6 +70,15 @@
               "null"
             ]
           },
+          "remediatesRepository": {
+            "description": "The repository's name, on the one new Task that remediates its legacy code when the gaps' `remediation` is true; that Task cites no item. Absent on every other Task.",
+            "type": ["string", "null"]
+          },
+          "runsAfterStories": {
+            "description": "As in tasks.schema.json: on a Task of the system test repository's Story, the elaboration keys of the Stories its tests need deployed.",
+            "type": "array",
+            "items": {"type": "string", "pattern": "^story:"}
+          },
           "blockedByExternal": {
             "type": "array",
             "items": {

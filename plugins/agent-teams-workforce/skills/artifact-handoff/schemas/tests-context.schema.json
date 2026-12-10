@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "agent-teams-workforce/skills/artifact-handoff/schemas/tests-context.schema.json",
+  "title": "System tests context",
+  "description": "The context of the Epic's Story in the system test repository (<work>/spec-<slug>.context.json), handed to its task decomposer as `repository context`. The step `system_tests.context` (orchestrator/flows/system_tests.py) writes it and validates it against this file. `items` are what the Story's Tasks write tests for, each cited by a Task's requirementIds: one functional test item per requirement of the Epic's PRD, and one system integration test item per dependency between two of the Epic's Stories. `stories` are the Epic's other Stories, by elaboration key, whose deployments the tests need before they run; a Task names the ones its tests need under runsAfterStories.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["epic", "repoPath", "slug", "prd", "items", "stories"],
+  "properties": {
+    "epic": {"type": "string", "minLength": 1},
+    "repoPath": {"description": "The system test repository's clone.", "type": "string", "minLength": 1},
+    "slug": {"type": "string", "minLength": 1},
+    "prd": {"description": "The Epic's PRD, which elaboration reads; the requirement text each functional item traces to is copied into the Story's contracts document, so the build never reads it.", "type": "string", "minLength": 1},
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "element", "kind", "stories", "sources"],
+        "properties": {
+          "id": {"description": "FT-<requirement key> for a functional test item, SIT-<n> for a system integration test item.", "type": "string", "minLength": 1},
+          "element": {"description": "One line naming what the tests check.", "type": "string", "minLength": 1},
+          "kind": {"enum": ["functional", "system-integration"]},
+          "stories": {"description": "The elaboration keys of the Stories whose deployments the item's tests need: both ends of a dependency for a system integration item, every Story of the Epic for a functional item, which a Task narrows to those its tests need.", "type": "array", "items": {"type": "string", "pattern": "^story:"}},
+          "sources": {"description": "What the item traces to: the PRD heading of its requirement, or the contracts documents of the two Stories.", "type": "array", "items": {"type": "string", "minLength": 1}}
+        }
+      }
+    },
+    "stories": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["elabKey", "repoPath", "contracts", "criteria"],
+        "properties": {
+          "elabKey": {"type": "string", "pattern": "^story:"},
+          "repoPath": {"type": "string", "minLength": 1},
+          "contracts": {"description": "The Story's contracts document.", "type": "string", "minLength": 1},
+          "criteria": {"description": "The Story's criteria document.", "type": "string", "minLength": 1}
+        }
+      }
+    }
+  }
+}

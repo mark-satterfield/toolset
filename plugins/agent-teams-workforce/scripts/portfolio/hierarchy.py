@@ -150,6 +150,12 @@ _BEAD_DESIGN_SOURCE: Final[dict[DesignSource, CdsDesignSource]] = {
 }
 
 
+ARG_REMEDIATES_REPOSITORY: Final = "remediatesRepository"
+"""The Tasks file member naming the repository whose legacy code a Task remediates."""
+ARG_RUNS_AFTER_STORIES: Final = "runsAfterStories"
+"""The Tasks file member naming the Stories a system test Task's tests need deployed."""
+
+
 class HierarchyError(ValueError):
     """The saved documents do not describe a Story or Tasks that can be written."""
 
@@ -184,6 +190,9 @@ class StoryFiles:
     specs: tuple[Path, ...] = ()
     tasks: Path | None = None
     ui_sources: Path | None = None
+    task_context: Path | None = None
+    """The Story's task context (``task-context.schema.json``), which says whether its repository's
+    legacy code needs remediating (:func:`remediation_of`)."""
 
     @property
     def tasks_file(self) -> Path:
@@ -528,7 +537,7 @@ def plan_inputs_digest(files: StoryFiles, root: Path | None, packages_dir: str |
     paths: list[Path] = [
         files.story,
         *files.specs,
-        *(path for path in (files.tasks, files.ui_sources) if path is not None),
+        *(path for path in (files.tasks, files.ui_sources, files.task_context) if path is not None),
         files.scope.span,
         files.scope.elements,
     ]
@@ -605,6 +614,11 @@ class Task:
     build_prerequisites: JsonObject = field(default_factory=dict)
     releases_package: str | None = None
     """The matrix id of the package the Task releases (:func:`settle_release`)."""
+    remediates_repository: str | None = None
+    """The name of the repository whose legacy code the Task remediates (:func:`settle_remediation`)."""
+    runs_after_stories: list[str] = field(default_factory=list)
+    """The elaboration keys of the Epic's Stories whose deployments the tests the Task writes need
+    before they run; only on a Task of the system test repository's Story."""
     events: list[str] = field(default_factory=list)
     """Each event the Task cites, as :func:`event_text` renders it."""
     infrastructure: bool = False
@@ -619,6 +633,8 @@ class Task:
         check_type(self.owner_blockers, list[str], collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
         check_type(self.build_prerequisites, JsonObject, collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
         check_type(self.releases_package, str | None, collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
+        check_type(self.remediates_repository, str | None)
+        check_type(self.runs_after_stories, list[str], collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
         check_type(self.events, list[str], collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
         check_type(self.key, str, collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
         check_type(self.repo_path, str, collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
@@ -1387,6 +1403,8 @@ class _TaskDocument:
     blocked_by_external: tuple[str, ...]
     build_prerequisites: JsonObject
     releases_package: str | None
+    remediates_repository: str | None
+    runs_after_stories: tuple[str, ...]
     kind: str
 
     def __post_init__(self) -> None:
@@ -1401,6 +1419,7 @@ class _TaskDocument:
             self.requirement_ids,
             self.decision_ids,
             self.blocked_by_external,
+            self.runs_after_stories,
         ):
             if not isinstance(values, tuple) or any(not isinstance(value, str) for value in values):
                 raise TypeError(_ARGUMENT_ERROR)
@@ -1487,6 +1506,103 @@ def settle_release(tasks: list[Task], package: str | None) -> None:
             f"{release.key} releases {package} after every other Task of its Story"
             + (f"; it now depends on {', '.join(missing)}" if missing else ""),
         )
+
+
+@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
+@dataclass(frozen=True)
+class Remediation:
+    """Whether a Story's repository needs its legacy code remediated (the task context's ``remediation``)."""
+
+    repository: str
+    needed: bool
+    """True when no Task of any Epic remediates the repository: one Task of this Story does."""
+    pending: tuple[str, ...]
+    """The other Stories' Tasks that remediate the repository and whose build is not complete."""
+
+
+@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
+def remediation_of(task_context: Path | None) -> Remediation | None:
+    """Read whether a Story's repository needs its legacy code remediated, from its task context.
+
+    Args:
+        task_context: The Story's task context file, or None when the caller handed none.
+
+    Returns:
+        The context's ``remediation``; None when there is no file or it states none (the system
+        test repository's Story).
+
+    """
+    if task_context is None:
+        return None
+    stated: JsonValue = _read_json(task_context).get("remediation")
+    if not isinstance(stated, dict):
+        return None
+    return Remediation(
+        repository=check_type(stated["repository"], str),
+        needed=check_type(stated["needed"], bool),
+        pending=tuple(
+            check_type(stated["pending"], list[str], collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS),
+        ),
+    )
+
+
+def _wait_for_remediation(tasks: list[Task], pending: Sequence[str]) -> None:
+    """Block every Task by the other Stories' remediation Tasks of its repository that are not built."""
+    for task in tasks:
+        task.blocked_by_external = list(dict.fromkeys([*task.blocked_by_external, *pending]))
+
+
+@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
+def settle_remediation(tasks: list[Task], remediation: Remediation | None) -> None:
+    """Give a Story whose repository needs remediating its remediation Task, first of all.
+
+    When the repository needs it, the first Task the Tasks file marks (``remediatesRepository``)
+    remediates it: it depends on no Task, every other Task depends on it, and it comes first in
+    build order. Every other mark is taken off. When the repository needs none, no Task is marked
+    and every Task is blocked by the other Stories' remediation Tasks of the repository whose build
+    is not complete. What this changes from the Tasks file is a warning; a repository that needs
+    remediating and has no marked Task is a gap (:func:`remediation_missing`).
+
+    Args:
+        tasks: The Story's Tasks in build order, changed in place.
+        remediation: The task context's ``remediation``; None for a Story that has none.
+
+    """
+    marked: list[Task] = [task for task in tasks if task.remediates_repository]
+    chosen: Task | None = marked[0] if marked and remediation is not None and remediation.needed else None
+    unmarked: list[Task] = [task for task in marked if task is not chosen]
+    for task in unmarked:
+        task.remediates_repository = None
+    _WARNINGS.extend(
+        f"{task.key} remediates no repository: its Story's repository needs none here" for task in unmarked
+    )
+    if remediation is not None and not remediation.needed:
+        _wait_for_remediation(tasks, remediation.pending)
+    if chosen is None or remediation is None:
+        return
+    if chosen.depends_on:
+        _WARNINGS.append(
+            f"{chosen.key} remediates {remediation.repository} first; it no longer depends on "
+            f"{', '.join(chosen.depends_on)}",
+        )
+    chosen.remediates_repository = remediation.repository
+    chosen.depends_on = []
+    for task in tasks:
+        if task is not chosen and chosen.key not in task.depends_on:
+            task.depends_on.append(chosen.key)
+    tasks.remove(chosen)
+    tasks.insert(0, chosen)
+
+
+@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
+def remediation_missing(tasks: Sequence[Task], remediation: Remediation | None) -> bool:
+    """Tell whether a Story's repository needs remediating and none of its Tasks does it.
+
+    Returns:
+        True when the task context says the repository needs remediating and no Task is marked.
+
+    """
+    return remediation is not None and remediation.needed and not any(task.remediates_repository for task in tasks)
 
 
 def _published_row(row: dict[str, JsonValue]) -> bool:
@@ -1682,6 +1798,8 @@ def _task_document(value: JsonObject) -> _TaskDocument:
         blocked_by_external=_task_strings(value.get("blockedByExternal")),
         build_prerequisites=check_type(value.get("buildPrerequisites") or {}, dict[str, JsonValue]),
         releases_package=check_type(value.get(ARG_RELEASES_PACKAGE) or "", str).strip() or None,
+        remediates_repository=check_type(value.get(ARG_REMEDIATES_REPOSITORY) or "", str).strip() or None,
+        runs_after_stories=_task_strings(value.get(ARG_RUNS_AFTER_STORIES)),
         kind=check_type(value.get("type") or "", str).strip().casefold(),
     )
 
@@ -1734,6 +1852,8 @@ def _read_task(key: str, t: _TaskDocument, sources: _TaskSources) -> Task:
         owner_blockers=owners,
         build_prerequisites=t.build_prerequisites,
         releases_package=t.releases_package,
+        remediates_repository=t.remediates_repository,
+        runs_after_stories=list(t.runs_after_stories),
         events=list(dict.fromkeys(sources.events[item] for item in t.requirement_ids if item in sources.events)),
         decision_ids=list(t.decision_ids) or list(sources.options.story_decision_ids),
         surfaces=surfaces,
@@ -2033,7 +2153,7 @@ def check_detailed_work(files: StoryFiles, tasks: list[Task]) -> None:
     if not (isinstance(files, StoryFiles)) or not (isinstance(tasks, list)):
         raise TypeError(_ARGUMENT_ERROR)
     work: set[str] = set(planned_items(files))
-    idle: list[str] = [t.key for t in tasks if not work.intersection(t.requirement_ids)]
+    idle: list[str] = [t.key for t in tasks if not t.remediates_repository and not work.intersection(t.requirement_ids)]
     if idle:
         _WARNINGS.append(
             f"{files.tasks_file.name}: {', '.join(idle)} cite nothing the Story builds in requirementIds "

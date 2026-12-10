@@ -36,11 +36,13 @@ from orchestrator.flows.architecture_files import ARTIFACT_TRD
 from step_journal_contract import Artifact, Step, StepPlan
 
 SPECS_CONTAINER: Final = "Specs and Stories"
+TESTS_CONTAINER: Final = "System tests"
 TASKS_CONTAINER: Final = "Tasks"
 EDGES_CONTAINER: Final = "Task edges"
 """The descriptions of the outermost steps that contain one step per repository, or the edge steps."""
 
 SPEC_CONTEXT: Final = "spec_authoring.context"
+TESTS_CONTEXT: Final = "system_tests.context"
 SPEC_NOT_APPLICABLE: Final = "spec_authoring.not_applicable"
 SPEC_REVIEW_SETTLE: Final = "spec_review.settle"
 UI_BUNDLES: Final = "cdsbundles.list_bundles"
@@ -78,6 +80,8 @@ ARTIFACT_SPAN: Final = "span"
 ARTIFACT_ELEMENTS: Final = "elements"
 ARTIFACT_REPOSITORIES: Final = "repositories"
 ARTIFACT_CREATION: Final = "repository creation"
+ARTIFACT_TESTS_SPAN: Final = "tests span"
+ARTIFACT_TESTS_ELEMENTS: Final = "tests elements"
 REPOSITORY: Final = "repository"
 CONTEXT: Final = "repository context"
 SPEC_PACK: Final = "spec pack"
@@ -234,10 +238,15 @@ def repository(inputs: StepInputs) -> Repository:
 def span_files(inputs: StepInputs) -> hierarchy.SpanFiles:
     """Name the two files the span step wrote, from the artifacts a step is handed.
 
+    The steps of the system test repository's Story are handed the span and elements files its
+    context step wrote instead (``system_tests``), which place only that Story's test items.
+
     Returns:
         The span file and the elements file.
 
     """
+    if inputs.has(ARTIFACT_TESTS_SPAN):
+        return hierarchy.SpanFiles(inputs.file(ARTIFACT_TESTS_SPAN), inputs.file(ARTIFACT_TESTS_ELEMENTS))
     return hierarchy.SpanFiles(inputs.file(ARTIFACT_SPAN), inputs.file(ARTIFACT_ELEMENTS))
 
 
@@ -263,6 +272,7 @@ def story_files(inputs: StepInputs, scope: hierarchy.SpanFiles | None = None) ->
         specs=tuple(inputs.file(name) for name in SPEC_FILES),
         tasks=inputs.optional_file(TASKS_FILE),
         ui_sources=inputs.optional_file(UI_SOURCES),
+        task_context=inputs.optional_file(TASK_CONTEXT_FILE),
     )
 
 

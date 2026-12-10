@@ -16,7 +16,7 @@ type JsonValue = str | int | float | bool | list[JsonValue] | dict[str, JsonValu
 type JsonObject = dict[str, JsonValue]
 
 #: SHA-256 of the schema text this module was generated from.
-SCHEMA_SHA256: Final[str] = "48ff1a8c15e14739ba4af8ec9a755ffeac60dc31239cfc713894055f3ff3e022"
+SCHEMA_SHA256: Final[str] = "23740a759f76cb21962b177ac1919f400969cd580802cd5b2f8cfd505d363f2b"
 
 #: The literal a producer writes for an undecided -or-unknown contract value; read as None.
 UNKNOWN: Final[str] = "unknown"
@@ -185,6 +185,18 @@ KEY_BUILDS_ENTRIES: Final[str] = "builds_entries"
 #: JSON array of the matrix ids of entries another Epic's Task builds, to which this Task adds only this Epic's
 #: addition. Never makes the Task a builder of the entry.
 KEY_ADDS_TO_ENTRIES: Final[str] = "adds_to_entries"
+#: The name of the repository whose legacy code this Task remediates: for the repository's existing code it
+#: keeps, fixes or deletes each part against the effective architecture and specs, writes unit tests from the
+#: specified behaviour for the code it keeps, and brings the whole repository to the Testing Standard's unit
+#: coverage. Elaboration writes one such Task for a repository, the first time a Story touches it, and every
+#: other Task of that Story in the repository depends on it. The repository is remediated once this Task's build
+#: is complete. Absent on every other Task.
+KEY_REMEDIATES_REPOSITORY: Final[str] = "remediates_repository"
+#: JSON array of the elaboration keys (story:<slug>) of the Stories of the Task's Epic that must be deployed, and
+#: pass their deployment validation tests, before the system integration and functional tests this Task writes in
+#: the system test repository run. Its build writes the tests and checks that they load; it never runs them and
+#: waits for no deployment. Absent on every Task outside the system test repository.
+KEY_RUNS_AFTER_STORIES: Final[str] = "runs_after_stories"
 KEY_ARTIFACT_TRD_PATH: Final[str] = "artifact_trd_path"
 KEY_ARTIFACT_TRD_SHA256: Final[str] = "artifact_trd_sha256"
 #: On the Epic.
@@ -432,6 +444,8 @@ LANE_KEYS: Final[tuple[str, ...]] = (
     KEY_ELAB_FOLLOWS,
     KEY_BUILDS_ENTRIES,
     KEY_ADDS_TO_ENTRIES,
+    KEY_REMEDIATES_REPOSITORY,
+    KEY_RUNS_AFTER_STORIES,
 )
 #: Keys recording an authored document on its bead.
 ARTIFACT_KEYS: Final[tuple[str, ...]] = (
@@ -534,6 +548,8 @@ class BeadMetadata(TypedDict, total=False):
     elab_follows: str
     builds_entries: str
     adds_to_entries: str
+    remediates_repository: str
+    runs_after_stories: str
     artifact_trd_path: str
     artifact_trd_sha256: str
     artifact_trd_vault_path: str

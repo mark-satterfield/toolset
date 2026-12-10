@@ -81,6 +81,15 @@
             "description": "The matrix id of the package (package:<name>) this Task releases, on the one Task of a Story whose stack publishes a package that merges and publishes it, after every other Task of the Story; null or absent on every other Task.",
             "type": ["string", "null"]
           },
+          "remediatesRepository": {
+            "description": "The repository's name, on the one Task that remediates its legacy code, only when the task context's `remediation.needed` is true: it comes before every other Task of the Story, which all depend on it, and it cites no item. Null or absent on every other Task.",
+            "type": ["string", "null"]
+          },
+          "runsAfterStories": {
+            "description": "On a Task of the system test repository's Story only: the elaboration keys (story:<slug>) of the Epic's Stories, from the tests context's `stories`, whose deployments the tests this Task writes need before they run. Empty or absent on every other Task.",
+            "type": "array",
+            "items": {"type": "string", "pattern": "^story:"}
+          },
           "buildPrerequisites": {
             "description": "Structured real external producer stages required before this Task can execute its suite; each producer Task becomes a blocker of this Task. `built` only for a producer in the same repository; a producer in another repository is `published`, and the Task waits for the Task that releases its package. Evidence is an absolute existing artifact path. A test of deployed resources runs at the Story's deployment and is never a prerequisite.",
             "type": "object", "additionalProperties": false, "required": ["producers"],

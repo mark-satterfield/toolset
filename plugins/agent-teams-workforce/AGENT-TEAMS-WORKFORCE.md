@@ -44,6 +44,14 @@ Tasks describe activities; requirements remain in the PRD and TRD. Existing code
 to assess, never proof that behavior is complete. Tasks receive their dependency edges and
 WSJF values after creation. Every Task belongs to a Story under its Epic.
 
+Every Epic also gets one Story in the system test repository (type `tests`), whose Tasks write
+the Epic's functional tests (one item per PRD requirement) and system integration tests (one item
+per dependency between two of its Stories); each such Task names under `runsAfterStories` the
+Stories its tests need deployed, and its build writes the tests and checks they are collected,
+never running them. The first Story that touches a repository whose legacy code is not remediated
+gets one remediation Task there (`remediatesRepository`), on which every other Task of that Story
+in the repository depends; the Task bead is the record that the repository is remediated.
+
 A build that finds work missing or text wrong records it. The elaboration lane adds only that
 work, or corrects only that text, in the Epic that owns it, which stays done.
 

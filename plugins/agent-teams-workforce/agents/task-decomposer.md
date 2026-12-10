@@ -51,8 +51,28 @@ a Task turns on it, with `atw-matrix heading '<path>#<heading>' ...`. The reposi
 Story builds: the services, components, infrastructure and events the Epic's architecture adds
 or changes in this repository. In one pass: decompose into coherent single-repository build Tasks, sequence
 dependencies, then size them using the wsjf skill's agent-pipeline reference jobs. A Task adds
-no requirement and is no test-only activity. Write its description as `tasks.schema.json`
-defines the field.
+no requirement and is no test-only activity, except in the system test repository's Story. Write
+its description as `tasks.schema.json` defines the field.
+
+When the task context's `remediation.needed` is true, the Story is the first to touch a repository
+whose legacy code is not remediated: mark exactly one Task `remediatesRepository` with the
+repository's name. That Task keeps, fixes or deletes the repository's existing code against the
+effective architecture and this Story's specs, writes the unit tests of the behaviour they specify,
+and brings the whole repository's unit test coverage to at least 80%; its description says so and
+names the spec documents it checks the code against. It cites no item, depends on no Task, and
+every other Task of the Story depends on it (Python orders them). Size it from the repository's
+code. When `remediation.needed` is false, or the task context states no `remediation`, mark no
+Task; Python blocks the Tasks by the `remediation.pending` Tasks. A correction whose task gaps say
+`remediation` adds only that one Task.
+
+When the repository context's `items` are test items (`FT-…` functional, `SIT-…` system
+integration; `tests-context.schema.json`), the Story is the Epic's Story in the system test
+repository. Its Tasks write tests only: each cites the test items it writes tests for, and names
+under `runsAfterStories` the Stories of the item's `stories` its tests need deployed, by their
+elaboration keys. A Task's build writes the tests and checks that they load and are collected; it
+never runs them, so no Task states a run of them, a deployment or test data setup in another
+repository. The contracts document holds the text each item traces to; group the items into
+coherent, sized Tasks as for any Story. Such a Story has no spec pack and needs no remediation.
 
 A Task is a coherent unit of build work, sized on the wsjf skill's scale, of any size. Coupled
 things the Story builds (an item's `requires` and `requiredBy` name another unverified item of

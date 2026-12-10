@@ -92,7 +92,8 @@ flowchart TD
     archChange -->|"no: for example a wording change on a web page"| specNo["A spec with instructions for the change - section 6"]
     spec --> merge1(("merge"))
     specNo --> merge1
-    merge1 --> stories["Stories and Tasks in beads, carrying the decisions or pointers to them - section 8"]
+    merge1 --> tests["The Epic's Story in the system test repository: functional tests of its PRD's requirements and system integration tests between its Stories - section 6"]
+    tests --> stories["Stories and Tasks in beads, carrying the decisions or pointers to them - section 8"]
     stories --> done(["Build pipeline, which reads the TRD for its decisions"])
 ```
 
@@ -632,6 +633,25 @@ Notes on the diagram:
   run-wide stop, the other repositories' containers run to their end, and the Epic hands back the
   repository's own failure ahead of any interruption that followed it.
 - Task decomposition is drawn in section 8.
+- Every Epic gets one Story in the system test repository (the repository of type `tests`,
+  `skillspoke-tests` in this project), written by the System tests step between Specs and Stories
+  and Tasks (`orchestrator/flows/system_tests.py`), because the Testing Standard places the
+  functional and system integration tests there, maintained by build Tasks and run after the
+  Stories they depend on deploy. Its items are one functional test item per requirement of the
+  PRD (`FT-<requirement key>`), whose text the Story's contracts document copies so the build
+  never reads the PRD, and one system integration test item per dependency one Story's repository
+  context records on another Story of the Epic (`SIT-<n>`), naming both Stories' contracts
+  documents. The step writes the Story's spec documents itself (no spec author and no review:
+  the items restate what the PRD and the reviewed specs already state), with a span and an
+  elements file of its own (artifacts `tests span` and `tests elements`, which
+  `elaboration_files.span_files` hands the Story's later steps instead of the Epic's span), and
+  plans the Story bead write, which plans the Story's Tasks container under Tasks. Each Task of
+  the Story names under `runsAfterStories` the Stories, by elaboration key, its tests need deployed;
+  its build writes the tests and checks that they load and are collected, and never runs them.
+  No Story is planned when the PRD states no requirement and no Story depends on another, nor when
+  no system test repository is present, which is a `span-problem` finding of the Epic.
+  `orchestrator/add_system_tests_step.py` adds the step to the journal of an Epic written before it
+  that has not finished its Tasks.
 - An elaboration writes one Spec and one Story per repository. Work a correction adds later goes in
   the Epic's open Story for the repository, or in a Spec and a Story of its own (section 9).
 - One Spec and one Story per repository, and Tasks under each Story, are stated by
@@ -754,6 +774,20 @@ Decisions in this diagram, each for one reason:
   files in place. `backfill_built_entries.py` gives Tasks
   written before this rule their `builds_entries` and reports the entries two Epics already
   build, for the owner's cleanup.
+- The first Story that touches a repository whose legacy code is not remediated gets one
+  remediation Task there, and every other Task of that Story in the repository depends on it,
+  because the repositories hold legacy code the effective architecture has not been checked
+  against. Its build keeps, fixes or deletes the existing code against the effective architecture
+  and the specs, writes the unit tests of the behaviour they specify and brings the whole
+  repository's unit coverage to the Testing Standard's threshold. The record is the Task bead
+  itself: the bead whose `remediates_repository` names the repository. The task context step
+  (`task_decomposition.remediation`) reads beads once: no such bead means the Story needs the
+  Task (`remediation.needed`), and the decomposer marks one Task `remediatesRepository`; such
+  beads whose build is not complete are `remediation.pending`, and every Task of a later Story
+  in the repository is blocked by them. The plan (`hierarchy.settle_remediation`) keeps one marked
+  Task first in build order with no dependency of its own and makes every other Task depend on it,
+  takes the mark off any other Task, and a plan that needs the Task and has none is a gap the
+  decomposer's correction fills. The system test repository's Story gets none.
 
 ## 9. Corrections: missing work and wrong text
 

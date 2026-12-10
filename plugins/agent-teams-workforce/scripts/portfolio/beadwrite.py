@@ -69,6 +69,7 @@ from beadgraph import (
 )
 from contracts import JsonInput, JsonObject, JsonValue, json_object
 from hierarchy import (
+    ARG_REMEDIATES_REPOSITORY,
     SIZE_KEYS,
     STATE_VERIFIED,
     HierarchyError,
@@ -98,7 +99,10 @@ from hierarchy import (
     read_task_deps,
     read_tasks,
     released_package,
+    remediation_missing,
+    remediation_of,
     settle_release,
+    settle_remediation,
     size_metadata,
     story_builds,
     str_list,
@@ -131,8 +135,10 @@ from bead_metadata import (
     KEY_ELAB_KEY,
     KEY_MATRIX_ELEMENTS,
     KEY_RELEASES_PACKAGE,
+    KEY_REMEDIATES_REPOSITORY,
     KEY_REPO_PATH,
     KEY_REQUIREMENT_IDS,
+    KEY_RUNS_AFTER_STORIES,
     KEY_SPEC_PATH,
     KEY_SPEC_PATHS,
     KEY_SPEC_SECTIONS,
@@ -337,6 +343,21 @@ def task_text(task: Task, root: Path | None) -> str:
     return "\n\n".join(x for x in (repository, task.description, contract_block(task, root)) if x)
 
 
+def _lane_metadata(task: Task) -> dict[str, str]:
+    """Return the metadata that sends a Task's build down its own lane, for the keys it carries.
+
+    Returns:
+        The package it releases, the repository it remediates and the Stories its tests run after.
+
+    """
+    stated: dict[str, str | None] = {
+        KEY_RELEASES_PACKAGE: task.releases_package,
+        KEY_REMEDIATES_REPOSITORY: task.remediates_repository,
+        KEY_RUNS_AFTER_STORIES: _json(task.runs_after_stories) if task.runs_after_stories else None,
+    }
+    return {key: value for key, value in stated.items() if value}
+
+
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
 def task_metadata(task: Task) -> dict[str, str]:
     """Return every metadata key a Task is written with.
@@ -366,8 +387,7 @@ def task_metadata(task: Task) -> dict[str, str]:
     m[KEY_BUILDS_ENTRIES] = _json(task.builds_entries)
     m[KEY_ADDS_TO_ENTRIES] = _json(task.adds_to_entries)
     m[KEY_BUILD_PREREQUISITES] = _json(task.build_prerequisites)
-    if task.releases_package:
-        m[KEY_RELEASES_PACKAGE] = task.releases_package
+    m.update(_lane_metadata(task))
     m[KEY_SURFACES] = _json(task.surfaces) if task.surfaces is not None else UNKNOWN
     m[KEY_TEST_STRATEGY] = _json(task.test_strategy) if task.test_strategy else UNKNOWN
     if task.cds_design_source:
@@ -577,6 +597,7 @@ def _read_plan(files: StoryFiles, root: Path | None, packages_dir: str | None) -
     check_detailed_work(files, tasks)
     tasks = derive_prerequisites(files, tasks)
     matrix: Matrix = shared_matrix(matrix_path(None, os.environ))
+    settle_remediation(tasks, remediation_of(files.task_context))
     settle_release(tasks, released_package(matrix, Path(files.repo)))
     check_cds_contract(files.slug, tasks)
     _assign_keys(tasks, files.slug, planned_items(files))
@@ -834,6 +855,7 @@ def plan_story_tasks(files: StoryFiles, *, root: Path | None, packages_dir: str 
         "uncited": uncited,
         "uncitedItems": item_briefs(files, uncited),
         "unsized": [t.key for t in tasks if not t.sizes],
+        "remediationMissing": remediation_missing(tasks, remediation_of(files.task_context)),
         "tasks": [_planned_task(task) for task in tasks],
         "summary": {"tasks": len(tasks), "warnings": len(warnings)},
     }
@@ -943,6 +965,7 @@ class _TaskCorrection:
             str(t["key"]) for t in self.existing if not size_metadata(self.original_scores.get(str(t["key"])))
         }
         self.fresh = _local_keys(self.existing)
+        self.remediated: bool = any(t.get(ARG_REMEDIATES_REPOSITORY) for t in self.existing)
         self.keymap: dict[str, str] = {}
         self.taken: set[str] = set()
         self.added: list[JsonObject] = []
@@ -954,6 +977,8 @@ class _TaskCorrection:
             list[JsonObject],
             collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS,
         ):
+            if self._remediation(task):
+                continue
             ids: set[str] = set(str_list(task.get(ARG_REQUIREMENT_IDS)))
             if not ids or not ids <= self.gap:
                 self.rejected.append({
@@ -985,6 +1010,21 @@ class _TaskCorrection:
             "trimmed": self.trimmed,
             "uncited": sorted(self.gap - self.taken),
         }
+
+    def _remediation(self, task: JsonObject) -> bool:
+        """Add the one Task that remediates the repository when the saved Tasks hold none.
+
+        Returns:
+            True when the Task remediates the repository and was added: it cites no item.
+
+        """
+        if not task.get(ARG_REMEDIATES_REPOSITORY) or self.remediated:
+            return False
+        key: str = next(self.fresh)
+        self.keymap[str(check_type(task.get("key"), str | None))] = key
+        self.added.append(json_object({**task, "key": key, ARG_REQUIREMENT_IDS: []}))
+        self.remediated = True
+        return True
 
     def _edges(self) -> None:
         """Merge validated correction edges into the saved document."""

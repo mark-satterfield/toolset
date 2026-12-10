@@ -33,7 +33,7 @@ import beadgraph
 import beadwrite
 import hierarchy
 import strictschema
-from bead_metadata import ARG_REQUIREMENT_IDS, KEY_ELAB_KEY, KEY_REQUIREMENT_IDS
+from bead_metadata import ARG_REQUIREMENT_IDS, KEY_ELAB_KEY, KEY_REMEDIATES_REPOSITORY, KEY_REQUIREMENT_IDS
 from matrixstore import Matrix, matrix_path, read_matrix
 from matrixtasks import WorkBatch, tasks_of, work_batch
 from typeguard import CollectionCheckStrategy, check_type
@@ -61,6 +61,7 @@ from orchestrator.flows.build_ownership import owned_write, refuse_ownership_dri
 from orchestrator.flows.elaboration_files import (
     ARTIFACT_ELEMENTS,
     ARTIFACT_SPAN,
+    ARTIFACT_TESTS_SPAN,
     CONTEXT,
     CRITERIA,
     DATA_MODEL,
@@ -137,6 +138,9 @@ TASK_GAPS_SCHEMA: Final = "task-gaps.schema.json"
 """The contract of the gaps file the plan step hands the decomposer's correction."""
 UNCITED_STAGE: Final = "uncited-items"
 CORRECTIONS: Final = 2
+UNBUILT_STATUSES: Final[frozenset[str]] = frozenset({"open", "in_progress", "blocked", "deferred"})
+"""The bead statuses of a Task whose build is not complete; any other status (closed, or the status
+a completed build sets) means it is built."""
 """How many corrections of a plan's gaps run before a gap that remains fails the repository's Tasks."""
 ACCEPTED_LIMIT: Final = 64
 """How many accepted checks of a Tasks file or a correction one process remembers, the oldest dropped first."""
@@ -228,8 +232,40 @@ def story_task_context(
     }
 
 
+def remediation(graph: beadgraph.Graph, repository: str) -> dict[str, JsonValue]:
+    """Tell whether a repository's legacy code needs remediating, from the Tasks that remediate it.
+
+    A repository is remediated by the Task that carries its name under ``remediates_repository``,
+    once that Task's build is complete. The Task's bead is the record: it exists once, so the
+    repository gets one remediation Task, the first time a Story touches it.
+
+    Args:
+        graph: The tracker, every status included.
+        repository: The repository's name.
+
+    Returns:
+        The task context's ``remediation``: needed when no Task carries the repository's name, and
+        the Tasks that carry it whose build is not complete.
+
+    """
+    marked: list[beadgraph.Bead] = [
+        bead
+        for bead in graph.beads.values()
+        if bead.metadata.get(KEY_REMEDIATES_REPOSITORY, "").casefold() == repository.casefold()
+    ]
+    pending: list[JsonValue] = [bead.id for bead in marked if bead.status in UNBUILT_STATUSES]
+    return {
+        "repository": repository,
+        "needed": not marked,
+        "pending": pending,
+    }
+
+
 def _write_context(run: StepRun, held: Repository, existing: list[JsonValue]) -> Path:
     """Write the task context file of one repository's Story, from one read of beads and the matrix.
+
+    The system test repository's Story (handed the tests span, ``system_tests``) holds no legacy
+    code to remediate, so its context states no ``remediation``.
 
     Returns:
         The file.
@@ -249,6 +285,10 @@ def _write_context(run: StepRun, held: Repository, existing: list[JsonValue]) ->
         run.journal_path.parent,
         existing,
     )
+    if not run.inputs.has(ARTIFACT_TESTS_SPAN):
+        # shortcut: two Epics elaborating the same repository at once can each add a remediation Task;
+        # upgrade by taking the ownership lock (build_ownership.owned_write) around this read and the Task write.
+        stated["remediation"] = remediation(graph, Path(held.path).name)
     return write_contract(task_context_path(run.context.work, held.slug), stated, TASK_CONTEXT_SCHEMA)
 
 
@@ -638,12 +678,21 @@ def decomposer(run: StepRun) -> AgentLaunch:
         UNCITED_STAGE if correcting else WORK_DECOMPOSE,
         held.path,
     )
-    labels: tuple[str, ...] = (SPEC, DATA_MODEL, CRITERIA, STORY_DOCUMENT, ARTIFACT_SPAN, ARTIFACT_ELEMENTS)
-    files: list[tuple[str, Path]] = [(label, run.inputs.file(label)) for label in labels]
+    labels: tuple[str, ...] = (SPEC, DATA_MODEL, CRITERIA, STORY_DOCUMENT)
+    scope: hierarchy.SpanFiles = span_files(run.inputs)
+    files: list[tuple[str, Path]] = [
+        *((label, run.inputs.file(label)) for label in labels),
+        (ARTIFACT_SPAN, scope.span),
+        (ARTIFACT_ELEMENTS, scope.elements),
+    ]
     sources: Path | None = run.inputs.optional_file(UI_SOURCES)
     if sources is not None:
         files.append((UI_SOURCES, sources))
-    files.extend((label, run.inputs.file(label)) for label in (ARTIFACT_TRD, CONTEXT, SPEC_PACK, TASK_CONTEXT_FILE))
+    files.extend((label, run.inputs.file(label)) for label in (ARTIFACT_TRD, CONTEXT))
+    pack: Path | None = run.inputs.optional_file(SPEC_PACK)
+    if pack is not None:
+        files.append((SPEC_PACK, pack))
+    files.append((TASK_CONTEXT_FILE, run.inputs.file(TASK_CONTEXT_FILE)))
     if correcting:
         files.extend((label, run.inputs.file(label)) for label in (TASKS_FILE, TASK_GAPS))
     earlier: Step | None = run.earlier_sibling(DECOMPOSER) if correcting else None
@@ -753,6 +802,8 @@ def _gap_detail(planned: TaskPlan, name: str) -> str:
         gaps.append(f"no Task cites {', '.join(planned['uncited'])}")
     if planned["unsized"]:
         gaps.append(f"unsized Tasks {', '.join(planned['unsized'])}")
+    if planned["remediationMissing"]:
+        gaps.append("no Task remediates the repository's legacy code")
     return f"{name} after {CORRECTIONS} corrections: {'; '.join(gaps)}"
 
 
@@ -779,6 +830,22 @@ def _empty_with_work(run: StepRun, files: hierarchy.StoryFiles, planned: TaskPla
     return not planned["tasks"] and bool(run.tools.portfolio_read(TASK_PLAN, hierarchy.work_items, files))
 
 
+def _plan_gaps(run: StepRun, files: hierarchy.StoryFiles, planned: TaskPlan) -> dict[str, JsonValue] | None:
+    """Collect what a plan leaves for the decomposer's correction to fill.
+
+    Returns:
+        The gaps file's content (``task-gaps.schema.json``); None when the plan has no gap.
+
+    """
+    found: dict[str, JsonValue] = {
+        "uncited": list(planned["uncited"]),
+        "unsized": list(planned["unsized"]),
+        "empty": _empty_with_work(run, files, planned),
+        "remediation": planned["remediationMissing"],
+    }
+    return found if any(found.values()) else None
+
+
 @script_step(TASK_PLAN)
 def plan(run: StepRun) -> Completion:
     """Read the Tasks the decomposer wrote and plan what they call for.
@@ -791,8 +858,11 @@ def plan(run: StepRun) -> Completion:
     verified, or built by another Epic's Task and recorded by the spec as used as built (the Story
     document's ``usedAsBuilt``, ``hierarchy.work_items``), needs no Task.
 
+    A repository whose legacy code needs remediating (the task context's ``remediation``) with no
+    Task that remediates it is a gap too (``hierarchy.remediation_missing``).
+
     Returns:
-        For a plan with an uncited item, an unsized Task or no Task, while fewer than
+        For a plan with an uncited item, an unsized Task, no Task or no remediation Task, while fewer than
         ``CORRECTIONS`` corrections have run: the gaps file (``task-gaps.schema.json``), with
         a correction and another plan step planned. Otherwise the plan's record, with one step
         per Task bead write, the retiring step and the written record planned. A gap still open
@@ -821,19 +891,16 @@ def plan(run: StepRun) -> Completion:
     unsized: list[JsonValue] = list(planned["unsized"])
     name: str = Path(held.path).name
     carried: list[JsonValue] = []
-    if (_empty_with_work(run, files, planned) or uncited or unsized) and len(
-        run.inputs.files(TASK_CORRECTION),
-    ) >= CORRECTIONS:
+    found: dict[str, JsonValue] | None = _plan_gaps(run, files, planned)
+    if found is not None and len(run.inputs.files(TASK_CORRECTION)) >= CORRECTIONS:
         carried.append(_carry_gaps(run, planned, name, files.tasks_file))
-    elif _empty_with_work(run, files, planned) or uncited or unsized:
-        gaps: Path = write_contract(
-            run.context.work / f"tasks-{held.slug}.gaps.json",
-            {"uncited": uncited, "unsized": unsized, "empty": _empty_with_work(run, files, planned)},
-            TASK_GAPS_SCHEMA,
-        )
+    elif found is not None:
         return Completion(
             artifacts=(
-                file_artifact(TASK_GAPS, gaps),
+                file_artifact(
+                    TASK_GAPS,
+                    write_contract(run.context.work / f"tasks-{held.slug}.gaps.json", found, TASK_GAPS_SCHEMA),
+                ),
                 value_artifact(GAPS_BEFORE, {"uncited": uncited, "unsized": unsized}),
             ),
             add=(_correction_steps(run, name),),
