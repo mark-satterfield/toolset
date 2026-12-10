@@ -6,17 +6,21 @@ can leave files behind. It checks the receipt the command writes and then proves
 (``release_proof``). The publish command keeps its own lock, version and hash checks, and running
 it again on the same commit uploads nothing new, so a stopped step runs again safely. Only a proof
 completes the release. Without one, a further round starts from the integration branch as it is
-now; the same outcome on the same version, commit and tag holds the Task instead.
+now; the same outcome on the same version, commit and tag holds the Task instead. Tests that fail
+on the merged commit end the round the same way, since running them again on that commit has no
+reason to pass. A publish command that fails for the network or its sign-in fails the step with
+cause ``network``, which clears with time; any other failure of it holds the Task with a finding
+that names the repository's publish task.
 """
 
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, NoReturn
 
 from typeguard import TypeCheckError, check_type
 
-from orchestrator.core.handback_contract import OTHER_CAUSE, PackageRegistry, PackageRelease
+from orchestrator.core.handback_contract import NETWORK_CAUSE, OTHER_CAUSE, PackageRegistry, PackageRelease
 from orchestrator.core.io import JsonValue, json_object, write_json
 from orchestrator.core.journal_steps import Completion, StepGroup, StepRun, value_artifact
 from orchestrator.core.models import StepError
@@ -46,6 +50,24 @@ TREE_PREFIX: Final = "publish"
 WORKTREES: Final = ".worktrees"
 RECEIPT_TEXT: Final = ("checkedCommit", "package", "version", "domain", "domainOwner", "repository")
 OUTPUT_TAIL: Final = 4000
+TRANSIENT_SIGNS: Final = (
+    "could not resolve host",
+    "name or service not known",
+    "temporary failure in name resolution",
+    "connection reset",
+    "connection refused",
+    "connection timed out",
+    "read timed out",
+    "network is unreachable",
+    "503 service unavailable",
+    "502 bad gateway",
+    "expiredtoken",
+    "token has expired",
+    "unable to locate credentials",
+    "sso session",
+    "401 unauthorized",
+)
+"""What a publish command's lower-cased output says when the network or its sign-in failed, not the command."""
 
 
 def _detached(run: StepRun, prefix: str, commit: str) -> Path:
@@ -126,7 +148,11 @@ def _published(run: StepRun, tree: Path, commit: str, command: str) -> dict[str,
         The receipt.
 
     Raises:
-        StepError: The command failed; the next dispatch runs it again on the same commit.
+        StepError: The network or the sign-in failed, with cause ``network``; the next dispatch
+            runs the command again on the same commit.
+
+    ``TaskHeldError`` propagates when the command itself failed: the Task is held with a finding
+    that names the publish task, until the integration branch or the publish worktree changes.
 
     """
     path: Path = run.context.work / "build" / str(run.step["id"]) / "receipt.json"
@@ -146,21 +172,30 @@ def _published(run: StepRun, tree: Path, commit: str, command: str) -> dict[str,
     )
     if done.exit:
         printed: str = (done.stdout + done.stderr).strip()[-OUTPUT_TAIL:]
-        raise StepError(STAGE, OTHER_CAUSE, (f"`{command}` exited {done.exit} on {commit}: {printed}",))
+        failed: str = f"`{command}` exited {done.exit} on {commit}: {printed}"
+        if any(sign in printed.lower() for sign in TRANSIENT_SIGNS):
+            raise StepError(STAGE, NETWORK_CAUSE, (failed,))
+        _publish_held(run, tree, failed)
     return read_receipt(path, commit, json_object(latest(run, build_release.VERSION)))
 
 
-def _failed_before(run: StepRun, commit: str, failed: dict[str, JsonValue]) -> bool:
-    """Record that the merged commit's tests failed, and tell whether they already had in an earlier run of this step.
+def _publish_held(run: StepRun, tree: Path, failed: str) -> NoReturn:
+    """Hold the release whose publish command itself failed, naming the task that owns the fix.
 
-    Returns:
-        True when they had, so running them again on the same commit has no reason to pass.
+    The command is the repository's publish task, so the hold lasts until the integration branch
+    (where a correction of that task lands) or the publish worktree changes.
 
     """
-    record: Path = run.context.work / "build" / str(run.step["id"]) / f"tests-failed-{commit}.json"
-    again: bool = record.is_file()
-    write_json(record, failed)
-    return again
+    base: str = check_type(latest(run, "defaultBranch"), str)
+    reason: str = f"the repository's publish task failed, so its Taskfile `publish` task needs correcting: {failed}"
+    until: Hold = {"worktree": str(tree), "refs": [f"refs/remotes/origin/{base}"]}
+    headline: str = f"{run.bead} cannot publish its package: {reason}"
+    build_hooks.hold(run, "release-held", StepError(STAGE, OTHER_CAUSE, (reason,)), headline, until)
+
+
+def _record_failed_tests(run: StepRun, commit: str, failed: dict[str, JsonValue]) -> None:
+    """Record that the merged commit's tests failed, beside the step's other evidence."""
+    write_json(run.context.work / "build" / str(run.step["id"]) / f"tests-failed-{commit}.json", failed)
 
 
 def _another_round(run: StepRun, commit: str, facts: dict[str, JsonValue]) -> Completion:
@@ -191,11 +226,10 @@ def publish(run: StepRun) -> Completion:
         run: The ``build:release-publish`` step.
 
     Returns:
-        ``packageRelease``; or the further round that a publication without proof starts.
+        ``packageRelease``; or the further round that failing tests or a publication without proof starts.
 
-    Raises:
-        StepError: The commit's tests failed for the first time, its publish command failed, or
-            git, GitHub or CodeArtifact could not be read.
+    ``StepError`` propagates when the publish command failed for the network or its sign-in, or
+    git, GitHub or CodeArtifact could not be read.
 
     """
     commit: str = check_type(latest(run, build_release.MERGE), str)
@@ -208,10 +242,8 @@ def publish(run: StepRun) -> Completion:
         run.context.work / "build" / str(run.step["id"]),
     )
     released: dict[str, JsonValue] = json_object(latest(run, build_release.VERSION))
-    if failed is not None and not _failed_before(run, commit, failed):
-        reason: str = f"`{failed['command']}` failed on the merged commit {commit}; nothing was published"
-        raise StepError(STAGE, OTHER_CAUSE, (reason, str(failed["evidence"])))
     if failed is not None:
+        _record_failed_tests(run, commit, failed)
         facts: dict[str, JsonValue] = {"reason": "tests", "version": released["version"], "commit": commit}
         return _another_round(run, commit, facts)
     receipt: dict[str, JsonValue] = _published(run, _checked_out(run, TREE_PREFIX, commit), commit, command)

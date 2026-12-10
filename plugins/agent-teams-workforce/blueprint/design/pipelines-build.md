@@ -665,15 +665,19 @@ never a deployment, and nothing here waits for a Story.
 5. **Publication.** The merge commit must be on the integration branch's first-parent history, and the
    merged pull request must have held the tested head. The suite runs in one
    detached worktree at exactly that commit, and `task publish` in another, which is clean; a tree whose
-   Taskfile declares no `publish` task fails the step. The receipt it writes is checked.
+   Taskfile declares no `publish` task fails the step. The receipt it writes is checked. A `task publish`
+   that fails for the network or its sign-in (an unresolved host, a refused or reset connection, an
+   expired token) fails the step with cause `network`, which clears with time. Any other failure of it
+   holds the Task with a `release-held` finding that names the repository's `publish` task, until the
+   integration branch or the publish worktree changes.
 6. **Proof.** A release is proved only when the remote's `v<version>` tag is on the integration branch's
    first-parent history, declares that version of that package and contains the merge commit, and
    CodeArtifact reports the version Published now. The newest such version is recorded as
    `packageRelease`. A receipt, an upload that was skipped, a local tag or a closed Task proves nothing.
    Proving a release only reads: no publish command runs at any commit but the release's own.
 
-When another release took the version and lacks this code, or the merged commit's tests fail a second
-time, a further round starts on `release/<task>-<round>` from the integration branch as it is then. The
+When another release took the version and lacks this code, or the merged commit's tests fail, a
+further round starts on `release/<task>-<round>` from the integration branch as it is then. The
 same outcome on the same version, commit and tag holds the Task until that branch or a tag changes.
 Parallel releases of one package need no lease: the publish command serializes uploads, and a commit that
 is not in the version another release published takes a further round. Every step reads its own result
