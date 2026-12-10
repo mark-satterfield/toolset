@@ -41,7 +41,7 @@ Replace these five recurring habits on sight. Each row points to the section tha
 
   ```python
   from pathlib import Path
-
+  
   from pydantic import ValidationError
 
 
@@ -534,7 +534,7 @@ Replace these five recurring habits on sight. Each row points to the section tha
   ```python
   from dataclasses import dataclass
   from typing import NewType
-
+  
   UserId = NewType("UserId", int)
 
 
