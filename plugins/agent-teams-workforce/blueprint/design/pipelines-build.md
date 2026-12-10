@@ -30,56 +30,13 @@ separate from leaf fields; obsolete relay and PR-command settings are not sent t
 The producer-contract checker includes the real dispatch builder/parser and checks the projected
 Task fields against the canonical bead metadata.
 
-Regression preparation includes the Task's supplied Spec and PRD paths as well as journal
-source artifacts, and records them as the Task's required sources (`requiredSources`). The scope
-review step adds to the assessed scope's `sourceFiles` each required source the assessor omitted,
-before the reviewer starts, and records them as `requiredSourcesAdded`, so an omission costs no
-scope correction; validation and final verification still name any required source the scope's
-`sourceFiles` omits. They also name each run
-setup that names a resource the Task itself creates (the deployed name of an entry its
-`matrix_elements` state, or of the stack that holds one): the baseline runs every setup before the
-Task's change exists, so a baseline setup may not depend on the Task's own outputs. Each such
-error goes to the assessor through the scope correction loop. Final verification names the source seal beside the accepted
-`regressionScope` artifact with `--bindings`, so another step or resumed dispatch reads the
-same approval evidence. Each verification keeps its own execution-output directory.
-
-The regression ledger travels with the repository: a merged Story's ledger reaches every later
-Story worktree through `develop`. `regression.py` therefore records each source file inside the
-repository relative to the repository root, and places a source path against the tree it runs in
-(the git top level of the ledger's tree, or `--tree`): a relative path, and an absolute path
-inside the repository's main clone or any `.worktrees/<name>/` worktree of it, name the same file
-in the current tree, and each source's hash is keyed by that repository-relative name. A source
-outside the repository (a vault document, a spec in the control repository) stays absolute. A
-ledger written with absolute worktree paths therefore resolves without being edited.
-
-A Task may delete an in-repository source of its approved scope. The final mapping keeps it, because the
-scope may not change, and neither `check` of that mapping nor `verify` requires the file; the ledger
-leaves it out, and `prepare` leaves out a ledger source the repository no longer holds. `validate` requires
-every source, and reports an absent one as an error.
-
-The ledger keeps only the layers each requirement needs, which are all a later plan is held to; it has
-to stay under the repository's file size check. `prepare` hands the assessor each layer the ledger
-leaves out as not required, so no session assesses it again.
-
-For the same file size check the ledger is stored split (`scripts/portfolio/ledgerstore.py`):
-`.agent-workforce/regression.json` is the index, holding every member but the requirements, mappings
-and proven tests, and `parts`, the names of its part files; `.agent-workforce/regression/<component>.json`
-holds the requirements, mappings and proven tests of one component, a requirement filed under its first
-component (`unbound` when it names none) and a mapping or proven test under its requirement's part.
-`regression.py` reads the index and its parts as one ledger, and a ledger still written as one file
-reads as it stands; each write of the ledger writes the index and every part, and removes a part no
-requirement fills any more. When a merge or pick conflicts on any ledger file, `conflict_rules` reads
-every version of the index and its parts, merges them by entry (`regression.py merge-ledger`) and
-writes and stages the merged index and parts.
-
-`regression.py` exits 0 with `ok` false for the problems it finds. A non-zero exit means the checker
-stopped before it could judge, and the step fails with the command's whole output as its evidence. A
-checker that stopped on an error it handled (an input file that does not exist, a plan it cannot read)
-wrote that error to its output file and its standard output, and the step fails as the Task's own
-failure. A checker that crashed (a traceback) or reported nothing fails the step with the handback
-contract's lane-wide cause (`LANE_WIDE_CAUSE`): every Task of the lane meets the same defect, so the
-driver stops the build lane until the supervisor restarts instead of retrying Task after Task. `step_journal.record_artifact`, through which every
-artifact is recorded, refuses a file that does not exist.
+The build has no regression testing: no step assesses, reviews, maps or verifies a regression
+scope, and the build neither reads nor writes the repository's regression ledger
+(`.agent-workforce/regression.json`). Regression testing belongs to release; the
+regression-impact-assessor, the regression-coverage-reviewer and the `cumulative-regression` skill
+are kept for it. The Task's own tests, its whole suite and its deterministic checks are the build's
+verification. `step_journal.record_artifact`, through which every artifact is recorded, refuses a
+file that does not exist.
 
 `build_workspace.py` calls the existing git utilities directly to create or reuse the Story's
 worktree and independently confirm its repository and branch. Every command pins its working
@@ -116,9 +73,8 @@ ordinary helper steps keep their own contracts.
 flowchart TD
     start([Task under its Story]) --> workspace[Create or reuse and verify Story worktree]
     workspace --> delivery[Add the delivery entry points the repository's type requires and lacks]
-    delivery --> scope[Assess and independently review cumulative regression scope]
-    scope --> policy[Write and validate the Task's execution policy]
-    policy --> setup[Apply reviewed setup and record whole-suite baseline]
+    delivery --> policy[Write and validate the Task's execution policy]
+    policy --> setup[Run the repository's install task and record whole-suite baseline]
     setup --> tests[Select specialists; review, update, refactor or add suite tests]
     tests --> suite[Run the whole suite directly]
     suite --> judgment{Trustworthy behavioral evidence?}
@@ -136,7 +92,7 @@ flowchart TD
     restore --> audits
     audits --> docs[Update documentation made stale by the change]
     docs --> finalreview[Independent review of resulting code and test diff]
-    finalreview --> final[Whole suite and mapped regression evidence verified]
+    finalreview --> final[Whole suite and deterministic checks verified]
     final --> commit[Commit through normal hooks on Story branch]
     commit --> follow[Correct the matrix from the committed code]
     follow --> done([Task built; driver closes Task])
@@ -159,7 +115,7 @@ nor the git remote:
 | `-mobile`, `-extension` | `test` (they ship to app and browser stores, never to AWS) |
 | `-assets`, `-docs`, the control repository | none |
 
-`build:delivery-entry-points` runs after the workspace, before the regression scope and Red. It
+`build:delivery-entry-points` runs after the workspace, before the execution policy and Red. It
 reads the declared tasks with `task --list-all --json` (`scripts/portfolio/declaredtasks.py`, the one
 Taskfile reader) and records `deliveryEntryPoints`. Each missing entry point becomes the Task's own
 work: a CDK `deploy` of a service, infra or library repository goes to `cdk-stack-author`, a
@@ -176,24 +132,18 @@ within the build correction allowance. It is never a hold and never a carried fi
 
 ## Execution policy and evidence reuse
 
-The regression scope is assessed and reviewed once per Story: the first Task of a Story worktree
-has it assessed for every component the Story's Tasks change, and once validated it is kept in
-the Story worktree's git directory with the identity of its sources and contracts. A later Task
-whose sources have the same identity records that scope and its review with no assessor or
-reviewer session and validates it against itself; only its final mapping, of its own changed
-components, is written by the assessor (`orchestrator/flows/build_reviews.py`).
-
-Once the regression scope is accepted, the regression-impact-assessor writes the Task's execution
-policy, whose contract is `build-execution-policy.schema.json`. It is the build's one planning
-session for the Task, not a reviewer of every stage. The build checks the policy, corrects it
-within the build correction allowance, and records the identity of the regression scope and
-requirements it was written for.
+Before the baseline, the build-execution-policy-author writes the Task's execution policy, whose
+contract is `build-execution-policy.schema.json`, from the Task's requirements, spec, design,
+recorded surfaces and test strategy and the repository's own instructions. It is the build's one
+planning session for the Task, not a reviewer of every stage. The build checks the policy, corrects
+it within the build correction allowance, and records the identity of the requirements it was
+written for (`orchestrator/flows/build_policy.py`).
 
 The build follows the policy only while that identity still matches. Without an accepted,
-current policy every stage runs, so an older journal, a refused policy or a changed scope never
-skips a check. The policy may omit test work, the shared-capability review, refactoring and the
-documentation audit with an applicability reason; the code review, the final review, the final
-suite and the regression gate always run. The code review and the final review start
+current policy every stage runs, so an older journal, a refused policy or changed requirements
+never skip a check. The policy may omit test work, the shared-capability review, refactoring and the
+documentation audit with an applicability reason; the code review, the final review and the
+final suite always run. The code review and the final review start
 `code-correctness-reviewer` only when a deterministic check fails or cannot decide
 (`orchestrator/flows/build_gate.py`): the whole suite exits 0 on the current tree, the Task's
 tests were written in this build, and the deterministic checks exit 0. The final suite runs
@@ -276,9 +226,8 @@ within the build correction allowance. When the allowance is spent the Task
 is held and not committed, as for a failing suite. A failing deterministic check is never carried
 as a tooling or contract review finding; only findings whose correction lies outside the build
 are carried. Checks that passed on a content tree, with its SSM check, are recorded and reused while the
-tree, the environment and the delivery entry points are unchanged. The
-acceptance criteria's tests are proved by the regression verification, a script, before the
-commit; `acceptance-criteria-coverage-assessor` judges only a failing suite. The test writers
+tree, the environment and the delivery entry points are unchanged.
+`acceptance-criteria-coverage-assessor` judges only a failing suite. The test writers
 review the tests of the components the Task changes (the policy's `affectedComponents`), not the
 whole suite; each acceptance criterion and definition-of-done item the Task cites has a test that
 asserts it, and every test file passes the repository's `task lint`. `build:tests-authored` runs
@@ -295,7 +244,8 @@ unresolved, and the lead then selects again under that decision.
 
 A passing whole-suite result the build executed stands for a later run only when the policy marks
 the suite reusable and the evidence key matches: the work tree's content with its untracked
-files, the requirements, the command, the setup, the runtime and tool configuration, the contract
+files (the Taskfile's install task among them), the requirements, the command, the runtime and tool
+configuration, the contract
 version and the evidence scope. A no-change claim never stands in for that key, and the
 post-prerequisite suite always runs fresh. A final review covers only the content tree it
 approved. Refactoring is satisfied without a new session when the policy omits it or when the
@@ -310,29 +260,7 @@ runs measure what the policy saved.
 Correction work is bounded by the accepted outcomes this dispatch recorded in the Task journal
 (steps finished since the dispatch began, `build_state.count_in_dispatch`), so a dispatch that
 follows a failed one has its full allowance again, with the failing evidence the journal holds. Implementation
-and suite-quality correction have three rounds. Regression correction (`ATW_REGRESSION_CORRECTION_ROUNDS`,
-two by default) counts three kinds of round apart: a scope correction counts from the latest final
-verification that was corrected (or from the start of the build), because the corrections before
-it were spent on the scope that verification judged; a final verification whose only error is changed
-requirement source bytes is a reassessment of the scope; and any other failed final verification,
-an unmapped required layer or a blocking mapping review included, is a correction that writes the
-missing tests and runs the final suite before the evidence is mapped and verified again against
-the approved scope, assessing the scope again first only when source bytes also changed. A
-correction round asks for the gap, not the whole work again: an assessment answering a failed
-scope validation corrects only that validation's errors and its review's blocking findings and
-keeps every other requirement, mapping and run, and a reviewer that reviewed an earlier version of
-the same scope or mapping re-reviews only its previous blocking findings and what changed since.
-A round continues only while it shrinks the problems: when a corrected check fails again with
-checker errors that are not a subset of the earlier failure's, or with no fewer blocking review
-findings, or with exactly the same problems, what it finds is carried at once with the review's
-blocking findings, as when the allowance is spent. A mapping review that did not approve and ran
-under another plugin version than the running one (the version its step records as
-`regressionMappedReviewPlugin`, or none) is stale: the final verification has the existing mapping
-reviewed and verified again under the running plugin, once per running version, and spends no
-allowance; the mapping is made again only as a correction when that review does not approve it.
-Once a regression allowance is spent, what the scope validation or the final verification still
-finds is carried: each error is a `regression-carried` finding for the Task and a carried contract
-finding, and the step completes as a passing one does. Running ancestors count only with their own
+and suite-quality correction have three rounds. Running ancestors count only with their own
 completed outcome or their immediate agent child's accepted result. A correction round continues
 only while it shrinks the failures: a green run of this dispatch that, after a test-repair or
 implementation round, fails on the same failing tests or findings as the previous green run of the
@@ -391,18 +319,6 @@ counts them in its headline, and the dashboard's detail pane for the Task shows 
 journal. The build still ends only with its whole suite passing: a carried contract finding that
 leaves an acceptance criterion unmet names that criterion, so the Task's record states the criterion
 as unmet rather than met.
-
-When the current Task cites a new immutable source absent from its accepted regression plan,
-the build appends regression reassessment, independent review and validation, execution policy,
-baseline and fresh code review; the reassessment's purpose names the omitted paths, and
-validation names each one still omitted, so the correction loop hands the assessor the exact
-paths. Existing source snapshots and journal history remain intact. If the scope still omits those
-current sources once the corrections are spent, the build stops with the missing paths.
-The same check runs before an accepted prerequisite diagnosis is applied, a restarted
-`build:prerequisites-diagnosed` included: a diagnosis judges a suite run whose regression scope
-came from the sources cited then, so when the Task now cites a source that scope did not cover,
-the diagnosis is not applied and the evidence is rebuilt from the current sources. A failure that
-remains is judged and diagnosed again from that evidence.
 
 ## Tests and existing behavior
 
@@ -498,12 +414,12 @@ already selected, or the implementation lead's selection; in Red, before any imp
 selected, the build continues to its own selection. When it leaves nothing this Task can change,
 the finding is recorded and the Task is held at `build:prerequisites-suite`: each later dispatch
 runs the suite again, and an agent judges it only when its result or the Task's inputs changed. A
-failing setup with nothing left to correct does not stop the build: the baseline is measured
+failing install with nothing left to correct does not stop the build: the baseline is measured
 without it.
 
 `build:prerequisites-diagnosed` records each applied diagnosis's inputs fingerprint as
 `prerequisiteFingerprint`: the hash of the phase, what fails (the sorted failing test ids, or the
-failing check's finding keys; the work tree for a failing baseline setup or a runner that names no
+failing check's finding keys; the work tree for a failing baseline install or a runner that names no
 failing test), the Task's content, blockers and specification files, and the settled records it
 waited for, never the judgment's wording. An implementer's edit that leaves the same tests failing
 is the same failure. Each dispatch makes at most `build_rounds()` diagnoses. A failure
@@ -518,9 +434,8 @@ is routed `repository`, not `environment`: it is build work in the Task's worktr
 fingerprint is recorded, `build:repository-setup` has the implementation lead select specialists,
 each corrects only those declarations in a `build:repository-setup-work` step, and
 `build:repository-setup-done` resumes the build. A failure found at the
-baseline then reassesses, reviews and validates the regression scope, so each run's setup installs
-the declared dependencies with its locked install, re-derives the execution policy and reruns the
-baseline; a failure a suite judgment routed reruns and reassesses the suite when the correction
+baseline then reruns the baseline, whose install task installs the declared dependencies; a
+failure a suite judgment routed reruns and reassesses the suite when the correction
 changed the work tree, and is handed to the implementers when it changed no file.
 `build:repository-setup` records the work tree's content before the correction
 (`repositorySetupTree`), which tells whether the correction changed a file. When the content changed, or a journal recorded none, the Task continues as
@@ -532,9 +447,9 @@ or runtime, credentials, network or service availability); fresh readiness evide
 unready is a `prerequisite-carried` finding and the Task is held, with no implementer. When the
 observation names the producer stack another repository has not deployed yet, with that repository
 and the open Story whose deployment creates it (`producer`), the finding names them and the held
-suite names the Story (`awaited`), so the hold also ends when that Story closes. A
-regression setup failure at the baseline on inputs already diagnosed is a `prerequisite-carried`
-finding, and the baseline is measured without it.
+suite names the Story (`awaited`), so the hold also ends when that Story closes. An
+install failure at the baseline on inputs already diagnosed is a `prerequisite-carried` finding,
+and the baseline is measured without it.
 
 A `built` or `published` producer holds the Task only while the producer Task is open: a release
 Task closes only on the proof of what its published version holds ("Releasing a package"). Tests
@@ -576,8 +491,8 @@ Changes stay within the assigned behavior and its prerequisites.
 Taskfile reader of the build). A genuinely unstructured or conflicting declaration receives one configuration
 judgment, whose result is recorded and reused. No test framework command is guessed. Commands
 execute through `Tools.command`; full stdout, stderr and exit status remain in evidence files.
-A zero exit alone does not establish behavioral coverage. The approved regression mapping and
-fresh execution evidence remain required.
+A zero exit alone does not establish behavioral coverage: the Task's own tests assert its
+acceptance criteria, and fresh execution evidence remains required.
 
 ## Prerequisites and shared capabilities
 
@@ -621,36 +536,13 @@ value. Only a matrix read or write that cannot be made fails the step.
 
 The build checkpoints a verified Green state before refactoring. A regressing refactor restores
 that snapshot and verifies the suite again. Before final commit, an independent reviewer inspects
-the resulting code and test diff, the complete suite passes, and the cumulative regression tools
-verify the mapped evidence. A restored or final suite that fails is never rerun as it stands: it is
+the resulting code and test diff, and the complete suite and the deterministic checks pass. A restored or final suite that fails is never rerun as it stands: it is
 judged and routed as Green routes it, to the specialist that owns the failure (a failing lint or hooks
 check goes to `lint-finding-fixer` with no judgment), and the final suite runs again after the
 correction. Only once this dispatch's correction rounds are spent does the
 build stop, and the next dispatch starts again at the implementer with a fresh allowance.
 
-The regression gate holds a Task to its own requirements (origin task) in full and to existing
-requirements only as far as the pipeline itself proved them. A requirement's effective origin
-is derived from the Task's contract (`citations.json`: the bead's requirement ids, spec paths,
-acceptance criteria and Definition of Done): one whose id or sourceRef holds a requirement id, or
-that names the Task's own spec with an AC-n or DOD-n id the bead lists as its own, is task whatever
-the plan says. The Tasks of a Story share one spec, so naming it alone, or citing another Task's
-criterion, or naming it after another PRD's or Epic's slug, is no citation. A missing origin is
-derived and is no error, neither origin nor discovery's free-text evidence is part of the approved
-scope, and every Task-origin requirement
-is run and coverage-checked as impacted whatever the plan marks. A coverage obligation (a mapping
-for every required layer) exists only for a requirement that binds the Task: its own, or an
-impacted one holding a proven test. An existing requirement binds the
-Task only through the tests the regression ledger (the repository's
-`.agent-workforce/regression.json`, written only by a verification that passed) records as proven
-for it: its `proven` list, and each mapped test its execution records as passing, which also reads
-a ledger written before that list existed. A proven test renamed or replaced keeps its
-`replacements` entry, and its new tests are proven in its place; a superseded requirement binds no
-longer. Every proven test must pass. Every other existing requirement (legacy behaviour, or another
-Epic's unbuilt work) does not bind the Task: a mapped test of it that does not pass, and a required
-layer of it with no mapping (outcome `absent`), are recorded as `regressionUnmet` (requirement, test
-or layer, and outcome) and as a carried contract finding for the Epic that owns it, and a failing test no requirement maps as `regressionUnmappedFailing`; the build
-continues. A verification that passes writes the ledger with every pair proven before and every
-mapped test that passed in it, so what a Task builds binds every later Task. Repository hooks run normally at commit. When the hooks reject a checkpoint commit (`build:commit` or
+Repository hooks run normally at commit. When the hooks reject a checkpoint commit (`build:commit` or
 `build:refactor-snapshot`), the fixes the hooks made to the paths the commit staged are staged again and the
 step records `commitHookRejection` (the failing hook ids, their trimmed output, the command evidence and
 `autoFixed`). Its correction (`build_hooks.py`) takes the first route that applies:
@@ -719,7 +611,7 @@ that requires both owning flows stops with an actionable pipeline ownership erro
 tooling through a separate main worktree and integrate it before the product checkpoint.
 Preserved tooling dirt is not a failed product checkpoint or evidence of tooling delivery.
 Test reports under `.agent-workforce/reports/` are transient run output, never product: a
-checkpoint leaves them uncommitted, as the regression runner archives and deletes its own.
+checkpoint leaves them uncommitted.
 The rule is public: `build_workspace.classify_tooling_paths` states it once, the checkpoint commits
 by it, and `orchestrator/tooling_paths.py` prints it for a caller outside the plugin (the
 pipeline-contracts skill, "The build's tooling-path rule").
