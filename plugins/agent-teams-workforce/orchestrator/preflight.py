@@ -32,6 +32,7 @@ from orchestrator.core.correction_owner import JOURNALS_FOLDER
 from orchestrator.core.journal_registry import REGISTRY, Registry
 from orchestrator.core.manifest import RUN_MANIFEST_FILE, read_manifest
 from orchestrator.flows import prd_to_spec  # ruff: ignore[unused-import] - Importing the elaboration flows fills REGISTRY.
+from orchestrator.flows.build_state import RETIRED_REGRESSION
 from orchestrator.flows.elaboration_correction import step_registry
 
 # isort: split
@@ -121,13 +122,17 @@ class ElaborationCode:
 
 @dataclass(frozen=True, slots=True)
 class LaneCode:
-    """What the plugin knows of the build or the deploy steps: their kinds and the plugin's agents."""
+    """What the plugin knows of the build or the deploy steps: their kinds, the plugin's agents and the retired keys.
+
+    A retired key is one no flow plans any more; a run drops its steps not done (``journal_run.drop_removed``).
+    """
 
     definition: pipeline_steps.PipelineDefinition
     agents: frozenset[str]
+    retired: frozenset[str] = frozenset()
 
     def known(self, step: Step) -> bool:
-        """Tell whether the step's script key is a kind of the pipeline, or its agent one of the plugin's.
+        """Tell whether the step's script key is a kind of the pipeline or retired, or its agent one of the plugin's.
 
         Returns:
             True when it is.
@@ -135,7 +140,7 @@ class LaneCode:
         """
         script: str | None = step.get("script")
         if script is not None:
-            return script in self.definition.kinds
+            return script in self.definition.kinds or script in self.retired
         agent: str | None = step.get("agent")
         return agent is not None and agent in self.agents
 
@@ -176,7 +181,7 @@ def _codes() -> dict[Pipeline, step_journal.StepCode]:
     agents: frozenset[str] = frozenset(path.stem for path in AGENTS_DIRECTORY.glob("*.md"))
     return {
         PIPELINE_ELABORATION: ElaborationCode(REGISTRY),
-        PIPELINE_BUILD: LaneCode(pipeline_steps.definition(PIPELINE_BUILD), agents),
+        PIPELINE_BUILD: LaneCode(pipeline_steps.definition(PIPELINE_BUILD), agents, frozenset(RETIRED_REGRESSION)),
         PIPELINE_DEPLOY: LaneCode(pipeline_steps.definition(PIPELINE_DEPLOY), agents),
     }
 

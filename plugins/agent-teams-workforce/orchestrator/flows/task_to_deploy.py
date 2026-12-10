@@ -19,7 +19,7 @@ from orchestrator.core.agents import AgentRunner
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.io import JsonValue, json_object, write_json
 from orchestrator.core.journal_registry import Registry
-from orchestrator.core.journal_run import JournalRunner, require_handled
+from orchestrator.core.journal_run import JournalRunner, drop_removed, require_handled
 from orchestrator.core.journal_steps import (
     Completion,
     NewStep,
@@ -2278,6 +2278,8 @@ def run(context: RunContext) -> dict[str, JsonValue]:
     tools: Tools = Tools(context.work / "build-evidence")
     pipeline_steps.open_journal(path.parent, BeadId(context.bead), BEAD_TYPE_TASK)
     runner: JournalRunner = JournalRunner(path, agents, tools, _registry())
+    if drop_removed(step_journal.read_journal(path), runner.registry):
+        step_journal.update_journal(path, lambda journal: drop_removed(journal, runner.registry))
     require_handled(step_journal.read_journal(path), runner.registry)
     lock: build_tree.WorktreeLock = build_tree.WorktreeLock()
     while True:
