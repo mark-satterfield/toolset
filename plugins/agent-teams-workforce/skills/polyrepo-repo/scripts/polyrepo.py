@@ -66,7 +66,8 @@ every repository, so it commits on `main` whatever the repository's recorded tie
 (`agents-sync`, `hooks-sync`, `checks-sync`, `gitnexus-sync`, `tooling-sync`) commit on `main` and
 push; a repository whose primary tree is on the integration branch (`product_branch_policy`) takes the
 sync on `main` in a temporary worktree outside the repository and on that branch in the primary tree,
-only the synced paths, each pushed directly (branch_landing.py).
+only the synced paths, each pushed directly (branch_landing.py). `rename` lands the renamed
+repository's `.beads/config.yaml` the same way.
 
 Every command takes --json (one JSON object on stdout) and --no-cache (ignore the fetch and
 GitHub-listing freshness window). Exit status: 0 success, 1 findings remain (reconcile, a
@@ -83,6 +84,7 @@ import datetime as dt
 import fnmatch
 import functools
 import hashlib
+import itertools
 import json
 import operator
 import os
@@ -5162,6 +5164,11 @@ class _BeadsTarget:
 BEADS_CONFIG = ".beads/config.yaml"
 ORPHAN_REMOTE_LINE = re.compile(r"^# (?:sync\.)?remote: ")
 """A comment line `bd` leaves at column 0 holding a remote it replaced."""
+SYNC_REMOTE_LINE = re.compile(r"^(?P<indent>[ \t]+)remote:")
+"""The `remote:` line inside the beads config's `sync:` block."""
+BLOCK_INDENT = re.compile(r"^(?P<indent>[ \t]+)[^ \t#]")
+"""An indented key line of a YAML block, whose indent the block's other keys share."""
+BEADS_REMOTE_SUBJECT = "chore(beads): point the sync remote at the repository"
 
 
 def beads_remote_url(cfg: Config, name: str, origin: str | None) -> str:
@@ -5185,8 +5192,22 @@ def _beads_sync_remote(path: Path) -> str | None:
 
     """
     try:
-        data: object = YAML(typ="safe").load((path / BEADS_CONFIG).read_text())
-    except OSError, YAMLError:
+        text = (path / BEADS_CONFIG).read_text()
+    except OSError:
+        return None
+    return _sync_remote_of(text)
+
+
+def _sync_remote_of(text: str) -> str | None:
+    """Read `sync.remote` from the text of a beads config.
+
+    Returns:
+        The remote, or None when the key is missing or the text is not YAML.
+
+    """
+    try:
+        data: object = YAML(typ="safe").load(text)
+    except YAMLError:
         return None
     sync = data.get("sync") if isinstance(data, dict) else None
     remote = sync.get("remote") if isinstance(sync, dict) else None
@@ -5226,12 +5247,22 @@ def _orphan_remote_lines(path: Path, want: str) -> list[str]:
 
     """
     try:
-        lines = (path / BEADS_CONFIG).read_text().splitlines()
+        text = (path / BEADS_CONFIG).read_text()
     except OSError:
         return []
+    return _orphan_lines_of(text, want)
+
+
+def _orphan_lines_of(text: str, want: str) -> list[str]:
+    """Return the orphan remote comment lines of a beads config's text that name another repository.
+
+    Returns:
+        The lines, without their line ends.
+
+    """
     return [
         ln
-        for ln in lines
+        for ln in text.splitlines()
         if ORPHAN_REMOTE_LINE.match(ln) and not same_github_repo(ln.split(":", 1)[1].strip().strip('"'), want)
     ]
 
@@ -5295,27 +5326,147 @@ def repoint_beads_remote(path: Path, want: str) -> list[str]:
     return steps
 
 
-def _push_beads_config(cfg: Config, name: str, path: Path, head: str | None) -> list[str]:
-    """Commit a changed beads config on the default branch, and push it with any commit `bd` made since `head`.
+def _beads_config_with_remote(text: str, want: str) -> str:
+    """Return a beads config's text with `sync.remote` naming `want` and no orphan remote comment lines.
+
+    The orphan lines go only when one of them names another repository, as `repoint_beads_remote`
+    drops them; a `sync.remote` that already names `want` is left as written.
 
     Returns:
-        One line per step taken.
+        The new text; the same text when nothing needs to change.
 
     """
-    b = cfg.default_branch
-    if git_out(path, "symbolic-ref", "--short", "-q", "HEAD") != b:
-        return [f"{BEADS_CONFIG} NOT committed: {name} is not on {b}"]
-    must(git(path, "add", "-f", "--", BEADS_CONFIG))
-    steps: list[str] = []
-    if git(path, "diff", "--cached", "--quiet", "--", BEADS_CONFIG).returncode != 0:
-        msg = f"chore(beads): point the sync remote at {name}"
-        must(git(path, "commit", "-m", msg, "--", BEADS_CONFIG, timeout=300))
-        steps.append(f"committed {BEADS_CONFIG}")
-    if git_out(path, "rev-parse", "HEAD") != head:
-        must(git(path, "pull", "--rebase", "--autostash", "--quiet", timeout=120))
-        must(git(path, "push", "origin", b, timeout=120))
-        steps.append(f"pushed {b}")
-    return steps
+    lines = text.splitlines(keepends=True)
+    if _orphan_lines_of(text, want):
+        lines = [ln for ln in lines if not ORPHAN_REMOTE_LINE.match(ln)]
+    kept = "".join(lines)
+    return kept if _sync_remote_of(kept) == want else "".join(_with_remote_line(lines, want))
+
+
+def _in_yaml_block(line: str) -> bool:
+    """Say whether a line, without its line end, still belongs to the top-level key above it.
+
+    Returns:
+        True for a blank, indented or comment line.
+
+    """
+    return not line or line[0] in " \t#"
+
+
+def _with_remote_line(lines: list[str], want: str) -> list[str]:
+    """Set the `remote:` line of the top-level `sync:` block to `want`, adding the line or the block.
+
+    Returns:
+        The config's lines, with their line ends.
+
+    """
+    stripped = [ln.rstrip() for ln in lines]
+    remote_line = f'remote: "{want}"\n'
+    if "sync:" not in stripped:
+        tail = "" if not lines or lines[-1].endswith("\n") else "\n"
+        return [*lines, f"{tail}sync:\n    {remote_line}"]
+    start = stripped.index("sync:") + 1
+    block = list(itertools.takewhile(_in_yaml_block, stripped[start:]))
+    indent = next((m["indent"] for m in map(BLOCK_INDENT.match, block) if m), "    ")
+    found = next((start + i for i, ln in enumerate(block) if SYNC_REMOTE_LINE.match(ln)), None)
+    if found is None:
+        return [*lines[:start], f"{indent}{remote_line}", *lines[start:]]
+    return [*lines[:found], f"{indent}{remote_line}", *lines[found + 1 :]]
+
+
+def _beads_remote_tree(want: str, primary: Path) -> TreeFn:
+    """Make the sync tree function that lands a beads config whose `sync.remote` names `want`.
+
+    In each tree the config is brought to `want` by `_beads_config_with_remote` and committed; a
+    tree whose config is already that text and committed is current. A tree with no beads config
+    needs nothing. `primary` is the primary tree, whose hooks a commit in a linked worktree runs.
+
+    Returns:
+        The tree function `_land_sync` runs on each branch.
+
+    """
+
+    def tree_fn(tree: Path, _branch: str, write: bool) -> dict[str, object]:
+        f = tree / BEADS_CONFIG
+        if not f.is_file():
+            return {"state": "current"}
+        cur = f.read_text()
+        target = _beads_config_with_remote(cur, want)
+        res: dict[str, object] = {"state": _beads_config_state(tree, cur, target), "paths": [BEADS_CONFIG]}
+        if _sync_remote_of(target) != want:
+            return {**res, "status": "failed", "detail": f"{BEADS_CONFIG}: sync.remote cannot be set to {want}"}
+        if res["state"] == "current" or not write:
+            return res
+        return {**res, **_commit_beads_config(tree, target, hooks_config(git, primary, tree))}
+
+    return tree_fn
+
+
+def _beads_config_state(tree: Path, cur: str, target: str) -> str:
+    """Classify a tree's beads config against the text it should have, on disk and committed.
+
+    Returns:
+        `current` when the file and its committed copy are both the target, else `beads-remote-stale`.
+
+    """
+    committed = git_out(tree, "show", f"HEAD:{BEADS_CONFIG}")
+    in_place = cur == target and committed == target.strip()
+    return "current" if in_place else "beads-remote-stale"
+
+
+def _commit_beads_config(tree: Path, target: str, git_config: Sequence[str]) -> dict[str, object]:
+    """Write the beads config's target text in a tree and commit it on the branch checked out there.
+
+    Returns:
+        Nothing when it committed, else the failed status and its detail.
+
+    """
+    (tree / BEADS_CONFIG).write_text(target)
+    try:
+        _commit_paths(tree, [BEADS_CONFIG], BEADS_REMOTE_SUBJECT, force=True, git_config=git_config)
+    except GitFailedError as exc:
+        git(tree, "reset", "-q", "--", BEADS_CONFIG)
+        return {"status": "failed", "detail": str(exc)}
+    return {}
+
+
+def _land_beads_remote(cfg: Config, r: LocalRepo, run_mode: RunMode, want: str) -> dict[str, object]:
+    """Land, or plan, a repo's beads config with `sync.remote` naming `want`, as the syncs land theirs.
+
+    `.beads/config.yaml` is tier 2: a primary tree on the default branch takes it there; one on the
+    integration branch takes it on the default branch in a separate worktree and on the integration
+    branch in the primary tree (`_land_sync`).
+
+    Returns:
+        {repo, state, ...}; in two-branch mode with `branches`.
+
+    """
+    return _land_sync(cfg, r, run_mode, _beads_remote_tree(want, r.path))
+
+
+def _beads_landing_line(result: Mapping[str, object], *, write: bool) -> str:
+    """Say in one line what landing the beads config did, or would do, on each branch.
+
+    Returns:
+        `.beads/config.yaml <landed|NOT landed|plan>: <branch>: <outcome>; ...`.
+
+    """
+    branches = result.get("branches")
+    outs = branches if isinstance(branches, dict) else {"primary tree": result}
+    parts = [f"{branch}: {_landing_outcome(out)}" for branch, out in outs.items() if isinstance(out, dict)]
+    verdict = ("landed" if landed(result, write=True) else "NOT landed") if write else "plan"
+    return f"{BEADS_CONFIG} {verdict}: {'; '.join(parts)}"
+
+
+def _landing_outcome(out: Mapping[str, object]) -> str:
+    """Name a branch's landing outcome: its action, status, commit and detail, else its state.
+
+    Returns:
+        The outcome, comma-separated.
+
+    """
+    words = [str(out[key]) for key in ("action", "status", "commit", "detail") if out.get(key)]
+    return ", ".join(words) or str(out.get("state"))
 
 
 def _beads_files(t: _BeadsTarget, *, shared: bool) -> None:
@@ -6016,7 +6167,7 @@ def rename(
     """
     plan = _rename_plan(st, old, new, extra_fields)
     if dry_run:
-        return plan.steps
+        return [*plan.steps, *_beads_rename_plan(st.cfg, plan)]
     done: list[str] = []
     try:
         _rename_moves(st.cfg, new, plan, done)
@@ -6026,6 +6177,19 @@ def rename(
         raise GitFailedError(msg) from exc
     _rename_record(st, old, new, plan, done)
     return done
+
+
+def _beads_rename_plan(cfg: Config, plan: _RenamePlan) -> list[str]:
+    """Plan landing the renamed repo's beads config, on the branches its primary tree calls for.
+
+    Returns:
+        One line naming each branch's planned action; nothing when the clone has no beads config.
+
+    """
+    if plan.r is None or not (plan.r.path / BEADS_CONFIG).is_file():
+        return []
+    planned = _land_beads_remote(cfg, plan.r, "dry-run", f"git+{plan.url}")
+    return [_beads_landing_line(planned, write=False)]
 
 
 @dataclasses.dataclass
@@ -6143,7 +6307,8 @@ def _rename_local_steps(cfg: Config, r: LocalRepo, new: str, url: str, steps: li
         steps.append(f"point origin at {url}")
     if (r.path / BEADS_CONFIG).is_file():
         steps.append(
-            f"beads: point the sync remote and the Dolt remote origin at git+{url}; commit and push {BEADS_CONFIG}",
+            f"beads: point the sync remote and the Dolt remote origin at git+{url}; land {BEADS_CONFIG} "
+            "as the syncs land theirs",
         )
     return new_path
 
@@ -6198,9 +6363,10 @@ def _rename_moves(cfg: Config, new: str, plan: _RenamePlan, done: list[str]) -> 
         done.append(f"origin set to {plan.url}")
         must(git(new_path, "worktree", "repair"))
         if (new_path / BEADS_CONFIG).is_file():
-            head = git_out(new_path, "rev-parse", "HEAD")
-            done.extend(repoint_beads_remote(new_path, f"git+{plan.url}"))
-            done.extend(_push_beads_config(cfg, new, new_path, head))
+            want = f"git+{plan.url}"
+            done.extend(repoint_beads_remote(new_path, want))
+            moved = dataclasses.replace(r, name=new, path=new_path, origin_url=plan.url)
+            done.append(_beads_landing_line(_land_beads_remote(cfg, moved, "write", want), write=True))
 
 
 def _rename_record(st: State, old: str, new: str, plan: _RenamePlan, done: list[str]) -> None:
@@ -8858,8 +9024,12 @@ SYNC_SUBJECTS = (
     CHECKS_HOOK_SUBJECT,
     TOOLING_SYNC_SUBJECT,
     GITNEXUS_SYNC_SUBJECT,
+    BEADS_REMOTE_SUBJECT,
 )
-"""The subjects of the commits the five syncs make: an integration branch ahead of origin only by these is pushed."""
+"""The subjects of the commits the syncs and a rename's beads config make.
+
+An integration branch ahead of origin only by these is pushed.
+"""
 
 
 def _tooling_spec(cfg: Config) -> ToolingSpec | None:
