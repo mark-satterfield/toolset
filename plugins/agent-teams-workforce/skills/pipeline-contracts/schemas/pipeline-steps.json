@@ -5,9 +5,6 @@
       "plan": [
         "build:workspace",
         "build:integrate",
-        "build:regression-assess",
-        "build:regression-review",
-        "build:regression-validate",
         "build:execution-policy",
         "build:baseline",
         "build:select-implementers",
@@ -17,9 +14,6 @@
         "build:refactor-check",
         "build:docs-audit",
         "build:final-suite",
-        "build:regression-map",
-        "build:regression-map-review",
-        "build:regression-verify",
         "build:commit"
       ],
       "inner": {},
@@ -54,7 +48,7 @@
         "build:repository-setup": {"description": "Select the specialists that correct the repository's declarations", "purpose": "A setup failure caused by the Task repository's own declarations is build work in its worktree, not an environment failure", "runBy": "task-to-deploy", "params": ["again"], "reads": ["worktree", "prerequisiteDiagnosis"], "records": [{"name": "repositorySetupSelection", "kind": "file", "holds": "The implementation lead's accepted selection of the specialists that correct the declarations"}, {"name": "repositorySetupTree", "kind": "value", "holds": "The git tree id of the work tree's content before the correction; build:repository-setup-done compares it to tell whether the correction changed a file"}], "adds": [{"kinds": ["build:repository-setup-plan"], "when": "after the selection is accepted"}]},
         "build:repository-setup-plan": {"description": "Plan the selected declaration corrections", "purpose": "One correction per selected specialist, then the build resumes", "runBy": "task-to-deploy", "params": ["again"], "optionalParams": ["reselected"], "reads": ["repositorySetupSelection"], "records": [{"name": "repositorySetupSelection", "kind": "file", "holds": "The implementation lead's accepted reselection, asked for at least one specialist"}], "adds": [{"kinds": ["build:repository-setup-work", "build:repository-setup-done"], "when": "one correction step per selected specialist, followed by the step that resumes the build"}, {"kinds": ["build:repository-setup-plan"], "when": "the selection is empty: the implementation lead is asked once more, for at least one specialist (reselected); a second empty selection records a roster-finding and holds the Task until an agent definition, its inputs or its worktree changes, no failure"}]},
         "build:repository-setup-work": {"description": "Correct the repository declarations with {implementer}", "purpose": "Declare the packages the runs need and resolve dependency conflicts properly, changing nothing else", "runBy": "task-to-deploy", "params": ["implementer"], "reads": ["worktree", "prerequisiteDiagnosis", "repositorySetupSelection"], "records": [{"name": "repositorySetupWork", "kind": "file", "holds": "The accepted correction report under build-implementation.schema.json"}, {"name": "changedFiles", "kind": "value", "holds": "The accepted changedFiles field of build-implementation.schema.json"}], "adds": []},
-        "build:repository-setup-done": {"description": "Resume the build on the corrected declarations", "purpose": "Reassess the regression setup for the declared dependencies, or rerun the judged suite", "runBy": "task-to-deploy", "params": ["again"], "reads": ["worktree", "repositorySetupWork", "changedFiles", "repositorySetupTree"], "records": [{"name": "prerequisiteHandoff", "kind": "value", "holds": "The inputs fingerprint whose failure went to the implementers because its diagnosis changed nothing"}], "adds": [{"kinds": ["build:regression-reassess", "build:regression-review", "build:regression-validate", "build:execution-policy", "build:baseline"], "when": "the setup failed at the baseline: the scope is reassessed so each run's setup installs the declared dependencies, its policy re-derived and the baseline rerun"}, {"kinds": ["build:prerequisites-suite"], "when": "a suite judgment routed the failure and the work tree differs from repositorySetupTree: the suite is rerun beside the round and reassessed"}, {"kinds": ["build:plan-code", "build:implementation-recheck", "build:cds-audit", "build:final-review", "build:final-suite", "build:release-checks"], "when": "the diagnosis answers a report, and the work tree differs from repositorySetupTree or a journal recorded none: the implementers continue, or the suite runs and the changed tree is reviewed, by the code review and then by the review that reported it; the final review follows a refactoring's report, and it and then the final suite follow the report build:final-suite takes; build:release-checks runs again after the report it takes"}, {"kinds": ["build:code-reviewed", "build:audit-reviewed", "build:final-review-checked", "build:refactor-check", "build:final-suite", "build:release-checks"], "when": "the diagnosis answers any report but the implementers', and the work tree is the one repositorySetupTree names: a finding is recorded, the inputs fingerprint is recorded as prerequisiteHandoff and the step that takes the report goes on"}, {"kinds": ["build:plan-code"], "when": "the diagnosis answers a failure or the implementers' report, and the work tree is the one repositorySetupTree names: the correction changed no file: a finding is recorded, the inputs fingerprint is recorded as prerequisiteHandoff and the failure goes once to the implementers, without rerunning the suite"}]},
+        "build:repository-setup-done": {"description": "Resume the build on the corrected declarations", "purpose": "Rerun the baseline's install for the declared dependencies, or rerun the judged suite", "runBy": "task-to-deploy", "params": ["again"], "reads": ["worktree", "repositorySetupWork", "changedFiles", "repositorySetupTree"], "records": [{"name": "prerequisiteHandoff", "kind": "value", "holds": "The inputs fingerprint whose failure went to the implementers because its diagnosis changed nothing"}], "adds": [{"kinds": ["build:baseline"], "when": "the install failed at the baseline: the baseline runs again, so the repository's install task installs the declared dependencies"}, {"kinds": ["build:prerequisites-suite"], "when": "a suite judgment routed the failure and the work tree differs from repositorySetupTree: the suite is rerun beside the round and reassessed"}, {"kinds": ["build:plan-code", "build:implementation-recheck", "build:cds-audit", "build:final-review", "build:final-suite", "build:release-checks"], "when": "the diagnosis answers a report, and the work tree differs from repositorySetupTree or a journal recorded none: the implementers continue, or the suite runs and the changed tree is reviewed, by the code review and then by the review that reported it; the final review follows a refactoring's report, and it and then the final suite follow the report build:final-suite takes; build:release-checks runs again after the report it takes"}, {"kinds": ["build:code-reviewed", "build:audit-reviewed", "build:final-review-checked", "build:refactor-check", "build:final-suite", "build:release-checks"], "when": "the diagnosis answers any report but the implementers', and the work tree is the one repositorySetupTree names: a finding is recorded, the inputs fingerprint is recorded as prerequisiteHandoff and the step that takes the report goes on"}, {"kinds": ["build:plan-code"], "when": "the diagnosis answers a failure or the implementers' report, and the work tree is the one repositorySetupTree names: the correction changed no file: a finding is recorded, the inputs fingerprint is recorded as prerequisiteHandoff and the failure goes once to the implementers, without rerunning the suite"}]},
         "build:suite-reviewed": {"description": "Route the suite quality judgment", "purpose": "Distinguish test repair, product implementation and environment failure; when the judgment's groups name failures this Task owns, those are corrected first (test repair before implementation) and an upstream or environment group is diagnosed only once they pass", "runBy": "task-to-deploy", "reads": ["suiteReview"], "records": [{"name": "prerequisiteHandoff", "kind": "value", "holds": "The inputs fingerprint whose failure went to the implementers because its diagnosis changed nothing"}, {"name": "suiteCorrection", "kind": "value", "holds": "The suite judgment whose test defects went to the test writers, with failingIds: the failing test ids at that round"}], "adds": [{"kinds": ["build:prerequisites-suite"], "when": "a test repair round of this dispatch left as many failing tests as before it, or more: a rounds-without-progress finding names them and the Task is held until its inputs change, no failure"}, {"kinds": ["build:integrate", "build:prerequisites-suite"], "when": "the failure would be diagnosed and the Task lacks work it depends on: that work is brought in and the suite runs fresh, with no diagnosis"}, {"kinds": ["build:plan-tests"], "when": "the judgment identifies test repair, below the correction bound: the writers repair exactly the test defects it names (correction suiteReview); at the bound the step fails with correction rounds spent and the failing test ids"}, {"kinds": ["build:plan-code"], "when": "the judgment identifies product implementation and implementers have already been selected"}, {"kinds": ["build:prerequisites-diagnosed"], "when": "a bounded current-Task environment diagnosis is accepted"}, {"kinds": ["build:plan-code"], "when": "the failure is on inputs already diagnosed, in any dispatch: it goes once to the implementers when its diagnosis left them something to change; otherwise the Task is held at build:prerequisites-suite, no failure"}]},
         "build:code-reviewed": {"description": "Apply the independent code review", "purpose": "Consider architecture, quality and best practices even when tests pass; a finding never stops the build; a re-review that leaves as many required findings for this Task's specialists as the review before it, or more, ends the correction rounds and its findings are carried", "runBy": "task-to-deploy", "reads": ["codeReview", "codeReviewOpen"], "records": [{"name": "codeReviewOpen", "kind": "value", "holds": "How many required findings the review left for this Task's test, documentation and implementation specialists"}, {"name": "greenRun", "kind": "value", "holds": "The factual suite result: command, exitCode, tail, failing, summary and evidence"}, {"name": "implementationSelection", "kind": "file", "holds": "The accepted implementationSelection evidence"}, {"name": "codeReviewTree", "kind": "value", "holds": "The git tree id of the work tree's content the accepted code review judged"}, {"name": "carriedFindings", "kind": "value", "holds": "The review findings carried instead of corrected: those owned by the contract or the tooling, and those still open when their correction allowance is spent, each with its review, owner, severity, detail and reason"}, {"name": "reviewDocumentationCorrection", "kind": "value", "holds": "The code review whose findings owned by documentation were handed to the documentation writers"}, {"name": "documentationSelection", "kind": "file", "holds": "The documentation lead's accepted selection for the code review's findings owned by documentation"}], "adds": [{"kinds": ["build:prerequisites-diagnosed"], "when": "the review has a blocking contract finding that names no exact wrong text, and no diagnosis saw that report on the Task's current inputs: it is diagnosed first, also when the suite passes. When its diagnosis says work is missing that could not be recorded, the Task is held here until an input changes, with no failure"}, {"kinds": ["build:docs-write", "build:select-implementers"], "when": "findings owned by documentation remain within the correction allowance (after any test correction): the documentation writers correct them, then the code is reviewed again"}, {"kinds": ["build:plan-code"], "when": "the suite fails or implementation findings require work, after specialist selection; a passing result with no implementation finding records Green without code work, with any contract or tooling findings carried"}]},
         "build:plan-code": {"description": "Plan the selected implementers", "purpose": "Develop missing behavior and warranted improvements; failedCheck, the failing deterministic check the selection was made for, is handed to each implementer", "runBy": "task-to-deploy", "optionalParams": ["failedCheck"], "reads": ["implementationSelection", "implementers"], "records": [{"name": "implementers", "kind": "value", "holds": "The accepted implementers evidence"}, {"name": "emptySelectionReselected", "kind": "value", "holds": "The failing suite an empty selection left uncorrected, handed to the implementation lead"}, {"name": "implementationSelection", "kind": "file", "holds": "The implementation lead's accepted selection"}], "adds": [{"kinds": ["build:implement", "build:green-check"], "when": "one step per selected implementer, followed by the whole-suite check"}, {"kinds": ["build:implementation-recheck"], "when": "an empty selection was made before an observable repository change and that digest was not reassessed"}, {"kinds": ["build:plan-code"], "when": "the suite fails after an empty selection: the implementation lead selects again, for at least one specialist; when that selection is empty too, a roster-finding is recorded and the Task is held until an agent definition, its inputs or its worktree changes, no failure"}]},
@@ -143,77 +137,26 @@
           ],
           "adds": []
         },
-        "build:regression-assess": {
-          "description": "Find the existing requirements the code this Task edits already meets",
-          "purpose": "Earlier requirements stay covered: the tests are written and run against the cumulative scope, not only this Task",
-          "runBy": "task-to-deploy",
-          "reads": ["worktree", "design", "provisioning"],
-          "records": [
-            {"name": "regressionPrevious", "kind": "file", "holds": "the requirements and mappings recorded before this Task"},
-            {"name": "requiredSources", "kind": "file", "holds": "regression.py prepare's record of the Task's sources (its PRD, spec, criteria, TRD and data model files) that the scope must list in sourceFiles; the review step adds each one omitted"},
-            {"name": "regressionPlan", "kind": "file", "holds": "the impact scope the regression-impact-assessor wrote for every component the Task's Story changes, or the Story's validated scope a previous Task of the Story kept, when it was assessed from sources of the same identity"},
-            {"name": "regressionScopeIdentity", "kind": "value", "holds": "the identity of the sources the scope is assessed from: their paths and content, and the scope's contracts"},
-            {"name": "regressionPlanReview", "kind": "file", "holds": "the review of the Story's kept scope, recorded with it when the scope is reused; absent otherwise"},
-            {"name": "regressionScopeFrom", "kind": "value", "holds": "the Task step whose validated scope this Task reuses; absent when the scope was assessed here"}
-          ],
-          "adds": []
-        },
-        "build:regression-review": {
-          "description": "Review the regression scope against the requirement sources",
-          "purpose": "The scope is approved by a reviewer that did not write it; a scope it reviewed before in an earlier version is re-reviewed only against the previous review's blocking findings and what changed since",
-          "runBy": "task-to-deploy",
-          "reads": ["worktree", "regressionPrevious", "regressionPlan", "regressionPlanReview", "requiredSources"],
-          "records": [
-            {"name": "requiredSourcesAdded", "kind": "value", "holds": "Each required source the assessed scope omitted, which this step added to its sourceFiles before the review; absent when none was omitted"},
-            {"name": "regressionPlanReview", "kind": "file", "holds": "the regression-coverage-reviewer's review of the scope"}
-          ],
-          "adds": []
-        },
-        "build:regression-reassess": {
-          "description": "Correct the regression scope from its review",
-          "purpose": "The reviewer named findings in the scope, and the assessor that wrote it corrects them: answering a failed scope validation, it corrects only that validation's errors and its review's blocking findings and keeps every other requirement, mapping and run unchanged",
-          "runBy": "task-to-deploy",
-          "reads": ["worktree", "design", "provisioning", "regressionPrevious", "regressionPlan", "regressionPlanReview", "regressionCorrection"],
-          "records": [
-            {"name": "regressionPrevious", "kind": "file", "holds": "the requirements and mappings recorded before this Task"},
-            {"name": "requiredSources", "kind": "file", "holds": "regression.py prepare's record of the Task's sources (its PRD, spec, criteria, TRD and data model files) that the scope must list in sourceFiles; the review step adds each one omitted"},
-            {"name": "regressionPlan", "kind": "file", "holds": "the corrected impact scope the regression-impact-assessor wrote"}
-          ],
-          "adds": []
-        },
-        "build:regression-validate": {
-          "description": "Validate the reviewed regression scope",
-          "purpose": "The scope is complete and approved before any test is written, and its requirement sources are bound",
-          "runBy": "task-to-deploy",
-          "reads": ["worktree", "regressionPlan", "regressionPlanReview", "requiredSources"],
-          "records": [
-            {"name": "regressionScope", "kind": "file", "holds": "The accepted regressionScope evidence"},
-            {"name": "regressionCorrection", "kind": "file", "holds": "Failed validation evidence when a bounded correction is scheduled"}
-          ],
-          "adds": [
-            {"kinds": ["build:regression-reassess", "build:regression-review", "build:regression-validate"], "when": "the check fails below the configured correction allowance, counting the scope corrections after the latest corrected final verification, and, after an earlier correction in that count, the correction shrank the problems (the checker's errors a subset of the earlier failure's, the review's blocking findings no more, one of them fewer); the failure evidence is recorded and the corrected assessment is independently reviewed and checked again. A check whose problems did not shrink is carried at once with its review's blocking findings, as a spent allowance is"}
-          ]
-        },
         "build:execution-policy": {
           "description": "Write the Task's execution policy",
           "purpose": "Every stage the build runs has a requirement or evidence reason, and every stage it omits an applicability reason",
           "runBy": "task-to-deploy",
           "params": ["problems"],
-          "reads": ["worktree", "regressionPlan", "regressionScope", "policyProblems"],
+          "reads": ["worktree", "design", "provisioning", "policyProblems"],
           "records": [
             {"name": "executionPolicy", "kind": "file", "holds": "The accepted execution policy (build-execution-policy.schema.json)"}
           ],
           "adds": [
-            {"kinds": ["build:execution-policy-checked"], "when": "after the build scope assessor's policy is accepted against its schema"}
+            {"kinds": ["build:execution-policy-checked"], "when": "after the build-execution-policy-author's policy is accepted against its schema"}
           ]
         },
         "build:execution-policy-checked": {
           "description": "Validate the execution policy",
           "purpose": "The build follows only a policy that names every stage once and runs every required stage",
           "runBy": "task-to-deploy",
-          "reads": ["executionPolicy", "regressionPlan", "regressionScope"],
+          "reads": ["executionPolicy"],
           "records": [
-            {"name": "policyIdentity", "kind": "value", "holds": "The digest of the accepted regression scope and requirements the policy was written for"},
+            {"name": "policyIdentity", "kind": "value", "holds": "The digest of the accepted requirements the policy was written for"},
             {"name": "policyProblems", "kind": "value", "holds": "The problems of a refused policy; every stage runs when the correction allowance is spent"}
           ],
           "adds": [
@@ -282,10 +225,10 @@
           ]
         },
         "build:baseline": {
-          "description": "Run the setup the approved regression plan declares for the tree, then resolve the repository's suite command and run the suite before any change",
-          "purpose": "The command the build is judged by is the one the repository declares, it runs on a tree prepared as the reviewed plan states, and the tests failing before the Task are known",
+          "description": "Run the repository's declared install task, then resolve the repository's suite command and run the suite before any change",
+          "purpose": "The command the build is judged by is the one the repository declares, it runs on a tree prepared by the repository's own install task, and the tests failing before the Task are known",
           "runBy": "task-to-deploy",
-          "reads": ["worktree", "regressionScope", "regressionPlan", "executionPolicy"],
+          "reads": ["worktree", "executionPolicy"],
           "records": [
             {"name": "suiteCommand", "kind": "value", "holds": "The whole-suite command string"},
             {"name": "baseline", "kind": "value", "holds": "The factual suite result: command, exitCode, tail, failing, summary and evidence, with its evidenceKey"},
@@ -305,7 +248,7 @@
           "runBy": "task-to-deploy",
           "params": ["testAgent"],
           "optionalParams": ["correction", "lintFindings", "lintEvidence"],
-          "reads": ["worktree", "suiteCommand", "regressionPlan", "testFiles", "design", "provisioning", "suiteReview"],
+          "reads": ["worktree", "suiteCommand", "testFiles", "design", "provisioning", "suiteReview"],
           "records": [
             {"name": "testWork", "kind": "file", "holds": "The accepted report under build-tests.schema.json"},
             {"name": "testFiles", "kind": "value", "holds": "The accepted testFiles field of build-tests.schema.json"},
@@ -402,7 +345,7 @@
           "purpose": "A test that contradicts the contract is changed by the agent that owns the tests, never by an implementer",
           "runBy": "task-to-deploy",
           "params": [],
-          "reads": ["worktree", "suiteCommand", "greenRun", "testFiles", "regressionPlan"],
+          "reads": ["worktree", "suiteCommand", "greenRun", "testFiles"],
           "records": [
             {"name": "testWork", "kind": "file", "holds": "The accepted report under build-tests.schema.json"},
             {"name": "testFiles", "kind": "value", "holds": "The accepted testFiles field of build-tests.schema.json"},
@@ -562,70 +505,6 @@
             {"kinds": ["build:hook-spec", "build:lint-fix", "build:final-suite"], "when": "a deterministic check fails on the passing final suite: findings the implementers reported as forced by the specification go to build:hook-spec, and a failing lint or hooks check to the lint-finding-fixer with no judgment, then the final suite runs again"}
           ]
         },
-        "build:regression-map": {
-          "description": "Map each requirement in scope to the tests and commands that prove it",
-          "purpose": "Every required test layer of the approved scope names concrete tests and a command that runs them",
-          "runBy": "task-to-deploy",
-          "reads": ["worktree", "regressionPlan", "regressionPrevious"],
-          "records": [
-            {"name": "regressionMapped", "kind": "file", "holds": "the final mapping the regression-impact-assessor wrote"}
-          ],
-          "adds": []
-        },
-        "build:regression-map-review": {
-          "description": "Review the regression mapping against the tests as written",
-          "purpose": "The mapping is approved by a reviewer that did not write it; a mapping it reviewed before in an earlier version is re-reviewed only against the previous review's blocking findings and what changed since",
-          "runBy": "task-to-deploy",
-          "reads": ["worktree", "regressionMapped", "regressionMappedReview", "regressionPrevious"],
-          "records": [
-            {"name": "regressionMappedReview", "kind": "file", "holds": "the regression-coverage-reviewer's review of the mapping"},
-            {"name": "regressionMappedReviewPlugin", "kind": "value", "holds": "The version of the plugin the review ran under, from its manifest"}
-          ],
-          "adds": []
-        },
-        "build:regression-remap": {
-          "description": "Correct the regression mapping from its review",
-          "purpose": "The reviewer named findings in the mapping, and the assessor that wrote it corrects them",
-          "runBy": "task-to-deploy",
-          "reads": ["worktree", "regressionPlan", "regressionPrevious", "regressionMapped", "regressionMappedReview"],
-          "records": [
-            {"name": "regressionMapped", "kind": "file", "holds": "the corrected final mapping the regression-impact-assessor wrote"}
-          ],
-          "adds": []
-        },
-        "build:regression-verify": {
-          "description": "Run the mapped regression runs, each after its setup, and record their evidence",
-          "purpose": "The commit carries fresh per-test evidence for every requirement the change can affect",
-          "runBy": "task-to-deploy",
-          "reads": ["worktree", "regressionPlan", "regressionScope", "regressionMapped", "regressionMappedReview", "regressionMappedReviewPlugin", "requiredSources"],
-          "records": [
-            {"name": "regressionEvidence", "kind": "file", "holds": "The accepted regressionEvidence evidence; once the failure's correction allowance is spent, the failed evidence, with each error left carried as a contract finding and recorded as a regression-carried finding"},
-            {"name": "regressionOriginCorrections", "kind": "value", "holds": "On success, each {requirementId, planned, effective} origin regression.py derived or raised from the Task's contract citations, when there is any"},
-            {"name": "regressionUnmet", "kind": "value", "holds": "On success, each {requirementId, layer, outcome absent} required layer with no mapping and each {requirementId, testId, outcome} mapped test that did not pass (outcome failed or not run), of an existing requirement that does not bind this Task (no completed build proved it): unbuilt work of the Epic that owns the requirement, not of this Task"},
-            {"name": "regressionUnmappedFailing", "kind": "value", "holds": "On success, each failing test no requirement maps, which does not bind this Task"},
-            {"name": "carriedFindings", "kind": "value", "holds": "The regressionUnmet and regressionUnmappedFailing gaps, or the errors left once the correction allowance is spent, carried as contract findings, each with its review, owner, severity, detail and reason, so they are reported for their owners"},
-            {"name": "regressionCorrection", "kind": "file", "holds": "Failed verification evidence when a bounded reassessment or correction is scheduled"},
-            {"name": "regressionStaleReview", "kind": "value", "holds": "When a mapping review that did not approve ran under another plugin version than the running one (or recorded none), {reviewed, running, evidence}: the review is judged again under the running plugin, once per running version, with no correction allowance spent"}
-          ],
-          "adds": [
-            {"kinds": ["build:regression-map-review", "build:regression-verify"], "when": "the mapping review did not approve and ran under another plugin version than the running one, or recorded none, the source bytes unchanged and the Task not yet sent back under the running version: the existing mapping is reviewed and verified again under the running plugin, spending no correction allowance; it is mapped again only as a correction when that review does not approve it"},
-            {"kinds": ["build:regression-reassess", "build:regression-review", "build:regression-validate", "build:regression-remap", "build:regression-map-review", "build:regression-verify"], "when": "the requirement source bytes, the build's own changes included, changed since the scope was approved and that is the verification's only error (the mapping review is approved and every required layer is mapped), below the configured allowance of such reassessments: the scope is assessed, reviewed and validated for the current bytes, then mapped, reviewed and verified again"},
-            {"kinds": ["build:regression-tests", "build:final-suite", "build:regression-reassess", "build:regression-review", "build:regression-validate", "build:regression-remap", "build:regression-map-review", "build:regression-verify"], "when": "any other failure while the source bytes also changed, below the configured correction allowance and, after an earlier such correction, with problems that shrank as for build:regression-validate: the tests the review found missing are written and made to pass, the final suite runs, and the scope is assessed for the changed bytes before the evidence is mapped, reviewed and verified again"},
-            {"kinds": ["build:regression-tests", "build:final-suite", "build:regression-remap", "build:regression-map-review", "build:regression-verify"], "when": "any other failure with the source bytes unchanged, a blocking mapping review or an unmapped required layer included, below the configured correction allowance and, after an earlier such correction, with problems that shrank: the tests the review found missing are written and made to pass, the final suite runs, and the evidence is mapped, reviewed and verified again against the approved scope. A failure whose problems did not shrink is carried at once with the mapping review's blocking findings, as a spent allowance is"}
-          ]
-        },
-        "build:regression-tests": {
-          "description": "Write the tests the regression mapping needs",
-          "purpose": "A required layer the mapping review found without a test gets one; the mapping alone cannot write it",
-          "runBy": "task-to-deploy",
-          "reads": ["worktree", "regressionPlan", "regressionMapped", "regressionMappedReview", "regressionCorrection"],
-          "records": [
-            {"name": "testSelection", "kind": "file", "holds": "The test design lead's accepted selection for the regression findings"}
-          ],
-          "adds": [
-            {"kinds": ["build:plan-tests"], "when": "after the selection is accepted"}
-          ]
-        },
         "build:commit": {
           "description": "Commit the Task to the Story's branch",
           "purpose": "The built Task lands on the branch its Story deploys from",
@@ -744,16 +623,16 @@
         },
         "deploy:verify": {
           "description": "Verify that every stack reached a completed status, the worktree is clean, and the deployed runs pass",
-          "purpose": "The deploy counts only when CloudFormation reports every stack created or updated, or `task deploy` exited 0, and the deployed-phase runs the Story's regression ledger owes, its smoke tests against AWS dev, pass; a ledger that owes none is a missing-work correction for the repository",
+          "purpose": "The deploy counts only when CloudFormation reports every stack created or updated, or `task deploy` exited 0, and every deployed-phase run the Story's regression ledger owes passes against AWS dev",
           "runBy": "driver",
           "reads": ["worktree", "assembly", "deployOutput"],
           "records": [
             {"name": "stacks", "kind": "value", "holds": "the status of each stack, a list of { name, status, reason }"},
-            {"name": "deployFailure", "kind": "value", "holds": "{ step, output, stacks, resourceFailures, earlierFixes }, recorded only when the deploy, its verification or its deployed tests failed; step is deployed-tests when a deployed run failed or the regression ledger owes none"},
+            {"name": "deployFailure", "kind": "value", "holds": "{ step, output, stacks, resourceFailures, earlierFixes }, recorded only when the deploy, its verification or its deployed tests failed; step is deployed-tests when a deployed run failed"},
             {"name": "failedHead", "kind": "value", "holds": "the worktree's head commit that failed, recorded with deployFailure"}
           ],
           "adds": [
-            {"kinds": ["deploy:fix", "deploy:synth"], "when": "the deploy, its verification or its deployed tests failed: after the fix the app is synthesized again; when the ledger owes no deployed run, the Story waits at the fix step for the missing-work correction that adds them"}
+            {"kinds": ["deploy:fix", "deploy:synth"], "when": "the deploy, its verification or its deployed tests failed: after the fix the app is synthesized again"}
           ],
           "limit": "A failure is identified by its signature: the step and the sorted logicalId and reason of each failed resource, else its first error. A new signature is progress and its fix runs; a signature a fix of this dispatch already targeted gets one more fix, told that the earlier fix's cause was wrong. Once two fixes of this dispatch targeted the same signature, or this dispatch ran six fixes, the step records the failure and its steps, and the Story is handed back stopped-until-changed, no failure, with a deploy-stopped finding, until the fix step's inputs change"
         },

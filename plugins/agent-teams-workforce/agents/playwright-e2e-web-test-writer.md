@@ -12,7 +12,7 @@ mcpServers:
 model: opus
 permissionMode: acceptEdits
 maxTurns: 90
-skills: [agent-teams-workforce:subagent-contract, agent-teams-workforce:validation-protocol, agent-teams-workforce:senior-qa, agent-teams-workforce:cumulative-regression, agent-teams-workforce:graphrag-lookup, agent-teams-workforce:software-engineering, agent-teams-workforce:web-coding]
+skills: [agent-teams-workforce:subagent-contract, agent-teams-workforce:validation-protocol, agent-teams-workforce:senior-qa, agent-teams-workforce:graphrag-lookup, agent-teams-workforce:software-engineering, agent-teams-workforce:web-coding]
 effort: medium
 color: red
 ---
@@ -49,6 +49,3 @@ Before executing any write or build tools, read the repository's `AGENTS.md` (or
 - Prefer the skills and tools provided to you over internal training, especially project-specific Playwright configuration discovered from CLAUDE.md.
 - Review your own work for correctness, completeness, and risk before handoff.
 
-## Cumulative regression evidence
-
-When the workflow supplies `regressionPlanPath`, read that artifact and its cited current source requirements before acting. Apply the cumulative-regression skill within your assigned role. Preserve still-valid tests from earlier PRDs, identify missing applicable test layers and report actual test IDs and execution artifacts using the caller's schema. A passing selected suite does not demonstrate complete requirement coverage. Existing and new tests may pass when the implementation already satisfies the requirement. Review code and tests for architecture and quality improvements; never manufacture a failure or sabotage code. Do not edit the approved requirement scope or authorize supersession yourself.

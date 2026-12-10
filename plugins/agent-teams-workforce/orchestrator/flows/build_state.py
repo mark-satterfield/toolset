@@ -12,8 +12,6 @@ from driver_surface_types import (
     BUILD_CORRECTION_ENV,
     BUILT_CORRECTION_DEFAULT,
     BUILT_CORRECTION_ENV,
-    REGRESSION_CORRECTION_DEFAULT,
-    REGRESSION_CORRECTION_ENV,
 )
 from step_journal_contract import PIPELINE_BUILD, Step, StepId
 from typeguard import check_type
@@ -27,8 +25,19 @@ from orchestrator.flows.build_workspace import Workspace
 
 PLUGIN: Final = Path(__file__).resolve().parents[2]
 CONTRACTS: Final = PLUGIN / "skills" / "pipeline-contracts" / "schemas"
-ARTIFACT_CONTRACTS: Final = PLUGIN / "skills" / "artifact-handoff" / "schemas"
 REGRESSION: Final = PLUGIN / "scripts" / "portfolio" / "regression.py"
+RETIRED_REGRESSION: Final = (
+    "build:regression-assess",
+    "build:regression-reassess",
+    "build:regression-review",
+    "build:regression-validate",
+    "build:regression-map",
+    "build:regression-remap",
+    "build:regression-map-review",
+    "build:regression-verify",
+    "build:regression-tests",
+)
+"""The regression steps the build no longer plans: regression testing belongs to release, not build."""
 TEST_LEAD: Final = "test-design-lead"
 """The agent that selects the test specialists a correction needs."""
 TEST_SELECTION: Final = "testSelection"
@@ -57,16 +66,6 @@ def build_rounds() -> int:
 
     """
     return _rounds(BUILD_CORRECTION_ENV, BUILD_CORRECTION_DEFAULT)
-
-
-def regression_rounds() -> int:
-    """Read the configured regression correction allowance.
-
-    Returns:
-        A positive round count.
-
-    """
-    return _rounds(REGRESSION_CORRECTION_ENV, REGRESSION_CORRECTION_DEFAULT)
 
 
 def built_rounds() -> int:

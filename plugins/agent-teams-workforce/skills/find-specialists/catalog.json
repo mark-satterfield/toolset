@@ -8,7 +8,6 @@
         "agent-teams-workforce:subagent-contract",
         "agent-teams-workforce:validation-protocol",
         "agent-teams-workforce:senior-qa",
-        "agent-teams-workforce:cumulative-regression",
         "agent-teams-workforce:graphrag-lookup"
       ],
       "mcpServers": [
@@ -521,7 +520,6 @@
       "skills": [
         "agent-teams-workforce:subagent-contract",
         "agent-teams-workforce:validation-protocol",
-        "agent-teams-workforce:cumulative-regression",
         "agent-teams-workforce:graphrag-lookup"
       ],
       "mcpServers": [
@@ -535,7 +533,6 @@
         "agent-teams-workforce:subagent-contract",
         "agent-teams-workforce:validation-protocol",
         "agent-teams-workforce:aws-serverless-eda",
-        "agent-teams-workforce:cumulative-regression",
         "agent-teams-workforce:python-coding",
         "agent-teams-workforce:software-engineering",
         "aws-core:aws-sdk-python-usage",
@@ -673,6 +670,19 @@
         "agent-teams-workforce:prd-writer"
       ],
       "mcpServers": []
+    },
+    {
+      "name": "build-execution-policy-author",
+      "description": "Writes one Task's build execution policy before its baseline — which optional build stages run or are omitted and why, the verification methods the Task's actual changed surfaces need, and whether accepted whole-suite evidence may be reused — from the Task's requirements, spec, design, recorded surfaces and test strategy, the repository's own instructions and the existing evidence.",
+      "skills": [
+        "agent-teams-workforce:subagent-contract",
+        "agent-teams-workforce:artifact-handoff",
+        "agent-teams-workforce:graphrag-lookup"
+      ],
+      "mcpServers": [
+        "mcp-graphrag-server",
+        "gitnexus"
+      ]
     },
     {
       "name": "built-architecture-comparer",
@@ -995,7 +1005,6 @@
         "agent-teams-workforce:subagent-contract",
         "agent-teams-workforce:validation-protocol",
         "agent-teams-workforce:contract-testing",
-        "agent-teams-workforce:cumulative-regression",
         "agent-teams-workforce:python-coding",
         "agent-teams-workforce:web-coding",
         "agent-teams-workforce:software-engineering",
@@ -1163,7 +1172,6 @@
         "agent-teams-workforce:subagent-contract",
         "agent-teams-workforce:validation-protocol",
         "agent-teams-workforce:senior-data-engineer",
-        "agent-teams-workforce:cumulative-regression",
         "agent-teams-workforce:python-coding",
         "agent-teams-workforce:software-engineering",
         "agent-teams-workforce:graphrag-lookup",
@@ -1569,7 +1577,6 @@
         "agent-teams-workforce:validation-protocol",
         "agent-teams-workforce:android-compose",
         "agent-teams-workforce:tdd-guide",
-        "agent-teams-workforce:cumulative-regression",
         "agent-teams-workforce:graphrag-lookup",
         "agent-teams-workforce:software-engineering"
       ],
@@ -2187,7 +2194,6 @@
         "agent-teams-workforce:senior-ml-engineer",
         "agent-teams-workforce:senior-data-scientist",
         "agent-teams-workforce:recommendation-ranking",
-        "agent-teams-workforce:cumulative-regression",
         "agent-teams-workforce:python-coding",
         "agent-teams-workforce:software-engineering",
         "agent-teams-workforce:graphrag-lookup",
@@ -2256,7 +2262,6 @@
       "skills": [
         "agent-teams-workforce:subagent-contract",
         "agent-teams-workforce:validation-protocol",
-        "agent-teams-workforce:cumulative-regression",
         "agent-teams-workforce:graphrag-lookup",
         "agent-teams-workforce:software-engineering",
         "agent-teams-workforce:web-coding"
@@ -2391,7 +2396,6 @@
         "agent-teams-workforce:validation-protocol",
         "agent-teams-workforce:senior-qa",
         "agent-teams-workforce:load-testing",
-        "agent-teams-workforce:cumulative-regression",
         "agent-teams-workforce:python-coding",
         "agent-teams-workforce:web-coding",
         "agent-teams-workforce:software-engineering",
@@ -2469,7 +2473,6 @@
         "agent-teams-workforce:subagent-contract",
         "agent-teams-workforce:validation-protocol",
         "agent-teams-workforce:senior-qa",
-        "agent-teams-workforce:cumulative-regression",
         "agent-teams-workforce:graphrag-lookup",
         "agent-teams-workforce:software-engineering",
         "agent-teams-workforce:web-coding"
@@ -2715,7 +2718,7 @@
     },
     {
       "name": "regression-coverage-reviewer",
-      "description": "Independently reviews a regression scope or final regression mapping against the actual requirement sources across PRDs, the changed code and the test assertions — completeness of discovered requirements and test layers, preservation of earlier requirements and tests, source-backed supersession, and, for a mapping, that the mapped tests exist, assert the obligations and are collected by the declared commands — and approves it or returns concrete findings.",
+      "description": "Belongs to release, not build; the build pipeline does not start it. Independently reviews a regression scope or final regression mapping against the actual requirement sources across PRDs, the changed code and the test assertions — completeness of discovered requirements and test layers, preservation of earlier requirements and tests, source-backed supersession, and, for a mapping, that the mapped tests exist, assert the obligations and are collected by the declared commands — and approves it or returns concrete findings.",
       "skills": [
         "agent-teams-workforce:subagent-contract",
         "agent-teams-workforce:artifact-handoff",
@@ -2729,7 +2732,7 @@
     },
     {
       "name": "regression-impact-assessor",
-      "description": "Maps the components a Task changes to every current requirement they can affect, across all PRDs and the repositories that consume them, and to the unit, contract, integration and nonfunctional test layers each requires — before Red as the regression scope, after Red as the final mapping to actual test IDs and to the repository's test and check commands, each with its setup — retaining earlier requirements unless an accepted source supersedes them.",
+      "description": "Belongs to release, not build; the build pipeline does not start it. Maps the components a Task changes to every current requirement they can affect, across all PRDs and the repositories that consume them, and to the unit, contract, integration and nonfunctional test layers each requires — before Red as the regression scope, after Red as the final mapping to actual test IDs and to the repository's test and check commands, each with its setup — retaining earlier requirements unless an accepted source supersedes them.",
       "skills": [
         "agent-teams-workforce:subagent-contract",
         "agent-teams-workforce:artifact-handoff",
@@ -2892,7 +2895,6 @@
         "agent-teams-workforce:subagent-contract",
         "agent-teams-workforce:validation-protocol",
         "agent-teams-workforce:senior-security",
-        "agent-teams-workforce:cumulative-regression",
         "agent-teams-workforce:python-coding",
         "agent-teams-workforce:web-coding",
         "agent-teams-workforce:software-engineering",
@@ -3061,7 +3063,6 @@
         "agent-teams-workforce:subagent-contract",
         "agent-teams-workforce:validation-protocol",
         "agent-teams-workforce:tdd-guide",
-        "agent-teams-workforce:cumulative-regression",
         "agent-teams-workforce:python-coding",
         "agent-teams-workforce:web-coding",
         "agent-teams-workforce:cdk-coding",
@@ -3127,8 +3128,7 @@
       "skills": [
         "agent-teams-workforce:subagent-contract",
         "agent-teams-workforce:validation-protocol",
-        "agent-teams-workforce:senior-qa",
-        "agent-teams-workforce:cumulative-regression"
+        "agent-teams-workforce:senior-qa"
       ],
       "mcpServers": []
     },
@@ -3373,7 +3373,6 @@
         "agent-teams-workforce:validation-protocol",
         "agent-teams-workforce:ios-swiftui",
         "agent-teams-workforce:tdd-guide",
-        "agent-teams-workforce:cumulative-regression",
         "agent-teams-workforce:graphrag-lookup",
         "agent-teams-workforce:software-engineering"
       ],

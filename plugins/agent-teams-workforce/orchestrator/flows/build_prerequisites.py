@@ -32,7 +32,6 @@ from orchestrator.flows import (
     build_reported,
     build_repository_setup,
 )
-from orchestrator.flows.build_reviews import refresh_sources
 from orchestrator.flows.build_sessions import OutputContract, latest, reasoned
 from orchestrator.flows.build_state import (
     CONTRACTS,
@@ -56,7 +55,7 @@ def _failure_observation(run: StepRun, again: str) -> dict[str, JsonValue]:
     """Read the accepted failure belonging to the continuation's actual phase.
 
     Returns:
-        A setup failure payload, the reported missing work, or an accepted independent suite judgment.
+        An install failure payload, the reported missing work, or an accepted independent suite judgment.
 
     """
     if again in build_reported.REPORTS:
@@ -189,8 +188,8 @@ def diagnose(run: StepRun, again: str, observation: dict[str, JsonValue] | None 
         "their parent Stories, the consumed outputs and whether built code of this repository or a Published package "
         "is required; for a package, the producer is the Task that releases it. A test that needs a deployed "
         "resource runs at the Story's deployment: it is never a prerequisite. "
-        "For regression-setup evidence, read setupPath and each failed command's output JSON, including stderrTail; "
-        "retain the recorded successful setup commands as facts, not proof that the whole setup succeeded. "
+        "For install evidence, read setupPath, the result of the repository's declared install task, including its "
+        "tail. "
         "Check current readiness rather than inferring missing SSM from an old synth or cached test. "
         "Never create parameters, invent issues, change edges or modify any source. "
         "Each producer evidence value must be an absolute existing captured evidence artifact path. "
@@ -261,25 +260,15 @@ def _already_diagnosed(run: StepRun, again: str, evidence: str, fingerprint: str
 def diagnosed(run: StepRun) -> Completion:
     """Record what a diagnosis names for the elaboration lane, and wait only for what holds the suite.
 
-    A diagnosis judges a suite run whose regression scope came from the Task's governing sources.
-    When the Task now cites a source that scope did not cover, the diagnosis is stale: it is not
-    applied, and the evidence is rebuilt from the current sources, so a failure that remains is
-    judged and diagnosed again. A restart of this step therefore never re-raises a stale diagnosis.
-    A diagnosis of a report judges no suite run, so it is applied.
-
     Every applied diagnosis records its inputs fingerprint here, the one place it is recorded,
     so the same failure on unchanged inputs is never diagnosed again.
 
     Returns:
-        Fresh evidence for changed governing sources, the slot-releasing correction gate, a
-        correction of the repository's own declarations, a scoped environment observation, or, when
-        nothing is left to wait for, what :func:`_apply` says.
+        The slot-releasing correction gate, a correction of the repository's own declarations, a scoped
+        environment observation, or, when nothing is left to wait for, what :func:`_apply` says.
 
     """
     again: str = check_type(run.params()["again"], str)
-    refreshed: Completion | None = None if again in build_reported.REPORTS else refresh_sources(run)
-    if refreshed is not None:
-        return refreshed
     diagnosis: dict[str, JsonValue] = artifact_document(run, "prerequisiteDiagnosis")
     fingerprint: str = check_type(run.params()["fingerprint"], str)
     applied: Completion = _apply(run, diagnosis, again)

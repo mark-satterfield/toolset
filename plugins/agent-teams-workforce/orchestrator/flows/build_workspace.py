@@ -33,7 +33,7 @@ PATH_COMPONENT: Final = re.compile(r"[^A-Za-z0-9._-]+")
 GIT_OPERATION_SECONDS: Final = 120.0
 GIT_OPERATION_MARGIN_SECONDS: Final = 20.0
 RUN_OUTPUT: Final = Path(".agent-workforce") / "reports"
-"""Transient test reports; the regression runner archives and deletes its own, and none is committed."""
+"""Transient test reports; none is committed."""
 CHECKPOINT_STAGE: Final = "build:commit"
 HOOK_CONFIGURATION: Final = ".pre-commit-config.yaml"
 """The repository's hook configuration: tooling the checkpoint preserves, at the repository root."""
