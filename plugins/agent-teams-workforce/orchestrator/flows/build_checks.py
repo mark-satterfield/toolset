@@ -23,7 +23,9 @@ through the failing-suite correction loop to the specialist that owns it, and wh
 rounds are spent the Task is held, never committed. :func:`run_lint` runs the declared lint task
 alone, so ``build:tests-authored`` can hand a test writer the findings in its own test files. A
 failing check is never carried as a review finding. With ``ATW_DEPLOY_ENV`` unset an infrastructure
-Task's synth check fails with that cause: the build never guesses an environment. A malformed
+Task's synth check fails with ``LANE_WIDE_CAUSE``: the build never guesses an environment, and every
+infrastructure Task of the lane meets the same unset variable, so the driver stops the lane instead of
+retrying it Task by Task. A malformed
 ``.code-checks/checks.json`` is a ``tooling-finding`` (``build_carried.record_tooling``) as well as the step's failure.
 """
 
@@ -40,7 +42,7 @@ from typing import TYPE_CHECKING, Final
 from driver_surface_types import DEPLOY_ENV_ENV
 from typeguard import check_type
 
-from orchestrator.core.handback_contract import OTHER_CAUSE
+from orchestrator.core.handback_contract import LANE_WIDE_CAUSE, OTHER_CAUSE
 from orchestrator.core.io import JsonValue, json_object
 from orchestrator.core.journal_steps import value_artifact
 from orchestrator.core.models import StepError
@@ -231,7 +233,8 @@ def _planned(run: StepRun, stage: str, *, infra: bool, environment: str) -> list
         its synth check and its template check.
 
     Raises:
-        StepError: An infrastructure Task has CDK apps to synthesize and ``ATW_DEPLOY_ENV`` is unset.
+        StepError: An infrastructure Task has CDK apps to synthesize and ``ATW_DEPLOY_ENV`` is unset
+            (cause ``LANE_WIDE_CAUSE``).
 
     """
     tree: Path = workspace_of(run).tree
@@ -248,7 +251,7 @@ def _planned(run: StepRun, stage: str, *, infra: bool, environment: str) -> list
             f"{DEPLOY_ENV_ENV} is unset, so the CDK synth check cannot name the environment it targets "
             f"(cdk synth --profile <name> --context env=<name>); the build never guesses one"
         )
-        raise StepError(str(run.step["script"]), OTHER_CAUSE, (detail,))
+        raise StepError(str(run.step["script"]), LANE_WIDE_CAUSE, (detail,))
     scratch: Path = run.context.work / "build" / str(run.step["id"]) / f"{stage}-cdk-out"
     planned.extend(
         check

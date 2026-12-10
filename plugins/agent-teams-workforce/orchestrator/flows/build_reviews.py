@@ -22,7 +22,7 @@ from driver_surface_types import REGRESSION_TIMEOUT_DEFAULT, REGRESSION_TIMEOUT_
 from typeguard import check_type
 
 from orchestrator.core import step_journal
-from orchestrator.core.handback_contract import OTHER_CAUSE
+from orchestrator.core.handback_contract import LANE_WIDE_CAUSE, OTHER_CAUSE
 from orchestrator.core.io import JsonValue, json_object, write_json
 from orchestrator.core.journal_registry import Registry
 from orchestrator.core.journal_steps import Completion, NewStep, StepGroup, StepRun, file_artifact, value_artifact
@@ -147,10 +147,29 @@ def _carried(run: StepRun, errors: list[str], evidence: Path | None, reason: str
     return build_carried.carry(run, "regressionEvidence", findings, reason)
 
 
+def _reported(result: CommandResult) -> bool:
+    """Tell whether regression.py reported the error that stopped it, as it does for every error it handles.
+
+    Returns:
+        True when its standard output is one JSON object holding its ``errors``; False for a crash
+        (a traceback) or a run that printed no result.
+
+    """
+    try:
+        document: object = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        return False
+    return isinstance(document, dict) and isinstance(document.get("errors"), list)
+
+
 def regression_document(run: StepRun, output: Path, result: CommandResult) -> dict[str, JsonValue]:
     """Read what regression.py reported, which exits 0 with ``ok`` false for the problems it finds.
 
-    A checker that itself stopped, or wrote no result file, fails the step with its whole output as evidence.
+    A checker that stopped on an error it reported (an input file that does not exist, a plan it
+    cannot read) fails the step as the Task's own failure. A checker that crashed or reported nothing
+    fails it with ``LANE_WIDE_CAUSE``: the defect is the pipeline's, every Task of the lane meets it,
+    and the driver stops the lane instead of retrying it Task by Task. Either way the whole output is
+    the evidence.
 
     Args:
         run: The step that ran it.
@@ -163,7 +182,8 @@ def regression_document(run: StepRun, output: Path, result: CommandResult) -> di
     """
     if result.exit or not output.is_file():
         facts: dict[str, JsonInput] = {**result.to_json(), "output": str(output), "outputWritten": output.is_file()}
-        raise run.tools.failure(check_type(run.step["script"], str), OTHER_CAUSE, facts)
+        cause: str = OTHER_CAUSE if output.is_file() and _reported(result) else LANE_WIDE_CAUSE
+        raise run.tools.failure(check_type(run.step["script"], str), cause, facts)
     return json_object(json.loads(result.stdout))
 
 

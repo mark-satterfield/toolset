@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import traceback
+from pathlib import Path
 from subprocess import (  # ruff: ignore[suspicious-subprocess-import] - exception classification only; no process is launched
     TimeoutExpired,
 )
@@ -13,6 +15,7 @@ from orchestrator.core.handback_contract import (
     DEFECT_CLASS,
     INTERRUPTED_STAGE,
     ITEM_CLASS,
+    LANE_WIDE_CAUSE,
     OTHER_CAUSE,
     SETUP_CLASS,
     SHUTDOWN_STAGE,
@@ -26,6 +29,9 @@ from orchestrator.core.handback_contract import (
     interrupted_failure,
 )
 from orchestrator.core.models import PipelineDefectError, RetryExhaustedError, StepError
+
+PLUGIN_ROOT: Path = Path(__file__).resolve().parents[2]
+"""The plugin directory: a load error raised from a file under it is the plugin's own code failing to load."""
 
 
 def _exception_chain(exc: BaseException) -> list[BaseException]:
@@ -76,6 +82,36 @@ def stop_stage(exc: BaseException) -> StopStage | None:
     return None
 
 
+def _in_plugin(file: str | None) -> bool:
+    """Tell whether a source file belongs to the plugin.
+
+    Returns:
+        True for a file under ``PLUGIN_ROOT``.
+
+    """
+    return bool(file) and Path(str(file)).resolve().is_relative_to(PLUGIN_ROOT)
+
+
+def _plugin_load_error(error: BaseException) -> bool:
+    """Tell whether an exception is the plugin's own code failing to load.
+
+    An ``ImportError`` counts when the module it names is a plugin file or an import statement in a
+    plugin file raised it (a plugin module, or a dependency the plugin's code imports, that cannot be
+    imported); a ``SyntaxError`` counts when the file it names is a plugin file, so a product file the
+    plugin parses is never one.
+
+    Returns:
+        True for an import or syntax error of plugin code, which every item of the lane meets.
+
+    """
+    if isinstance(error, SyntaxError):
+        return _in_plugin(error.filename)
+    if not isinstance(error, ImportError):
+        return False
+    raised_in: list[str] = [frame.filename for frame in traceback.extract_tb(error.__traceback__)]
+    return any(_in_plugin(file) for file in (error.path, *raised_in))
+
+
 def _classification(
     chain: list[BaseException],
     step: StepError | None,
@@ -83,7 +119,19 @@ def _classification(
     agent_started: bool,
     setup: bool,
 ) -> tuple[FailureClass, str]:
+    """Classify an exception chain and name its cause.
+
+    A load error of plugin code anywhere in the chain (:func:`_plugin_load_error`) has the cause
+    ``LANE_WIDE_CAUSE``, as has a step failure that states it; a lane-wide failure is a pipeline
+    code defect unless an earlier row (setup, an import before any agent session) classifies it.
+
+    Returns:
+        The classification and the cause.
+
+    """
     cause: str = step.cause if step else OTHER_CAUSE
+    if any(_plugin_load_error(item) for item in chain):
+        cause = LANE_WIDE_CAUSE
     classification: FailureClass
     if any(isinstance(item, SessionCleanupError) for item in chain):
         classification, cause = DEFECT_CLASS, OTHER_CAUSE
@@ -97,7 +145,7 @@ def _classification(
         classification = SETUP_CLASS
     elif any(isinstance(item, ImportError) for item in chain):
         classification = DEFECT_CLASS if agent_started else SETUP_CLASS
-    elif any(
+    elif cause == LANE_WIDE_CAUSE or any(
         isinstance(item, (TypeError, ValueError, AttributeError, KeyError, NameError, IndexError)) for item in chain
     ):
         classification = DEFECT_CLASS

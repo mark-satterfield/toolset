@@ -419,7 +419,13 @@ Notes on the diagram:
   cleared by an `ok` handback or `failure_requeued`) and dispatched again, and the run resumes at
   the failed step keeping every earlier output. Other beads keep running, because one failing bead
   must not stop the rest. A repeat lane stop (the same failure signature on three items in a row)
-  pauses that lane for 1 800 s, then it dispatches again.
+  pauses that lane for 1 800 s, then it dispatches again. A known lane-wide cause stops its lane at
+  the first item it hits, until the supervisor restarts (`systemic.lane_wide_cause`): the flow fails
+  to load, a handback states the contract's lane-wide cause (`LANE_WIDE_CAUSE`: plugin code that
+  fails to load, `regression.py` crashing or reporting nothing, `ATW_DEPLOY_ENV` unset for a synth
+  check, the deploy's template check unable to run, a step journal or driver contract that cannot be
+  read or drifted), `bd` cannot be executed, git or GitHub authentication fails, or a required tool
+  is missing.
 - No check stops a bead. Each check of elaboration, build and the driver gets bounded correction
   attempts; after them the bead continues and the problem is recorded as a finding in
   `<artifacts>/<owner Epic>/findings.jsonl` (the plugin's `orchestrator/core/findings.py`, the

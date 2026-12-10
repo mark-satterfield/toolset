@@ -73,8 +73,12 @@ every version of the index and its parts, merges them by entry (`regression.py m
 writes and stages the merged index and parts.
 
 `regression.py` exits 0 with `ok` false for the problems it finds. A non-zero exit means the checker
-stopped before it could judge: it writes its error to the output file where it can, and the step fails
-with the command's whole output as its evidence. `step_journal.record_artifact`, through which every
+stopped before it could judge, and the step fails with the command's whole output as its evidence. A
+checker that stopped on an error it handled (an input file that does not exist, a plan it cannot read)
+wrote that error to its output file and its standard output, and the step fails as the Task's own
+failure. A checker that crashed (a traceback) or reported nothing fails the step with the handback
+contract's lane-wide cause (`LANE_WIDE_CAUSE`): every Task of the lane meets the same defect, so the
+driver stops the build lane until the supervisor restarts instead of retrying Task after Task. `step_journal.record_artifact`, through which every
 artifact is recorded, refuses a file that does not exist.
 
 `build_workspace.py` calls the existing git utilities directly to create or reuse the Story's
@@ -210,8 +214,9 @@ check never depends on an inherited `AWS_PROFILE`) (`.code-checks/checks.json` `
 each followed by the repository's own `.code-checks/template_check.py` on that synth's output (check kind
 `template-check`: exit 1 for findings, 3 when it could not run). A `.code-checks/checks.json` that cannot be
 read records a `tooling-finding` (below) and falls back to `cdk.json`. With
-`ATW_DEPLOY_ENV` unset an infrastructure Task's synth check fails with that cause; the build never
-guesses an environment. Every failing check's output is parsed into findings (`orchestrator/flows/build_findings.py`:
+`ATW_DEPLOY_ENV` unset an infrastructure Task's synth check fails with the handback contract's
+lane-wide cause (`LANE_WIDE_CAUSE`); the build never guesses an environment, and the driver stops the
+build lane until the supervisor restarts, since every infrastructure Task meets the same unset variable. Every failing check's output is parsed into findings (`orchestrator/flows/build_findings.py`:
 hook or check, file, line, rule, message, for the Ruff, mypy, tsc, ESLint, ShellCheck, cdk-nag, `cfn-lint`,
 formatter and large-file formats, and each other reported line as a finding with no rule), written whole to
 the step's findings file, and its result names that file (`findings`) and whether the checker could not

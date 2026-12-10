@@ -108,6 +108,11 @@ CONTENTION_CAUSE: Final = "contention"
 TIMEOUT_CAUSE: Final = "timeout"
 TOOL_TIMEOUT_CAUSE: Final = "tool-timeout"
 NETWORK_CAUSE: Final = "network"
+LANE_WIDE_CAUSE: Final = "lane-wide"
+"""Cause of a failure every item of the lane meets: plugin code that fails to load, a pipeline checker
+that crashed or wrote no result, a deploy environment that is not configured, or a step journal or
+driver contract that drifted. The driver stops the lane until the supervisor restarts instead of
+retrying item by item."""
 ACCOUNT_CAUSES: Final[frozenset[str]] = frozenset({API_CAUSE, QUOTA_CAUSE})
 """Causes that come from the Anthropic account or API, not from the item."""
 RETRYABLE_CAUSES: Final[tuple[str, ...]] = (QUOTA_CAUSE, API_CAUSE, BD_TIMEOUT_CAUSE, CONTENTION_CAUSE)
@@ -545,6 +550,7 @@ class Wire:
     bd_timeout_cause: str
     contention_cause: str
     timeout_cause: str
+    lane_wide_cause: str
     account_causes: frozenset[str]
     retryable_causes: tuple[str, ...]
     transient_causes: frozenset[str]
@@ -585,6 +591,7 @@ wire: Final[Wire] = Wire(
     bd_timeout_cause=BD_TIMEOUT_CAUSE,
     contention_cause=CONTENTION_CAUSE,
     timeout_cause=TIMEOUT_CAUSE,
+    lane_wide_cause=LANE_WIDE_CAUSE,
     account_causes=ACCOUNT_CAUSES,
     retryable_causes=RETRYABLE_CAUSES,
     transient_causes=TRANSIENT_CAUSES,

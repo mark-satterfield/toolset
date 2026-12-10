@@ -1,6 +1,6 @@
 # Driver contract for the Epic pipeline (elaboration lane)
 
-Failure handling: bounded transient retries and quota pauses remain. Setup, code, schema, and runtime type defects preserve the original diagnostic and cost only their item; the plugin never requests the run-wide stop (`ATW_STOP_FILE`), and the driver stops a lane only for a known lane-wide cause (the flow fails to load, `bd` cannot be executed, git or GitHub authentication fails, a required tool is missing). Failed runs do not dispatch repair or diagnosis agents.
+Failure handling: bounded transient retries and quota pauses remain. Setup, code, schema, and runtime type defects preserve the original diagnostic and cost only their item; the plugin never requests the run-wide stop (`ATW_STOP_FILE`), and the driver stops a lane only for a known lane-wide cause (the flow fails to load, a handback states `LANE_WIDE_CAUSE`, `bd` cannot be executed, git or GitHub authentication fails, a required tool is missing). Failed runs do not dispatch repair or diagnosis agents.
 
 ## Rules the plugin and the driver hold alike
 
@@ -200,7 +200,7 @@ Readers: `attempts.py` (turns a handback into an `Outcome`), `failurecause.py`, 
 |---|---|
 | success flag | completed vs failed routing (`AttemptRunner._resolved`); quota clear, only for a dispatch started after the hold's latest trip; the cost record's completion |
 | stage | a stage in `STOP_STAGES` -> halted; `requires-human-action` (from an older plugin) -> an ordinary counted failure; `refusal.STAGE` with a refusal -> refusal; `handbackstages.QUOTA_STAGE` -> pause; the environment stages in `handbackstages.ENVIRONMENT_STAGES` -> environment failure origin; otherwise the fallback failure stage |
-| `Failure` | the structured cause (`failurecause.stated_cause`): a cause in `RETRYABLE_CAUSES` backs off and retries, `OTHER_CAUSE` records the failure with its repository evidence; the driver decides what the failure stops: its lane for a known lane-wide cause, otherwise only its item; a fatal classification (`FATAL_CLASSES`) is never restated as a shutdown or an account-wall pause |
+| `Failure` | the structured cause (`failurecause.stated_cause`): a cause in `RETRYABLE_CAUSES` backs off and retries, `OTHER_CAUSE` records the failure with its repository evidence; the driver decides what the failure stops: its lane, until the supervisor restarts, for a known lane-wide cause (`systemic.lane_wide_cause`, which reads `LANE_WIDE_CAUSE` as one), otherwise only its item; a fatal classification (`FATAL_CLASSES`) is never restated as a shutdown or an account-wall pause |
 | failure origin | environment vs work (`ledgerevents.FailureOrigin`), recorded on the handback event; gates quota clearing, with the dispatch's start after the hold's latest trip |
 | headline | Outcome headline; quota/API pause detection (`breaker.pause_of`: Fable wall mark, usage-limit text and reset time); the human need when no action is named |
 | `Refusal` | read by `refusal.code_of`: a code in `refusal.WAIT_CODES` -> wait, hold until the Epic's tracker facts change; a code in `refusal.NOTHING_TO_DO_CODES` -> skipped until the Epic's tracker facts change, not counted as a failure and with no notice |

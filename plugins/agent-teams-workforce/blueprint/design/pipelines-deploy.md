@@ -203,8 +203,12 @@ After the synth, the driver checks every synthesized template before anything is
 (`code_checks/template_check.py`, run by `storydeploy.synth`): the rule and group descriptions of
 EC2 security groups (under 256 characters, from the character set EC2 accepts) and the Error-level
 findings of `cfn-lint`, at the version the script pins. A finding fails the synth step with the
-finding's exact words, which go to the fix of section 4; a check that cannot run stops the step as a
-defect of the pipeline, never as a passed check. The same check runs in the build wherever the
+finding's exact words, which go to the fix of section 4; a check that cannot be found or cannot run
+stops the step as a defect of the pipeline, never as a passed check: the Story's handback states the
+handback contract's lane-wide cause, and the driver stops the deploy lane until the supervisor
+restarts, because every Story meets the same check. A step journal that cannot be read or refuses a
+change, and a driver contract that cannot be loaded or drifted, stop the deploy lane the same way
+(`storydeploy.LANE_WIDE_ERRORS`). The same check runs in the build wherever the
 repository's `cdk_nag_synth` check synthesizes an app.
 
 A producer deploy, which the SSM check makes of another repository's develop, would remove what that
