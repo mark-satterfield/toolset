@@ -52,7 +52,10 @@ Before executing any write or build tools, read the repository's `AGENTS.md` (or
   `build-readiness.schema.json`, observe the named consumed outputs read-only and return fresh
   readiness evidence. Provision no resource, create no SSM parameter, reset no state, modify no
   file, and run no suite in this mode. Producer work must progress through its own normal build
-  and deployment; this observation never replaces that work.
+  and deployment; this observation never replaces that work. When the environment is not ready
+  because another repository's stack is not deployed yet, name in `producer` that stack, the
+  repository that deploys it and the open Story whose deployment creates it; the Task then waits for
+  that Story to close.
 
 - No self-tasking: report newly discovered work (broken infrastructure definitions, missing fixtures, drift sources) in your result; never perform or assign it.
 - An executing agent never approves its own output and never writes the tests that gate its own output.

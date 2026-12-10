@@ -39,8 +39,11 @@ first `.`), appended under an exclusive `fcntl.flock` on the file, with exactly 
 `correction-failed`, `correction-stalled`,
 `dependency-cycle`, `spend-without-progress` and `tooling-finding` (a repository's hooks, checks or
 their configuration need a tier 2 change: the build records it once per detail and repository, and the
-Task that found it is held or continues as its step says) and `check-rejected` (a failing lint or hooks check
-whose correction rounds no longer reduce its findings, listed one by one). The plugin writes them with
+Task that found it is held or continues as its step says), `check-rejected` (a failing lint or hooks check
+whose correction rounds no longer reduce its findings, listed one by one), `roster-finding` (a selection
+that named no specialist after it was asked for at least one: the Task is held until the agent roster
+changes) and `rounds-without-progress` (a build correction round that left the same failing tests or
+findings, or more: the Task is held until its inputs change). The plugin writes them with
 `orchestrator/core/findings.py` and emits,
 for each, the warning note `finding for <owner> (<kind>): <detail>` with the finding's stage as
 its step, which the driver records with the run's phase events. The driver writes them with

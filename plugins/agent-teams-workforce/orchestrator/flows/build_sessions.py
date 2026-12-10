@@ -27,6 +27,7 @@ from orchestrator.core.journal_steps import (
 )
 from orchestrator.core.journal_views import AcceptedArtifact, AcceptedView, accepted_view
 from orchestrator.core.models import StepError
+from orchestrator.flows.build_suite import RESULTS
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -101,6 +102,26 @@ def accepted_steps(run: StepRun) -> list[Step]:
 
     """
     return view_of(run).steps()
+
+
+def latest_suite(run: StepRun) -> dict[str, JsonValue]:
+    """Read the newest accepted suite result by journal order, including correction runs.
+
+    Args:
+        run: The current build step.
+
+    Returns:
+        The latest factual suite result (``build_suite.RESULTS``), or the failing check standing in
+        for it; an empty result when none is accepted.
+
+    """
+    found: list[JsonValue] = [
+        artifact["value"]
+        for step in accepted_steps(run)
+        for artifact in step["artifacts"]
+        if artifact["name"] in RESULTS and artifact["kind"] == "value"
+    ]
+    return json_object(found[-1]) if found else {}
 
 
 @dataclass(frozen=True)

@@ -1,7 +1,8 @@
 """The deterministic checks a passing suite must also pass before a Task commits.
 
-After the whole suite passes (``build:green-check``, ``build:refactor-check``,
-``build:refactor-restore`` and the final suite), the build runs the repository's declared lint task
+After the whole suite passes (``build:green-check``, ``build:red-check`` once implementers have
+worked on the Task, ``build:refactor-check``, ``build:refactor-restore`` and the final suite), the
+build runs the repository's declared lint task
 (``task lint``: its lint, format and type checks, cdk-nag included), the repository's commit hooks on
 the Task's changed product paths (``pre-commit run --files <paths>``, kind ``hooks``: every rule the
 commit enforces, so no finding first appears at commit), a dry run (``task --dry``) of every delivery
@@ -17,11 +18,13 @@ The hooks check runs when the worktree holds a committed ``.pre-commit-config.ya
 changed product paths; when every failed hook only changed the files it checked, it runs once more
 on the fixed files. A non-zero exit stands in for the suite as the failing result, with ``findings``,
 the complete findings file (``build_findings``), and ``unrunnable``, whether the checker could not
-run; it goes through the failing-suite correction loop to the specialist that owns it, and when that
-loop's rounds are spent the Task is held, never committed. A failing check is never carried as a
-review finding. With ``ATW_DEPLOY_ENV`` unset an infrastructure Task's synth check fails with that
-cause: the build never guesses an environment. A malformed ``.code-checks/checks.json`` is a
-``tooling-finding`` (``build_carried.record_tooling``) as well as the step's failure.
+run. A failing lint or hooks check goes to ``build_lint_fix`` with no judgment; any other goes
+through the failing-suite correction loop to the specialist that owns it, and when that loop's
+rounds are spent the Task is held, never committed. :func:`run_lint` runs the declared lint task
+alone, so ``build:tests-authored`` can hand a test writer the findings in its own test files. A
+failing check is never carried as a review finding. With ``ATW_DEPLOY_ENV`` unset an infrastructure
+Task's synth check fails with that cause: the build never guesses an environment. A malformed
+``.code-checks/checks.json`` is a ``tooling-finding`` (``build_carried.record_tooling``) as well as the step's failure.
 """
 
 from __future__ import annotations
@@ -361,3 +364,26 @@ def run_checks(run: StepRun, stage: str) -> Checks:
         absent: tuple[str, ...] = build_delivery.missing(tree, needed, str(run.step["script"]))
         failure["missingEntryPoints"] = list(absent)
     return Checks(identity, passed, lint_declared, failure)
+
+
+def run_lint(run: StepRun, stage: str) -> dict[str, JsonValue] | None:
+    """Run only the repository's declared lint task on the current worktree.
+
+    Args:
+        run: The step that checks a test author's files.
+        stage: The checking stage, for the evidence file names.
+
+    Returns:
+        The failing lint check's suite-shaped result (``check``, ``findings``, ``unrunnable``), or None
+        when it passes or the repository declares no lint task.
+
+    """
+    tree: Path = workspace_of(run).tree
+    lint: str | None = declared_task(tree, LINT_TASK)
+    if lint is None:
+        return None
+    check: Check = Check(LINT_CHECK, lint, tree)
+    result: SuiteResult = _executed(run, stage, 0, check)
+    if result.exit_code == 0:
+        return None
+    return _failure(run, stage, (check, result), build_policy.content_tree(run))

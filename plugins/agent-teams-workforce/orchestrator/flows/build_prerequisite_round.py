@@ -1,7 +1,9 @@
 """Decide what follows a prerequisite diagnosis: a fresh suite run only when something changed.
 
-A diagnosis identifies the failure by a fingerprint of the Task's work tree and its own inputs
-(:func:`problem_fingerprint`), recorded once per diagnosis as ``prerequisiteFingerprint``. The suite
+A diagnosis identifies the failure by a fingerprint of what fails (the failing test ids, or the
+failing check's findings) and the Task's own inputs (:func:`problem_fingerprint`), recorded once per
+diagnosis as ``prerequisiteFingerprint``; an implementer's edit that leaves the same tests failing is
+the same failure. The suite
 runs again only after something the failing tests depend on changed (:func:`continuation`): the
 repository's declarations or specification text corrected, a prerequisite Task finished, or the
 environment observed ready. A diagnosis that leaves something this Task can change hands the
@@ -29,8 +31,9 @@ from orchestrator.core.step_findings import record_for_run
 from orchestrator.core.tool_locks import control_repo
 from orchestrator.core.tools import env_path
 from orchestrator.flows import build_reported
-from orchestrator.flows.build_sessions import OutputContract, accepted_steps, latest, reasoned
+from orchestrator.flows.build_sessions import OutputContract, accepted_steps, latest, latest_suite, reasoned
 from orchestrator.flows.build_state import CONTRACTS, new_step, workspace_of
+from orchestrator.flows.build_suite import failure_ids
 from orchestrator.flows.build_workspace import git_operation
 
 if TYPE_CHECKING:
@@ -60,11 +63,18 @@ ROUND_SCRIPTS: Final = (
 """The script prefixes of the steps a prerequisite round plans; a new round goes beside them, not inside."""
 
 
-def problem_fingerprint(run: StepRun, again: str) -> tuple[str, dict[str, JsonValue], beadgraph.Graph]:
-    """Identify a failure by what can change it: the phase, the work tree and the Task's own inputs.
+def problem_fingerprint(
+    run: StepRun,
+    again: str,
+    failed: dict[str, JsonValue] | None = None,
+) -> tuple[str, dict[str, JsonValue], beadgraph.Graph]:
+    """Identify a failure by what fails and what can change it: the phase, the failure and the Task's own inputs.
 
-    A report (``build_reported``) is identified by what it names instead of the work tree, so it is
-    diagnosed once whatever the implementers change.
+    A suite failure is identified by the sorted ids of its failing tests, or the failing check's
+    findings (``build_suite.failure_ids``), so an edit that leaves the same failures is the same
+    failure. A failing baseline setup, and a failure whose runner names no failing test, are
+    identified by the work tree instead. A report (``build_reported``) is identified by what it
+    names, so it is diagnosed once whatever the implementers change.
 
     The suite judgment's wording is left out, so the same failure on unchanged inputs always yields
     the same fingerprint, and so is every other bead, so none of their changes is a new input.
@@ -72,6 +82,8 @@ def problem_fingerprint(run: StepRun, again: str) -> tuple[str, dict[str, JsonVa
     Args:
         run: The current build step.
         again: The phase the diagnosis resumes.
+        failed: The failing suite result, when the step has not recorded it yet; else the latest
+            accepted one.
 
     Returns:
         The fingerprint, the tree digest record and the tracker graph it was taken from.
@@ -94,7 +106,8 @@ def problem_fingerprint(run: StepRun, again: str) -> tuple[str, dict[str, JsonVa
         run.journal_path.parent.parent,
         env_path(PROJECT_ROOT_ENV),
     )
-    subject: tuple[str, JsonValue | list[str]] = (again, tree["treeDigest"])
+    failing: list[str] = [] if again == BASELINE else failure_ids(failed or latest_suite(run))[1]
+    subject: tuple[str, JsonValue | list[str]] = (again, failing or tree["treeDigest"])
     if again in build_reported.REPORTS:
         subject = build_reported.identity(run, again)
     fingerprint: str = hashlib.sha256(json.dumps([*subject, inputs]).encode()).hexdigest()

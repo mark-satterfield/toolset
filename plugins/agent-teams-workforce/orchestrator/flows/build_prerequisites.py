@@ -17,11 +17,13 @@ from typing import TYPE_CHECKING, Final
 from orchestrator.core import portfolio_bootstrap  # ruff: ignore[unused-import] - Install shared contract paths.
 
 # isort: split
+import beadgraph
 from typeguard import check_type
 
 from orchestrator.core import corrections
 from orchestrator.core.io import JsonValue, json_object, write_json
 from orchestrator.core.journal_steps import Completion, StepGroup, StepRun, value_artifact
+from orchestrator.core.tool_locks import control_repo
 from orchestrator.flows import (
     build_correction_wait,
     build_corrections,
@@ -42,7 +44,6 @@ from orchestrator.flows.build_state import (
 if TYPE_CHECKING:
     from pathlib import Path
 
-    import beadgraph
     from finding_contract import FindingKind
 
     from orchestrator.core.journal_steps import NewStep
@@ -361,7 +362,9 @@ def observe(run: StepRun, again: str) -> Completion:
         "Observe the current readiness of the explicitly named consumed outputs and suite environment. "
         "Read-only prerequisite-readiness mode: record fresh resource states and commands in evidence; "
         "do not deploy, provision, reset, create SSM parameters, modify files or execute the suite. "
-        "A closed Task or old synth is not readiness evidence.",
+        "A closed Task or old synth is not readiness evidence. When the environment is not ready because "
+        "another repository's stack is not deployed yet, name in producer that stack, its repository and the "
+        "open Story whose deployment creates it (read the tracker with `bd`).",
         followups=(
             new_step(
                 "build:prerequisites-observed",
@@ -377,14 +380,46 @@ def observed(run: StepRun) -> Completion:
 
     An environment fresh evidence shows ready has cleared the diagnosed cause, so the suite runs
     again. No implementer can change one it shows unready: it is recorded as a
-    ``prerequisite-carried`` finding and the Task is held (:func:`_stopped`).
+    ``prerequisite-carried`` finding and the Task is held (:func:`_stopped`). When the observation
+    names the producer stack another Story deploys, the finding names it and the hold also ends when
+    that Story closes (:func:`_awaiting_deploy`).
 
     Returns:
         The original suite's fresh execution and assessment step, or the held suite.
 
     """
     readiness: dict[str, JsonValue] = artifact_document(run, "prerequisiteReadiness")
-    if readiness["ready"] is not True:
-        detail: str = f"the environment is not ready: {check_type(readiness['evidence'], str)}"
-        return _stopped(run, detail, str(artifact_file(run, "prerequisiteReadiness")))
-    return build_prerequisite_round.continuation(run, check_type(run.params()["again"], str))
+    if readiness["ready"] is True:
+        return build_prerequisite_round.continuation(run, check_type(run.params()["again"], str))
+    detail: str = f"the environment is not ready: {check_type(readiness['evidence'], str)}"
+    evidence: str = str(artifact_file(run, "prerequisiteReadiness"))
+    producer: JsonValue = readiness.get("producer")
+    if not isinstance(producer, dict):
+        return _stopped(run, detail, evidence)
+    return _awaiting_deploy(run, detail, json_object(producer), evidence)
+
+
+def _awaiting_deploy(run: StepRun, detail: str, producer: dict[str, JsonValue], evidence: str) -> Completion:
+    """Hold a suite whose environment waits for another repository's stack until its Story's deployment.
+
+    Returns:
+        The held suite, which also names the producer Story when the tracker holds it open
+        (``build_correction_wait.stop_awaiting``); else the held suite of :func:`_stopped`.
+
+    """
+    story: str = check_type(producer["story"], str)
+    waits: str = (
+        f"{detail}; it waits for the deployment of the stack {producer['stack']} by {producer['repository']} "
+        f"(Story {story})"
+    )
+    graph: beadgraph.Graph = run.tools.portfolio_read(run.step["script"], beadgraph.load, control_repo())
+    held: beadgraph.Bead | None = graph.beads.get(story)
+    if held is None or held.closed:
+        return _stopped(run, waits, evidence)
+    return build_correction_wait.stop_awaiting(
+        run,
+        check_type(run.params()["again"], str),
+        (build_prerequisite_round.story_of(run), "prerequisite-carried", waits),
+        (evidence,),
+        (story,),
+    )

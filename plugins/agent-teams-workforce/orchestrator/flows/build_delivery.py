@@ -19,7 +19,6 @@ correction loop.
 
 from __future__ import annotations
 
-from itertools import starmap
 from typing import TYPE_CHECKING, Final
 
 import declaredtasks
@@ -46,6 +45,8 @@ SELECTION: Final = "deliveryEntryPointSelection"
 """The implementation lead's selection of the specialists that add the entry points no fixed owner adds."""
 WORK_RESULT: Final = "deliveryEntryPointWork"
 """One specialist's addition of delivery entry points: the artifact that marks its step."""
+EVIDENCE_PARAM: Final = "evidence"
+"""The parameter naming the failing dry run's command evidence, when a failing dry run plans the step."""
 CHECK_PREFIX: Final = "delivery-"
 """The kind of a deterministic check that dry-runs one entry point is this prefix and its name."""
 CDK_APP: Final = "cdk.json"
@@ -159,22 +160,31 @@ def _owner(kind: str, task: str) -> str | None:
     return None
 
 
-def _work(agent: str, tasks: list[str]) -> NewStep:
+def _work(agent: str, tasks: list[str], evidence: JsonValue = None) -> NewStep:
     """Plan one specialist's addition of entry points.
+
+    Args:
+        agent: The specialist.
+        tasks: The entry points it adds or repairs.
+        evidence: The failing dry run's command evidence, when one planned the work.
 
     Returns:
         The work step.
 
     """
     points: list[JsonValue] = [*tasks]
-    return new_step(WORK, f"Add the delivery entry points with {agent}", {"implementer": agent, "entryPoints": points})
+    params: dict[str, JsonValue] = {"implementer": agent, "entryPoints": points}
+    if isinstance(evidence, str):
+        params[EVIDENCE_PARAM] = evidence
+    return new_step(WORK, f"Add the delivery entry points with {agent}", params)
 
 
 def entry_points(run: StepRun) -> Completion:
     """Add each delivery entry point the Task's repository lacks to the Task's work.
 
     The step is planned before Red, and again by a failing dry run of an entry point (its ``entryPoint``
-    parameter), which is corrected even when the Taskfile declares it.
+    parameter, and ``evidence``, the dry run's output, which the work is given), which is corrected
+    even when the Taskfile declares it.
 
     Returns:
         The record of what the repository needs and lacks, and the work that adds what it lacks; no
@@ -203,7 +213,8 @@ def entry_points(run: StepRun) -> Completion:
             unowned.append(task)
         else:
             owned.setdefault(agent, []).append(task)
-    work: tuple[NewStep, ...] = tuple(starmap(_work, owned.items()))
+    evidence: JsonValue = run.params().get(EVIDENCE_PARAM)
+    work: tuple[NewStep, ...] = tuple(_work(agent, tasks, evidence) for agent, tasks in owned.items())
     if not unowned:
         return Completion(artifacts=(record,), add=(StepGroup(work),))
     selection: Completion = reasoned(
@@ -213,7 +224,14 @@ def entry_points(run: StepRun) -> Completion:
         f"The {name} repository is a {kind} repository and its Taskfile.yml lacks the delivery entry points "
         f"{', '.join(unowned)}. Select the implementation specialists that add exactly those Taskfile tasks: "
         f"{_guidance(name, kind, unowned)}",
-        followups=(*work, new_step(PLAN, "Plan the selected entry point additions", {"entryPoints": [*unowned]})),
+        followups=(
+            *work,
+            new_step(
+                PLAN,
+                "Plan the selected entry point additions",
+                {"entryPoints": [*unowned], **({EVIDENCE_PARAM: evidence} if isinstance(evidence, str) else {})},
+            ),
+        ),
     )
     return Completion(artifacts=(record, *selection.artifacts), add=selection.add)
 
@@ -232,11 +250,14 @@ def plan(run: StepRun) -> Completion:
     agents: list[str] = check_type(artifact_document(run, SELECTION)["agents"], list[str])
     if not agents:
         return Completion()
-    return Completion(add=(StepGroup(tuple(_work(agent, tasks) for agent in agents)),))
+    evidence: JsonValue = run.params().get(EVIDENCE_PARAM)
+    return Completion(add=(StepGroup(tuple(_work(agent, tasks, evidence) for agent in agents)),))
 
 
 def work(run: StepRun) -> Completion:
     """Start one specialist's addition of delivery entry points to the repository's Taskfile.
+
+    A failing dry run's output (``evidence``) is named in the request.
 
     Returns:
         Its code-work session.
@@ -247,6 +268,12 @@ def work(run: StepRun) -> Completion:
     tree: Path = workspace_of(run).tree
     name: str = repository_name(tree, WORK)
     kind: str = check_type(kind_of(name), str)
+    evidence: JsonValue = run.params().get(EVIDENCE_PARAM)
+    failed: str = (
+        f" Their dry run failed; its complete output is {evidence}: correct what it reports."
+        if isinstance(evidence, str)
+        else ""
+    )
     return reasoned(
         run,
         agent,
@@ -254,7 +281,7 @@ def work(run: StepRun) -> Completion:
         f"The {name} repository is a {kind} repository (the suffix of its name), so its Taskfile.yml must declare "
         f"the delivery entry points {', '.join(required(name, tree))}. Add or repair exactly "
         f"these tasks in its Taskfile.yml, with whatever packaging or CDK wiring they need: "
-        f"{_guidance(name, kind, tasks)}. Never run them for real (never deploy or publish); confirm each with "
+        f"{_guidance(name, kind, tasks)}.{failed} Never run them for real (never deploy or publish); confirm each with "
         "`task --list-all` and `task --dry <task>`, which the build's checks run before the Task can commit. "
         "Leave the Taskfile's lint task and every other tooling file as they are, and change nothing else. "
         "List every file you changed in changedFiles",

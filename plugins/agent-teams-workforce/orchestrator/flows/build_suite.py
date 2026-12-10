@@ -15,9 +15,14 @@ from orchestrator.core.io import JsonValue, json_object, write_json
 from orchestrator.core.models import StepError
 from orchestrator.core.tool_locks import seconds
 from orchestrator.core.tools import CommandResult, Tools
+from orchestrator.flows import build_findings
 
 TAIL_LINES: Final = 120
 FAILURE_LINE: Final = re.compile(r"^(?:FAILED|ERROR)\s+(\S+?)(?:\s+-\s+.*)?$")
+RESULTS: Final = ("baseline", "redRun", "greenRun", "refactorRun", "finalRun")
+"""The value artifacts a suite result, or the failing deterministic check standing in for it, is recorded as."""
+TESTS_LABEL: Final = "failing tests"
+FINDINGS_LABEL: Final = "findings"
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,3 +150,33 @@ def run_suite(tools: Tools, tree: Path, command: str, evidence: Path, stage: str
     )
     write_json(evidence, json_object(result.to_json()))
     return SuiteResult(command, result.exit, result.stdout, result.stderr, evidence)
+
+
+def failure_ids(suite: dict[str, JsonValue]) -> tuple[str, list[str]]:
+    """Identify what a failing suite result fails on, so rounds compare failures and not trees.
+
+    Args:
+        suite: A suite result, or the failing deterministic check that stands in for it
+            (``build_checks``: ``check`` and its ``findings`` file).
+
+    Returns:
+        ``findings`` and the check's sorted finding keys, each prefixed with the check, for a check
+        result; ``failing tests`` and the sorted failing test ids (``file::test``, or the file for a
+        collection error) otherwise. The ids are empty when the runner named none, or the findings
+        file cannot be read.
+
+    """
+    check: JsonValue = suite.get("check")
+    if isinstance(check, str):
+        try:
+            found: tuple[build_findings.Finding, ...] = build_findings.read(Path(str(suite.get("findings"))))
+        except OSError, ValueError, TypeError, KeyError:
+            found = ()
+        return FINDINGS_LABEL, [f"{check}: {key}" for key in build_findings.keys(found)]
+    named: JsonValue = suite.get("failing")
+    failing: list[JsonValue] = named if isinstance(named, list) else []
+    ids: set[str] = {
+        f"{entry.get('file')}::{entry.get('test')}" if entry.get("test") else str(entry.get("file"))
+        for entry in (json_object(item) for item in failing)
+    }
+    return TESTS_LABEL, sorted(ids)

@@ -2,8 +2,9 @@
 
 When a deterministic check whose findings the lint finding fixer fixes (``build_checks.LINT_KINDS``:
 ``task lint`` and the commit hooks run on the Task's changed paths) fails on a passing suite, the
-step that ran it (``build:green-check`` or ``build:red-check``) calls :func:`route` with the failing
-check's result instead of asking the suite judge: a deterministic finding needs no judgment. The
+step that ran it (``build:green-check``, ``build:red-check``, the restored suite or the final suite)
+calls :func:`route` with the failing check's result instead of asking the suite judge: a
+deterministic finding needs no judgment. The
 result's ``findings`` names the complete findings file ``build_checks`` wrote (``build_findings``:
 hook or check, file, line, rule, message).
 
@@ -61,28 +62,6 @@ FINDINGS: Final = "checkFindings"
 REPAIR: Final = "checkRepair"
 """What the step ran to repair the environment of a check that could not run, and for which failure."""
 TAIL_LINES: Final = 40
-
-
-def _file_findings(failed: dict[str, JsonValue]) -> tuple[build_findings.Finding, ...]:
-    """Read the findings file a failing check's result names.
-
-    Returns:
-        Its findings.
-
-    """
-    document: dict[str, JsonValue] = json_object(
-        json.loads(Path(check_type(failed["findings"], str)).read_text(encoding="utf-8")),
-    )
-    return tuple(
-        build_findings.Finding(
-            check_type(entry["source"], str),
-            check_type(entry["file"], str | None),
-            check_type(entry["line"], int | None),
-            check_type(entry["rule"], str | None),
-            check_type(entry["message"], str),
-        )
-        for entry in (json_object(item) for item in check_type(document["findings"], list[JsonValue]))
-    )
 
 
 def _rounds(run: StepRun, check: str) -> list[dict[str, JsonValue]]:
@@ -195,7 +174,8 @@ def route(run: StepRun, failed: dict[str, JsonValue], check_again: str, phase: s
     """Plan the next round for a failing lint or hooks check, as the module's docstring states.
 
     Args:
-        run: The step that ran the check (``build:green-check`` or ``build:red-check``).
+        run: The step that ran the check (``build:green-check``, ``build:red-check``, the restored
+            suite or the final suite).
         failed: The failing check's suite-shaped result from ``build_checks.run_checks``: ``check`` in
             ``build_checks.LINT_KINDS``, ``command``, ``tail``, ``evidence``, ``findings`` (the findings
             file) and ``unrunnable``.
@@ -213,7 +193,7 @@ def route(run: StepRun, failed: dict[str, JsonValue], check_again: str, phase: s
     if failed.get("unrunnable") is True:
         return _repair(run, failed, again)
     check: str = check_type(failed["check"], str)
-    findings: tuple[build_findings.Finding, ...] = _file_findings(failed)
+    findings: tuple[build_findings.Finding, ...] = build_findings.read(Path(check_type(failed["findings"], str)))
     keys: list[str] = build_findings.keys(findings)
     recorded: dict[str, JsonValue] = {
         "check": check,

@@ -40,6 +40,8 @@ type FindingKind = Literal[
     "spend-without-progress",
     "tooling-finding",
     "check-rejected",
+    "roster-finding",
+    "rounds-without-progress",
 ]
 """What kind of problem a finding records."""
 

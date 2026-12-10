@@ -30,6 +30,8 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
+from typeguard import check_type
+
 from orchestrator.core.io import JsonValue, json_object, write_json
 
 if TYPE_CHECKING:
@@ -420,6 +422,30 @@ def write(path: Path, findings: Sequence[Finding], evidence: str) -> Path:
     listed: list[JsonValue] = [found.document() for found in findings]
     write_json(path, {"evidence": evidence, "count": len(findings), "findings": listed})
     return path
+
+
+def read(path: Path) -> tuple[Finding, ...]:
+    """Read the findings a findings file (:func:`write`) lists.
+
+    Args:
+        path: The findings file.
+
+    Returns:
+        Its findings. An unreadable file propagates its ``OSError``, and one that is not a findings
+        list its ``ValueError`` or ``TypeError``.
+
+    """
+    document: dict[str, JsonValue] = json_object(json.loads(path.read_text(encoding="utf-8")))
+    return tuple(
+        Finding(
+            check_type(entry["source"], str),
+            check_type(entry["file"], str | None),
+            check_type(entry["line"], int | None),
+            check_type(entry["rule"], str | None),
+            check_type(entry["message"], str),
+        )
+        for entry in (json_object(item) for item in check_type(document["findings"], list[JsonValue]))
+    )
 
 
 def listing(findings: Sequence[Finding]) -> str:

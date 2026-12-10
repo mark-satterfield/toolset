@@ -6,6 +6,17 @@
   "required": ["ready", "evidence"],
   "properties": {
     "ready": {"type": "boolean"},
-    "evidence": {"type": "string", "minLength": 1}
+    "evidence": {"type": "string", "minLength": 1},
+    "producer": {
+      "type": "object",
+      "description": "Only when the environment is not ready because another repository's stack is not deployed yet: that stack, the repository that deploys it and the open Story whose deployment creates it. The Task then waits for that Story to close.",
+      "additionalProperties": false,
+      "required": ["stack", "repository", "story"],
+      "properties": {
+        "stack": {"type": "string", "minLength": 1},
+        "repository": {"type": "string", "minLength": 1},
+        "story": {"type": "string", "minLength": 1}
+      }
+    }
   }
 }

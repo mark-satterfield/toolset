@@ -7,7 +7,7 @@ import json
 import sys
 from itertools import count
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, NoReturn
 
 from driver_surface_types import REGRESSION_TIMEOUT_DEFAULT, REGRESSION_TIMEOUT_ENV
 from gitutils import is_doc
@@ -19,7 +19,7 @@ from typeguard import check_type
 from orchestrator.core import pipeline_steps, step_journal
 from orchestrator.core.agents import AgentRunner
 from orchestrator.core.handback_contract import OTHER_CAUSE
-from orchestrator.core.io import JsonValue, json_object
+from orchestrator.core.io import JsonValue, json_object, write_json
 from orchestrator.core.journal_registry import Registry
 from orchestrator.core.journal_run import JournalRunner, require_handled
 from orchestrator.core.journal_steps import (
@@ -28,6 +28,7 @@ from orchestrator.core.journal_steps import (
     StepGroup,
     StepRun,
     directory_artifact,
+    file_artifact,
     value_artifact,
 )
 from orchestrator.core.models import RunContext, StepError
@@ -40,19 +41,23 @@ from orchestrator.flows import (
     build_correction_wait,
     build_corrections,
     build_delivery,
+    build_findings,
     build_follow,
     build_gate,
     build_hook_spec,
     build_hooks,
     build_integrate,
     build_integration,
+    build_lint_fix,
     build_packages,
     build_policy,
+    build_prerequisite_round,
     build_prerequisites,
     build_release,
     build_reported,
     build_repository_setup,
     build_tree,
+    build_waits,
     release_proof,
     release_publish,
 )
@@ -64,7 +69,15 @@ from orchestrator.flows.build_reviews import (
     regression_document,
     task_sources,
 )
-from orchestrator.flows.build_sessions import OutputContract, accepted_steps, attach, latest, reasoned, view_of
+from orchestrator.flows.build_sessions import (
+    OutputContract,
+    accepted_steps,
+    attach,
+    latest,
+    latest_suite,
+    reasoned,
+    view_of,
+)
 from orchestrator.flows.build_state import (
     CONTRACTS,
     PLUGIN,
@@ -89,7 +102,7 @@ from orchestrator.flows.build_state import (
 from orchestrator.flows.build_state import (
     workspace_of as _workspace,
 )
-from orchestrator.flows.build_suite import declared_command, run_suite
+from orchestrator.flows.build_suite import declared_command, failure_ids, run_suite
 from orchestrator.flows.build_workspace import (
     HookConfigurationError,
     HookFailureError,
@@ -115,6 +128,36 @@ REVIEW_DOCUMENTS: Final = "reviewDocumentationCorrection"
 """The code review whose documentation-owned findings were handed to the documentation writers."""
 EMPTY_SELECTION: Final = "emptySelectionReselected"
 """The failing suite an empty implementer selection left uncorrected, handed to the implementation lead."""
+GREEN_REVIEWED: Final = "build:green-reviewed"
+SUITE_REVIEWED: Final = "build:suite-reviewed"
+OWNED_ROUTES: Final = ("test-repair", "implementation")
+"""The suite judgment routes whose failures this Task's own specialists correct, test repair first."""
+WAITING_ROUTES: Final = frozenset({"environment", "upstream"})
+CORRECTION_PARAM: Final = "correction"
+"""The parameter of a test plan and its test writers that names the judgment whose test defects they repair."""
+SUITE_REVIEW: Final = "suiteReview"
+LINT_FINDINGS: Final = "lintFindings"
+"""The parameter of a test writer handed back the lint findings of the test files it wrote."""
+LINT_EVIDENCE: Final = "lintEvidence"
+LINT_RETRIED: Final = "lintRetried"
+"""The parameter of ``build:tests-authored`` after the test writer's lint hand-back: the check is not repeated."""
+FAILED_CHECK: Final = "failedCheck"
+"""The parameter of a code plan and its implementers that names the failing deterministic check they correct."""
+IMPLEMENTATION_CONFLICTS: Final = "implementationConflicts"
+"""The ``specConflicts`` the implementers and the refactoring reported, gathered for ``build:hook-spec``."""
+REVIEW_OPEN: Final = "codeReviewOpen"
+"""How many required findings a code review left for this Task's specialists; re-review rounds go on while it
+shrinks."""
+NO_PROGRESS: Final = "rounds-without-progress"
+TESTS_STANDARD: Final = (
+    "Each acceptance criterion and definition-of-done item the Task cites has at least one test that asserts it. "
+    "Every test file you write passes the repository's `task lint`, including its strict type check."
+)
+REREVIEW: Final = (
+    "Re-review only the artifacts changed since your previous review against its unresolved findings; findings "
+    "carried or owned by contract or tooling are not raised again. Assign every non-note finding an owner: "
+    "implementation, tests, documentation, tooling, or contract"
+)
 SUITE_JUDGMENT: Final = (
     "Judge whether the failing suite needs test repair, product correction, upstream readiness or environment recovery"
 )
@@ -193,6 +236,128 @@ def _checked(checks: build_checks.Checks | None) -> tuple[ValueArtifact, ...]:
 
     """
     return checks.artifacts() if checks is not None else ()
+
+
+def _spend(stage: str, suite: dict[str, JsonValue]) -> NoReturn:
+    """Fail a step whose correction rounds are spent, in words that stay the same while the failure does.
+
+    Raises:
+        StepError: Always: ``correction rounds spent; <failing tests or findings>: <sorted ids>`` and
+            the suite's evidence path, never an agent's wording.
+
+    """
+    label, ids = failure_ids(suite)
+    raise StepError(
+        stage,
+        OTHER_CAUSE,
+        (f"correction rounds spent; {label}: {', '.join(ids) or 'none named'}", str(suite.get("evidence"))),
+    )
+
+
+def _owned_route(review: dict[str, JsonValue]) -> str:
+    """Read the route a suite judgment sends its failures down, the Task's own failures first.
+
+    Returns:
+        The judgment's route; for an upstream or environment judgment whose ``groups`` also name
+        failures this Task owns, the owned route (test repair before implementation), so an upstream
+        or environment group is diagnosed only once the owned groups pass.
+
+    """
+    route: str = check_type(review["route"], str)
+    groups: list[JsonValue] = check_type(review.get("groups", []), list[JsonValue])
+    owned: set[JsonValue] = {json_object(group).get("route") for group in groups}
+    first: str | None = next((name for name in OWNED_ROUTES if name in owned), None)
+    return first if route in WAITING_ROUTES and first is not None else route
+
+
+def _diagnosed(run: StepRun, again: str) -> Completion:
+    """Diagnose a failure that waits for producers or the environment, while this dispatch has diagnoses left.
+
+    ``StepError`` propagates from :func:`_spend` when this dispatch already made as many diagnoses
+    as its correction rounds allow.
+
+    Returns:
+        The diagnosis (``build_prerequisites.diagnose``).
+
+    """
+    if _count(run, "build:prerequisites-diagnosed") >= build_rounds():
+        _spend(again, latest_suite(run))
+    return build_prerequisites.diagnose(run, again)
+
+
+def _reported_conflicts(run: StepRun) -> list[JsonValue]:
+    """Gather the ``specConflicts`` the implementers and the refactoring reported since the latest specification wait.
+
+    Returns:
+        Every conflict of each accepted ``codeWork`` and ``refactorWork`` since then.
+
+    """
+    documents: list[dict[str, JsonValue]] = [
+        json_object(json.loads(Path(str(artifact["path"])).read_text(encoding="utf-8")))
+        for step in build_hooks.since_specification(run)
+        for artifact in step["artifacts"]
+        if artifact["kind"] == "file" and artifact["name"] in {build_reported.CODE_WORK, build_reported.REFACTOR_WORK}
+    ]
+    return [
+        item for document in documents for item in check_type(document.get(build_hooks.CONFLICTS, []), list[JsonValue])
+    ]
+
+
+def _spec_conflicts(run: StepRun, suite: dict[str, JsonValue], authority: str) -> Completion | None:
+    """Record the specification text a failing check rejects, when its producers reported it, before any commit.
+
+    Args:
+        run: The step that ran the failing check.
+        suite: The failing check's suite-shaped result.
+        authority: The value artifact the step records it as (``greenRun`` or ``redRun``).
+
+    Returns:
+        The gathered conflicts whose finding the check's output reports, and ``build:hook-spec``, after
+        which the Task waits at ``build:correction-ready`` and resumes at its green judgment; None
+        when no reported conflict names a finding of this output.
+
+    """
+    output: str = build_findings.output_of(Path(check_type(suite["evidence"], str)))
+    conflicts: list[JsonValue] = [
+        item for item in _reported_conflicts(run) if str(json_object(item).get("finding")) in output
+    ]
+    if not conflicts:
+        return None
+    path: Path = run.context.work / "build" / str(run.step["id"]) / "spec-conflicts.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_json(path, {build_hooks.CONFLICTS: conflicts})
+    spec: NewStep = build_hook_spec.planned(
+        IMPLEMENTATION_CONFLICTS,
+        authority,
+        "Record the specification the checks reject",
+        GREEN_REVIEWED,
+    )
+    return Completion(artifacts=(file_artifact(IMPLEMENTATION_CONFLICTS, path),), add=(StepGroup((spec,)),))
+
+
+def _check_routed(run: StepRun, suite: dict[str, JsonValue], check_again: str, authority: str) -> Completion | None:
+    """Route a check failing on a passing suite without asking the suite judge, where no judgment is needed.
+
+    Findings the implementers or the refactoring reported as forced by the specification go to
+    ``build:hook-spec`` (:func:`_spec_conflicts`); a failing lint or hooks check goes to the lint
+    finding fixer's rounds (``build_lint_fix.route``).
+
+    Args:
+        run: The step that ran the check.
+        suite: The failing check's suite-shaped result.
+        check_again: The step that runs the suite and checks again after a lint round.
+        authority: The value artifact the step records the result as.
+
+    Returns:
+        The routed round; None for any other failing check, which the suite judge routes.
+
+    """
+    conflicts: Completion | None = _spec_conflicts(run, suite, authority)
+    if conflicts is not None:
+        return conflicts
+    if suite.get("check") in build_checks.LINT_KINDS:
+        return build_lint_fix.route(run, suite, check_again, GREEN_REVIEWED)
+    return None
 
 
 def _judgment_instruction(suite: dict[str, JsonValue]) -> str:
@@ -491,8 +656,10 @@ def _plan_tests(run: StepRun) -> Completion:
     agents: list[str] = check_type(_document(run, TEST_SELECTION)["agents"], list[str])
     if not agents and run.params().get("required") is True:
         return _carry_unowned_tests(run)
+    correction: JsonValue = run.params().get(CORRECTION_PARAM)
+    repair: dict[str, JsonValue] = {CORRECTION_PARAM: correction} if isinstance(correction, str) else {}
     children: tuple[NewStep, ...] = tuple(
-        _new("build:red-write", f"Review and improve suite tests with {agent}", {"testAgent": agent})
+        _new("build:red-write", f"Review and improve suite tests with {agent}", {"testAgent": agent, **repair})
         for agent in agents
     )
     return Completion(add=(StepGroup((*children, _new("build:red-check", "Run the suite after test work"))),))
@@ -533,64 +700,183 @@ def _unowned_identity(run: StepRun) -> dict[str, JsonValue]:
 def _tests(run: StepRun) -> Completion:
     """Review and change tests as code within the existing suite.
 
+    A writer handed back its lint findings fixes only those; a writer repairing a suite judgment's
+    test defects repairs only those.
+
     Returns:
         The selected test writer's genuine reasoning session.
 
     """
     agent: str = check_type(run.params().get("testAgent") or "tdd-unit-test-generator", str)
+    findings: JsonValue = run.params().get(LINT_FINDINGS)
     return reasoned(
         run,
         agent,
         OutputContract(CONTRACTS / "build-tests.schema.json", "testWork"),
+        _tests_request(run),
+        followups=(
+            _new(
+                "build:tests-authored",
+                "Record the test author's accepted suite file versions",
+                {"testAgent": agent, LINT_RETRIED: isinstance(findings, str)},
+            ),
+        ),
+    )
+
+
+def _tests_request(run: StepRun) -> str:
+    """State what a test writer is asked to do.
+
+    Returns:
+        The lint hand-back, the repair of a suite judgment's test defects, or the coverage review,
+        each with the tests standard.
+
+    """
+    findings: JsonValue = run.params().get(LINT_FINDINGS)
+    if isinstance(findings, str):
+        return (
+            f"The test files you wrote fail the repository's `task lint`. Fix each finding in {findings} (evidence "
+            f"{run.params().get(LINT_EVIDENCE)}) that is in a test file you wrote, changing its types or style and "
+            "never what a test asserts; leave every other finding, which the build hands to its owner. "
+            + TESTS_STANDARD
+        )
+    if run.params().get(CORRECTION_PARAM) == SUITE_REVIEW:
+        return (
+            "Repair exactly the test defects the latest suiteReview names (tests, files, reasons); change no other "
+            f"test. {TESTS_STANDARD} {build_policy.instruction(run)}"
+        )
+    return (
         "Review and improve the happy, negative, edge and boundary coverage of the components this Task changes "
         "(the executionPolicy's affectedComponents and their files) against the full contract; leave the tests of "
-        "every other component as they are. " + build_policy.instruction(run),
-        followups=(_new("build:tests-authored", "Record the test author's accepted suite file versions"),),
+        f"every other component as they are. {TESTS_STANDARD} {build_policy.instruction(run)}"
     )
 
 
 def _tests_authored(run: StepRun) -> Completion:
-    """Accept legitimate test-author updates before later implementation ownership checks.
+    """Accept legitimate test-author updates, and hand lint findings in its test files back to their writer once.
+
+    The repository's lint task runs on the tree the writer left. Findings in the test files the writer
+    names go back to it once; what remains reaches the lint finding fixer at the next deterministic
+    checks (``build_lint_fix``).
 
     Returns:
-        The exact current versions of the test-author files.
+        The exact current versions of the test-author files, and the writer's lint hand-back when
+        its test files fail the lint task.
 
     """
-    return Completion(artifacts=(value_artifact("testPrint", _test_fingerprint(run)),))
+    printed: ValueArtifact = value_artifact("testPrint", _test_fingerprint(run))
+    agent: JsonValue = run.params().get("testAgent")
+    if not isinstance(agent, str) or run.params().get(LINT_RETRIED) is True:
+        return Completion(artifacts=(printed,))
+    failed: dict[str, JsonValue] | None = build_checks.run_lint(run, "tests-authored")
+    if failed is None or failed.get("unrunnable") is True or not _in_test_files(run, failed):
+        return Completion(artifacts=(printed,))
+    handed: NewStep = _new(
+        "build:red-write",
+        f"Fix the lint findings of the test files {agent} wrote",
+        {"testAgent": agent, LINT_FINDINGS: failed["findings"], LINT_EVIDENCE: failed["evidence"]},
+    )
+    return Completion(artifacts=(printed,), add=(StepGroup((handed,)),))
+
+
+def _in_test_files(run: StepRun, failed: dict[str, JsonValue]) -> bool:
+    """Tell whether a failing lint check reports a finding in a file the latest test writer wrote.
+
+    Returns:
+        True when a finding names one of the latest ``testWork``'s ``testFiles``.
+
+    """
+    tree: Path = _workspace(run).tree
+    written: set[str] = {
+        _relative(tree, name) for name in check_type(_document(run, "testWork")["testFiles"], list[str])
+    }
+    found: tuple[build_findings.Finding, ...] = build_findings.read(Path(check_type(failed["findings"], str)))
+    return any(_relative(tree, finding.file) in written for finding in found if finding.file)
+
+
+def _relative(tree: Path, name: str) -> str:
+    """Name a file relative to the worktree, as a writer or a checker may name it either way.
+
+    Returns:
+        Its POSIX path relative to the worktree.
+
+    """
+    path: Path = Path(name)
+    if path.is_absolute() and path.is_relative_to(tree):
+        return path.relative_to(tree).as_posix()
+    return path.as_posix().removeprefix("./")
 
 
 def _red_check(run: StepRun) -> Completion:
     """Accept passing tests as evidence and preserve failing-suite evidence for implementation.
 
+    Once implementers have worked on the Task, a passing suite also runs the deterministic checks, and
+    a failing check is routed as ``build:green-check`` routes it.
+
     Returns:
-        Suite facts without a manufactured-Red success condition.
+        Suite facts without a manufactured-Red success condition, the routing of a failing check, or
+        the suite judgment of a failing suite.
 
     """
-    suite: dict[str, JsonValue] = _suite(run, "tests")
+    executed: dict[str, JsonValue] = _suite(run, "tests")
     fingerprint: dict[str, JsonValue] = _test_fingerprint(run)
-    recorded: tuple[ValueArtifact, ...] = (*_suite_artifacts("redRun", suite, "red-check"),)
+    implemented: bool = latest(run, "implementers") is not None
+    suite, checks = _verified(run, executed, "red-check") if implemented else (executed, None)
+    recorded: tuple[ValueArtifact, ...] = (
+        value_artifact("redRun", suite),
+        build_policy.suite_decision(executed, "red-check"),
+        *_checked(checks),
+        value_artifact("testPrint", fingerprint),
+    )
     if suite["exitCode"] == 0:
-        return Completion(artifacts=(*recorded, value_artifact("testPrint", fingerprint)))
+        return Completion(artifacts=recorded)
     integration: Completion | None = build_integrate.before(run, _again(run))
     if integration is not None:
         return Completion(artifacts=(value_artifact("testPrint", fingerprint),), add=integration.add)
-    judgment: Completion = reasoned(
+    routed: Completion | None = _check_routed(run, suite, "build:red-check", "redRun") if checks is not None else None
+    if routed is not None:
+        return Completion(artifacts=(*recorded, *routed.artifacts), add=routed.add)
+    judgment: Completion = (
+        _judgment(run, suite)
+        if checks is not None
+        else reasoned(
+            run,
+            "acceptance-criteria-coverage-assessor",
+            OutputContract(CONTRACTS / "build-suite-review.schema.json", SUITE_REVIEW),
+            "Judge suite quality and classify failures as test defects, product defects, "
+            "upstream readiness or environment failures",
+            followups=(
+                _new(
+                    SUITE_REVIEWED,
+                    "Act on the suite-quality review before implementation",
+                    {"upstreamClassified": True},
+                ),
+            ),
+        )
+    )
+    return Completion(artifacts=(*judgment.artifacts, *recorded), add=judgment.add)
+
+
+def _judgment(run: StepRun, suite: dict[str, JsonValue], *again: NewStep) -> Completion:
+    """Have the suite judge judge a failing suite, or the failing check standing in for it, for the green phase.
+
+    Returns:
+        The judgment and ``build:green-reviewed``, then ``again``.
+
+    """
+    return reasoned(
         run,
         "acceptance-criteria-coverage-assessor",
-        OutputContract(CONTRACTS / "build-suite-review.schema.json", "suiteReview"),
-        "Judge suite quality and classify failures as test defects, product defects, "
-        "upstream readiness or environment failures",
+        OutputContract(CONTRACTS / "build-suite-review.schema.json", SUITE_REVIEW),
+        _judgment_instruction(suite),
         followups=(
             _new(
-                "build:suite-reviewed",
-                "Act on the suite-quality review before implementation",
+                GREEN_REVIEWED,
+                "Route the judged suite failure to its owning specialist",
                 {"upstreamClassified": True},
             ),
+            *again,
         ),
-    )
-    return Completion(
-        artifacts=(*judgment.artifacts, *recorded, value_artifact("testPrint", fingerprint)),
-        add=judgment.add,
     )
 
 
@@ -685,32 +971,91 @@ def _legacy_upstream_review(run: StepRun, review: dict[str, JsonValue], again: s
 def _suite_reviewed(run: StepRun) -> Completion:
     """Repair poor tests before interpreting their failure as missing product behavior.
 
+    A judgment whose groups name failures this Task owns sends those first (:func:`_owned_route`).
+    ``StepError`` propagates when this dispatch's diagnoses or repair rounds are spent.
+
     Returns:
         Test corrections when needed; genuine product defects proceed to implementation review.
 
-    Raises:
-        StepError: An environment failure prevents meaningful suite execution, or corrections exhaust their bound.
-
     """
-    review: dict[str, JsonValue] = _document(run, "suiteReview")
-    route: str = check_type(review["route"], str)
+    review: dict[str, JsonValue] = _document(run, SUITE_REVIEW)
+    route: str = _owned_route(review)
     if route == "pass":
         return _passed_review(run, review)
-    legacy: Completion | None = _legacy_upstream_review(run, review, "build:suite-reviewed")
+    legacy: Completion | None = _legacy_upstream_review(run, review, SUITE_REVIEWED)
     if legacy is not None:
         return legacy
     if route == "implementation":
         if latest(run, "implementationSelection") is not None or latest(run, "implementers") is not None:
             return Completion(add=(StepGroup((_new("build:plan-code", "Correct the validated product failure"),)),))
         return Completion()
-    if route in {"environment", "upstream"}:
-        return build_prerequisites.diagnose(run, "build:suite-reviewed")
-    if _count(run, "build:suite-reviewed", "suiteCorrection") >= build_rounds() - 1:
-        msg = "build:suite-reviewed"
-        raise StepError(msg, OTHER_CAUSE, (check_type(review["evidence"], str),))
+    if route in WAITING_ROUTES:
+        return _diagnosed(run, SUITE_REVIEWED)
+    return _suite_repair(run, review)
+
+
+def _suite_repair(run: StepRun, review: dict[str, JsonValue]) -> Completion:
+    """Give the suite judgment's test defects to the test writers, while repair rounds shrink the failing tests.
+
+    ``StepError`` propagates from :func:`_spend` when the repair rounds are spent.
+
+    Returns:
+        The test plan that repairs exactly the judged defects, or the held suite of a repair that
+        did not shrink the failing tests (:func:`_repair_stalled`).
+
+    """
+    suite: dict[str, JsonValue] = latest_suite(run)
+    if _count(run, SUITE_REVIEWED, "suiteCorrection") >= build_rounds() - 1:
+        _spend(SUITE_REVIEWED, suite)
+    ids: list[str] = failure_ids(suite)[1]
+    stopped: Completion | None = _repair_stalled(run, ids, suite)
+    if stopped is not None:
+        return stopped
+    repair: NewStep = _new("build:plan-tests", "Repair the suite's test defects", {CORRECTION_PARAM: SUITE_REVIEW})
     return Completion(
-        artifacts=(value_artifact("suiteCorrection", review),),
-        add=(StepGroup((_new("build:plan-tests", "Repair the suite's test defects"),)),),
+        artifacts=(value_artifact("suiteCorrection", {**review, "failingIds": [*ids]}),),
+        add=(StepGroup((repair,)),),
+    )
+
+
+def _repair_stalled(run: StepRun, ids: list[str], suite: dict[str, JsonValue]) -> Completion | None:
+    """Stop test repair whose last round of this dispatch did not shrink the failing tests.
+
+    Returns:
+        The held suite with a ``rounds-without-progress`` finding (:func:`_stalled`); None when no
+        earlier repair of this dispatch names its failing tests, or the failing tests shrank.
+
+    """
+    held: AcceptedArtifact | None = view_of(run).artifact("suiteCorrection")
+    if held is None or not _made_in_dispatch(run, held.step):
+        return None
+    before: list[str] = check_type(json_object(held.value).get("failingIds", []), list[str])
+    if not before or not ids or build_findings.shrank(before, ids):
+        return None
+    return _stalled(run, SUITE_REVIEWED, suite, (str(suite.get("evidence")),))
+
+
+def _stalled(run: StepRun, again: str, suite: dict[str, JsonValue], evidence: tuple[str, ...]) -> Completion:
+    """Hold a Task whose correction round left the same failures, or more, until its inputs change.
+
+    The finding names the failures; the held suite runs again in a later dispatch and is judged
+    only when its failures or the Task's inputs changed (``build_correction_wait.stop``).
+
+    Returns:
+        The held suite.
+
+    """
+    label, ids = failure_ids(suite)
+    detail: str = (
+        f"correction rounds no longer reduce the {label} ({', '.join(ids) or 'none named'}): the Task waits until "
+        "its specification, its inputs or the plugin's specialists change"
+    )
+    return build_correction_wait.stop(
+        run,
+        again,
+        (build_prerequisite_round.story_of(run), NO_PROGRESS, detail),
+        evidence,
+        build_prerequisite_round.problem_fingerprint(run, again, suite)[0],
     )
 
 
@@ -718,14 +1063,15 @@ def _select_implementers(run: StepRun) -> Completion:
     """Review architecture and code quality unless every deterministic check passes.
 
     The first review of a Task is left out when the deterministic checks that stand in for it all
-    pass (``build_gate``); a re-review of an earlier review's findings always runs.
+    pass (``build_gate``); a re-review of an earlier review's findings always runs, and judges only
+    what changed since that review against its unresolved findings.
 
     Returns:
         Green with the decision that no review was needed, or an independent code review followed
         by a deterministic implementation decision.
 
     """
-    suite: dict[str, JsonValue] = _latest_suite(run)
+    suite: dict[str, JsonValue] = latest_suite(run)
     reason: str | None = None if latest(run, "codeReview") is not None else build_gate.passed(run, suite, "code-review")
     if reason is not None:
         return Completion(
@@ -735,13 +1081,18 @@ def _select_implementers(run: StepRun) -> Completion:
                 build_policy.Decision("code-review", "omit", reason).artifact(),
             ),
         )
+    request: str = (
+        REREVIEW
+        if latest(run, "codeReview") is not None
+        else "Review this Task's code and tests against architecture, requirements, quality and best practices. "
+        "Assign every non-note finding an owner: implementation, tests, documentation, tooling, or contract. "
+        "Judge current governing evidence, distinguishing derived Task/specification drift from owner decisions"
+    )
     return reasoned(
         run,
         "code-correctness-reviewer",
         OutputContract(CONTRACTS / "build-review.schema.json", "codeReview"),
-        "Review this Task's code and tests against architecture, requirements, quality and best practices. "
-        "Assign every non-note finding an owner: implementation, tests, documentation, tooling, or contract. "
-        "Judge current governing evidence, distinguishing derived Task/specification drift from owner decisions",
+        request,
         followups=(_new("build:code-reviewed", "Decide what code work the suite and code review require"),),
     )
 
@@ -756,7 +1107,7 @@ def _passed_review(run: StepRun, review: dict[str, JsonValue]) -> Completion:
         StepError: The judgment does not name the current successfully executed suite.
 
     """
-    suite: dict[str, JsonValue] = _latest_suite(run)
+    suite: dict[str, JsonValue] = latest_suite(run)
     if suite.get("exitCode") != 0 or review.get("suiteEvidence") != suite.get("evidence"):
         raise StepError(run.step["script"], OTHER_CAUSE, ("Pass judgment does not match current suite execution",))
     return Completion()
@@ -815,7 +1166,9 @@ def _code_reviewed(run: StepRun) -> Completion:
 
     Implementation, test and documentation findings go to their specialists. Contract and tooling
     findings, and test and documentation findings still open when their correction allowance is
-    spent, are carried: recorded on this step and in the handback while the build continues.
+    spent, are carried: recorded on this step and in the handback while the build continues. A
+    re-review that leaves as many required findings for this Task's specialists as the review before
+    it, or more, ends the rounds: its findings are carried too.
 
     Returns:
         The diagnosis of missing work the review reports, test correction, specialist selection
@@ -826,32 +1179,29 @@ def _code_reviewed(run: StepRun) -> Completion:
     if refreshed is not None:
         return refreshed
     review: dict[str, JsonValue] = _document(run, "codeReview")
-    suite: dict[str, JsonValue] = _latest_suite(run)
+    suite: dict[str, JsonValue] = latest_suite(run)
     required: list[JsonValue] = build_carried.required(check_type(review["findings"], list[JsonValue]))
     first: Completion | None = _review_ownership(run, required) or _review_reported(run, required)
     if first is not None:
         return first
     required = build_carried.contract_unless_owned(required)
-    tree: str = build_policy.content_tree(run)
-    reviewed: ValueArtifact = value_artifact(CODE_REVIEW_TREE, tree)
+    reviewed: ValueArtifact = value_artifact(CODE_REVIEW_TREE, build_policy.content_tree(run))
     carried: list[JsonValue] = build_carried.owned_elsewhere(required)
     tests: list[JsonValue] = [finding for finding in required if json_object(finding)["owner"] == "tests"]
-    if tests:
-        unowned: bool = latest(run, TESTS_UNOWNED) == _unowned_identity(run)
-        if not unowned and _count(run, "build:code-reviewed", "reviewTestCorrection") < build_rounds():
-            return _review_test_correction(run, review)
-        carried.extend(tests)
     documents: list[JsonValue] = build_carried.documentation(required)
-    if documents:
-        if _started_with(run, "build:code-reviewed", REVIEW_DOCUMENTS) < build_rounds():
-            return _review_documentation_correction(run, review)
-        carried.extend(documents)
     work: list[JsonValue] = [finding for finding in required if json_object(finding)["owner"] == "implementation"]
+    opened, shrinking = _review_open(run, len(tests) + len(documents) + len(work))
+    if tests and shrinking and _test_rounds_left(run):
+        return _with(_review_test_correction(run, review), opened)
+    if documents and shrinking and _started_with(run, "build:code-reviewed", REVIEW_DOCUMENTS) < build_rounds():
+        return _with(_review_documentation_correction(run, review), opened)
+    carried.extend((*tests, *documents, *(() if shrinking else work)))
+    work = work if shrinking else []
     recorded: tuple[ValueArtifact, ...] = (
         (build_carried.carry(run, "codeReview", carried, CARRY_REASON),) if carried else ()
     )
     if suite.get("exitCode") == 0 and not work and (review["approved"] is True or carried):
-        return Completion(artifacts=(value_artifact("greenRun", suite), reviewed, *recorded))
+        return Completion(artifacts=(value_artifact("greenRun", suite), reviewed, opened, *recorded))
     selected: Completion = reasoned(
         run,
         "implementation-lead",
@@ -861,7 +1211,40 @@ def _code_reviewed(run: StepRun) -> Completion:
         "and are not implementation work",
         followups=(_new("build:plan-code", "Plan the selected code specialists and suite check"),),
     )
-    return Completion(artifacts=(*selected.artifacts, reviewed, *recorded), add=selected.add)
+    return Completion(artifacts=(*selected.artifacts, reviewed, opened, *recorded), add=selected.add)
+
+
+def _review_open(run: StepRun, remaining: int) -> tuple[ValueArtifact, bool]:
+    """Record how many required findings a code review leaves for this Task's specialists.
+
+    Returns:
+        The record, and whether it is fewer than the previous review left (True for a first review).
+
+    """
+    previous: JsonValue = latest(run, REVIEW_OPEN)
+    return value_artifact(REVIEW_OPEN, remaining), not isinstance(previous, int) or remaining < previous
+
+
+def _test_rounds_left(run: StepRun) -> bool:
+    """Tell whether the review's test findings may go to the test writers once more in this dispatch.
+
+    Returns:
+        True when the test lead did not already judge them unowned on this content and the correction
+        allowance is not spent.
+
+    """
+    unowned: bool = latest(run, TESTS_UNOWNED) == _unowned_identity(run)
+    return not unowned and _count(run, "build:code-reviewed", "reviewTestCorrection") < build_rounds()
+
+
+def _with(planned: Completion, *artifacts: ValueArtifact) -> Completion:
+    """Add artifacts to a planned completion.
+
+    Returns:
+        The completion with the artifacts recorded too.
+
+    """
+    return Completion(artifacts=(*planned.artifacts, *artifacts), add=planned.add, again=planned.again)
 
 
 def _review_test_correction(run: StepRun, review: dict[str, JsonValue]) -> Completion:
@@ -900,36 +1283,6 @@ def _review_documentation_correction(run: StepRun, review: dict[str, JsonValue])
     return Completion(artifacts=(*selected.artifacts, value_artifact(REVIEW_DOCUMENTS, review)), add=selected.add)
 
 
-def _latest_suite(run: StepRun) -> dict[str, JsonValue]:
-    """Read the newest accepted suite result by journal order, including correction runs.
-
-    Returns:
-        The latest factual suite artifact, not a stale baseline or earlier Red result.
-
-    """
-    suite: dict[str, JsonValue] = {}
-    step: Step
-    for step in accepted_steps(run):
-        suite = _suite_from_step(step, suite)
-    return suite
-
-
-def _suite_from_step(step: Step, previous: dict[str, JsonValue]) -> dict[str, JsonValue]:
-    """Read an accepted earlier step's latest suite evidence.
-
-    Returns:
-        New evidence when present, otherwise the previous result.
-
-    """
-    matches = [
-        artifact
-        for artifact in step["artifacts"]
-        if artifact["name"] in {"baseline", "redRun", "greenRun", "refactorRun", "finalRun"}
-        and artifact["kind"] == "value"
-    ]
-    return json_object(matches[-1]["value"]) if matches else previous
-
-
 def _plan_code(run: StepRun) -> Completion:
     """Schedule selected implementers followed by factual suite verification.
 
@@ -945,8 +1298,11 @@ def _plan_code(run: StepRun) -> Completion:
     )
     if not agents:
         return _empty_selection(run, selection)
+    failed: JsonValue = run.params().get(FAILED_CHECK)
+    named: dict[str, JsonValue] = {FAILED_CHECK: failed} if isinstance(failed, dict) else {}
     additions: tuple[NewStep, ...] = tuple(
-        _new("build:implement", f"Build and improve the Task with {agent}", {"implementer": agent}) for agent in agents
+        _new("build:implement", f"Build and improve the Task with {agent}", {"implementer": agent, **named})
+        for agent in agents
     )
     return Completion(
         artifacts=(value_artifact("implementers", list(agents)),),
@@ -995,7 +1351,7 @@ def _empty_selection(run: StepRun, selection: JsonValue) -> Completion:
     rationale: tuple[str, ...] = (
         (check_type(_document(run, "implementationSelection")["rationale"], str),) if selection is not None else ()
     )
-    suite: dict[str, JsonValue] = _latest_suite(run)
+    suite: dict[str, JsonValue] = latest_suite(run)
     if suite.get("exitCode") == 0:
         return _carry_unowned_implementation(run, suite, required, rationale)
     return _reselect(run, suite, rationale)
@@ -1007,14 +1363,15 @@ def _reselect(run: StepRun, suite: dict[str, JsonValue], rationale: tuple[str, .
     Returns:
         The lead's selection and the planning of the selected code work.
 
-    Raises:
-        StepError: This dispatch already asked for a selection that many times; the suite still
-            fails, the Task closes only when its tests pass, and the next dispatch asks again.
+    The lead is asked once more, for at least one specialist; when it again selects none, no agent in
+    the roster covers the failing tests, and the Task is held until the roster changes with a
+    ``roster-finding`` (``build_waits.roster_held``).
 
     """
-    if _started_with(run, "build:plan-code", EMPTY_SELECTION) >= build_rounds():
-        stage: str = "build:plan-code"
-        raise StepError(stage, OTHER_CAUSE, ("The failing suite has no selected implementer", *rationale))
+    if _started_with(run, "build:plan-code", EMPTY_SELECTION) >= 1:
+        label, ids = failure_ids(suite)
+        work: str = f"the {label} {', '.join(ids) or suite.get('evidence')} ({' '.join(rationale)})"
+        build_waits.roster_held(run, "implementation-lead", work)
     selected: Completion = reasoned(
         run,
         "implementation-lead",
@@ -1044,7 +1401,13 @@ def _started_with(run: StepRun, key: str, outcome: str) -> int:
     )
 
 
-def _judged(run: StepRun, suite: dict[str, JsonValue], outcome: str, again: tuple[NewStep, ...]) -> Completion:
+def _judged(
+    run: StepRun,
+    suite: dict[str, JsonValue],
+    outcome: str,
+    again: tuple[NewStep, ...],
+    check_again: str,
+) -> Completion:
     """Hand a failing suite to its judge and then to the specialist that owns the failure.
 
     The suite is recorded as the latest Green run, the assessor judges it, and the judgment is
@@ -1053,35 +1416,26 @@ def _judged(run: StepRun, suite: dict[str, JsonValue], outcome: str, again: tupl
     Returns:
         The suite evidence, the judgment and its routing.
 
-    Raises:
-        StepError: This dispatch already handed this step's failing suite on as many times as its
-            correction rounds allow; the suite still fails, the Task closes only when its tests
-            pass, and the next dispatch starts again with a fresh allowance.
+    A failing deterministic check that needs no judgment is routed as ``build:green-check`` routes
+    it (:func:`_check_routed`), and ``check_again`` runs the suite and checks after its round.
+
+    ``StepError`` propagates from :func:`_spend` when this dispatch already handed this step's
+    failing suite on as many times as its correction rounds allow; the suite still fails, the Task
+    closes only when its tests pass, and the next dispatch starts again with a fresh allowance.
 
     """
     stage: str = check_type(run.step["script"], str)
-    if _started_with(run, stage, outcome) >= build_rounds():
-        raise StepError(stage, OTHER_CAUSE, (str(suite["evidence"]),))
-    judgment: Completion = reasoned(
-        run,
-        "acceptance-criteria-coverage-assessor",
-        OutputContract(CONTRACTS / "build-suite-review.schema.json", "suiteReview"),
-        _judgment_instruction(suite),
-        followups=(
-            _new(
-                "build:green-reviewed",
-                "Route the judged suite failure to its owning specialist",
-                {"upstreamClassified": True},
-            ),
-            *again,
-        ),
+    recorded: tuple[ValueArtifact, ...] = _suite_artifacts("greenRun", suite, stage.removeprefix("build:"))
+    routed: Completion | None = (
+        _check_routed(run, suite, check_again, "greenRun") if isinstance(suite.get("check"), str) else None
     )
+    if routed is not None:
+        return _with(routed, *recorded)
+    if _started_with(run, stage, outcome) >= build_rounds():
+        _spend(stage, suite)
+    judgment: Completion = _judgment(run, suite, *again)
     return Completion(
-        artifacts=(
-            *_suite_artifacts("greenRun", suite, stage.removeprefix("build:")),
-            value_artifact(outcome, suite),
-            *judgment.artifacts,
-        ),
+        artifacts=(*recorded, value_artifact(outcome, suite), *judgment.artifacts),
         add=judgment.add,
     )
 
@@ -1144,16 +1498,29 @@ def _implementation_recheck(run: StepRun) -> Completion:
 def _implement(run: StepRun) -> Completion:
     """Implement the Task's own behavior while leaving test rulings to test writers.
 
+    An implementer planned for a failing deterministic check (``failedCheck``) is given its evidence
+    and findings; every implementer reports in ``specConflicts`` a finding only code that departs
+    from the approved specification fixes.
+
     Returns:
         One specialist's real code-work session.
 
     """
     agent: str = check_type(run.params()["implementer"], str)
+    failed: JsonValue = run.params().get(FAILED_CHECK)
+    check: str = (
+        ""
+        if not isinstance(failed, dict)
+        else f" The deterministic {failed.get('check')} check `{failed.get('command')}` fails: its complete output "
+        f"is {failed.get('evidence')} and its findings are listed in {failed.get('findings')}. Correct what it "
+        "reports in the code your specialty owns."
+    )
     return reasoned(
         run,
         agent,
         OutputContract(CONTRACTS / "build-implementation.schema.json", build_reported.CODE_WORK),
-        "Implement and improve this Task's own behavior. Report a prerequisite that no code provides; never build it",
+        "Implement and improve this Task's own behavior. Report a prerequisite that no code provides; never build "
+        f"it.{check} {build_hooks.CONFLICTS_REQUEST}",
     )
 
 
@@ -1171,6 +1538,11 @@ def _audit_reviewed(run: StepRun) -> Completion:
 
 def _green_check(run: StepRun) -> Completion:
     """Use actual suite and deterministic check exits and bounded correction work, not an agent's success assertion.
+
+    A deterministic check that fails on a passing suite goes to ``build:hook-spec`` when the
+    implementers reported its findings as forced by the specification, and a failing lint or hooks
+    check to the lint finding fixer (:func:`_check_routed`), with no suite judgment. A failing suite
+    whose correction round left the same failures, or more, holds the Task (:func:`_without_progress`).
 
     Returns:
         Accepted suite evidence, another selected implementation round, the diagnosis of a
@@ -1198,21 +1570,11 @@ def _green_check(run: StepRun) -> Completion:
     integration: Completion | None = build_integrate.before(run, _again(run))
     if integration is not None:
         return Completion(artifacts=(value_artifact("testPrint", fingerprint),), add=integration.add)
-    _require_progress(run, suite)
-    judgment: Completion = reasoned(
-        run,
-        "acceptance-criteria-coverage-assessor",
-        OutputContract(CONTRACTS / "build-suite-review.schema.json", "suiteReview"),
-        _judgment_instruction(suite),
-        followups=(
-            _new(
-                "build:green-reviewed",
-                "Route the judged suite failure to its owning specialist",
-                {"upstreamClassified": True},
-            ),
-        ),
+    routed: Completion | None = (
+        _check_routed(run, suite, "build:green-check", "greenRun") if checks is not None else None
     )
-    return Completion(artifacts=(*artifacts, *judgment.artifacts), add=judgment.add)
+    planned: Completion = routed or _without_progress(run, suite) or _judgment(run, suite)
+    return _with(planned, *artifacts)
 
 
 def _made_in_dispatch(run: StepRun, step_id: str) -> bool:
@@ -1226,35 +1588,42 @@ def _made_in_dispatch(run: StepRun, step_id: str) -> bool:
     return bool(found) and in_dispatch(run, found[0])
 
 
-def _require_progress(run: StepRun, suite: dict[str, JsonValue]) -> None:
-    """Stop another correction session when a fresh suite of this dispatch proves no progress.
+def _without_progress(run: StepRun, suite: dict[str, JsonValue]) -> Completion | None:
+    """Hold the Task when a correction round of this dispatch left the same failures, or more.
 
-    Raises:
-        StepError: The same evidence identity and failures survived a correction round.
+    The failures are compared with the previous green run of this dispatch, whatever the round
+    changed in the tree: the same failing tests or findings, or a superset of them, end the rounds.
+    A runner that names no failure is compared by its whole evidence identity.
+
+    Returns:
+        The held suite with a ``rounds-without-progress`` finding (:func:`_stalled`); None when the
+        round made progress or no correction round of this dispatch precedes the suite.
 
     """
     held: AcceptedArtifact | None = view_of(run).artifact("greenRun")
     previous: JsonValue = None if held is None or not _made_in_dispatch(run, held.step) else held.value
-    judgment: JsonValue = latest(run, "suiteReview")
-    if not isinstance(previous, dict) or not isinstance(judgment, str):
-        return
-    review: dict[str, JsonValue] = _document(run, "suiteReview")
-    if review.get("route") not in {"implementation", "test-repair"}:
-        return
+    if not isinstance(previous, dict) or latest(run, SUITE_REVIEW) is None:
+        return None
+    if _owned_route(_document(run, SUITE_REVIEW)) not in OWNED_ROUTES or not _no_progress(previous, suite):
+        return None
+    return _stalled(run, GREEN_REVIEWED, suite, (str(previous.get("evidence")), str(suite.get("evidence"))))
+
+
+def _no_progress(previous: dict[str, JsonValue], suite: dict[str, JsonValue]) -> bool:
+    """Tell whether a suite fails on everything the previous one failed on.
+
+    Returns:
+        True when the previous failures are a subset of the current ones; for a runner that names
+        none, when the evidence identity, command, exit and failures are all unchanged.
+
+    """
+    before: list[str] = failure_ids(previous)[1]
+    after: list[str] = failure_ids(suite)[1]
+    if before and after:
+        return set(before) <= set(after)
     key: JsonValue = suite.get("evidenceKey")
-    if not isinstance(key, dict) or not key.get("digest") or key != previous.get("evidenceKey"):
-        return
-    if any(suite.get(field) != previous.get(field) for field in ("command", "exitCode", "failing")):
-        return
-    raise StepError(
-        run.step["script"],
-        OTHER_CAUSE,
-        (
-            "Correction made no progress: the fresh suite has identical failures and evidence identity",
-            str(previous.get("evidence")),
-            str(suite.get("evidence")),
-        ),
-    )
+    same: bool = all(suite.get(field) == previous.get(field) for field in ("command", "exitCode", "failing"))
+    return isinstance(key, dict) and bool(key.get("digest")) and key == previous.get("evidenceKey") and same
 
 
 def _rule_changed_tests(
@@ -1282,11 +1651,7 @@ def _rule_changed_tests(
     )
     if _count(run, check_type(run.step["script"], str), "testIssues") >= build_rounds():
         stage: str = "green-modified-tests"
-        raise StepError(
-            stage,
-            OTHER_CAUSE,
-            ("Implementation changed test-author files after their author's rulings were spent", *changed),
-        )
+        raise StepError(stage, OTHER_CAUSE, (f"correction rounds spent; test-author files: {', '.join(changed)}",))
     reason: str = "The implementation changed this test-author file; rule whether the change stands"
     edited: list[JsonValue] = [{"testId": path, "reason": reason} for path in changed]
     reported: JsonValue = latest(run, "testIssues")
@@ -1303,38 +1668,53 @@ def _green_reviewed(run: StepRun) -> Completion:
     Returns:
         The next bounded correction, chosen from the explicit suite judgment.
 
-    Raises:
-        StepError: Product or test corrections exhaust their configured allowance.
+    A judgment whose groups name failures this Task owns sends those first (:func:`_owned_route`).
+    ``StepError`` propagates from :func:`_spend` when product or test corrections, or this
+    dispatch's diagnoses, exhaust their configured allowance; its message names the failures that
+    remain, never the judge's wording.
 
     """
-    review: dict[str, JsonValue] = _document(run, "suiteReview")
-    route: str = check_type(review["route"], str)
+    review: dict[str, JsonValue] = _document(run, SUITE_REVIEW)
+    route: str = _owned_route(review)
     if route == "pass":
         return _passed_review(run, review)
-    legacy: Completion | None = _legacy_upstream_review(run, review, "build:green-reviewed")
+    legacy: Completion | None = _legacy_upstream_review(run, review, GREEN_REVIEWED)
     if legacy is not None:
         return legacy
-    if route in {"environment", "upstream"}:
-        return build_prerequisites.diagnose(run, "build:green-reviewed")
+    if route in WAITING_ROUTES:
+        return _diagnosed(run, GREEN_REVIEWED)
+    failed: dict[str, JsonValue] = latest_suite(run)
     if _count(run, "build:green-check", "greenRun") >= build_rounds():
-        stage: str = "build:green-reviewed"
-        raise StepError(stage, OTHER_CAUSE, (check_type(review["evidence"], str),))
-    failed: dict[str, JsonValue] = _latest_suite(run)
-    check: JsonValue = failed.get("check")
-    if route == "implementation" and isinstance(check, str) and check.startswith(build_delivery.CHECK_PREFIX):
-        entry: str = check.removeprefix(build_delivery.CHECK_PREFIX)
-        return Completion(
-            add=(
-                StepGroup((
-                    _new(build_delivery.STAGE, "Add or repair the failing delivery entry point", {"entryPoint": entry}),
-                    _new("build:green-check", "Run the whole suite and checks after the entry point work"),
-                )),
-            ),
-        )
-    if route == "implementation" and isinstance(check, str):
+        _spend(GREEN_REVIEWED, failed)
+    if route == "implementation" and isinstance(failed.get("check"), str):
+        return _check_correction(run, failed)
+    if route == "test-repair":
+        repair: NewStep = _new("build:plan-tests", "Repair the judged test defects", {CORRECTION_PARAM: SUITE_REVIEW})
+        return Completion(add=(StepGroup((repair,)),))
+    return Completion(add=(StepGroup((_new("build:plan-code", "Correct the judged suite failure"),)),))
+
+
+def _check_correction(run: StepRun, failed: dict[str, JsonValue]) -> Completion:
+    """Correct a failing deterministic check the suite judge sent to implementation.
+
+    Returns:
+        A failing delivery entry point's work with its dry run's evidence, then the suite and checks
+        again; for any other check, the implementation lead's selection (:func:`_check_selection`).
+
+    """
+    check: str = check_type(failed["check"], str)
+    if not check.startswith(build_delivery.CHECK_PREFIX):
         return _check_selection(run, failed)
-    key: str = "build:plan-tests" if route == "test-repair" else "build:plan-code"
-    return Completion(add=(StepGroup((_new(key, "Correct the judged suite failure"),)),))
+    entry: str = check.removeprefix(build_delivery.CHECK_PREFIX)
+    named: dict[str, JsonValue] = {"entryPoint": entry, build_delivery.EVIDENCE_PARAM: failed["evidence"]}
+    return Completion(
+        add=(
+            StepGroup((
+                _new(build_delivery.STAGE, "Add or repair the failing delivery entry point", named),
+                _new("build:green-check", "Run the whole suite and checks after the entry point work"),
+            )),
+        ),
+    )
 
 
 def _check_selection(run: StepRun, failed: dict[str, JsonValue]) -> Completion:
@@ -1353,7 +1733,20 @@ def _check_selection(run: StepRun, failed: dict[str, JsonValue]) -> Completion:
         "build order: for a CDK synth or cdk-nag failure the CDK implementer (cdk-stack-author, or the CDK "
         "specialist of the failing construct); for a lint, format or type finding the specialist of the code it "
         "names. It is never a carried tooling finding",
-        followups=(_new("build:plan-code", "Correct the failing deterministic check"),),
+        followups=(
+            _new(
+                "build:plan-code",
+                "Correct the failing deterministic check",
+                {
+                    FAILED_CHECK: {
+                        "check": failed["check"],
+                        "command": failed["command"],
+                        "evidence": failed["evidence"],
+                        "findings": failed.get("findings"),
+                    },
+                },
+            ),
+        ),
     )
 
 
@@ -1394,7 +1787,7 @@ def _prerequisites_suite(run: StepRun) -> Completion:
     if held is not None:
         return held
     suite: dict[str, JsonValue] = _suite(run, "prerequisites", fresh=True)
-    build_correction_wait.hold_if_unchanged(run, again, suite, _latest_suite(run))
+    build_correction_wait.hold_if_unchanged(run, again, suite, latest_suite(run))
     return Completion(
         artifacts=(
             *_suite_artifacts("greenRun" if again == "build:green-reviewed" else "redRun", suite, "prerequisites"),
@@ -1566,7 +1959,7 @@ def _restore(run: StepRun) -> Completion:
     restored: dict[str, JsonValue] = {"restored": True, "ref": ref}
     suite, checks = _verified(run, _suite(run, "restored"), "refactor-restore")
     if suite["exitCode"] != 0:
-        judged: Completion = _judged(run, suite, "restoreFailure", ())
+        judged: Completion = _judged(run, suite, "restoreFailure", (), "build:green-check")
         return Completion(artifacts=(value_artifact("refactorRestore", restored), *judged.artifacts), add=judged.add)
     return Completion(
         artifacts=(
@@ -1647,6 +2040,7 @@ def _final_suite(run: StepRun) -> Completion:
             suite,
             "finalFailure",
             (_new("build:final-suite", "Run the suite a final time after the correction"),),
+            "build:final-suite",
         )
     build_policy.record_story_suite(run, suite)
     return Completion(artifacts=(*_suite_artifacts("finalRun", suite, "final-suite"), *_checked(checks)))
@@ -1668,6 +2062,7 @@ def _final_suite_unreviewed(run: StepRun) -> Completion | None:
             suite,
             "finalFailure",
             (_new("build:final-suite", "Run the suite a final time after the correction"),),
+            "build:final-suite",
         )
     reason: str | None = build_gate.passed(run, suite, "final-review", checks)
     if reason is None:

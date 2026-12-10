@@ -6,7 +6,8 @@ an open Task blocks it, the Task is handed back ``stopped-until-changed`` and th
 planned. Then the same gate brings the finished work in and the build continues at the step that
 failed. A failure this Task cannot change is held the same way, at ``build:prerequisites-suite``:
 each later dispatch runs the suite again, and an agent judges it only when its result or the
-Task's inputs changed. A Task whose repository the elaboration lane has not finished creating is
+Task's inputs changed; one that waits for another Story's deployment also ends its hold when that
+Story closes (:func:`stop_awaiting`). A Task whose repository the elaboration lane has not finished creating is
 held before its worktree exists (:func:`hold_for_repository`). A record that has left the Task
 waiting longer than ``ATW_CORRECTION_STALL_HOURS`` (default 24) gets one ``correction-stalled``
 finding that names it and its lane state; nothing is dispatched for it (:func:`report_stalled`).
@@ -64,6 +65,8 @@ REFUSED: Final = "refusedDependencies"
 """The dependencies on other Tasks the elaboration lane refused this Task because each would close a cycle."""
 HELD_PARAM: Final = "held"
 """The parameter of ``build:prerequisites-suite`` that names the held failure's inputs fingerprint."""
+AWAITED_PARAM: Final = "awaited"
+"""The parameter of ``build:prerequisites-suite`` that names the Stories whose deployment the held failure awaits."""
 SUITE_HELD: Final = "its suite fails for a cause this Task cannot change"
 SUITES: Final = frozenset({"redRun", "greenRun"})
 STALL_HOURS_ENV: Final = "ATW_CORRECTION_STALL_HOURS"
@@ -323,6 +326,46 @@ def stop(
     """
     owner, kind, detail = finding
     record_for_run(run, owner, kind=kind, detail=detail, evidence=tuple(evidence))
+    return _held_suite(run, again, {"again": again, HELD_PARAM: fingerprint})
+
+
+def stop_awaiting(
+    run: StepRun,
+    again: str,
+    finding: tuple[str, FindingKind, str],
+    evidence: Sequence[str],
+    awaited: Sequence[str],
+) -> Completion:
+    """Stop at a failure that waits for other Stories' deployments, as :func:`stop` does.
+
+    The held suite also names the Stories whose deployment creates what the failing tests need, so
+    the hold ends when one of them closes (``build_waits.hold_inputs``).
+
+    Args:
+        run: The current build step, which follows a diagnosis.
+        again: The phase the diagnosis resumes.
+        finding: The finding's owner bead, kind and detail.
+        evidence: The finding's evidence.
+        awaited: The producer Stories.
+
+    Returns:
+        What :func:`stop` returns.
+
+    """
+    owner, kind, detail = finding
+    record_for_run(run, owner, kind=kind, detail=detail, evidence=tuple(evidence))
+    fingerprint: str = build_prerequisite_round.diagnosis_fingerprint(run)
+    return _held_suite(run, again, {"again": again, HELD_PARAM: fingerprint, AWAITED_PARAM: [*awaited]})
+
+
+def _held_suite(run: StepRun, again: str, params: dict[str, JsonValue]) -> Completion:
+    """Plan the step that holds a stopped failure.
+
+    Returns:
+        The suite step that holds the Task; for a failing setup, the baseline, which measures
+        without it; for a report, the step that takes it.
+
+    """
     if again == build_prerequisite_round.BASELINE:
         return build_prerequisite_round.continuation(run, again)
     if again in build_reported.REPORTS:
@@ -331,7 +374,7 @@ def stop(
     held: NewStep = new_step(
         build_prerequisite_round.SUITE,
         "Run the suite again when something the failing tests depend on changes",
-        {"again": again, HELD_PARAM: fingerprint},
+        params,
     )
     return Completion(add=(build_prerequisite_round.round_group(run, (held,), again),))
 
@@ -425,6 +468,8 @@ def hold_if_same_inputs(run: StepRun, again: str, held: JsonValue, reason: str) 
     """Hold the Task until one of its inputs changes, if none has.
 
     What ends the hold is read before the inputs are compared, so no change falls between the two.
+    The Stories a held suite awaits (its ``awaited`` parameter, :func:`stop_awaiting`) are among
+    those inputs: the hold ends when one of them closes.
 
     Args:
         run: The step that cannot go on.
@@ -444,7 +489,8 @@ def hold_if_same_inputs(run: StepRun, again: str, held: JsonValue, reason: str) 
         with_description=True,
     )
     records = corrections.blocking_records(run.journal_path.parent.parent, str(run.bead))
-    inputs: HoldInputs = build_waits.hold_inputs(graph, str(run.bead), tree, records)
+    awaited: list[str] = check_type(run.params().get(AWAITED_PARAM, []), list[str])
+    inputs: HoldInputs = build_waits.hold_inputs(graph, str(run.bead), tree, records, awaited)
     if build_prerequisite_round.problem_fingerprint(run, again)[0] != held:
         return
     headline: str = f"{run.bead} waits: {reason}, and nothing changed"

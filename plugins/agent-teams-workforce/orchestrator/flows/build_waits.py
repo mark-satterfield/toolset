@@ -2,31 +2,37 @@
 
 A step that finds the Task needs an open Task holds it (:func:`wait_for`). The build hands back
 ``stopped-until-changed`` with hold inputs that name those Tasks, and the next dispatch runs the
-step again. No Story or branch plays a part, and the build writes no dependency.
+step again. No Story or branch plays a part, and the build writes no dependency. A selection that
+names no specialist after it was asked for at least one holds the Task until the agent roster
+changes, with a ``roster-finding`` (:func:`roster_held`).
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, NoReturn
+from typing import TYPE_CHECKING, Final, NoReturn
 
+import beadgraph
 from driver_surface_types import PROJECT_ROOT_ENV
 
 from orchestrator.core import corrections
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.models import StepError
+from orchestrator.core.step_findings import record_for_run
+from orchestrator.core.tool_locks import control_repo
 from orchestrator.core.tools import env_path
 from orchestrator.flows import build_hooks
-from orchestrator.flows.build_state import workspace_of
+from orchestrator.flows.build_state import PLUGIN, workspace_of
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
     from pathlib import Path
 
-    import beadgraph
-
     from orchestrator.core.handback_contract import HoldInputs
     from orchestrator.core.io import JsonValue
     from orchestrator.core.journal_steps import StepRun
+
+ROSTER: Final = PLUGIN / "agents"
+"""The agent roster whose definitions a selection chooses from."""
 
 
 def hold_inputs(
@@ -83,4 +89,50 @@ def wait_for(run: StepRun, graph: beadgraph.Graph, reasons: Mapping[str, str]) -
         StepError(run.step["script"], OTHER_CAUSE, (headline,)),
         {"worktree": str(tree), "refs": []},
         hold_inputs(graph, str(run.bead), tree, records, reasons),
+    )
+
+
+def roster_held(run: StepRun, selector: str, detail: str) -> NoReturn:
+    """Hold the Task whose selector named no specialist after it was asked for at least one.
+
+    No specialist in the roster covers the work, so the roster's owner must act: a ``roster-finding``
+    names the selector and the work, and the Task is held until an agent definition, the Task's inputs
+    or its worktree changes.
+
+    Args:
+        run: The step that found the empty selection.
+        selector: The agent that selected no specialist.
+        detail: The work it was asked to cover.
+
+    Raises:
+        TaskHeldError: Always.
+
+    """
+    graph: beadgraph.Graph = run.tools.portfolio_read(
+        run.step["script"],
+        beadgraph.load,
+        control_repo(),
+        with_description=True,
+    )
+    tree: Path = workspace_of(run).tree
+    records = corrections.blocking_records(run.journal_path.parent.parent, str(run.bead))
+    held: HoldInputs = hold_inputs(graph, str(run.bead), tree, records)
+    files: list[str] = sorted({*held["files"], *(str(path) for path in ROSTER.glob("*.md"))})
+    inputs: HoldInputs = {
+        "task": held["task"],
+        "tasks": held["tasks"],
+        "files": files,
+        "records": held["records"],
+        "fingerprint": corrections.held_state(graph, held["task"], held["tasks"], files, held["records"]),
+    }
+    headline: str = (
+        f"{run.bead} is stopped until the agent roster changes: {selector} selected no specialist after it was "
+        f"asked to select at least one, so no agent in {ROSTER} covers {detail}"
+    )
+    record_for_run(run, str(run.bead), kind="roster-finding", detail=headline, evidence=(str(ROSTER),))
+    raise build_hooks.TaskHeldError(
+        headline,
+        StepError(run.step["script"], OTHER_CAUSE, (headline,)),
+        {"worktree": str(tree), "refs": []},
+        inputs,
     )
