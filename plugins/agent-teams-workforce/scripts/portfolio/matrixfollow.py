@@ -40,6 +40,7 @@ from typeguard import CollectionCheckStrategy, typechecked
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "artifact-handoff" / "scripts"))
+from gitutils import main_repository
 from matrix_contract import (
     KIND_EVENT,
     KIND_FEATURE,
@@ -180,14 +181,13 @@ class _Outcome:
 
 
 def _repository(worktree: Path) -> str:
-    """Name the repository a worktree is a clone of, as a stack's ``repository`` names it.
+    """Name the repository a worktree belongs to, as a stack's ``repository`` names it.
 
     Returns:
-        The last part of the ``origin`` URL, without ``.git``.
+        The name of its main repository folder (the folder holding its git-common-dir).
 
     """
-    url: str = program_output("git", ["remote", "get-url", REMOTE], worktree).strip().rstrip("/")
-    return PurePosixPath(url.replace(":", "/")).name.removesuffix(".git")
+    return main_repository(str(worktree)).name
 
 
 def _other_refs(worktree: Path) -> tuple[str, ...]:

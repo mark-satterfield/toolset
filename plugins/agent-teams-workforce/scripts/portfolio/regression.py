@@ -15,7 +15,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Final, Literal
 
 from contracts import JsonObject, JsonValue, json_object
-from gitutils import GitError, cmd_hash_files, deadline_scope, out, separate_group, stop_process
+from gitutils import GitError, cmd_hash_files, deadline_scope, main_repository, out, separate_group, stop_process
 from jsonartifact import read_artifact
 from ledgermerge import merge
 from setuprules import SetupCommand, SetupFindings, setup_findings
@@ -381,11 +381,10 @@ def repository(start: Path) -> Repository:
     """
     folder: Path = next((candidate for candidate in (start, *start.parents) if candidate.is_dir()), start)
     tree: str | None = out(str(folder), "rev-parse", "--show-toplevel")
-    common: str | None = out(str(folder), "rev-parse", "--path-format=absolute", "--git-common-dir")
-    if tree is None or common is None:
+    if tree is None:
         message: str = f"{folder} is not inside a git working tree"
         raise ValueError(message)
-    return Repository(tree=Path(tree), main=Path(common).parent)
+    return Repository(tree=Path(tree), main=main_repository(tree))
 
 
 def source_errors(paths: list[str], repo: Repository) -> list[str]:

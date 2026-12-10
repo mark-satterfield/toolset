@@ -5,9 +5,10 @@ merges develop before every synth, so what develop holds counts too. A repositor
 its root is deployed with ``cdk``; any other is deployed by its Taskfile's ``deploy`` task, which the
 ruling carries as ``task deploy``. Whether the repository publishes a package plays no part.
 
-A repository with neither is ``no-deploy-task`` when its type (the suffix of its name,
-``build_delivery.kind_of``) delivers through a ``deploy`` task, or when its Taskfile declares a task
-whose name holds ``deploy`` under another name. That is missing work in the repository, not a failed
+A repository with neither is ``no-deploy-task`` when its type (the suffix of its name, the name of its
+main repository folder: ``build_delivery.repository_name`` and ``build_delivery.kind_of``) delivers
+through a ``deploy`` task, or when its Taskfile declares a task whose name holds ``deploy`` under
+another name. That is missing work in the repository, not a failed
 deploy: the step records it as a ``missing-work`` correction record for the repository
 (``core.corrections``), which the elaboration lane turns into a Task the build lane builds, and the
 ruling names the record. Any other repository with neither has nothing to deploy.
@@ -226,8 +227,7 @@ def run(context: RunContext) -> dict[str, JsonValue]:
     tree = Path(check_type(args["repoPath"], str))
     story: str = check_type(json_object(args["story"])["id"], str)
     tools = Tools(context.work / "evidence")
-    remote = tools.git(tree, ["remote", "get-url", "origin"], stage=STAGE).stdout.strip()
-    repository = remote.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
+    repository: str = build_delivery.repository_name(tree, STAGE)
     code: Code = read_code(tools, tree, story)
     task: bool = declaredtasks.DEPLOY in code.declared
     found: list[str] = [*(["a CDK app"] if code.app else []), *([f"a `{declaredtasks.DEPLOY}` task"] if task else [])]

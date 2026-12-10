@@ -122,7 +122,8 @@ Notes on the diagram:
   site's, is deployed by `task deploy` (section 3). The build of each Task gives its repository the
   `deploy` task its type requires before the Story reaches the deploy ([build](pipelines-build.md),
   "Delivery entry points"), so this lane never adds one.
-- A repository with neither is `no-deploy-task` when its type, the suffix of its name, delivers through a
+- A repository with neither is `no-deploy-task` when its type, the suffix of its name (the name of its main
+  repository folder, never its git remote), delivers through a
   `deploy` task (`-service`, `-infra` and `-web`; the types and their entry points are
   `build_delivery.ENTRY_POINTS`), or when its Taskfile declares a deploy task under another name
   (`cdk:deploy`, for example), which the pipeline never guesses at. That is missing work in the

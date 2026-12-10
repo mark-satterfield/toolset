@@ -132,7 +132,9 @@ flowchart TD
 A repository delivers only through the Taskfile tasks its type requires, so a Task's build makes sure
 its repository has them before the Story deploys it (`orchestrator/flows/build_delivery.py`). The
 type is the suffix of the repository's name, the naming convention's one source; nothing else records
-it and nothing infers it from the files:
+it and nothing infers it from the files. The name is that of the main repository folder, the folder
+holding the worktree's git-common-dir (`gitutils.main_repository`), never the worktree's folder name
+nor the git remote:
 
 | Type | Entry points |
 | --- | --- |

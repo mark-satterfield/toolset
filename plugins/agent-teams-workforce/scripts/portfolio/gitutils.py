@@ -601,6 +601,23 @@ def absolute(tree: str, value: str | None) -> str | None:
     return os.path.realpath(joined)
 
 
+def main_repository(tree: str) -> Path:
+    """Find the main repository folder of a tree: the folder holding its git-common-dir.
+
+    A repository's name, and so its type, is this folder's name, never a worktree folder's name. Git's
+    GitError reaches the caller when the tree is not inside a git working tree.
+
+    Args:
+        tree: Any path inside the main clone or one of its worktrees.
+
+    Returns:
+        The main repository folder.
+
+    """
+    common: str = git(tree, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
+    return Path(common).parent
+
+
 def default_branch(repo: str) -> str | None:
     """Find the repository's default branch: origin/HEAD, else main, else master.
 

@@ -2,9 +2,11 @@
 
 A repository's type is the suffix of its name, the naming convention's single source: ``-service``,
 ``-infra``, ``-lib``, ``-web``, ``-mobile``, ``-extension``, ``-assets`` and ``-docs``; the control
-repository has none. Each type delivers through the Taskfile tasks :data:`ENTRY_POINTS` names, and a
-library also deploys when it has a root ``cdk.json`` (a Lambda layer). The repository's Taskfile is
-the one source of its commands, read with ``task --list-all --json`` (``declaredtasks``).
+repository has none. Its name is that of its main repository folder (the folder holding the worktree's
+git-common-dir), never the worktree's folder name nor the git remote. Each type delivers through the
+Taskfile tasks :data:`ENTRY_POINTS` names, and a library also deploys when it has a root ``cdk.json`` (a
+Lambda layer). The repository's Taskfile is the one source of its commands, read with ``task --list-all
+--json`` (``declaredtasks``).
 
 Before Red, ``build:delivery-entry-points`` adds each missing entry point to the Task's work: the
 deploy of a CDK repository goes to ``cdk-stack-author``, a library's publish to
@@ -21,13 +23,14 @@ from itertools import starmap
 from typing import TYPE_CHECKING, Final
 
 import declaredtasks
+import gitutils
 from typeguard import check_type
 
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.journal_steps import Completion, NewStep, StepGroup, StepRun, value_artifact
 from orchestrator.core.models import StepError
 from orchestrator.flows.build_sessions import OutputContract, reasoned
-from orchestrator.flows.build_state import CONTRACTS, argument_object, artifact_document, new_step, workspace_of
+from orchestrator.flows.build_state import CONTRACTS, artifact_document, new_step, workspace_of
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -104,14 +107,22 @@ def required(name: str, tree: Path) -> tuple[str, ...]:
     return (*needed, DEPLOY) if kind == "lib" and (tree / CDK_APP).is_file() else needed
 
 
-def repository_name(run: StepRun) -> str:
-    """Name the Task's repository: the folder of its ``repoPath``.
+def repository_name(tree: Path, stage: str) -> str:
+    """Name the Task's repository: its main repository folder, the one holding the worktree's git-common-dir.
+
+    Never the worktree's own folder name, nor the git remote.
 
     Returns:
         The repository's name.
 
+    Raises:
+        StepError: Git could not read the worktree's git-common-dir.
+
     """
-    return check_type(argument_object(run, "bead")["repoPath"], str).rstrip("/").rsplit("/", 1)[-1]
+    try:
+        return gitutils.main_repository(str(tree)).name
+    except gitutils.GitError as error:
+        raise StepError(stage, OTHER_CAUSE, (str(error),)) from error
 
 
 def missing(tree: Path, needed: tuple[str, ...], stage: str) -> tuple[str, ...]:
@@ -170,8 +181,8 @@ def entry_points(run: StepRun) -> Completion:
         work when it lacks nothing.
 
     """
-    name: str = repository_name(run)
     tree: Path = workspace_of(run).tree
+    name: str = repository_name(tree, STAGE)
     needed: tuple[str, ...] = required(name, tree)
     absent: list[str] = list(missing(tree, needed, STAGE))
     failing: JsonValue = run.params().get("entryPoint")
@@ -233,14 +244,15 @@ def work(run: StepRun) -> Completion:
     """
     agent: str = check_type(run.params()["implementer"], str)
     tasks: list[str] = check_type(run.params()["entryPoints"], list[str])
-    name: str = repository_name(run)
+    tree: Path = workspace_of(run).tree
+    name: str = repository_name(tree, WORK)
     kind: str = check_type(kind_of(name), str)
     return reasoned(
         run,
         agent,
         OutputContract(CONTRACTS / "build-implementation.schema.json", WORK_RESULT),
         f"The {name} repository is a {kind} repository (the suffix of its name), so its Taskfile.yml must declare "
-        f"the delivery entry points {', '.join(required(name, workspace_of(run).tree))}. Add or repair exactly "
+        f"the delivery entry points {', '.join(required(name, tree))}. Add or repair exactly "
         f"these tasks in its Taskfile.yml, with whatever packaging or CDK wiring they need: "
         f"{_guidance(name, kind, tasks)}. Never run them for real (never deploy or publish); confirm each with "
         "`task --list-all` and `task --dry <task>`, which the build's checks run before the Task can commit. "

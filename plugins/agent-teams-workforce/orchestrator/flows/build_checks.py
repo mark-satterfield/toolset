@@ -159,7 +159,7 @@ def _planned(run: StepRun, stage: str, *, infra: bool, environment: str) -> list
     planned: list[Check] = [Check(LINT_CHECK, lint, tree)] if lint is not None else []
     planned.extend(
         Check(f"{build_delivery.CHECK_PREFIX}{task}", f"task --dry {task}", tree)
-        for task in build_delivery.required(build_delivery.repository_name(run), tree)
+        for task in build_delivery.required(build_delivery.repository_name(tree, str(run.step["script"])), tree)
     )
     apps: list[Path] = cdk_apps(tree, str(run.step["script"])) if infra else []
     if apps and not environment:
@@ -201,7 +201,8 @@ def run_checks(run: StepRun, stage: str) -> Checks:
     infra: bool = infrastructure(run)
     environment: str = os.environ.get(DEPLOY_ENV_ENV, "").strip()
     tree: Path = workspace_of(run).tree
-    needed: tuple[str, ...] = build_delivery.required(build_delivery.repository_name(run), tree)
+    name: str = build_delivery.repository_name(tree, str(run.step["script"]))
+    needed: tuple[str, ...] = build_delivery.required(name, tree)
     identity: dict[str, JsonValue] = {
         "tree": build_policy.content_tree(run),
         "environment": environment,
