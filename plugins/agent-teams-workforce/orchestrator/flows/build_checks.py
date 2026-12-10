@@ -26,8 +26,9 @@ producers, holds the Task (``build_waits.parameters_held``): it waits for the pr
 no correction. The driver ends that hold when AWS dev holds one of the parameters or where a producer
 stands changes: its deploy ends, its own wait ends, its develop branch moves or a Story of it deploys.
 Every other missing parameter is the Story deploy's SSM check's, so the build does not wait for it: a
-due producer is deployed there, and a producer whose deploy from the same inputs failed or left the
-parameter missing, or a parameter no other repository publishes, is corrected from there.
+due producer is deployed there, a producer whose deploy from the same inputs failed is fixed there by
+the deploy lane, and a producer that deployed and verified yet left the parameter missing, or a parameter
+no other repository publishes, is corrected from there.
 
 The hooks check runs when the worktree holds a committed ``.pre-commit-config.yaml`` and the Task
 changed product paths; when every failed hook only changed the files it checked, it runs once more

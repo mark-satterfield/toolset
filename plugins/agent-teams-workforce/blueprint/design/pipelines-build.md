@@ -234,8 +234,9 @@ one of the parameters, or where a producer stands changes (its deploy ends, its 
 develop branch on GitHub moves, or a Story of it deploys); every supervisor start also releases it.
 Every other missing parameter is left to the Story deploy's SSM check, because waiting for it here would
 never end: only that check deploys a due producer (never deployed as a producer, or its develop or
-deployed commits changed since); it records the correction of a producer whose deploy from the same
-inputs failed or left the parameter missing, and of a parameter no other repository publishes; and it
+deployed commits changed since); it fixes, in the deploy lane, a producer whose deploy from the same
+inputs failed; it records the correction of a producer that deployed and verified yet left the parameter
+missing, and of a parameter no other repository publishes; and it
 names a producer the pipeline cannot deploy (no checkout, no CDK app) in the Story's wait. An SSM
 check that cannot read AWS dev, the matrix or a producer's develop fails the step.
 
