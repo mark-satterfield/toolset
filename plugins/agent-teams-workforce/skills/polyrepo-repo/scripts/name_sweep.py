@@ -212,7 +212,9 @@ def project_folders(*names: RepositoryNames | None) -> frozenset[str]:
         The first part of each import package the naming command gave.
 
     """
-    return frozenset(n.python_import_package.split(".", 1)[0] for n in names if n is not None)
+    return frozenset(
+        n.python_import_package.split(".", 1)[0] for n in names if n is not None and n.python_import_package is not None
+    )
 
 
 def read_facts(git: Git, root: Path, projects: frozenset[str]) -> HolderFacts:
@@ -306,10 +308,10 @@ def plan_changes(
         return changes, notes
     if facts.distribution is not None and facts.distribution != after.python_distribution:
         changes.append(NameChange("distribution", facts.distribution, after.python_distribution))
-    if len(facts.packages) == 1:
-        if facts.packages[0] != after.python_import_package:
-            changes.append(NameChange("import-package", facts.packages[0], after.python_import_package))
-    elif facts.packages:
+    package = after.python_import_package
+    if len(facts.packages) == 1 and package is not None and facts.packages[0] != package:
+        changes.append(NameChange("import-package", facts.packages[0], package))
+    elif len(facts.packages) > 1:
         notes.append(f"{new} holds several source packages ({', '.join(facts.packages)}); none is renamed")
     if old != new:
         stacks, stack_notes = stack_changes(old, before, after, facts)
@@ -744,7 +746,7 @@ def _name_problems(facts: HolderFacts, names: RepositoryNames | None) -> list[Py
                 ("python-package", package, names.python_import_package),
                 ("python-package-path", package_path(package), names.python_source_package),
             )
-            if value != wanted
+            if wanted is not None and value != wanted
         )
     return out
 

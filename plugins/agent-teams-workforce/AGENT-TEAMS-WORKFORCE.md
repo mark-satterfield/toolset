@@ -1006,6 +1006,16 @@ Every agent, with the team it is rostered under, its role, character types, task
 | `cds-finding-reviewer` | Workflow Helpers | Standalone Specialists | Specialist | Validator | test | Rules on the findings a deterministic cds audit of a Task's changed UI could not rule on - each class name the supplied cds bundle's stylesheets do not name - as a violation, allowed, or a cds gap, against the bundle and the configured design system; changes no file. | subagent-contract, validation-protocol, cds:apply-design-system, cds:audit-against-system, graphrag-lookup | Read, Glob, Grep, Bash, Agent |
 | `polyrepo-steward` | Standalone | Standalone Specialists | Specialist | Executor | execute | The fleet's caretaker and the place to ask about this project's repositories. It learns about the fleet as it answers, and keeps what it learns for the next question. Ask it first whenever your work involves more than one repository. It also carries out the routine management of the fleet and keeps its records true to the fleet. That management can write into a repository, but the steward never authors or edits a repository's content. It owns the repository templates, the shared master copies and its own tool: it keeps them current and says when they need to change. The specialist agents built for that work write the changes. | subagent-contract, graphrag-lookup, polyrepo-repo, polyrepo-info, polyrepo-governance, polyrepo-beads, matrix | Bash, Read, Write, Edit, Glob, Grep, Agent |
 
+## Project configuration
+
+The plugin's hooks read the project's layout from environment variables:
+
+| Variable | What it holds |
+|---|---|
+| `ATW_REPOS_ROOT` | The folder under which every git repository is a product repository. The main-worktree guard (`hooks/pre-tool-protect-main-worktree.cjs`) blocks an edit to a product file in the primary working tree of each of them. |
+| `ATW_CONTROL_REPO` | The command-and-control repository, which the guard never blocks, even under `ATW_REPOS_ROOT`. |
+| `ATW_EXTRA_PRODUCT_REPOS` | Optional. Colon-separated absolute paths of the root folders of product repositories placed outside `ATW_REPOS_ROOT`; the guard blocks product edits in their primary working trees too. Unset or empty lists none. |
+
 ## References
 
 - [Agents directory](./AGENT-ROSTER.md)

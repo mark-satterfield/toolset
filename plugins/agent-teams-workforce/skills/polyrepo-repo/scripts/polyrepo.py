@@ -165,8 +165,8 @@ from name_sweep import (
     sweep_repo,
 )
 from naming_command import (
-    KIND_REPOSITORY,
     KIND_REPOSITORY_DEPRECATED,
+    PROJECT_REPOSITORY_KINDS,
     ROLE_DOMAIN,
     ROLE_ORIGINAL_NAME,
     ROLE_PROJECT,
@@ -176,6 +176,7 @@ from naming_command import (
     check_repository,
     convert_repository,
     deprecated_repository_name,
+    login_shell_value,
     repository_names,
     type_problem,
 )
@@ -628,6 +629,7 @@ class Config:
     change_lines: list[str] = dataclasses.field(default_factory=list)
     checks_cache: dict[str, RepositoryCheck] = dataclasses.field(default_factory=dict)
     names_cache: dict[str, RepositoryNames | None] = dataclasses.field(default_factory=dict)
+    env_folders: dict[str, Path] = dataclasses.field(default_factory=dict)
 
     def check(self, name: str) -> RepositoryCheck:
         """Return what the naming command answers for a repository name, asked once per name and run.
@@ -748,16 +750,80 @@ class Config:
             return None
         return dict(_map(by_type[space], f"config placement.by_type.{space}"))
 
+    def _outside_root(self) -> dict[str, object]:
+        """Return the config's `placement.outside_root`: each repository type placed outside the root.
+
+        Returns:
+            The environment variable naming the folder, by repository type; empty when none is.
+
+        """
+        return dict(_map(self._placement().get("outside_root") or {}, "config placement.outside_root"))
+
+    def env_folder(self, env_name: str, setting: str) -> Path:
+        """Return the folder an environment variable names, resolved once per variable and run.
+
+        Returns:
+            The folder (`env_folder`).
+
+        """
+        if env_name not in self.env_folders:
+            self.env_folders[env_name] = env_folder(env_name, setting)
+        return self.env_folders[env_name]
+
+    def outside_root_folder(self, name: str) -> Path | None:
+        """Return the folder outside the repository root a repository of this name sits in directly.
+
+        The config's `placement.outside_root` maps a repository type to the environment variable
+        that names the folder. A repository of that type (the type token the naming command reads
+        in its name, or in the name a deprecated name was made from) is placed directly in that
+        folder, with no app space folder.
+
+        The refusal of `env_folder` propagates for a variable that names no folder.
+
+        Returns:
+            The folder; None when the config places the name under the root.
+
+        """
+        repo_type = self.repository_type(self.deprecated_base(name))
+        env_name = self._outside_root().get(repo_type) if repo_type is not None else None
+        if not isinstance(env_name, str) or not env_name:
+            return None
+        return self.env_folder(env_name, f"config placement.outside_root.{repo_type}")
+
+    def outside_root_folders(self) -> list[Path]:
+        """Return every folder outside the root that the config places a repository type in.
+
+        Returns:
+            The distinct folders, in config order.
+
+        """
+        return list(
+            dict.fromkeys(
+                self.env_folder(str(env_name), f"config placement.outside_root.{repo_type}")
+                for repo_type, env_name in self._outside_root().items()
+            ),
+        )
+
+    def placed_outside_root(self, path: Path) -> bool:
+        """Tell whether a clone path is where the config places its name outside the root.
+
+        Returns:
+            True when the path sits directly in the outside-root folder of its name's type.
+
+        """
+        folder = self.outside_root_folder(path.name)
+        return folder is not None and path.resolve().parent == folder
+
     def repository_type(self, name: str) -> str | None:
         """Return the type the naming command reads in a repository name, asked once per name and run.
 
         Returns:
-            The type token (for example `service` or `lib`) when the naming command reads the
-            name as a repository that holds a stack; None for any other name.
+            The type token (for example `service`, `lib` or `tests`) when the naming command reads
+            the name as a repository of a project; None for any other name.
 
         """
         check = self.check(name)
-        return check.tokens.get(ROLE_TYPE) if check.kind == KIND_REPOSITORY else None
+        return check.tokens.get(ROLE_TYPE) if check.kind in PROJECT_REPOSITORY_KINDS else None
 
     def repository_names(self, name: str) -> RepositoryNames | None:
         """Return the names the naming command gives a repository name, asked once per name and run.
@@ -813,13 +879,14 @@ class Config:
         return self.check(name).valid
 
     def is_application_name(self, name: str) -> bool:
-        """Tell whether the naming command reads a name as a repository of a project (project, domain, type).
+        """Tell whether the naming command reads a name as a repository of a project.
 
         Returns:
-            True when the name matched the `repository` kind.
+            True when the name matched the `repository` kind (project, domain, type) or the
+            `repository-tests` kind (project, the type `tests`).
 
         """
-        return self.check(name).kind == KIND_REPOSITORY
+        return self.check(name).kind in PROJECT_REPOSITORY_KINDS
 
     def naming_problem(self, name: str) -> str:
         """Say why the naming command refuses a name, or which kind it read instead of a project repository.
@@ -897,27 +964,49 @@ def find_config(explicit: str | None) -> Path:
     raise PolyrepoError(msg)
 
 
+def env_folder(env_name: str, setting: str) -> Path:
+    """Resolve the folder an environment variable names, from this process's environment or the login shell's.
+
+    Args:
+        env_name: The variable's name.
+        setting: The config setting that names the variable, for the error.
+
+    Returns:
+        The folder, resolved.
+
+    Raises:
+        PolyrepoError: when the variable is set neither in this process's environment nor in the
+            login shell's, or does not name a folder.
+
+    """
+    try:
+        value = os.environ.get(env_name, "").strip() or login_shell_value(env_name)
+    except ValueError as exc:
+        msg = f"{setting}: {exc}"
+        raise PolyrepoError(msg) from exc
+    if not value:
+        msg = f"environment variable {env_name!r} ({setting}) is not set"
+        raise PolyrepoError(msg)
+    folder = Path(value).expanduser().resolve()
+    if not folder.is_dir():
+        msg = f"${env_name} = {folder} is not a folder"
+        raise PolyrepoError(msg)
+    return folder
+
+
 def load_config(explicit: str | None) -> Config:
     """Load and resolve the project settings.
+
+    The refusal of `env_folder` propagates when the root environment variable (config
+    `root_env`) names no folder.
 
     Returns:
         The resolved Config.
 
-    Raises:
-        PolyrepoError: when the root environment variable is unset or not a folder.
-
     """
     f = find_config(explicit)
     raw = YAML(typ="safe").load(f.read_text()) or {}
-    env_name = raw.get("root_env", "")
-    root_val = os.environ.get(env_name, "")
-    if not root_val:
-        msg = f"environment variable {env_name!r} (config root_env) is not set"
-        raise PolyrepoError(msg)
-    root = Path(root_val).expanduser().resolve()
-    if not root.is_dir():
-        msg = f"${env_name} = {root} is not a folder"
-        raise PolyrepoError(msg)
+    root = env_folder(str(raw.get("root_env", "")), "config root_env")
     default_branch = raw.get("default_branch", "main")
     policy = _branch_policy(raw, default_branch)
     return Config(
@@ -942,7 +1031,7 @@ def load_config(explicit: str | None) -> Config:
 
 @dataclasses.dataclass
 class LocalRepo:
-    """A git repository found on disk under the root."""
+    """A git repository found on disk, under the root or where the config places it outside the root."""
 
     name: str
     path: Path
@@ -963,7 +1052,7 @@ class LocalRepo:
 
 
 def discover(cfg: Config) -> tuple[dict[str, LocalRepo], list[tuple[str, list[Path]]]]:
-    """Find every primary git clone under the root.
+    """Find every primary git clone under the root, and every one the config places outside it.
 
     Returns:
         The repos by name, and any names found at more than one path.
@@ -988,9 +1077,52 @@ def discover(cfg: Config) -> tuple[dict[str, LocalRepo], list[tuple[str, list[Pa
                 walk(e, depth + 1)
 
     walk(cfg.root, 1)
+    for repo in _outside_root_clones(cfg):
+        found.setdefault(repo.name, []).append(repo)
     repos = {n: rs[0] for n, rs in found.items()}
     dups = [(n, [r.path for r in rs]) for n, rs in found.items() if len(rs) > 1]
     return repos, dups
+
+
+def _outside_root_clones(cfg: Config) -> list[LocalRepo]:
+    """Find the primary git clones placed outside the root (config `placement.outside_root`).
+
+    Each is a direct child of an outside-root folder whose name the naming command reads with a
+    type the config places in that folder. Its space is the app space of its name.
+
+    Returns:
+        One LocalRepo per clone.
+
+    """
+    children = [e for folder in cfg.outside_root_folders() for e in _child_folders(folder)]
+    return [LocalRepo(e.name, e, cfg.expected_space(e.name)) for e in children if _placed_outside_clone(cfg, e)]
+
+
+def _child_folders(folder: Path) -> list[Path]:
+    """List a folder's entries.
+
+    Returns:
+        The entries in name order; none when the folder cannot be read.
+
+    """
+    try:
+        return sorted(folder.iterdir())
+    except OSError:
+        return []
+
+
+def _placed_outside_clone(cfg: Config, entry: Path) -> bool:
+    """Tell whether a folder entry is a git clone the config places there, outside the root.
+
+    Returns:
+        True for a visible, not excluded folder holding `.git` whose name's type the config
+        places in the entry's parent folder.
+
+    """
+    hidden = entry.name.startswith(".") or entry.name in cfg.exclude_dirs or entry.name in cfg.exclude_names
+    if hidden or not (entry / ".git").is_dir():
+        return False
+    return cfg.placed_outside_root(entry)
 
 
 def fetch_is_fresh(repo: Path, ttl: int) -> bool:
@@ -1890,7 +2022,7 @@ def _check_entries_off_disk(
                 Finding(
                     "not-cloned",
                     name,
-                    f"on GitHub and in the manifest but not under {cfg.root}",
+                    "on GitHub and in the manifest but not cloned on disk",
                 ),
             )
     return out
@@ -3299,7 +3431,7 @@ def cmd_grep(args: argparse.Namespace, cfg: Config) -> int:
     if not repos:
         msg = "no repos to search"
         raise PolyrepoError(msg)
-    rels = {r.path.relative_to(cfg.root).as_posix(): r.name for r in repos}
+    rels = {_grep_path(cfg, r.path): r.name for r in repos}
     cp = run(_rg_argv(args, list(rels)), cwd=cfg.root, timeout=300)
     if cp.returncode not in {0, 1}:
         msg = f"rg failed: {_last_line(cp)}"
@@ -3318,6 +3450,16 @@ def cmd_grep(args: argparse.Namespace, cfg: Config) -> int:
         data = {"count": len(matches), "matches": matches}
     sys.stdout.write(json.dumps(data, indent=2) + "\n")
     return 0 if matches else 1
+
+
+def _grep_path(cfg: Config, path: Path) -> str:
+    """Return the path rg searches a repo at: relative to the root it runs in, or absolute outside it.
+
+    Returns:
+        The path.
+
+    """
+    return path.relative_to(cfg.root).as_posix() if path.is_relative_to(cfg.root) else path.as_posix()
 
 
 def _rg_argv(args: argparse.Namespace, rels: list[str]) -> list[str]:
@@ -3764,13 +3906,15 @@ def _template_data(cfg: Config, name: str, tdir: Path) -> dict[str, str]:
     names = cfg.repository_names(name)
     if names is None:
         return data
-    data["package_name"] = names.python_import_package
-    data["package_path"] = names.python_source_package.removeprefix("src/")
-    data["distribution_name"] = names.python_distribution
-    if names.cdk_stack:
-        data["stack_name"] = names.cdk_stack
-    if names.cdk_stack_file:
-        data["stack_module_name"] = Path(names.cdk_stack_file).stem
+    source = names.python_source_package
+    given = {
+        "package_name": names.python_import_package,
+        "package_path": source.removeprefix("src/") if source else None,
+        "distribution_name": names.python_distribution,
+        "stack_name": names.cdk_stack,
+        "stack_module_name": Path(names.cdk_stack_file).stem if names.cdk_stack_file else None,
+    }
+    data.update({k: v for k, v in given.items() if v})
     domain = cfg.check(name).tokens.get(ROLE_DOMAIN)
     wanted = _template_questions(tdir)
     if domain and wanted & {"api_name", "ssm_prefix"}:
@@ -3850,9 +3994,15 @@ def _template_of_name(cfg: Config, name: str) -> str:
 CREATE_MARKER = "polyrepo-create"
 """The file `create` writes inside a new repo's `.git` right after `git init`, naming the template.
 
+A repo of a type the config makes without a template (`templates.without_template`) gets the
+marker holding `NO_TEMPLATE`.
+
 It marks the folder as `create`'s own output, which a later `create` of the name may replace or
 finish; git never commits it.
 """
+
+NO_TEMPLATE = "no-template"
+"""What `CREATE_MARKER` holds for a repo `create` makes with no template."""
 
 CREATE_OUTPUT = "polyrepo-create-output"
 """The file a `create` that stops before the first commit writes inside `.git`: the digest of what it left.
@@ -3921,25 +4071,46 @@ def _refuse_unfinished(repos: Iterable[LocalRepo]) -> None:
             raise PolyrepoError(msg)
 
 
-def _scaffold_message(name: str, template: str) -> str:
+def _made_from(template: str | None) -> str:
+    """Say what a new repo is made from.
+
+    Returns:
+        "from the <template> template", or "with no template".
+
+    """
+    return f"from the {template} template" if template else "with no template"
+
+
+def _template_mark(tdir: Path | None) -> str:
+    """Return what `CREATE_MARKER` holds for a repo made from this template folder, or from none.
+
+    Returns:
+        The template's name, or `NO_TEMPLATE`.
+
+    """
+    return tdir.name if tdir is not None else NO_TEMPLATE
+
+
+def _scaffold_message(name: str, template: str | None) -> str:
     """Return the message of the first commit `create` makes.
 
     Returns:
         The commit message.
 
     """
-    return f"chore(repo): scaffold {name} from the {template} template"
+    return f"chore(repo): scaffold {name} {_made_from(template)}"
 
 
-def _unfinished_create_problem(dest: Path, tdir: Path) -> str | None:
-    """Tell why an existing folder is not the output of an earlier `create` from a template.
+def _unfinished_create_problem(dest: Path, tdir: Path | None) -> str | None:
+    """Tell why an existing folder is not the output of an earlier `create` of the same request.
 
-    The output of `create` is a folder rendered from the template whose `.git` holds the
-    `CREATE_MARKER` file naming that template, written right after `git init`.
+    The output of `create` is a folder rendered from the template (its `.copier-answers.yml`
+    names the template), or written with no template, whose `.git` holds the `CREATE_MARKER`
+    file written right after `git init`: naming the template, or holding `NO_TEMPLATE`.
 
     Args:
         dest: The existing folder.
-        tdir: The template folder the request renders.
+        tdir: The template folder the request renders; None for a repo made with no template.
 
     Returns:
         None when the folder is that output, else the reason it is not.
@@ -3947,23 +4118,25 @@ def _unfinished_create_problem(dest: Path, tdir: Path) -> str | None:
     """
     answers = _read_yaml(dest / ".copier-answers.yml")
     src = str(answers.get("_src_path") or "")
-    if not src or Path(src).resolve() != tdir.resolve():
+    if tdir is not None and (not src or Path(src).resolve() != tdir.resolve()):
         return f"its .copier-answers.yml does not name the {tdir.name} template {tdir}"
+    mark = _template_mark(tdir)
     marker = dest / ".git" / CREATE_MARKER
-    if not marker.is_file() or marker.read_text().strip() != tdir.name:
-        return f"its .git holds no {CREATE_MARKER} file naming the {tdir.name} template, so create did not make it"
+    if not marker.is_file() or marker.read_text().strip() != mark:
+        return f"its .git holds no {CREATE_MARKER} file holding {mark}, so create did not make it"
     return None
 
 
-def _create_checks(args: argparse.Namespace, cfg: Config) -> tuple[Path, Path, CreateResume]:
+def _create_checks(args: argparse.Namespace, cfg: Config) -> tuple[Path | None, Path, CreateResume]:
     """Validate a create request against the naming command, the templates, disk and GitHub.
 
     A destination folder that already exists is accepted only when it is the output of an
-    earlier `create` of the same name from the same template that stopped before it finished
-    (`_create_resume`); `create` then replaces or finishes it.
+    earlier `create` of the same name from the same template, or with no template, that stopped
+    before it finished (`_create_resume`); `create` then replaces or finishes it.
 
     Returns:
-        (template folder, destination folder, where create starts).
+        (template folder, None for a repo made with no template; destination folder; where
+        create starts).
 
     Raises:
         PolyrepoError: when the request breaks a rule or the name is taken.
@@ -3977,6 +4150,21 @@ def _create_checks(args: argparse.Namespace, cfg: Config) -> tuple[Path, Path, C
     if want != space:
         msg = f"{name} belongs in space {want}, not {space}"
         raise PolyrepoError(msg)
+    tdir = None if template is None else _template_folder(cfg, template, name)
+    dest = _create_dest(args, cfg)
+    return tdir, dest, _create_resume(cfg, name, tdir, dest)
+
+
+def _template_folder(cfg: Config, template: str, name: str) -> Path:
+    """Return the folder of the template a repo is created from, checked to build the type of its name.
+
+    Returns:
+        The template folder.
+
+    Raises:
+        PolyrepoError: when the template does not exist or builds other types.
+
+    """
     troot, tset = _templates(cfg)
     tdir = troot / template
     if not (tdir / "copier.yml").is_file():
@@ -3987,12 +4175,66 @@ def _create_checks(args: argparse.Namespace, cfg: Config) -> tuple[Path, Path, C
     if types and repo_type not in types:
         msg = f"the {template} template builds the types {', '.join(types)}, not the type {repo_type} of {name}"
         raise PolyrepoError(msg)
-    sub = args.dir
-    if sub is None:
-        sub = cfg.placement_folder(space, name)
+    return tdir
+
+
+def _create_dest(args: argparse.Namespace, cfg: Config) -> Path:
+    """Return the folder `create` puts a new repo in.
+
+    A type the config places outside the root (`placement.outside_root`) goes directly in that
+    folder; every other repo goes in its app space, in `--dir` or the config's placement folder.
+
+    Returns:
+        The destination folder.
+
+    Raises:
+        PolyrepoError: when `--dir` is given for a repo the config places outside the root.
+
+    """
+    name, space, folder = str(args.name), str(args.space), args.dir
+    outside = cfg.outside_root_folder(name)
+    if outside is not None and folder is not None:
+        msg = f"--dir does not apply to {name}: config placement.outside_root places it in {outside}"
+        raise PolyrepoError(msg)
+    if outside is not None:
+        return outside / name
+    sub = str(folder) if folder is not None else cfg.placement_folder(space, name)
     space_dir = cfg.root / space
-    dest = space_dir / sub / name if sub else space_dir / name
-    return tdir, dest, _create_resume(cfg, name, tdir, dest)
+    return space_dir / sub / name if sub else space_dir / name
+
+
+def types_without_template(cfg: Config) -> set[str]:
+    """Return the repository types the config makes without a template (`templates.without_template`).
+
+    Returns:
+        The types.
+
+    """
+    return set(_strs(_templates(cfg)[1].get("without_template") or [], "templates without_template"))
+
+
+def _create_template(args: argparse.Namespace, cfg: Config) -> str | None:
+    """Name the template `create` renders, or None for a type the config makes without one.
+
+    Returns:
+        `--template`, else the template whose types include the type of the name; None for a
+        type in `templates.without_template`.
+
+    Raises:
+        PolyrepoError: when `--template` is given for a type made without a template; the
+            refusals of `_template_of_name` propagate.
+
+    """
+    repo_type = cfg.repository_type(args.name)
+    if repo_type is None or repo_type not in types_without_template(cfg):
+        return args.template or _template_of_name(cfg, args.name)
+    if args.template:
+        msg = (
+            f"the type {repo_type} of {args.name} is made without a template "
+            "(config templates.without_template); drop --template"
+        )
+        raise PolyrepoError(msg)
+    return None
 
 
 def _require_empty_on_github(cfg: Config, name: str, dest: Path) -> None:
@@ -4011,7 +4253,7 @@ def _require_empty_on_github(cfg: Config, name: str, dest: Path) -> None:
         raise PolyrepoError(msg)
 
 
-def _scaffold_commits(name: str, tdir: Path, dest: Path) -> int:
+def _scaffold_commits(name: str, tdir: Path | None, dest: Path) -> int:
     """Count the commits of `create`'s own unfinished output: none, or the scaffold commit.
 
     Returns:
@@ -4030,14 +4272,14 @@ def _scaffold_commits(name: str, tdir: Path, dest: Path) -> int:
         return 0
     if len(commits) != 1 or git_out(dest, "log", "-1", "--format=%s", commits[0]) != _scaffold_message(
         name,
-        tdir.name,
+        tdir.name if tdir is not None else None,
     ):
         msg = f"{dest} holds commits other than the one scaffold commit create makes"
         raise PolyrepoError(msg)
     return 1
 
 
-def _create_resume(cfg: Config, name: str, tdir: Path, dest: Path) -> CreateResume:
+def _create_resume(cfg: Config, name: str, tdir: Path | None, dest: Path) -> CreateResume:
     """Check that a new repo's name is free, and tell where `create` starts for its folder.
 
     For `create`'s own unfinished output, the name's records may be there already: a manifest
@@ -4248,7 +4490,9 @@ def _finish_product_creation(
 
 
 def cmd_create(args: argparse.Namespace, cfg: Config) -> int:
-    """Create a repo from a template, on disk and on GitHub, with its manifest entry and its stack.
+    """Create a repo from its template, or with none for a type made without one, on disk and on GitHub.
+
+    It gets its manifest entry, beads and GitNexus setup, and for a stack-holding template its stack.
 
     Returns:
         0 on success, 1 when a step after rendering failed. A request that is invalid, and a
@@ -4257,7 +4501,7 @@ def cmd_create(args: argparse.Namespace, cfg: Config) -> int:
     """
     name, b = args.name, cfg.default_branch
     product_policy = _creation_branch_policy(cfg, args.tier or default_tier(cfg, name))
-    args.template = args.template or _template_of_name(cfg, name)
+    args.template = _create_template(args, cfg)
     if product_policy is not None:
         local, _ = discover(cfg)
         if name in local and (local[name].path / ".git" / PRODUCT_BRANCH_MARKER).is_file():
@@ -4274,13 +4518,15 @@ def cmd_create(args: argparse.Namespace, cfg: Config) -> int:
             emit(args, resumed, lambda: f"{name}: {resumed.get('error') or 'product branch initialization finished'}")
             return code
     tdir, dest, resume = _create_checks(args, cfg)
-    data = _template_data(cfg, name, tdir)
+    data = _template_data(cfg, name, tdir) if tdir is not None else {}
     res: dict[str, object] = {
         "repo": name,
         "space": args.space,
         "template": args.template,
         "path": str(dest),
-        "placement_missing": None if args.dir is not None else cfg.placement_missing(args.space, name),
+        "placement_missing": None
+        if args.dir is not None or cfg.outside_root_folder(name) is not None
+        else cfg.placement_missing(args.space, name),
         "dry_run": args.dry_run,
         "resumes": resume,
         "steps": [
@@ -4299,10 +4545,7 @@ def cmd_create(args: argparse.Namespace, cfg: Config) -> int:
                 if resume in {"push", "push-existing"}
                 else []
             ),
-            (
-                f"render the {args.template} template, git init on {b}, write .git/{CREATE_MARKER} naming the "
-                f"template, put it all at {dest} at once, and exclude {WORKTREES_LINE} locally"
-            ),
+            _scaffold_step(args.template, b, dest),
             "write the shared AGENTS.md blocks, including GitNexus",
             "merge the shared hook registrations into .claude/settings.json (hooks_sync)",
             (
@@ -4312,10 +4555,10 @@ def cmd_create(args: argparse.Namespace, cfg: Config) -> int:
             "install GitNexus: .gitnexusrc, the .gitnexus ignore rule and .claude/skills/gitnexus/",
             "run the repo's own formatters (.code-checks/run.py commit mode) over the rendered files once",
             (
-                "run the template's setup task (task install) and verify .venv/bin/python, "
-                f"every declared dependency, and for a {' or '.join(ENV_SYNTH_KINDS)} template cdk synth "
-                "--profile dev; stop before the first commit when any of it fails; then commit, and when the "
-                "commit hook rewrote staged files, stage its fixes and commit once more"
+                "when it has a pyproject.toml and an install task, run its setup task (task install) and verify "
+                f".venv/bin/python, every declared dependency, and for a {' or '.join(ENV_SYNTH_KINDS)} template "
+                "cdk synth --profile dev, stopping before the first commit when any of it fails; then commit, "
+                "and when the commit hook rewrote staged files, stage its fixes and commit once more"
             ),
             (
                 f"use the GitHub repo {cfg.owner}/{name} that exists and push {b}"
@@ -4344,7 +4587,8 @@ def cmd_create(args: argparse.Namespace, cfg: Config) -> int:
     if args.dry_run:
         return _create_dry_run(args, cfg, tdir, data, res)
     if resume in RESUME_RENDERS:
-        aside = _render_new(cfg, tdir, dest, data, replace=resume in RESUME_REPLACES)
+        render = functools.partial(_render_into, cfg, NewRepo(name, args.space, args.template), tdir, data)
+        aside = _render_new(cfg, render, _template_mark(tdir), dest, replace=resume in RESUME_REPLACES)
         res["set_aside"] = None if aside is None else str(aside)
     try:
         _create_scaffold(args, cfg, dest, res, resume)
@@ -4390,6 +4634,25 @@ def cmd_create(args: argparse.Namespace, cfg: Config) -> int:
         ),
     )
     return code
+
+
+def _scaffold_step(template: str | None, branch: str, dest: Path) -> str:
+    """Describe the step that makes a new repo's first files and its git repository.
+
+    Returns:
+        The step line.
+
+    """
+    made = (
+        f"render the {template} template"
+        if template
+        else "write README.md (the name as its heading) and the standard .gitignore, with no template "
+        "(config templates.without_template)"
+    )
+    return (
+        f"{made}, git init on {branch}, write .git/{CREATE_MARKER} holding {template or NO_TEMPLATE}, put it all "
+        f"at {dest} at once, and exclude {WORKTREES_LINE} locally"
+    )
 
 
 def _output_digest(dest: Path) -> str:
@@ -4451,12 +4714,41 @@ def _start_repository(cfg: Config, dest: Path, template: str) -> None:
     (dest / ".git" / CREATE_MARKER).write_text(f"{template}\n")
 
 
-def _render_new(cfg: Config, tdir: Path, dest: Path, data: dict[str, str], *, replace: bool) -> Path | None:
-    """Render the template into the destination, first clearing the unfinished output it replaces.
+def _render_into(cfg: Config, repo: NewRepo, tdir: Path | None, data: dict[str, str], out: Path) -> None:
+    """Render the template into a new folder, or write the first files of a repo made with no template.
 
-    The repository is rendered, initialized and marked in a hidden folder beside the destination
-    and then moved there, so the destination never holds a repository without `create`'s marker.
-    A render or git init that fails leaves the destination as it was.
+    A repo made with no template starts with a `README.md` holding its name as a heading and the
+    standard `.gitignore` (`ensure_gitignore`).
+
+    Raises:
+        PolyrepoError: when the template does not render.
+
+    """
+    if tdir is None:
+        out.mkdir(parents=True)
+        (out / "README.md").write_text(f"# {repo.name}\n")
+        ensure_gitignore(cfg, LocalRepo(name=repo.name, path=out, space=repo.space))
+        return
+    cp = _copier_render(cfg, tdir, out, data)
+    if cp.returncode != 0:
+        msg = f"copier failed: {_last_line(cp)}"
+        raise PolyrepoError(msg)
+
+
+def _render_new(
+    cfg: Config,
+    render: Callable[[Path], None],
+    mark: str,
+    dest: Path,
+    *,
+    replace: bool,
+) -> Path | None:
+    """Render a new repo with `render` (`_render_into`) into the destination, its `CREATE_MARKER` holding `mark`.
+
+    The unfinished output it replaces is cleared first. The repository is rendered, initialized
+    and marked in a hidden folder beside the destination and then moved there, so the
+    destination never holds a repository without `create`'s marker. A render or git init that
+    fails leaves the destination as it was.
 
     Returns:
         Where the output it replaced was moved (`_clear_unfinished`), or None.
@@ -4468,12 +4760,9 @@ def _render_new(cfg: Config, tdir: Path, dest: Path, data: dict[str, str], *, re
     dest.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".polyrepo-create-", dir=dest.parent) as tmp:
         rendered = Path(tmp) / dest.name
-        cp = _copier_render(cfg, tdir, rendered, data)
-        if cp.returncode != 0:
-            msg = f"copier failed: {_last_line(cp)}"
-            raise PolyrepoError(msg)
+        render(rendered)
         try:
-            _start_repository(cfg, rendered, tdir.name)
+            _start_repository(cfg, rendered, mark)
         except GitFailedError as exc:
             msg = f"git init of the rendered {dest.name} failed: {exc}"
             raise PolyrepoError(msg) from exc
@@ -4482,7 +4771,7 @@ def _render_new(cfg: Config, tdir: Path, dest: Path, data: dict[str, str], *, re
     return aside
 
 
-def _rerunnable(cfg: Config, name: str, tdir: Path, dest: Path) -> bool:
+def _rerunnable(cfg: Config, name: str, tdir: Path | None, dest: Path) -> bool:
     """Tell whether a `create` of the name run again will replace or finish what a stopped one left.
 
     Returns:
@@ -4499,26 +4788,23 @@ def _rerunnable(cfg: Config, name: str, tdir: Path, dest: Path) -> bool:
 def _create_dry_run(
     args: argparse.Namespace,
     cfg: Config,
-    tdir: Path,
+    tdir: Path | None,
     data: dict[str, str],
     res: dict[str, object],
 ) -> int:
-    """Render the template into a temporary folder and report the plan, changing nothing.
+    """Render the template (or write the files of a repo made with none) into a temporary folder and report the plan.
+
+    Nothing outside the temporary folder changes; a template that does not render propagates the
+    PolyrepoError of `_render_into`.
 
     Returns:
         0.
-
-    Raises:
-        PolyrepoError: when the template does not render.
 
     """
     name = args.name
     with tempfile.TemporaryDirectory(prefix="polyrepo-create-") as tmp:
         out = Path(tmp) / name
-        cp = _copier_render(cfg, tdir, out, data)
-        if cp.returncode != 0:
-            msg = f"copier failed: {_last_line(cp)}"
-            raise PolyrepoError(msg)
+        _render_into(cfg, NewRepo(name, args.space, args.template), tdir, data, out)
         res["rendered_files"] = sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file())
     emit(
         args,
@@ -4527,7 +4813,12 @@ def _create_dry_run(
             [f"dry run: {name} -> {res['path']}"]
             + _placement_lines(res)
             + [f"  {s}" for s in _strs(res["steps"], "steps")]
-            + [f"  template renders {len(_seq(res['rendered_files'], 'rendered_files'))} files"],
+            + [
+                (
+                    f"  {'template renders' if tdir is not None else 'scaffold with no template holds'} "
+                    f"{len(_seq(res['rendered_files'], 'rendered_files'))} files"
+                ),
+            ],
         ),
     )
     return 0
@@ -4539,11 +4830,11 @@ class CreateStoppedError(Exception):
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class NewRepo:
-    """A repo `create` makes: its name, its app space and the template it is rendered from."""
+    """A repo `create` makes: its name, its app space and the template it is rendered from (None: no template)."""
 
     name: str
     space: str
-    template: str
+    template: str | None
 
 
 def _prepare_rendered(cfg: Config, repo: NewRepo, dest: Path, res: dict[str, object]) -> None:
@@ -4573,12 +4864,7 @@ def _prepare_rendered(cfg: Config, repo: NewRepo, dest: Path, res: dict[str, obj
     res["checks_written"] = write_checks(cfg, dest, name, space)
     # Before the first commit, so the lockfile the setup task writes is committed too.
     if env_applicable(dest):
-        tspec = _map(
-            _map(_templates(cfg)[1].get("kinds") or {}, "templates kinds").get(repo.template) or {},
-            "template kind",
-        )
-        synth = bool(tspec.get("synth", repo.template in ENV_SYNTH_KINDS))
-        env_res = setup_environment(dest, synth)
+        env_res = setup_environment(dest, _synthesizes(cfg, repo.template))
         res["environment"] = env_res
         if env_res["problems"]:
             msg = f"environment setup failed before the first commit: {'; '.join(env_res['problems'])}"
@@ -4592,7 +4878,21 @@ def _prepare_rendered(cfg: Config, repo: NewRepo, dest: Path, res: dict[str, obj
         res["format_error"] = "; ".join(format_problems)
 
 
-def _first_commit(dest: Path, name: str, template: str) -> None:
+def _synthesizes(cfg: Config, template: str | None) -> bool:
+    """Tell whether a new repo of this template is checked with `cdk synth`.
+
+    Returns:
+        The template kind's `synth` setting, else whether the kind is one of `ENV_SYNTH_KINDS`;
+        False for a repo made with no template.
+
+    """
+    if template is None:
+        return False
+    tspec = _map(_map(_templates(cfg)[1].get("kinds") or {}, "templates kinds").get(template) or {}, "template kind")
+    return bool(tspec.get("synth", template in ENV_SYNTH_KINDS))
+
+
+def _first_commit(dest: Path, name: str, template: str | None) -> None:
     """Commit everything in the prepared repo through its commit hook.
 
     A hook that rewrites a file fails the commit and leaves its fix unstaged. When the failed
@@ -4660,7 +4960,7 @@ def _create_records(args: argparse.Namespace, cfg: Config, dest: Path, res: dict
     man.add_entry(name, entry_fields(cfg, name, args.lifecycle, {"tier": args.tier} if args.tier else None))
     man.save()
     log = [
-        f"{name}: created in {args.space} from the {args.template} template and pushed to {cfg.owner}/{name}",
+        f"{name}: created in {args.space} {_made_from(args.template)} and pushed to {cfg.owner}/{name}",
         *([f"the earlier unfinished output is kept at {res['set_aside']}"] if res.get("set_aside") else []),
     ]
     code = 0
@@ -5991,12 +6291,17 @@ def _clone_dest(cfg: Config, name: str) -> Path:
         name: The repository name.
 
     Returns:
-        The destination path: the app space, then the folder the config places its type in.
+        The destination path: for a type the config places outside the root
+        (`placement.outside_root`), that folder; else the app space, then the folder the config
+        places its type in.
 
     Raises:
         PolyrepoError: when its app space folder does not exist.
 
     """
+    outside = cfg.outside_root_folder(name)
+    if outside is not None:
+        return outside / name
     space = cfg.expected_space(name)
     space_dir = cfg.root / space
     if not space_dir.is_dir():
@@ -6249,7 +6554,7 @@ def _rename_plan(
     if active and not deprecating and new_path:
         steps.append(
             f"GitNexus: remove the group member and index of {old}, add {new} at "
-            f"{group_path(cfg.root, new_path)} and queue its re-index",
+            f"{repo_group_path(cfg, new_path)} and queue its re-index",
         )
     if r and new_path:
         steps.append(
@@ -7308,7 +7613,8 @@ def delete_clone(
     Otherwise the clone is left and the path to delete by hand is named.
 
     `clone` is where the clone is now and `final` where it is after the rename (the same
-    path once the rename is done). `final` must be under the repository root and its name
+    path once the rename is done). `final` must be under the repository root (or directly in the folder the
+    config places its type in outside the root), and its name
     must be a deprecated repository name, as the naming command reads it. The clone's GitHub
     origin must have the name of the clone's folder now, the repo's name (`clone_local_work`
     checks it and everything else that could be lost). Records the outcome in res["clone"]; the
@@ -7320,8 +7626,8 @@ def delete_clone(
     """
     path, final = clone.resolve(), final.resolve()
     bad = (
-        f"{final} is not under {cfg.root}"
-        if not final.is_relative_to(cfg.root) or final == cfg.root
+        f"{final} is neither under {cfg.root} nor where config placement.outside_root places it"
+        if not _deletable_place(cfg, final)
         else f"the naming command does not read {final.name} as a deprecated repository name"
         if not cfg.is_deprecated_name(final.name)
         else None
@@ -7369,6 +7675,17 @@ def delete_clone(
     }
     steps.extend(done)
     return True, steps
+
+
+def _deletable_place(cfg: Config, final: Path) -> bool:
+    """Tell whether a clone's path is one `delete_clone` may delete a clone at.
+
+    Returns:
+        True for a path under the root other than the root, or one the config places outside it.
+
+    """
+    under_root = final.is_relative_to(cfg.root) and final != cfg.root
+    return under_root or cfg.placed_outside_root(final)
 
 
 def cmd_deprecate(args: argparse.Namespace, cfg: Config) -> int:
@@ -8770,6 +9087,22 @@ def gitnexus_index(cfg: Config, repo: Path) -> str | None:
     return None if cp.returncode == 0 else f"gitnexus-reindex.sh exited {cp.returncode}: {_last_line(cp)}"
 
 
+def repo_group_path(cfg: Config, repo: Path) -> str:
+    """Return a repository's GitNexus group path.
+
+    A clone under the repository root has its path under the root; a clone the config places
+    outside the root (`placement.outside_root`) has its app space and its name, `<space>/<name>`.
+
+    Returns:
+        The group path.
+
+    """
+    resolved = repo.resolve()
+    if resolved.is_relative_to(cfg.root):
+        return group_path(cfg.root, resolved)
+    return f"{cfg.expected_space(resolved.name)}/{resolved.name}"
+
+
 def gitnexus_register(cfg: Config, repo: Path, name: str) -> list[str]:
     """Register a repo's machine-local GitNexus setup: the re-index git hook and its group member entry.
 
@@ -8784,7 +9117,7 @@ def gitnexus_register(cfg: Config, repo: Path, name: str) -> list[str]:
     try:
         if not hook_current(repo, src.hook) and (err := install_hook(repo, src.hook)) is not None:
             failures.append(err)
-        plan = plan_group(group_members(src.pinned, src.group), {group_path(cfg.root, repo): name}, prune=False)
+        plan = plan_group(group_members(src.pinned, src.group), {repo_group_path(cfg, repo): name}, prune=False)
         failures.extend(apply_group(src.pinned, src.group, plan) if not plan.current else [])
     except GitNexusSetupError as exc:
         failures.append(str(exc))
@@ -8861,7 +9194,7 @@ def gitnexus_repoint(cfg: Config, old: str, new: str, path: Path) -> list[str]:
         failures.append(err)
     if failures:
         return [f"GitNexus NOT moved to {new}: {'; '.join(failures)}"]
-    added = group_path(cfg.root, path)
+    added = repo_group_path(cfg, path)
     return [*(f"removed GitNexus group member {p} and its index" for p in gone),
             f"added GitNexus group member {added}, re-index queued"]  # fmt: skip
 
@@ -8943,7 +9276,7 @@ def _gitnexus_group_sync(
         {name, state, add, remove} plus, when it wrote, the status and any detail.
 
     """
-    wanted = {group_path(cfg.root, r.path): r.name for r in repos}
+    wanted = {repo_group_path(cfg, r.path): r.name for r in repos}
     try:
         plan: GroupPlan = plan_group(group_members(src.pinned, src.group), wanted, prune)
     except GitNexusSetupError as exc:
@@ -9551,12 +9884,13 @@ def _repos_by_template(
 
     Returns:
         (the repos of each template with how each was matched and its answers, the types with
-        no template and their repos, the types the config makes without a template and their repos).
+        no template and their repos, every type the config makes without a template with its
+        repos, none when it has none yet).
 
     """
     by_template: _TemplateMembers = {t: [] for t in kinds}
     untemplated: dict[str, list[str]] = {}
-    by_design: dict[str, list[str]] = {}
+    by_design: dict[str, list[str]] = {t: [] for t in without}
     for r in _local_repos(cfg):
         if cfg.is_deprecated_name(r.name):
             continue
@@ -9593,7 +9927,7 @@ def cmd_templates_check(args: argparse.Namespace, cfg: Config) -> int:
         if (troot / t / "copier.yml").is_file()
     }
     ignore = _strs(tset.get("ignore") or [], "templates ignore")
-    without = set(_strs(tset.get("without_template") or [], "templates without_template"))
+    without = types_without_template(cfg)
     by_template, untemplated, by_design = _repos_by_template(cfg, kinds, without)
     for d in sorted(troot.iterdir()):
         if d.is_dir() and (d / "copier.yml").is_file() and d.name not in kinds:
@@ -10089,9 +10423,12 @@ def _template_has_src(cfg: Config, name: str) -> bool:
 
     Returns:
         True when that template renders a `pyproject.toml` and a `src` folder, and when no
-        template kind builds the type or the naming command reads no type in the name.
+        template kind builds the type or the naming command reads no type in the name; False for
+        a type the config makes without a template.
 
     """
+    if cfg.repository_type(name) in types_without_template(cfg):
+        return False
     try:
         kind = _template_of_name(cfg, name)
     except PolyrepoError:

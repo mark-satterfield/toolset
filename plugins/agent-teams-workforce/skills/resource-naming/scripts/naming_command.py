@@ -32,13 +32,17 @@ NAMING_TIMEOUT: Final = 60
 """Seconds one call of the naming command may take."""
 LOGIN_SHELL_TIMEOUT: Final = 30
 """Seconds the user's login shell may take to print the variable."""
-LOGIN_SHELL_MARK: Final = "__atw_naming_command__="
-"""The prefix of the line the login shell prints the variable on, apart from any profile output."""
+LOGIN_SHELL_MARK: Final = "__atw_login_shell_value__="
+"""The prefix of the line the login shell prints a variable on, apart from any profile output."""
 EXIT_DONE: Final = 0
 EXIT_REFUSED: Final = 1
 """The naming command's exit codes for a produced value or valid name, and for a refusal."""
 KIND_REPOSITORY: Final = "repository"
 """The kind of a repository name of the form project, domain, type: the one kind that holds a stack."""
+KIND_REPOSITORY_TESTS: Final = "repository-tests"
+"""The kind of a project's tests repository name (project, the type `tests`): no stack, no source package."""
+PROJECT_REPOSITORY_KINDS: Final = frozenset({KIND_REPOSITORY, KIND_REPOSITORY_TESTS})
+"""The kinds of a repository of a project, whose name holds a type token."""
 KIND_REPOSITORY_DEPRECATED: Final = "repository-deprecated"
 """The kind of the name a deprecated repository is renamed to."""
 ROLE_TYPE: Final = "type"
@@ -69,33 +73,43 @@ class NamingAnswer:
 class RepositoryNames:
     """The names a repository name determines, as the naming command gives them.
 
-    `component_type` is the repository's type token (for example `service` or `lib`); the stack
-    names are None when the command gives the repository no stack.
+    `component_type` is the repository's type token (for example `service`, `lib` or `tests`); the
+    stack names are None when the command gives the repository no stack, and the source and import
+    package are None when it gives the repository no source package (a tests repository).
     """
 
     repository: str
     component_type: str
     cdk_stack: str | None
     cdk_stack_file: str | None
-    python_source_package: str
-    python_import_package: str
+    python_source_package: str | None
+    python_import_package: str | None
     python_distribution: str
 
 
-def _login_shell_value() -> str:
-    """Read the naming command variable from the user's login shell.
+def login_shell_value(variable: str) -> str:
+    """Read an environment variable from the user's login shell.
 
     A session started before the project's shell profile set the variable, or from a shell that
     did not load the profile, lacks it; the profile the project exports it from still has it.
 
+    Args:
+        variable: The variable's name.
+
     Returns:
         The value the login shell holds; empty when it holds none or cannot be run.
 
+    Raises:
+        ValueError: The name is not a valid environment variable name.
+
     """
+    if not variable.isidentifier() or not variable.isascii():
+        msg = f"{variable!r} is not an environment variable name"
+        raise ValueError(msg)
     shell = os.environ.get("SHELL", "").strip()
     if not shell:
         return ""
-    script = f'printf "\\n{LOGIN_SHELL_MARK}%s\\n" "${NAMING_COMMAND_ENV}"'
+    script = f'printf "\\n{LOGIN_SHELL_MARK}%s\\n" "${variable}"'
     try:
         cp = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - list argv, the script is a constant
             [shell, "-l", "-c", script],
@@ -130,7 +144,7 @@ def naming_command(environ: Mapping[str, str] | None = None) -> str:
     """
     command = (os.environ if environ is None else environ).get(NAMING_COMMAND_ENV, "").strip()
     if not command and environ is None:
-        command = _login_shell_value()
+        command = login_shell_value(NAMING_COMMAND_ENV)
         if command:
             os.environ[NAMING_COMMAND_ENV] = command
     if not command:
@@ -360,13 +374,16 @@ def repository_names(name: str, environ: Mapping[str, str] | None = None) -> Rep
         environ: The environment to read the command from.
 
     Returns:
-        The names, or None when the name is not a valid repository name of kind `repository`.
+        The names, or None when the name is not a valid repository name of a project (kind
+        `repository` or `repository-tests`).
 
     Raises:
-        NamingCommandError: The command answered a valid repository name without the Python names.
+        NamingCommandError: The command answered a valid repository name without the Python names
+            its kind has: the distribution, and for kind `repository` the source and import package.
 
     """
-    component_type = repository_type(name, environ)
+    check = check_repository(name, environ)
+    component_type = check.tokens.get(ROLE_TYPE) if check.kind in PROJECT_REPOSITORY_KINDS else None
     if component_type is None:
         return None
     answer = run_naming(["name", "repository-names", name], environ)
@@ -378,7 +395,7 @@ def repository_names(name: str, environ: Mapping[str, str] | None = None) -> Rep
         _text(doc, "pythonImportPackage"),
         _text(doc, "pythonDistribution"),
     )
-    if source is None or package is None or distribution is None:
+    if distribution is None or (check.kind == KIND_REPOSITORY and (source is None or package is None)):
         msg = f"the naming command gave {name} no Python names"
         raise NamingCommandError(msg)
     return RepositoryNames(

@@ -7,8 +7,8 @@ Both are local to the machine, so nothing here is committed:
   it after a commit, merge, checkout or rewrite, besides any hook file the repository has, and it
   queues a background re-index.
 - The group is the GitNexus group named in the control repo's `gitnexus-group`. Its members are the
-  steward's repositories, each at a group path equal to its clone's path under the repository root,
-  so the session-start check finds every clone from the group alone.
+  steward's repositories, each at a group path equal to its clone's path under the repository root;
+  a clone the polyrepo config places outside the root has the group path `<space>/<name>`.
 
 Every GitNexus command runs through the control repo's `gitnexus-pinned.sh`.
 """
@@ -258,7 +258,7 @@ def sync_group(pinned: Path, group: str) -> str | None:
 
 
 def group_path(root: Path, repo: Path) -> str:
-    """Return a repository's group path: its clone's path under the repository root.
+    """Return the group path of a clone under the repository root: its path under the root.
 
     Returns:
         The POSIX relative path.

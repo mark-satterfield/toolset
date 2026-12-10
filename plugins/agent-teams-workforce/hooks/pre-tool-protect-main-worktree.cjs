@@ -7,8 +7,10 @@
  * The folder layout decides which repositories are product repositories. Every git repository
  * under $ATW_REPOS_ROOT is product work: it takes a worktree and a pull request. The one
  * exception is the command-and-control repository at $ATW_CONTROL_REPO, which may sit under
- * $ATW_REPOS_ROOT but holds the tooling that builds the product, committed on main. AGENTS.md,
- * CLAUDE.md and .claude/ are tooling wherever they sit, so they are never blocked.
+ * $ATW_REPOS_ROOT but holds the tooling that builds the product, committed on main. A product
+ * repository placed outside $ATW_REPOS_ROOT is guarded when its root folder is listed in the
+ * optional $ATW_EXTRA_PRODUCT_REPOS (colon-separated absolute paths; unset or empty lists none).
+ * AGENTS.md, CLAUDE.md and .claude/ are tooling wherever they sit, so they are never blocked.
  *
  * When $ATW_REPOS_ROOT or $ATW_CONTROL_REPO is unset, the guard allows the write and prints one
  * warning line, so a missing variable never blocks tooling work.
@@ -20,7 +22,8 @@
  *   1. unparseable hook input                                  -> exit 2 (fail closed)
  *   2. non-edit tool, or no target path                        -> exit 0
  *   3. $ATW_REPOS_ROOT or $ATW_CONTROL_REPO unset              -> exit 0, one warning line
- *   4. target in no git repository below $ATW_REPOS_ROOT        -> exit 0
+ *   4. target in no git repository below $ATW_REPOS_ROOT, and
+ *      in none $ATW_EXTRA_PRODUCT_REPOS lists                  -> exit 0
  *   5. target in the command-and-control repository           -> exit 0
  *   6. target under the repository's .worktrees/               -> exit 0
  *   7. target in a linked worktree                             -> exit 0
@@ -35,6 +38,7 @@ const { execFileSync } = require('node:child_process');
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 const APPS_ENV = 'ATW_REPOS_ROOT';
 const CONTROL_REPO_ENV = 'ATW_CONTROL_REPO';
+const EXTRA_REPOS_ENV = 'ATW_EXTRA_PRODUCT_REPOS';
 const WORKTREE_DIR = '.worktrees';
 const TIER2_FILES = new Set(['AGENTS.md', 'CLAUDE.md']);
 const TIER2_DIR = '.claude';
@@ -109,6 +113,32 @@ function layoutRoot(name) {
   return realOrResolved(value);
 }
 
+/**
+ * The real root folders of the product repositories $ATW_EXTRA_PRODUCT_REPOS lists.
+ *
+ * @returns {string[]} The absolute paths it lists, resolved; none when it is unset or empty.
+ */
+function extraProductRepos() {
+  return (process.env[EXTRA_REPOS_ENV] ?? '')
+    .split(':')
+    .filter((entry) => path.isAbsolute(entry))
+    .map(realOrResolved);
+}
+
+/**
+ * True when a repository root is a product repository: below $ATW_REPOS_ROOT, or listed in
+ * $ATW_EXTRA_PRODUCT_REPOS.
+ *
+ * @param {string} apps - The real path of $ATW_REPOS_ROOT.
+ * @param {string[]} extras - The real roots $ATW_EXTRA_PRODUCT_REPOS lists.
+ * @param {string} repoRoot - The real path of the repository's root folder.
+ * @returns {boolean} Whether the repository is guarded.
+ */
+function isProductRepo(apps, extras, repoRoot) {
+  if (extras.includes(repoRoot)) return true;
+  return repoRoot !== apps && isWithin(apps, repoRoot);
+}
+
 /** True when the directory is inside a linked worktree, not a primary working tree. */
 function inLinkedWorktree(dir) {
   const gitDir = git(dir, ['rev-parse', '--git-dir']);
@@ -143,11 +173,12 @@ function main() {
   const dir = containingDir(target);
   if (!dir) process.exit(0);
   const realDir = realOrResolved(dir);
-  if (!isWithin(apps, realDir)) process.exit(0);
+  const extras = extraProductRepos();
+  if (!isWithin(apps, realDir) && !extras.some((root) => isWithin(root, realDir))) process.exit(0);
   const top = git(realDir, ['rev-parse', '--show-toplevel']);
   if (!top) process.exit(0);
   const repoRoot = realOrResolved(top);
-  if (repoRoot === apps || !isWithin(apps, repoRoot)) process.exit(0);
+  if (!isProductRepo(apps, extras, repoRoot)) process.exit(0);
   if (isWithin(controlRepo, realDir)) process.exit(0);
   if (isWithin(path.join(repoRoot, WORKTREE_DIR), realDir)) process.exit(0);
   if (inLinkedWorktree(realDir)) process.exit(0);
@@ -156,9 +187,9 @@ function main() {
   const repoName = path.basename(repoRoot);
   deny([
     `File: ${target}`,
-    `Repo: ${repoRoot} (under $${APPS_ENV}, primary working tree)`,
+    `Repo: ${repoRoot} (a product repository, primary working tree)`,
     '',
-    `Every repository under $${APPS_ENV} except the command-and-control repository ($${CONTROL_REPO_ENV}) takes its product work in a worktree and a pull request opened with the project's PR command ($ATW_PR_COMMAND) (AGENTS.md, CLAUDE.md and .claude/ are tooling and are not blocked). Create or reuse a worktree and work there:`,
+    `Every repository under $${APPS_ENV} except the command-and-control repository ($${CONTROL_REPO_ENV}), and every repository $${EXTRA_REPOS_ENV} lists, takes its product work in a worktree and a pull request opened with the project's PR command ($ATW_PR_COMMAND) (AGENTS.md, CLAUDE.md and .claude/ are tooling and are not blocked). Create or reuse a worktree and work there:`,
     '',
     `  python3 ${path.join(__dirname, '..', 'scripts', 'portfolio', 'gitutils.py')} provision --repo ${repoRoot} --branch <type>/<bead-id> --name <bead-id>-${repoName}`,
     '',
