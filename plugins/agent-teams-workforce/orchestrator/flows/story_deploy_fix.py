@@ -147,7 +147,9 @@ def _author(run: StepRun) -> Completion:
     )
     step: JsonValue = json_object(args["failure"])["step"]
     request = (
-        f"Fix the deployment failure of Story {run.context.bead} in {args['repoPath']}. "
+        f"Fix the deployment failure Story {run.context.bead}'s deploy met in {args['repoPath']}: the Story's "
+        "worktree, or the worktree of a repository whose stacks the Story's stacks read, on a fix branch cut from "
+        "its develop. "
         f"Use only that absolute worktree; branch {args.get('branch', '')}. "
         "Diagnose the supplied output and correct the source. Do not deploy or publish. "
         f"{RESOLVE if step == INTEGRATE else ''}"

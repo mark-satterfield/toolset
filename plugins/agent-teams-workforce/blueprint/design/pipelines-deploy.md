@@ -220,13 +220,35 @@ nothing. A producer deploy is made once for the same develop head and deployed c
 for SSM parameters itself deployed nothing and is no failure: its record keeps those parameters
 (`waits`), and it is made again once AWS dev holds one of them or the deploy of one's producer is due.
 
-A parameter no producer deploy will publish is handed to whoever corrects it, and the consumer Story
-waits for that correction record instead of the parameter (`storydeploy._producer_problems`): a
-parameter no repository's stack publishes in the matrix, and one whose producer deployed from its
-develop and verified while AWS dev still lacks it, are matrix problems, recorded as `architecture`
-corrections of the consumer Story's Epic; a producer whose deploy failed for a reason other than its
-own wait is `missing-work` for that repository (output key `aws-dev-deploy`). A producer that waits,
-is locked or is due is no problem: the Story waits for the parameter as before.
+A producer deploy whose integration, synth (its template check included), `cdk deploy` or verification
+fails records the failed step the way a Story's deploy records it, and what its stack recovery refused.
+The code of the producer exists and has a defect, so the deploy lane fixes it in the producer's
+repository, never the elaboration lane (`storydeploy._fix_producer`), for each producer whose deploy
+failed, through producers that wait for their own. Under the producer's deploy lock, it opens a worktree of
+the producer on a branch of its own (`deploy-fix/<repository>-<develop head>-<n>`) cut from the develop
+head that failed, holding develop alone so the fix's pull request carries no open Story's deployed work,
+and runs the deploy-failure fixer there through the story-deploy-fix workflow of section 4, as the one
+`deploy:fix` step of a journal of its own, so it never counts as the waiting Story's own fix. The fixer's
+resolution decides the rest, as in section 4: a `changed` fix is committed on that branch and shipped with
+`skillspoke-pr` as a pull request to the producer's develop, with GitHub auto-merge on and its shepherd
+started; the Story is handed back `waiting-for-producer-fix`, no failure and no backoff, and waits until the
+producer's develop on GitHub changes (or the pull request closes unmerged), when its SSM check deploys the
+producer again. `rerun` makes the next SSM check deploy the producer again; `design` and `outside` with a
+repository hold the Story for the correction the fix recorded. The fix allowance is a Story deploy's
+(`SAME_FAILURE_FIXES` fixes of one failure, `MAX_FIXES_PER_DISPATCH` in all), counted since the producer
+last deployed and verified, and started again when a stop or a correction hold of its fixes is released (a
+correction hold is released when the correction is done or the producer's develop changes). When it is spent,
+the fix stalls, the owner is `aws-dev` or stack recovery lacks an entry, the Story records a `deploy-stopped`
+finding that is a priority failure naming the repositories that depend on the producer, whose Stories wait
+until the producer deploys, and the Story waits until the producer's develop changes; the priority failure
+does not hold the Story that recorded it, whose SSM check then deploys the producer again. What stack recovery refused because of the producer's design (a name
+another stack owns, a retaining removal policy) is `missing-work` for the producer, as for a Story's own deploy.
+
+Only work no code provides is handed to the elaboration lane, and the consumer Story waits for that
+correction record instead of the parameter (`storydeploy._producer_problems`): a parameter no repository's
+stack publishes in the matrix, and one whose producer deployed from its develop and verified while AWS dev
+still lacks it, are matrix problems, recorded as `architecture` corrections of the consumer Story's Epic. A
+producer that waits, is locked or is due is no problem: the Story waits for the parameter as before.
 
 The lock is held from there through the synth, the SSM check, the deploy and the verification, so what
 is deployed is what was synthesized. The SSM check releases it while it deploys producers. When the
