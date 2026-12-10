@@ -401,8 +401,8 @@ text that is wrong (`wrongSpecs`). A wrong text's file is a specification or des
 Epic's Tasks file (`tasks-<slug>.json`) when the text is a Task's; the output check refuses any other
 file, and the correction of a Tasks file's text changes the bead fields that quote it
 (`correction_copies.py`). A real producer is named even when depending on it would close a
-cycle; the elaboration lane decides that case: it refuses the dependency, because the producer
-already waits for the consumer, and records the refusal for the consumer.
+cycle; the elaboration lane decides that case: the Tasks' split of work is wrong, so it splits
+their work again until the dependency is acyclic (pipelines-elaboration section 9).
 
 The build only records. `build:prerequisites-diagnosed` writes each problem as a correction record
 (`build_corrections.py`, one file in `.claude/workflow-runs/corrections/`) with the Task that needs
@@ -422,9 +422,10 @@ dispatches nothing.
 The Task keeps its bead, journal, branch and work. Once what it waits for is there, the same step
 brings in the finished work, plans the upgrade to a released package, and continues at the step
 that failed. Text the elaboration lane corrected is recorded as `correctedText`, so the next
-judgment sends a test that holds the old text to its author. A dependency it refused for a cycle is
-recorded as `refusedDependencies`, so the next judgment sends a test that needs that producer's
-output to its author as well: the producer builds after this Task and its own tests cover it. Wrong text the suite does not depend
+judgment sends a test that holds the old text to its author. Work the elaboration lane moved out of
+or into this Task to open a dependency cycle is recorded as `movedWork`, so the next judgment sends
+a test of work moved out to its author as well, since the Task it moved to builds and tests it, and
+treats work moved in as this Task's own. Wrong text the suite does not depend
 on holds nothing. A record whose owning Epic is ready or in progress waits for that Epic's
 elaboration, which may write the missing work itself.
 
@@ -524,8 +525,8 @@ Structured `buildPrerequisites.producers` from decomposition is stored as the ca
 `build_prerequisites` metadata object, the evidence of the dependencies elaboration writes for the
 Task. The dependencies alone decide when the Task can be selected. Older Tasks without that field
 are not retroactively assigned guessed dependencies; a diagnosis of the Task that needs one records
-it, and the elaboration lane writes it, or records a `completion-cycle` finding for one that would
-close a cycle.
+it, and the elaboration lane writes it, splitting the Tasks' work again first when it would close a
+cycle.
 
 Build artifact readers expose recorded facts from completed steps and running structural
 ancestors only, through one accepted view per journal revision and step
