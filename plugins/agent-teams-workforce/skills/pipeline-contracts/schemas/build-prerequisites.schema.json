@@ -80,7 +80,8 @@
           "outputKey": {
             "type": "string",
             "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
-            "description": "A short name of the output. Reuse the one the context's missingWork gives the same output, with its repository and matrixIds."
+            "maxLength": 80,
+            "description": "A short name of the output; a Story's title carries it. Reuse the one the context's missingWork gives the same output, with its repository and matrixIds."
           },
           "output": {
             "type": "string",

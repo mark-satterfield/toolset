@@ -827,7 +827,9 @@ flowchart TD
   needs and it has an open Task. Otherwise the work gets a Story of its own
   (`correction_new_story.py`), and a repository it needs is created first. Its title is the
   repository's name, the owner Epic's title and the record's output key (else its id), so it stays
-  as short as an elaboration Story's title; the record's statement goes in no title.
+  as short as an elaboration Story's title; the record's statement goes in no title but opens the
+  Story's description, in full. An output key is at most 80 characters, and the Story document's
+  and the Tasks files' schemas hold every title to the 500 characters `bd create` accepts.
 - **Text:** an edit replaces text found exactly once in its original, in every live copy of it or
   in none. A requirements document and arc42 section 2 are never a place that can change.
 - **Apply** (`correction_apply.py`) writes the text, the matrix, the new Story and Tasks, the
