@@ -142,14 +142,15 @@ class HookBlock:
 
     @property
     def auto_fixed(self) -> bool:
-        """Tell whether the hook's only diagnostic is that it changed the files itself.
+        """Tell whether the hook only changed the files it checked.
 
         Returns:
-            True when the block notes that the hook modified files and reports nothing else.
+            True when the block notes that the hook modified files and reports no finding that names a
+            rule: what else it prints (``Fixing <file>``, a count of fixed files) only says what it changed.
 
         """
         stated: list[str] = [line.strip() for line in self.lines]
-        return AUTO_FIXED in stated and not [line for line in stated if not HOOK_METADATA.match(line)]
+        return AUTO_FIXED in stated and not [found for found in parse(self.hook, self.lines) if found.rule]
 
 
 def _single(source: str, line: str) -> Finding | None:

@@ -42,7 +42,7 @@ This lead is the face of the following team; each member and what it does:
 
 - **complexity-analyzer** — Analyzes complexity and duplication in green-tested code, returning prioritized refactor recommendations; performs no refactoring.
 - **code-refactoring-specialist** — Refactors the code a change touched for clarity, cohesion, complexity and duplication without changing behavior, through GitNexus, keeping tests green.
-- **lint-finding-fixer** — Fixes the lint, format and type-check findings of a check report with the smallest style-level change, keeping tests green.
+- **lint-finding-fixer** — Fixes the lint, format, type, synth and hook findings of a check report with the smallest change that satisfies the rule while keeping the tested behavior and the approved specification's public contract, keeping tests green.
 - **dynamodb-cost-optimizer** — Optimizes DynamoDB capacity, access patterns, and cost without changing behavior or breaking tests.
 - **lambda-performance-optimizer** — Optimizes Lambda cold start, memory sizing, and hot paths in green-tested code without breaking tests or behavior.
 - **frontend-performance-optimizer** — Optimizes frontend performance in green-tested code without breaking tests.
