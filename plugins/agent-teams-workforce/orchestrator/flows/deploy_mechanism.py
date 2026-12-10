@@ -18,20 +18,22 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 import beadgraph
 import declaredtasks
 from typeguard import check_type
 
-from orchestrator.core import corrections
 from orchestrator.core.handback_contract import OTHER_CAUSE
-from orchestrator.core.io import WORK_DIRECTORY_PARTS, JsonValue, json_object, safe_key, write_json
+from orchestrator.core.io import JsonValue, json_object, safe_key, write_json
 from orchestrator.core.models import RunContext, StepError
 from orchestrator.core.tool_locks import control_repo
 from orchestrator.core.tools import Tools
-from orchestrator.flows import build_delivery
+from orchestrator.flows import build_delivery, deploy_corrections
 from orchestrator.flows.deploy_support import arguments, handback
+
+if TYPE_CHECKING:
+    from orchestrator.core import corrections
 
 STAGE: Final = "deploy:mechanism"
 CDK_APP_FILE: Final = "cdk.json"
@@ -151,27 +153,18 @@ def record_missing_deploy(tools: Tools, repository: str, story: str, evidence: P
 
     """
     graph: beadgraph.Graph = tools.portfolio_read(STAGE, beadgraph.load, control_repo())
-    tasks: list[str] = sorted(bead.id for bead in graph.beads.values() if bead.parent == story and bead.kind == "task")
-    if not tasks:
-        raise StepError(STAGE, OTHER_CAUSE, (f"{why}; Story {story} has no Task to record the correction for",))
-    need: corrections.Need = {
-        "output": f"the `{declaredtasks.DEPLOY}` task of the Taskfile.yml of {repository}",
-        "requiredStage": "built",
-        "matrixIds": [],
-        "repository": repository,
-        "statement": _statement(repository, why),
-        "evidence": [str(evidence)],
-    }
-    runs: Path = control_repo().joinpath(*WORK_DIRECTORY_PARTS[:-1])
-    problem: corrections.Problem = corrections.missing_work(OUTPUT_KEY, need)
+    output: str = f"the `{declaredtasks.DEPLOY}` task of the Taskfile.yml of {repository}"
+    problem: corrections.Problem = deploy_corrections.missing(
+        repository,
+        OUTPUT_KEY,
+        output,
+        _statement(repository, why),
+        [str(evidence)],
+    )
     try:
-        found: list[Path] = [
-            corrections.record_problem(runs, problem, corrections.waiting(task, story, str(evidence), blocking=False))
-            for task in tasks
-        ]
-    except corrections.CorrectionError as error:
-        raise StepError(STAGE, OTHER_CAUSE, (str(error),)) from error
-    return found[-1]
+        return deploy_corrections.record(graph, story, problem, str(evidence))
+    except deploy_corrections.DeployCorrectionError as error:
+        raise StepError(STAGE, OTHER_CAUSE, (f"{why}; {error}",)) from error
 
 
 @dataclass(frozen=True)

@@ -250,12 +250,13 @@ def _document(path: JsonValue, text: JsonValue, roots: tuple[Path, ...]) -> Path
     return file
 
 
-def wrong_text(consumer: Consumer, entry: dict[str, JsonValue]) -> corrections.Problem:
+def checked_wrong_spec(entry: dict[str, JsonValue], runs: Path, evidence: list[str]) -> corrections.Problem:
     """Describe wrong specification text once its place and wording are checked.
 
     Args:
-        consumer: The Task whose build found it.
-        entry: ``file``, ``wrongText``, ``reason`` and ``authority``, and optionally ``matrixIds`` and ``evidence``.
+        entry: ``file``, ``wrongText``, ``reason`` and ``authority``, and optionally ``matrixIds``.
+        runs: The pipeline's runs folder; an authority there counts beside the vault's documents.
+        evidence: The absolute paths that show the problem.
 
     Returns:
         The problem.
@@ -264,7 +265,7 @@ def wrong_text(consumer: Consumer, entry: dict[str, JsonValue]) -> corrections.P
         RefusedError: A text is not where the entry says, or only the owner changes the document.
 
     """
-    roots: tuple[Path, ...] = (vault_root(env_path(ARCH_PATH_ENV)), consumer.runs.resolve())
+    roots: tuple[Path, ...] = (vault_root(env_path(ARCH_PATH_ENV)), runs.resolve())
     authority: dict[str, JsonValue] = json_object(entry["authority"])
     file: Path = _document(entry["file"], entry["wrongText"], roots)
     proof: Path = _document(authority["path"], authority["text"], roots)
@@ -277,9 +278,23 @@ def wrong_text(consumer: Consumer, entry: dict[str, JsonValue]) -> corrections.P
         "reason": str(entry["reason"]),
         "authority": {"path": str(proof), "heading": str(authority["heading"]), "text": str(authority["text"])},
         "matrixIds": sorted(set(check_type(entry.get("matrixIds", []), list[str]))),
-        "evidence": consumer.sources(entry.get("evidence")),
+        "evidence": evidence,
     }
     return corrections.wrong_spec(need)
+
+
+def wrong_text(consumer: Consumer, entry: dict[str, JsonValue]) -> corrections.Problem:
+    """Describe wrong specification text a Task's build found, once its place and wording are checked.
+
+    Args:
+        consumer: The Task whose build found it.
+        entry: ``file``, ``wrongText``, ``reason`` and ``authority``, and optionally ``matrixIds`` and ``evidence``.
+
+    Returns:
+        The problem (:func:`checked_wrong_spec`).
+
+    """
+    return checked_wrong_spec(entry, consumer.runs, consumer.sources(entry.get("evidence")))
 
 
 def _record_wrong(consumer: Consumer, entry: dict[str, JsonValue], wait: Wait) -> None:

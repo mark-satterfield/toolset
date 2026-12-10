@@ -16,13 +16,14 @@
       ]
     },
     "FailureStep": {
-      "description": "The deploy step that failed.",
+      "description": "The deploy step that failed; deployed-tests is the verify step's deployed regression runs, which failed against a deploy that succeeded.",
       "type": "string",
       "enum": [
         "integrate",
         "synth",
         "deploy",
-        "verify"
+        "verify",
+        "deployed-tests"
       ]
     },
     "VerifiedStackStatus": {

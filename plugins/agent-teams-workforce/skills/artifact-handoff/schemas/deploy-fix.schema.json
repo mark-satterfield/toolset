@@ -2,10 +2,42 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "additionalProperties": false,
-  "required": ["cause", "changedFiles", "resourceFailuresAddressed", "testCommand", "evidence"],
+  "required": ["cause", "resolution", "changedFiles", "resourceFailuresAddressed", "testCommand", "evidence"],
   "properties": {
     "cause": {"type": "string"},
+    "resolution": {
+      "description": "How the failure is resolved. changed: the files in changedFiles fix it. rerun: the failure does not come back, as the command in rerunEvidence shows, so the deploy runs again with no change. design: the approved specification or design requires what AWS refuses, so the text in specCorrection must change. outside: the cause lies outside this repository, and owner must act.",
+      "type": "string",
+      "enum": ["changed", "rerun", "design", "outside"]
+    },
     "changedFiles": {"type": "array", "items": {"type": "string"}},
+    "rerunEvidence": {
+      "description": "For resolution rerun: the one shell command, run from the tree root, that shows the failure no longer occurs (for example the synth the failed step ran), and the exit status it gave you.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command", "exitCode"],
+      "properties": {
+        "command": {"type": "string", "minLength": 1},
+        "exitCode": {"type": "integer"}
+      }
+    },
+    "specCorrection": {
+      "description": "For resolution design: the absolute path of the specification or design document, its exact current text, the text that would let a deployable stack meet it, and why AWS refuses what the current text requires.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "currentText", "proposedText", "reason"],
+      "properties": {
+        "file": {"type": "string", "minLength": 1},
+        "currentText": {"type": "string", "minLength": 1},
+        "proposedText": {"type": "string", "minLength": 1},
+        "reason": {"type": "string", "minLength": 1}
+      }
+    },
+    "owner": {
+      "description": "For resolution outside: the repository whose code must change (its name), or aws-dev when the account itself holds what blocks the deploy and no repository's code can remove it.",
+      "type": "string",
+      "minLength": 1
+    },
     "resourceFailuresAddressed": {
       "description": "One entry for each resourceFailures entry of the failure: its logical id and the change that removes its reason.",
       "type": "array",
@@ -23,5 +55,10 @@
     "testsPassed": {"type": "boolean"},
     "evidence": {"type": "string"},
     "notes": {"type": "string"}
-  }
+  },
+  "allOf": [
+    {"if": {"properties": {"resolution": {"const": "rerun"}}}, "then": {"required": ["rerunEvidence"]}},
+    {"if": {"properties": {"resolution": {"const": "design"}}}, "then": {"required": ["specCorrection"]}},
+    {"if": {"properties": {"resolution": {"const": "outside"}}}, "then": {"required": ["owner"]}}
+  ]
 }

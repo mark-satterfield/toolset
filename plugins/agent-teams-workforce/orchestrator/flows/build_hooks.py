@@ -374,7 +374,7 @@ def repaired_before(run: StepRun, name: str, digest: str) -> bool:
     )
 
 
-def run_repair(run: StepRun, *, hooks: bool) -> list[JsonValue]:
+def run_repair(run: StepRun, *, hooks: bool, tree: Path | None = None) -> list[JsonValue]:
     """Repair the worktree's environment: its Taskfile's ``install`` task, and for hooks ``pre-commit install-hooks``.
 
     Each command's result is recorded whether or not it succeeds; no rule and no configuration changes.
@@ -382,18 +382,19 @@ def run_repair(run: StepRun, *, hooks: bool) -> list[JsonValue]:
     Args:
         run: The step that repairs.
         hooks: Whether the hooks' own environments are installed too.
+        tree: The worktree to repair; the Task's workspace when None. A Story's deploy fix names the Story's worktree.
 
     Returns:
         Each command's suite-shaped result.
 
     """
-    tree: Path = workspace_of(run).tree
+    repaired: Path = tree if tree is not None else workspace_of(run).tree
     folder: Path = run.context.work / "build" / str(run.step["id"])
-    install: str | None = declared_task(tree, INSTALL_TASK)
+    install: str | None = declared_task(repaired, INSTALL_TASK)
     commands: list[str] = [*([install] if install is not None else []), *([INSTALL_HOOKS] if hooks else [])]
     script: str = check_type(run.step["script"], str)
     return [
-        run_suite(run.tools, tree, command, folder / f"repair-{index}.json", script).document()
+        run_suite(run.tools, repaired, command, folder / f"repair-{index}.json", script).document()
         for index, command in enumerate(commands)
     ]
 

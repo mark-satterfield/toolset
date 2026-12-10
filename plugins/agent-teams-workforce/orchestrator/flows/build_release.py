@@ -42,6 +42,7 @@ from orchestrator.core.io import JsonValue, json_object
 from orchestrator.core.journal_steps import Completion, StepGroup, StepRun, value_artifact
 from orchestrator.core.models import StepError
 from orchestrator.flows import (
+    build_carried,
     build_checks,
     build_hooks,
     build_integrate,
@@ -729,11 +730,20 @@ def _publish(merge: str, *recorded: ValueArtifact) -> Completion:
     return Completion(artifacts=(value_artifact(MERGE, merge), *recorded), add=(StepGroup((publishing,)),))
 
 
+UNATTENDED: Final[dict[int, str]] = {
+    3: "the pull request is open but GitHub auto-merge could not be armed, so it never merges on its own",
+    4: "the pull request is open but its shepherd did not start, so nothing fixes its checks or reviews",
+}
+"""The pull request command's exit statuses for an open pull request that nothing moves on, and what each means."""
+
+
 def _opened(run: StepRun, workspace: Workspace, head: str) -> str:
     """Open the pull request with the project's command.
 
     Whatever the command's exit status, GitHub decides whether the pull request exists, so a
-    command that failed after opening it never leads to a second one.
+    command that failed after opening it never leads to a second one. A pull request opened with
+    auto-merge not armed (exit 3) or with no shepherd started (exit 4) is recorded as a tooling
+    finding, once per repository and cause.
 
     Returns:
         Its URL.
@@ -772,6 +782,10 @@ def _opened(run: StepRun, workspace: Workspace, head: str) -> str:
         printed: str = (opened.stdout + opened.stderr).strip()[-2000:]
         reason: str = f"the pull request command exited {opened.exit} and {head} has no pull request: {printed}"
         raise StepError(PULL_REQUEST_STEP, OTHER_CAUSE, (reason,))
+    unattended: str | None = UNATTENDED.get(opened.exit)
+    if unattended is not None:
+        stated: str = opened.stderr.strip()[-2000:]
+        build_carried.record_tooling(run, "the pull request command", f"{unattended}: {stated}", (standing,))
     return standing
 
 
