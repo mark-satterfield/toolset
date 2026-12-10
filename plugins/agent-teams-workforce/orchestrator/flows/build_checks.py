@@ -21,12 +21,13 @@ When every check passes, the build runs the Story deploy's SSM check (:func:`par
 driver's ``storydeploy.build_parameter_wait``; a release's checks skip it, because a release deploys
 nothing): the SSM parameters the root CDK app's synthesized stacks read, or those the ``deploy``
 task's dry run names literally when the repository has no root app. A parameter AWS dev lacks that
-another repository publishes, while no deploy of its producers is due, holds the Task
-(``build_waits.parameters_held``): it waits for the producer, no failure and no correction. The
-driver ends that hold when AWS dev holds one of the parameters, a producer's develop branch moves or a
-Story of a producer deploys. A producer whose deploy is due is deployed by the Story deploy's SSM
-check, so the build does not wait for it, and a parameter no other repository publishes is the
-deploy's to correct.
+another repository publishes, while every producer of it is being deployed now or waits for its own
+producers, holds the Task (``build_waits.parameters_held``): it waits for the producer, no failure and
+no correction. The driver ends that hold when AWS dev holds one of the parameters or where a producer
+stands changes: its deploy ends, its own wait ends, its develop branch moves or a Story of it deploys.
+Every other missing parameter is the Story deploy's SSM check's, so the build does not wait for it: a
+due producer is deployed there, and a producer whose deploy from the same inputs failed or left the
+parameter missing, or a parameter no other repository publishes, is corrected from there.
 
 The hooks check runs when the worktree holds a committed ``.pre-commit-config.yaml`` and the Task
 changed product paths; when every failed hook only changed the files it checked, it runs once more
@@ -368,7 +369,7 @@ def parameter_wait(run: StepRun, stage: str, apps: list[Path]) -> None:
     The reads are the deploy's: the stacks of the root CDK app, synthesized by this stage's synth
     check, otherwise the repository's ``deploy`` task. ``TaskHeldError`` propagates from
     ``build_waits.parameters_held`` while AWS dev lacks a parameter another repository publishes and
-    no deploy of its producers is due.
+    every producer of it is being deployed now or waits for its own producers.
 
     Args:
         run: The step whose checks all passed.

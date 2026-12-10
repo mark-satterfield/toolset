@@ -287,7 +287,7 @@ class Hold(TypedDict):
 class ParameterHold(TypedDict):
     """The SSM parameters another repository publishes that a held Task's repository's deploy reads.
 
-    AWS dev lacks each, and no deploy of its producers is due. The driver's
+    AWS dev lacks each, and each producer is being deployed now or waits for its own producers. The driver's
     ``storydeploy.parameter_wait_state`` of the two is ``state``; the hold ends when it changes.
     """
 

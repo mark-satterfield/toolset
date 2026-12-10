@@ -225,16 +225,18 @@ through the driver surface's `storydeploy.build_parameter_wait`, the same code a
 step; a release's checks skip it, because a release deploys nothing). Its reads are the deploy's: the
 SSM parameters the stacks of the root CDK app read, from the assembly this synth check wrote, or, for a
 repository with no root CDK app, those the dry run of its `deploy` task names literally. A parameter
-AWS dev lacks that another repository's stack publishes (the matrix), while no deploy of any of its
-producers is due, means the Task waits for the producer: `build_waits.parameters_held` hands it back
+AWS dev lacks that another repository's stack publishes (the matrix), while every producer of it is
+being deployed now or waits for its own producers, means the Task waits for the producer: `build_waits.parameters_held` hands it back
 `stopped-until-changed` with `holdInputs` whose `parameters` name the parameters, their producers and
 their state (`storydeploy.parameter_wait_state`), no failure and no correction record. The driver
 (`buildstop.py`) reads that state at most every 300 s and ends the hold when it changes: AWS dev holds
-one of the parameters, a producer's develop branch on GitHub moves, or a Story of a producer deploys
-(its deployed commits change); every supervisor start also releases it. A producer whose deploy is due
-(never deployed as a producer, or its develop or deployed commits changed since) is not waited for:
-only the Story deploy's SSM check deploys producers, so waiting for it here would never end. A parameter
-no other repository publishes is left to the deploy's SSM check, which records its correction. An SSM
+one of the parameters, or where a producer stands changes (its deploy ends, its own wait ends, its
+develop branch on GitHub moves, or a Story of it deploys); every supervisor start also releases it.
+Every other missing parameter is left to the Story deploy's SSM check, because waiting for it here would
+never end: only that check deploys a due producer (never deployed as a producer, or its develop or
+deployed commits changed since); it records the correction of a producer whose deploy from the same
+inputs failed or left the parameter missing, and of a parameter no other repository publishes; and it
+names a producer the pipeline cannot deploy (no checkout, no CDK app) in the Story's wait. An SSM
 check that cannot read AWS dev, the matrix or a producer's develop fails the step.
 
 Every failing check's output is parsed into findings (`orchestrator/flows/build_findings.py`:

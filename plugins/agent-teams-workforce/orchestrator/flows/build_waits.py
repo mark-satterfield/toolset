@@ -144,8 +144,8 @@ def parameters_held(run: StepRun, headline: str, parameters: ParameterHold) -> N
     """Hold the Task until the SSM parameters its repository's deploy reads stand somewhere else.
 
     The hold also names what ends every other hold with inputs; the driver ends it when the state of
-    the parameters changes: AWS dev holds one of them, a producer's develop branch moves, or a Story
-    of a producer deploys.
+    the parameters changes: AWS dev holds one of them, or a producer's deploy or own wait ends, its
+    develop branch moves or a Story of it deploys.
 
     Args:
         run: The step whose checks found the wait.
