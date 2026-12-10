@@ -645,6 +645,90 @@
       ]
     },
     {
+      "checker": "correction loop map",
+      "output": "the mapper's judgment of the dependencies on a correction's loops",
+      "agents": [
+        "task-dependency-mapper"
+      ],
+      "functions": [
+        "orchestrator/flows/correction_loops.py#_map_check",
+        "orchestrator/flows/correction_loops.py#_map_check.check"
+      ],
+      "rules": [
+        {
+          "id": "every-loop-edge",
+          "enforced": "judge each dependency the loops name to judge once, exactly these",
+          "home": "skills/pipeline-contracts/schemas/correction-loop-map.schema.json",
+          "stated": "One row for each dependency the loops file lists under the judge of its loops, and for no other."
+        }
+      ]
+    },
+    {
+      "checker": "correction re-split",
+      "output": "the decomposer's re-split of the work of the Tasks on a correction's loops",
+      "agents": [
+        "task-decomposer"
+      ],
+      "functions": [
+        "orchestrator/flows/correction_loops.py#resplitter.check",
+        "orchestrator/flows/correction_loops.py#resplit_problems",
+        "orchestrator/flows/correction_loops.py#resplit_texts",
+        "orchestrator/flows/correction_loops.py#_move_problems",
+        "orchestrator/flows/correction_loops.py#_edge_problems",
+        "orchestrator/flows/correction_loops.py#_cycles"
+      ],
+      "rules": [
+        {
+          "id": "places",
+          "enforced": "a change names a field of no Task the re-split may change",
+          "home": "skills/pipeline-contracts/schemas/correction-resplit.schema.json",
+          "stated": "A place from the places file the loops file names"
+        },
+        {
+          "id": "moves",
+          "enforced": "must be between two Tasks it changes",
+          "home": "skills/pipeline-contracts/schemas/correction-resplit.schema.json",
+          "stated": "Every changed Task is an end of a moved row."
+        },
+        {
+          "id": "moved-tasks",
+          "enforced": "changes, and no moved work names it",
+          "home": "skills/pipeline-contracts/schemas/correction-resplit.schema.json",
+          "stated": "Every changed Task is an end of a moved row."
+        },
+        {
+          "id": "started",
+          "enforced": "cannot take work: its build has started",
+          "home": "skills/pipeline-contracts/schemas/correction-resplit.schema.json",
+          "stated": "one whose build started cannot, unless it waits for this record"
+        },
+        {
+          "id": "removed-edges",
+          "enforced": "is no dependency on the loops",
+          "home": "skills/pipeline-contracts/schemas/correction-resplit.schema.json",
+          "stated": "Dependencies on the loops that the moved work makes unneeded."
+        },
+        {
+          "id": "added-edges",
+          "enforced": "both must be open Tasks of the loops' Stories",
+          "home": "skills/pipeline-contracts/schemas/correction-resplit.schema.json",
+          "stated": "between open Tasks of the loops' Stories"
+        },
+        {
+          "id": "added-tasks",
+          "enforced": "is not a Task",
+          "home": "skills/pipeline-contracts/schemas/correction-resplit.schema.json",
+          "stated": "between open Tasks of the loops' Stories"
+        },
+        {
+          "id": "acyclic",
+          "enforced": "closes",
+          "home": "skills/pipeline-contracts/schemas/correction-resplit.schema.json",
+          "stated": "None may close a cycle."
+        }
+      ]
+    },
+    {
       "checker": "correction design",
       "output": "the architect's correction design",
       "agents": [

@@ -212,25 +212,17 @@ class ChangedFile(TypedDict):
     after: str
 
 
-class RefusedEdge(TypedDict):
-    """A dependency a correction refused because it would close a cycle.
-
-    The producer already waits, directly or through other Tasks, for the consumer, so the consumer is
-    built first and the work of it that needs the producer's output belongs to the producer.
-    """
-
-    consumer: str
-    producer: str
-    cycle: list[str]
+MovedWork = TypedDict("MovedWork", {"from": str, "to": str, "work": str})
+"""Work a correction moved from one Task to another, because the dependency it needed closed a cycle."""
 
 
 class Result(TypedDict):
-    """What a correction wrote, the dependencies it refused, and the waiting Tasks that need nothing more."""
+    """What a correction wrote, the work it moved between Tasks, and the waiting Tasks that need nothing more."""
 
     tasks: list[str]
     stories: list[str]
     edges: list[EdgeKey]
-    refused: list[RefusedEdge]
+    moved: list[MovedWork]
     files: list[ChangedFile]
     documents: list[str]
     served: list[str]
@@ -1212,7 +1204,7 @@ def state_for(record: Correction, task: str) -> TaskState:
         own = {
             **result,
             "edges": [row for row in result["edges"] if row["consumer"] == task],
-            "refused": [row for row in result["refused"] if row["consumer"] == task],
+            "moved": [row for row in result["moved"] if task in {row["from"], row["to"]}],
             "served": [name for name in result["served"] if name == task],
         }
     waits: Status = "failed" if record["status"] == "failed" else "open"

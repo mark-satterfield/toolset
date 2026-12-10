@@ -127,7 +127,7 @@ def fix(run: StepRun) -> AgentLaunch:
             "tasks": [],
             "stories": [],
             "edges": [],
-            "refused": [],
+            "moved": [],
             "files": [],
             "documents": [],
             "served": [],

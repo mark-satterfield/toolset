@@ -776,9 +776,15 @@ flowchart TD
     rec(["A record has something to run, and its owner Epic is done"]) --> kind{"What is needed?"}
     kind -->|"a repository to finish"| create["Attempt the repository's creation"] --> done(["Record done"])
     kind -->|"a matrix problem of an Epic's architecture"| fixlink["correction_architecture: aws-solutions-architect writes one matrix change file; the output check refuses it until atw-matrix check no longer reports the problem"] --> done
-    kind -->|"only a dependency"| apply["correction.apply: write, read back, finish the record"]
+    kind -->|"only a dependency"| cyc{"Would the dependency close a cycle?"}
+    cyc -->|"no"| apply["correction.apply: write, read back, finish the record"]
+    cyc -->|"yes"| loopmap["correction_loops: task-dependency-mapper judges the dependencies that close the loop; one that consumes nothing is removed"]
+    loopmap -->|"that opens every loop"| apply
+    loopmap -->|"it does not"| resplit["correction_loops: task-decomposer moves work between the Tasks of the loop; a script checks every loop opens and no dependency closes a cycle"]
+    resplit --> apply
     kind -->|"anything else"| resolve["correction.resolve: a script looks for Tasks that provide the output; when none does, task-dependency-mapper finds what exists and a script checks each citation"]
-    resolve -->|"Tasks already provide it, or the text is no longer wrong"| apply
+    resolve -->|"Tasks already provide it"| cyc
+    resolve -->|"the text is no longer wrong"| apply
     resolve -->|"no specification states it, or design text is wrong"| design["correction.design: design facts, then their exact text"]
     resolve -->|"specification text is missing or wrong"| spec["correction.specification: the exact specification text"]
     resolve -->|"a specification states it"| tasks["correction.tasks: only the new Tasks"]
@@ -808,6 +814,26 @@ flowchart TD
   `data-model-specification-author` the data model. **Tasks:** `task-decomposer` returns only new
   Tasks, so every saved Task, edge and score stays as it is. For finished code that only needs
   publishing, it returns one release Task.
+- **A dependency that would close a cycle** (`correction_loops.py`): the producer already waits,
+  directly or through other Tasks, for the consumer, so each needs something the other provides and
+  the Tasks' split of work is wrong. Resolve finds each such loop before anything is written and
+  saves it with every standing dependency on a chain from the producer to the consumer, the open
+  Tasks of the loop and of their Stories, and the texts of those Tasks. `task-dependency-mapper`
+  judges, by its edge test, the dependencies of the shortest chain and every one into the consumer
+  or out of the producer; one whose Task consumes nothing from the other (work both plan, a runtime
+  call, an order of convenience) is removed, and when that opens every loop no other session runs.
+  Otherwise `task-decomposer` splits the work again: it moves the consumer's work that needs the
+  output to a Task built after the producer, or the provided piece to a Task built before the
+  consumer, as exact edits of the Tasks' descriptions and acceptance criteria, with the
+  dependencies the move makes unneeded or needs. A script checks that every loop opens, that only
+  those Tasks change, that no Task whose build started takes work unless it waits for the record,
+  and that no dependency it writes closes a cycle. Apply writes the edits with the record's other
+  texts, then removes and adds the dependencies in one write that refuses a cycle; a consumer whose
+  work that needed the output moved to the producer or to a Task that waits for it is served without
+  a dependency, and the work moved is the result's `moved`, which the consumer's build reads
+  (pipelines-build). A re-split is applied only in the attempt that decided it. An attempt that only
+  serves later consumers plans the same loop steps and an apply of their re-split when one of their
+  dependencies would close a cycle.
 - **Work the design does not need** (`correction_replaced.py`): the architect names each exact
   specification text that asks for the output, and the heading that decides otherwise. The
   specification step proves each one, and nothing is authored for the output. `correction.apply` writes
@@ -835,11 +861,7 @@ flowchart TD
 - **Apply** (`correction_apply.py`) writes the text, the matrix, the new Story and Tasks, the
   dependencies of the waiting Tasks, and the scores last. Each stage first finds what it already
   wrote, so a stopped apply repeats nothing. It reads everything back before the record is done.
-  A dependency that would close a cycle is refused: its producer already waits, directly or through
-  other Tasks, for its consumer, so the consumer is built first and its work that needs the
-  producer's output belongs to the producer. The refusal is recorded in the result (`refused`, with
-  the loop) and as a `completion-cycle` finding, and the consumer is served, so the record is done
-  and never fails again on the same loop. No closed bead, accepted review or finished step is
-  changed.
+  A dependency that would still close a cycle fails the write and the attempt, and the next
+  attempt finds the loop again. No closed bead, accepted review or finished step is changed.
 - **A failed attempt** is a `correction-failed` finding. The next record runs, and only the Tasks
   that need the failed one wait.

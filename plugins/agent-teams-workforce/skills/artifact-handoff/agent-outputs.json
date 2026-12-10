@@ -378,6 +378,38 @@
       ]
     },
     {
+      "output": "correction loop map",
+      "agents": [
+        "task-dependency-mapper"
+      ],
+      "schema": "skills/pipeline-contracts/schemas/correction-loop-map.schema.json",
+      "pointer": "file",
+      "code": "orchestrator/flows/correction_loops.py",
+      "anchors": [
+        "MAP_SCHEMA",
+        "def loop_mapper("
+      ],
+      "launches": [
+        "loop_mapper"
+      ]
+    },
+    {
+      "output": "correction re-split",
+      "agents": [
+        "task-decomposer"
+      ],
+      "schema": "skills/pipeline-contracts/schemas/correction-resplit.schema.json",
+      "pointer": "file",
+      "code": "orchestrator/flows/correction_loops.py",
+      "anchors": [
+        "RESPLIT_SCHEMA",
+        "def resplitter("
+      ],
+      "launches": [
+        "resplitter"
+      ]
+    },
+    {
       "output": "architect's matrix change file for an architecture correction record",
       "agents": [
         "aws-solutions-architect"

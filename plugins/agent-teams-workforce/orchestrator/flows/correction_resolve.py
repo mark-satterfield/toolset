@@ -1,11 +1,12 @@
 """``correction.resolve``: decide, from what exists now, what one correction record still needs.
 
-There are four plans. ``edge``: Tasks already provide the output, so only the dependencies are
-missing. ``text``: one wrong text is corrected with its copies. ``specified``: a specification
-already states the missing work. ``unspecified``: none does. A repository whose creation is
-unfinished needs no plan: its creation is attempted at once. A matrix problem of an Epic's
-architecture needs no plan either: one session of the solutions architect corrects it
-(``correction_architecture``).
+There are five plans. ``edge``: Tasks already provide the output, so only the dependencies are
+missing. ``resplit``: they are missing, and one would close a cycle, so the work of the Tasks on
+the loop is split again first (``correction_loops``). ``text``: one wrong text is corrected with
+its copies. ``specified``: a specification already states the missing work. ``unspecified``: none
+does. A repository whose creation is unfinished needs no plan: its creation is attempted at once.
+A matrix problem of an Epic's architecture needs no plan either: one session of the solutions
+architect corrects it (``correction_architecture``).
 """
 
 from __future__ import annotations
@@ -38,6 +39,7 @@ from orchestrator.core.models import StepError
 from orchestrator.core.tools import env_path
 from orchestrator.flows import correction_architecture, producers, repository_creation
 from orchestrator.flows.correction_copies import still_wrong
+from orchestrator.flows.correction_loops import LOOPS, LOOPS_PARAM, Loop, find_loops, loop_mapper, loops_step
 from orchestrator.flows.correction_state import (
     APPLY,
     DESIGN,
@@ -71,7 +73,7 @@ SCOPE_SCHEMA: Final[Path] = (
 SCOPE: Final = "correction scope"
 JOURNALS: Final = "step-journals"
 
-type PlanName = Literal["edge", "text", "specified", "unspecified"]
+type PlanName = Literal["edge", "resplit", "text", "specified", "unspecified"]
 
 PURPOSES: Final[dict[str, tuple[str, str]]] = {
     DESIGN: ("Correct the design fact", "The design states what the correction needs"),
@@ -118,6 +120,32 @@ def plan_steps(plan: Plan, keys: Sequence[str]) -> Completion:
     return Completion(
         artifacts=(value_artifact(PLAN, handed),),
         add=(StepGroup(tuple(NewStep(step, handed) for step in described)),),
+    )
+
+
+def edge_plan(run: StepRun, facts: Facts, plan: Plan) -> Completion:
+    """Plan the dependencies on Tasks that provide the output, and a re-split first when one closes a cycle.
+
+    Args:
+        run: The step that decides the plan.
+        facts: The tracker it decides from.
+        plan: The ``edge`` plan, with its producers.
+
+    Returns:
+        The plan and ``correction.apply``; for a dependency that would close a cycle, the ``resplit``
+        plan, with the loops and the mapper's session before the apply.
+
+    """
+    consumers: list[str] = corrections.read(record_file(run))["attempts"][-1]["consumers"]
+    loops: list[Loop] = find_loops(facts.graph, consumers, plan["producers"])
+    if not loops:
+        return plan_steps(plan, [APPLY])
+    path, step = loops_step(run, facts, loops)
+    planned: Completion = plan_steps({**plan, "plan": "resplit"}, [APPLY])
+    steps: tuple[NewStep, ...] = tuple(new for group in planned.add for new in group.steps)
+    return Completion(
+        artifacts=(file_artifact(LOOPS, path), *planned.artifacts),
+        add=(StepGroup((step, *steps)),),
     )
 
 
@@ -292,7 +320,7 @@ def resolve(run: StepRun) -> Completion:
         return Completion(artifacts=(attempt, *planned.artifacts), add=planned.add)
     found: list[str] = provided(facts, record, runs_folder(run) / JOURNALS)
     if found:
-        planned = plan_steps({"plan": "edge", "producers": found, "builtBy": None, "scope": None}, [APPLY])
+        planned = edge_plan(run, facts, {"plan": "edge", "producers": found, "builtBy": None, "scope": None})
         return Completion(artifacts=(attempt, *planned.artifacts), add=planned.add)
     mapper: StepPlan = {
         "description": "Find what already exists for the missing output",
@@ -405,9 +433,11 @@ def mapper(run: StepRun) -> AgentLaunch:
 
     Returns:
         The launch: the scope as output, checked against its contract, the documents, beads and
-        the matrix.
+        the matrix; for a step planned with dependency loops, the judgment of their dependencies.
 
     """
+    if LOOPS_PARAM in run.params():
+        return loop_mapper(run)
     path: Path = record_file(run)
     record: Correction = corrections.read(path)
     facts: Facts = read_facts(run.tools, MAPPER)
@@ -422,7 +452,8 @@ def mapper(run: StepRun) -> AgentLaunch:
         provider: str | None = (
             None if task is None else _provider(facts, record, task, runs_folder(accepted) / JOURNALS)
         )
-        planned: Completion = plan_steps(*planned_from(scope, provider, output))
+        plan, keys = planned_from(scope, provider, output)
+        planned: Completion = edge_plan(accepted, facts, plan) if provider else plan_steps(plan, keys)
         return Completion(artifacts=(file_artifact(SCOPE, output), *planned.artifacts), add=planned.add)
 
     return AgentLaunch(

@@ -1,0 +1,141 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "agent-teams-workforce/skills/pipeline-contracts/schemas/correction-resplit.schema.json",
+  "title": "Correction re-split",
+  "description": "The work of the Tasks on a dependency loop split again, so that what the record needs closes no cycle. The task-decomposer writes it for the elaboration-correction flow; orchestrator/flows/correction_loops.py checks it against the loops file, the tracker and the Tasks' texts, and correction.apply writes it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "changes",
+    "moved",
+    "removedEdges",
+    "addedEdges",
+    "summary"
+  ],
+  "properties": {
+    "changes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "place",
+          "oldText",
+          "newText"
+        ],
+        "properties": {
+          "place": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "A place from the places file the loops file names: `<Task id>#description` or `<Task id>#acceptance_criteria`."
+          },
+          "oldText": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "Text found exactly once in the place's original."
+          },
+          "newText": {
+            "type": "string",
+            "description": "What replaces it: the text without the work moved out, or with the work moved in."
+          }
+        }
+      },
+      "description": "The edits of the open Tasks' fields that move the work. Each oldText is in its place's original exactly once and differs from its newText; no two edits of a place overlap. Every changed Task is an end of a moved row."
+    },
+    "moved": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "from",
+          "to",
+          "work"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "The Task the work leaves."
+          },
+          "to": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "The Task that takes it; one whose build started cannot, unless it waits for this record."
+          },
+          "work": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "The work moved, in one sentence."
+          }
+        }
+      },
+      "description": "Each piece of work moved. A loop opens when the consumer's work that needs the output moves out of it, or when the producer's work that provides it moves to the consumer or to a Task the consumer waits for; otherwise the consumer comes to wait for the producer, and that must close no cycle."
+    },
+    "removedEdges": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "dependent",
+          "blocker",
+          "reason"
+        ],
+        "properties": {
+          "dependent": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "The Task that waits."
+          },
+          "blocker": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "The Task it waits for."
+          },
+          "reason": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "What the dependent consumes that the blocker provides, or for a removed dependency why it is no longer needed."
+          }
+        }
+      },
+      "description": "Dependencies on the loops that the moved work makes unneeded."
+    },
+    "addedEdges": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "dependent",
+          "blocker",
+          "reason"
+        ],
+        "properties": {
+          "dependent": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "The Task that waits."
+          },
+          "blocker": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "The Task it waits for."
+          },
+          "reason": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "What the dependent consumes that the blocker provides, or for a removed dependency why it is no longer needed."
+          }
+        }
+      },
+      "description": "Dependencies the moved work needs, between open Tasks of the loops' Stories. None may close a cycle."
+    },
+    "summary": {
+      "type": "string",
+      "pattern": "\\S",
+      "description": "Why this split is right, in a few sentences."
+    }
+  }
+}

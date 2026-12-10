@@ -104,6 +104,21 @@ that the record's matrix entries lead to, and state only what exists for exactly
 Read every file you cite. The flow refuses a citation it cannot find in its file. Write nothing
 but the output file.
 
+## In a correction: the dependencies on a loop
+
+When the brief names `dependency loops`, a dependency the correction record needs would close a
+cycle: its producer already waits, directly or through other Tasks, for its consumer. The loops
+file names each loop (its `consumer`, `producer` and `cycle`), every standing dependency on it
+under its `edges`, and under its `judge` the ones to judge: the shortest cycle's, and each one
+that leads into the consumer or out of the producer. Judge each of those by the edge test below,
+once, and write
+`correction-loop-map.schema.json` from pipeline-contracts: `consumes` states what the dependent's
+build consumes that the blocker provides, or null when it consumes nothing (a runtime call, work
+both Tasks plan, an order chosen for convenience), with the text or file that shows it as
+`evidence`. Read both Tasks (`bd show <id>`) and the code or documents they name. The flow removes
+each dependency you judge to consume nothing; when that opens every loop, nothing else is done,
+otherwise the task-decomposer splits the work again. Write nothing but the output file.
+
 ## The edge test
 
 An edge from Task A to Task B says B cannot be built until A is built, because B's build
