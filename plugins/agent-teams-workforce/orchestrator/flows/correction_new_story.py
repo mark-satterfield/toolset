@@ -328,6 +328,21 @@ def story_title(record: corrections.Correction, epic: str) -> str:
     return f"{epic}: {label if isinstance(label, str) else record['id']}"
 
 
+def story_description(record: corrections.Correction, contents: str) -> str:
+    """State a correction's own Story's description: why the Story exists, then what it builds.
+
+    Args:
+        record: The correction.
+        contents: The description its Story document states.
+
+    Returns:
+        The record's statement in full, which no title carries, followed by the contents.
+
+    """
+    statement: str = str(json_object(record["need"])["statement"]).strip()
+    return f"Why the Story exists:\n{statement}\n\n{contents}"
+
+
 def complete_story(run: StepRun, source: dict[str, JsonValue], facts: Facts) -> None:
     """Write the rest of a new Story's files from its settled text: its Tasks are then the only thing it lacks.
 
@@ -344,7 +359,8 @@ def complete_story(run: StepRun, source: dict[str, JsonValue], facts: Facts) -> 
     for name in (name for name in SPECIFICATIONS if final[name] in said):
         Path(files[name]).write_text(said[final[name]], encoding="utf-8")
     documents: Sequence[Path] = [Path(files[name]) for name in SPECIFICATIONS]
-    title: str = story_title(corrections.read(record_file(run)), facts.graph.beads[str(source["epic"])].title)
+    record: corrections.Correction = corrections.read(record_file(run))
+    title: str = story_title(record, facts.graph.beads[str(source["epic"])].title)
     context: Path = Path(files[CONTEXT])
     stated: dict[str, JsonValue] = run.tools.portfolio(
         TASKS,
@@ -355,6 +371,7 @@ def complete_story(run: StepRun, source: dict[str, JsonValue], facts: Facts) -> 
         future.matrix,
         facts.architecture,
     )
+    stated["description"] = story_description(record, str(stated["description"]))
     write_contract(Path(files[STORY_DOCUMENT]), stated, STORY_DOCUMENT_SCHEMA)
     plan: StoryPlan = _plan(run, source, future, frontend=bool(strict_json(context)["frontend"]))
     journals: Path = runs_folder(run) / JOURNALS
