@@ -236,7 +236,8 @@
         "agent-teams-workforce:artifact-handoff",
         "agent-teams-workforce:effective-architecture",
         "agent-teams-workforce:graphrag-lookup",
-        "agent-teams-workforce:matrix"
+        "agent-teams-workforce:matrix",
+        "agent-teams-workforce:acceptance-criteria"
       ],
       "mcpServers": [
         "aws-mcp",

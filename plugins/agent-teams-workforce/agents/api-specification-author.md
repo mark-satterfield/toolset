@@ -25,9 +25,9 @@ skills:
 - agent-teams-workforce:effective-architecture
 - agent-teams-workforce:graphrag-lookup
 - agent-teams-workforce:matrix
+- agent-teams-workforce:acceptance-criteria
 x-onDemandSkills:
 - agent-teams-workforce:resource-naming
-- agent-teams-workforce:acceptance-criteria
 - agent-teams-workforce:log-architecture-review
 - agent-teams-workforce:pipeline-contracts
 - agent-teams-workforce:python-lambda-packaging
@@ -73,7 +73,9 @@ records the entries it only uses. An entry counts as used as built, with no Task
 spec document of the Story lists it (the data model's, the contracts' and the criteria's; a
 document a script writes lists every one); an entry any document leaves out gets a Task that
 builds the addition the documents state. The check refuses an id that is no `addition` entry of
-the context. For an entry whose scope is `delta`, the build
+the context, and an entry a requirement of this Epic's TRD applies to (a
+constraint of the spec pack points at the requirement and applies to the entry): that requirement
+is this Epic's addition to it. For an entry whose scope is `delta`, the build
 is verified at the version before this Epic's change: specify this Epic's change alone, which
 the `facts` of the architect's result the context names locate (for an Epic whose architecture
 changes nothing, the Epic's own work, such as the wording of a page, from the TRD and the PRD).
@@ -111,7 +113,10 @@ the repository holds names its file from the pack's `contractFiles`.
 Specify every item the Story builds and only that scope. Each event item in `items` carries the
 event's description and its producers; state the event with that description and those
 producers, as the project's event standard and the event's documents record it. A producer's
-spec names no routing rule or target. Name each dependency's contract from `dependsOn`. State
+spec names no routing rule or target. For each route this repository calls and each event it
+consumes (`dependsOn`), state the method, path, API, URL parameter, authorizer and scope as the
+provider's design heading records them; where the provider's spec exists, its fields are exactly
+that spec's. State
 under "Shared capabilities used" which contract uses which shared capability, and specify no
 behaviour that a shared capability provides. Do not search code to decide which work can be
 omitted, and describe no code the repository holds today. Write nonempty UTF-8 Markdown with a YAML front matter whose `decisionIds` cite the views
@@ -126,7 +131,7 @@ no invented CSS or tokens, and write no UI design sources section of your own.
 ## The acceptance criteria
 
 Once the contracts are written, derive testable acceptance criteria and Definition of Done from
-the TRD, the contracts and the data model, as the `acceptance-criteria` skill (on demand) says,
+the TRD, the contracts and the data model, as the `acceptance-criteria` skill says,
 with stable criterion and DoD ids and source requirement and section references: a requirement
 is cited by the PRD heading the TRD gives as its source, and the PRD the repository context names
 is opened only to read such a heading when the TRD's text does not settle a criterion. The spec
@@ -140,7 +145,7 @@ Which items the criteria document holds, and which it leaves out, is set by "Onl
 Write the criteria document at the path the request gives, keeping the set concise (guidance:
 120 criteria and 30 DoD items). Keep every id stable, and state requirements, not Task wording.
 Tasks cite the ids, and the step checks the document against "A criteria document's structure"
-in the `acceptance-criteria` skill: load the skill before you write the criteria. Write the
+in the `acceptance-criteria` skill. Write the
 criteria to the specs-and-Tasks criteria of `effective-architecture/review-standard.md` (the criteria document's contract): each criterion
 names an observable outcome a test can show true or false from its text alone, with the concrete
 input, boundary or failure case it covers; each Definition of Done statement is a true-or-false
@@ -160,6 +165,9 @@ on every document it is handed (`spec_authoring.document_checker`). Before you f
 document you wrote against I1 to I7 as `spec-reviewer` would, and run those scripted checks
 yourself: `atw-spec-check --context <repository context> <document>=<path> ...` (`spec`,
 `data-model` or `criteria`), and correct every problem it prints until it prints `"ok": true`.
+For each value `atw-spec-check` lists as unstated (a code span of a design heading the Story's
+spec documents cite that none of them states), state it under its heading, or know why it is not
+this Story's.
 The review runs once, and only a finding that breaks a hard rule is sent back to you, so documents
 that meet the criteria the first time are the whole of the work.
 

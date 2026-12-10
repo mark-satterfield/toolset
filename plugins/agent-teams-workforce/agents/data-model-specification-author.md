@@ -77,7 +77,9 @@ specifies no addition, and only those, including entries the data model does not
 counts as used as built, with no Task, only when every spec document of the Story lists it (yours,
 the contracts' and the criteria's); an entry any document leaves out gets a Task that builds the
 addition the documents state. The check refuses an id that is no `addition` entry of the
-context. For an entry whose scope is `delta`, the build
+context, and an entry a requirement of this Epic's TRD applies to (a
+constraint of the spec pack points at the requirement and applies to the entry): that requirement
+is this Epic's addition to it. For an entry whose scope is `delta`, the build
 is verified at the version before this Epic's change: specify this Epic's change alone, which
 the `facts` of the architect's result the context names locate (for an Epic whose architecture
 changes nothing, the Epic's own work, such as the wording of a page, from the TRD and the PRD).
@@ -112,7 +114,8 @@ PRD the context names only to read a heading a TRD requirement cites, when the r
 text does not settle a detail. `dependsOn` is context, never work. A spec that changes a contract
 the repository holds names its file from the pack's `contractFiles`.
 
-Specify every data item the Story builds without judging existing code satisfied or describing it. State under
+Specify every data item the Story builds without judging existing code satisfied or describing it. A write
+that must not overwrite states its condition as the design records it. State under
 "Shared capabilities used" which contract uses which shared capability, and specify no behaviour
 that a shared capability provides. Write the assigned nonempty UTF-8 data-model document with
 exact source references and a YAML front matter whose `decisionIds` cite them, each a quoted YAML

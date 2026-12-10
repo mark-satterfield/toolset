@@ -137,6 +137,8 @@ from orchestrator.flows.spec_authoring_ui import normalize_ui
 from orchestrator.flows.spec_pack import (
     contract_files,
     entry_rows,
+    obligated_entries,
+    pack_path,
     scope_bindings,
     trd_requirements,
 )
@@ -272,6 +274,16 @@ _HEADING: Final[re.Pattern[str]] = re.compile(r"^\s{0,3}#{1,6}(?:\s|$)")
 _OPENS_WITH_GIVEN: Final[re.Pattern[str]] = re.compile(r"^[*_`\s]*given\b", re.IGNORECASE)
 _KEYWORDS: Final[tuple[str, ...]] = ("When", "Then")
 """The keywords a criterion that opens with ``Given`` also states, in any letter case."""
+_LOAD_OR_FAILURE: Final[re.Pattern[str]] = re.compile(
+    r"\bexceeds?\b[^.;]*?\bper second\b"
+    r"|\bafter\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|`?maxReceiveCount`?)"
+    r"\s+(?:[a-z-]+\s+)?receives\b"
+    r"|\balarm\s+(?:fires|goes\s+(?:in)?to\s+(?:the\s+)?`?ALARM\b)",
+    re.IGNORECASE,
+)
+"""Wording of an item only generated load or an induced failure shows, which the ``acceptance-criteria`` skill
+asserts as configuration instead: a rate above a limit per second, redelivery after a number of receives, an
+alarm that fires or goes to ALARM."""
 _PERSON_PERFORMED: Final[re.Pattern[str]] = re.compile(
     r"\(\s*human\b(?!-in-the-loop)"
     r"|\bhuman[- ](?:test|tests|tested|testing|review|reviews|reviewed|reviewer|check|checks|checked|checking"
@@ -359,8 +371,9 @@ def criteria_document(path: Path) -> None:
     up to the next such list item or heading, so a statement may wrap over several lines. The
     document holds at least one of each, every id once, every id followed by its statement, a
     criterion whose statement opens with ``Given`` also states ``When`` and ``Then``, in any
-    letter case, and no item uses wording that gives a person a part in verifying it
-    (``_PERSON_PERFORMED``).
+    letter case, no item uses wording that gives a person a part in verifying it
+    (``_PERSON_PERFORMED``), and no item uses wording only generated load or an induced failure
+    shows (``_LOAD_OR_FAILURE``).
 
     Raises:
         ValueError: Every structural problem the document has, one per line.
@@ -388,6 +401,14 @@ def criteria_document(path: Path) -> None:
                 f"{item.where()}: {item.id} gives a person a part in verifying it ({person.group(0)!r}); "
                 "remove the item, or replace it only with an easy automated check that proves exactly the "
                 'same fact, as the acceptance-criteria skill\'s "Only what an easy automated check proves" states',
+            )
+        loaded: re.Match[str] | None = _LOAD_OR_FAILURE.search(item.text)
+        if loaded is not None:
+            problems.append(
+                f"{item.where()}: {item.id} needs generated load or an induced failure ({loaded.group(0)!r}); "
+                "assert the configuration (throttle, alarm threshold and evaluation periods, maxReceiveCount, "
+                "integration timeout) with a CDK synthesis assertion, as the acceptance-criteria skill's "
+                '"Load and induced failures are asserted as configuration" states',
             )
     for prefix, what in ((CRITERION_PREFIX, "acceptance criterion"), (DONE_PREFIX, "Definition of Done statement")):
         if not any(criterion.startswith(f"{prefix}-") for criterion in seen):
@@ -481,19 +502,28 @@ def document_check(run: StepRun, name: str) -> OutputValidator:
     """Give the check a spec document must pass each time its author has written it.
 
     Returns:
-        The check :func:`document_checker` gives, from the run's repository context, matrix and
-        architecture root.
+        The check :func:`document_checker` gives, from the run's repository context, spec pack,
+        matrix and architecture root.
 
     """
     held_context: Path | None = run.inputs.optional_file(CONTEXT)
     additions: set[str] | None = None if held_context is None else addition_entries(held_context)
+    pack: Path | None = run.inputs.optional_file(SPEC_PACK)
+    obligations: dict[str, list[str]] | None = None if pack is None else pack_obligations(pack)
     if name == CRITERIA:
-        return document_checker(name, additions, None, architecture_root(run))
+        return document_checker(name, additions, None, architecture_root(run), obligations=obligations)
     matrix: Matrix = run.tools.portfolio_read(name, read_matrix, matrix_path(None, os.environ))
-    return document_checker(name, additions, matrix, architecture_root(run))
+    return document_checker(name, additions, matrix, architecture_root(run), obligations=obligations)
 
 
-def document_checker(name: str, additions: set[str] | None, matrix: Matrix | None, arch: Path) -> OutputValidator:
+def document_checker(
+    name: str,
+    additions: set[str] | None,
+    matrix: Matrix | None,
+    arch: Path,
+    *,
+    obligations: Mapping[str, Sequence[str]] | None,
+) -> OutputValidator:
     """Give the check a spec document must pass, the one home of the scripted spec document checks.
 
     The step runs it on each document its author hands over (:func:`document_check`), and the
@@ -504,12 +534,15 @@ def document_checker(name: str, additions: set[str] | None, matrix: Matrix | Non
         additions: The ``addition`` entries of the repository context, or None without a context.
         matrix: The matrix the citations are checked against; unused for the criteria.
         arch: The architecture root the citations' paths are relative to.
+        obligations: Each entry a requirement of the Epic's own TRD applies to, with those
+            requirements (:func:`pack_obligations`), or None without a spec pack.
 
     Returns:
         The check: every architecture citation of the contracts and of the data model names a
         document and heading the matrix holds; the criteria document has the structure Tasks
-        cite (:func:`criteria_document`); and every entry the document's ``usedAsBuilt`` names
-        is an ``addition`` entry of the repository context (:func:`refuse_foreign`).
+        cite (:func:`criteria_document`); every entry the document's ``usedAsBuilt`` names
+        is an ``addition`` entry of the repository context (:func:`refuse_foreign`); and none is
+        an entry a requirement of the Epic's own TRD applies to (:func:`refuse_obligated`).
 
     Raises:
         ValueError: A contracts or data-model check is asked for without a matrix.
@@ -519,7 +552,9 @@ def document_checker(name: str, additions: set[str] | None, matrix: Matrix | Non
 
         def criteria_check(path: Path) -> None:
             criteria_document(path)
-            refuse_foreign(path, criteria_used_as_built(path), additions)
+            listed: list[str] = criteria_used_as_built(path)
+            refuse_foreign(path, listed, additions)
+            refuse_obligated(path, listed, obligations)
 
         return criteria_check
     if matrix is None:
@@ -529,7 +564,9 @@ def document_checker(name: str, additions: set[str] | None, matrix: Matrix | Non
 
     def check(path: Path) -> tuple[list[str], list[str]]:
         found: tuple[list[str], list[str]] = document(path, held, SPEC_FRONT_MATTER, arch)
-        refuse_foreign(path, used_as_built(path), additions)
+        listed: list[str] = used_as_built(path)
+        refuse_foreign(path, listed, additions)
+        refuse_obligated(path, listed, obligations)
         return found
 
     return check
@@ -557,6 +594,45 @@ def refuse_foreign(path: Path, listed: Sequence[str], additions: Collection[str]
             f"{SCOPE_ADDITION!r} in the repository context: {foreign}"
         )
         raise DocumentValidationError(message)
+
+
+def refuse_obligated(path: Path, listed: Sequence[str], obligations: Mapping[str, Sequence[str]] | None) -> None:
+    """Refuse a ``usedAsBuilt`` that names an entry a requirement of the Epic's own TRD applies to.
+
+    That requirement is the Epic's work on the entry, so a Task builds it and the entry is not
+    used as built.
+
+    Args:
+        path: The spec document.
+        listed: The entries its ``usedAsBuilt`` names.
+        obligations: Each entry a requirement of the Epic's own TRD applies to, with those
+            requirements; None when the step is handed no spec pack, which checks nothing.
+
+    Raises:
+        DocumentValidationError: An entry listed is one a requirement of the Epic's TRD applies to.
+
+    """
+    if obligations is None:
+        return
+    bound: list[str] = [
+        f"{entry} (requirement {', '.join(obligations[entry])})" for entry in listed if entry in obligations
+    ]
+    if bound:
+        message: str = (
+            f"{path}: usedAsBuilt names entries to which this Epic's TRD requirement applies: {'; '.join(bound)}; "
+            "specify the addition each requirement asks for and remove the entry from usedAsBuilt"
+        )
+        raise DocumentValidationError(message)
+
+
+def pack_obligations(pack: Path) -> dict[str, list[str]]:
+    """Read from a spec pack the entries a requirement of the Epic's own TRD applies to.
+
+    Returns:
+        Each such entry with the ids of those requirements (``spec_pack.obligated_entries``).
+
+    """
+    return obligated_entries(json_object(strict_json(pack)))
 
 
 def addition_entries(held_context: Path) -> set[str]:
@@ -1172,7 +1248,7 @@ def _write_pack(
     )
     files: list[JsonValue] = list(run.tools.portfolio(SPEC_CONTEXT, contract_files, Path(held.path)))
     return write_contract(
-        run.context.work / f"spec-{held.slug}.pack.json",
+        pack_path(spec_context_path(run.context.work, held.slug)),
         {
             "epic": str(run.bead),
             "repoPath": held.path,

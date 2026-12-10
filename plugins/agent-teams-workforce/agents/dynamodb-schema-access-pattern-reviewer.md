@@ -58,22 +58,24 @@ mean:
 
 - Its keys, secondary indexes (with their keys and projections), access patterns and expiry
   attribute are present and the same as the detailed design records them (I2).
-- Each access pattern can be served as stated: walk it through the keys and the index it names,
-  by the query and index rules of the `agent-teams-workforce:dynamodb` skill. A pattern that
-  needs a scan, a filter after the read to find its items, a fan-out over an unbounded set of
-  partition keys, or attributes its index does not project, is not served as stated; nor is a
-  write that must not overwrite and states no condition (I2).
+- Each access pattern is stated as the detailed design records it: walk it, as the document
+  states it and as the design records it, through the keys and the index it names, by the query
+  and index rules of the `agent-teams-workforce:dynamodb` skill. A pattern the document states
+  differently from the design is a finding; a pattern the design itself cannot serve is no
+  finding. A write that must not overwrite states its condition as the design records it (I2).
 - Where the document or the TRD states traffic or large attributes, the capacity mode, the read
   and write units, the partition-key spread and the item size fit the DynamoDB limits, which you
   confirm in the AWS documentation (I2).
 - A Task can name the table, its keys, its indexes and the access pattern it implements without
   inventing a design (I7).
 
-When a pattern cannot be served as the design records it, the document still states the store as
-the design records it and writes nothing about the missing key or index: the build decides it,
-consistent with the existing code and the design, so raise no finding for it. A pattern
-the document states differently from the detailed design is a finding that the document state it
-as the design records it.
+A pattern the document states differently from the detailed design (another key, index,
+projection, query or write condition) is a finding whose correction is that the document state it
+as the design records it. A pattern the design itself cannot serve (it needs a scan, a filter
+after the read to find its items, a fan-out over an unbounded set of partition keys, or
+attributes its index does not project) is no finding: the document still states the store as the
+design records it and writes nothing about the missing key or index, and the build decides it,
+consistent with the existing code and the design.
 
 Use the DynamoDB MCP tools as the evidence for these checks: `dynamodb_data_model_validation`
 runs the access patterns against DynamoDB Local when the document gives (or you can write in the

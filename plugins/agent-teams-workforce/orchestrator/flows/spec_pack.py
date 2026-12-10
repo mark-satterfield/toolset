@@ -58,6 +58,72 @@ CONTRACT_FILE: Final[re.Pattern[str]] = re.compile(
 """The file names of API, event and data contracts: OpenAPI, AsyncAPI, GraphQL and JSON Schema files."""
 
 
+def pack_path(context: Path) -> Path:
+    """Name the spec pack beside a repository context (``spec-<slug>.context.json``).
+
+    Returns:
+        ``spec-<slug>.pack.json`` in the same folder.
+
+    """
+    return context.with_name(context.name.removesuffix(".context.json") + ".pack.json")
+
+
+def _own_requirement(binding: Mapping[str, JsonValue], epic: str) -> str | None:
+    """Name the requirement of the Epic's own TRD that one constraint of the pack points at.
+
+    Returns:
+        The requirement id; None when the constraint points at no requirement of that Epic's TRD.
+
+    """
+    pointer: JsonValue = json_object(binding["constraint"]).get(ATTR_TRD)
+    if not isinstance(pointer, dict) or pointer.get("epic") != epic:
+        return None
+    return str(pointer.get("requirement"))
+
+
+def _listed(value: JsonValue) -> list[JsonValue]:
+    """Narrow a pack field to the list the schema defines it as.
+
+    Returns:
+        The list.
+
+    Raises:
+        TypeError: The value is no list.
+
+    """
+    if not isinstance(value, list):
+        message: str = f"a spec pack list field holds {type(value).__name__}"
+        raise TypeError(message)
+    return value
+
+
+def obligated_entries(pack: Mapping[str, JsonValue]) -> dict[str, list[str]]:
+    """Name the entries a requirement of the pack's own Epic's TRD applies to.
+
+    A requirement applies to an entry when a constraint of the pack points at it (its ``trd``
+    names the pack's Epic) and names the entry under ``appliesTo``. The requirement is that Epic's
+    work on the entry, so no spec document of its Story lists the entry as used as built.
+
+    Args:
+        pack: A spec pack (``spec-pack.schema.json``).
+
+    Returns:
+        Each such entry with the ids of the requirements that apply to it, sorted.
+
+    """
+    epic: str = check_type(pack["epic"], str)
+    pairs: set[tuple[str, str]] = {
+        (str(json_object(applied)["entry"]), requirement)
+        for binding in _listed(pack["constraints"])
+        if (requirement := _own_requirement(json_object(binding), epic)) is not None
+        for applied in _listed(json_object(binding).get("appliesTo", []))
+    }
+    obligated: dict[str, list[str]] = {}
+    for entry, requirement in sorted(pairs):
+        obligated.setdefault(entry, []).append(requirement)
+    return obligated
+
+
 def entry_rows(matrix: Matrix, ids: Iterable[EntryId]) -> list[JsonValue]:
     """Describe the entries a Story builds, each with whether it is approved.
 

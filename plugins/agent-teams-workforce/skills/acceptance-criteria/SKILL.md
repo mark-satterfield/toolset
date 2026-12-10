@@ -79,7 +79,8 @@ The tests and checks that prove an item are:
 
 - a unit, contract, integration or end-to-end test assertion;
 - a CDK synthesis assertion test on the template;
-- a smoke test against the deployed stack;
+- a smoke test against the deployed stack: a single request and its observable answer, with no
+  generated load and no induced failure;
 - an assertion that a text equals its catalogue entry or the template the sources define;
 - the `cds` design-system audit of the changed UI with zero violations;
 - an axe-core scan with zero violations, where the requirement itself is "no WCAG 2.2 A or AA
@@ -117,6 +118,20 @@ Wording that mentions a person only as a product feature ("a manual edit", "writ
 human-in-the-loop confirmation the product offers) is a requirement like any other and is
 unaffected.
 
+**Load and induced failures are asserted as configuration.** A behaviour a deployed test could
+only show by generating load or inducing a failure is no criterion as worded. Write in its place
+the criterion that asserts the configuration (throttle, alarm threshold and evaluation periods,
+maxReceiveCount, integration timeout) with a CDK synthesis assertion on the template. The check
+refuses the load or failure wording (rule 6 of "A criteria document's structure"):
+
+- Throttling or rate limits that need generated load: assert the stage, method or usage plan
+  throttle.
+- An alarm reaching ALARM after real breaches: assert the alarm's metric, threshold and
+  evaluation periods.
+- Redelivery or a dead-letter queue (DLQ) after N receives: assert the queue's redrive policy and
+  its maxReceiveCount.
+- Integration timeouts that need a slow backend: assert the integration's timeout.
+
 ## A criteria document's structure
 
 A specification's criteria document (`spec-<slug>.criteria.md`) is checked by
@@ -137,6 +152,10 @@ A specification's criteria document (`spec-<slug>.criteria.md`) is checked by
    item; its correction is set out under "Only what an easy automated check proves" above. The
    list is narrow, so product wording ("a manual edit", "written by hand") passes; a reviewer
    judges the rest.
+6. **No item needs generated load or an induced failure.** Wording such as "exceeds 100 requests
+   per second", "after 5 receives" or "the alarm fires" (or "goes to ALARM") fails the item; its
+   correction is the configuration check "Load and induced failures are asserted as
+   configuration" states above.
 
 Each problem the check reports names the lines of the item, its id and what it lacks.
 

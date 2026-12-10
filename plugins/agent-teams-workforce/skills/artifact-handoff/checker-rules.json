@@ -394,6 +394,7 @@
         "orchestrator/flows/spec_authoring.py#document_checker.check",
         "orchestrator/flows/spec_authoring.py#document_checker.criteria_check",
         "orchestrator/flows/spec_authoring.py#refuse_foreign",
+        "orchestrator/flows/spec_authoring.py#refuse_obligated",
         "orchestrator/flows/spec_authoring.py#used_as_built",
         "orchestrator/flows/spec_authoring.py#criteria_used_as_built",
         "orchestrator/flows/spec_authoring.py#criteria_document",
@@ -444,6 +445,15 @@
           "enforced": "gives a person a part in verifying it",
           "home": "skills/acceptance-criteria/SKILL.md",
           "stated": "No item names a person's part in verifying it",
+          "agents": [
+            "api-specification-author"
+          ]
+        },
+        {
+          "id": "criteria-no-load",
+          "enforced": "needs generated load or an induced failure",
+          "home": "skills/acceptance-criteria/SKILL.md",
+          "stated": "No item needs generated load or an induced failure",
           "agents": [
             "api-specification-author"
           ]
@@ -504,6 +514,12 @@
           "enforced": "usedAsBuilt names entries that are no buildScope entry",
           "home": "skills/artifact-handoff/schemas/document-front-matter.schema.json",
           "stated": "Every id must be an `addition` entry of the context"
+        },
+        {
+          "id": "used-as-built-obligation",
+          "enforced": "to which this Epic's TRD requirement applies",
+          "home": "skills/artifact-handoff/schemas/document-front-matter.schema.json",
+          "stated": "no id may be an entry a requirement of this Epic's TRD applies to"
         },
         {
           "id": "citations-resolve",

@@ -71,7 +71,9 @@ this Epic's addition to it and links the owner's spec (`builtBy[].specPaths`) fo
 each spec document, the criteria included, lists under `usedAsBuilt` in its front matter the
 `addition` entries it specifies no addition to (`document-front-matter.schema.json#/$defs/UsedAsBuilt`;
 a document `spec_authoring.not_applicable` writes lists every one, and
-`spec_authoring.document_check` refuses an id that is no `addition` entry), and the Story document
+`spec_authoring.document_check` refuses an id that is no `addition` entry, and an entry a
+requirement of the Epic's own TRD applies to, read from the spec pack's constraints,
+`spec_authoring.refuse_obligated`), and the Story document
 carries as `usedAsBuilt` the entries every document lists (`spec_authoring.story_used_as_built`,
 `story-document.schema.json`); `delta` when the entry carries
 the verified mark, so nothing it must be built as has changed since its last build and test, and
@@ -92,7 +94,10 @@ snapshot.
 The contracts and the data model must have the front matter of
 `document-front-matter.schema.json#/$defs/SpecDocument`, whose `decisionIds` each resolve to a file
 under the architecture root; the criteria must have the structure that "A criteria document's structure" in
-the `acceptance-criteria` skill states (`criteria_document`). A document that fails its check
+the `acceptance-criteria` skill states (`criteria_document`), which also refuses an item worded
+as only generated load or an induced failure shows (a rate per second exceeded, redelivery after a
+number of receives, an alarm that fires or goes to ALARM), whose correction is a CDK synthesis
+assertion of the configuration. A document that fails its check
 goes back to its session once, with the errors as an input. Accepting a document records the
 document and nothing else: its citations stay in its `decisionIds` and reach the Story through
 step 9, and nothing is written to the matrix, whose architecture side only arc42 (through

@@ -4,11 +4,14 @@
 states word for word: each code span and each table row of its own text. The spec authors are handed
 the file and copy those values verbatim, citing the heading. No scripted check compares a spec line
 with the heading it cites: a line often cites a heading for one property while naming values another
-heading states, so such a comparison refuses correct documents.
+heading states, so such a comparison refuses correct documents. :func:`unstated_values` lists, as
+warnings only, each code span of a heading the Story's spec documents cite that none of them states
+(``atw-spec-check``).
 """
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -80,3 +83,42 @@ def design_values(documents: Sequence[JsonValue], output: Path) -> Path:
                 found.append({"citation": f"{document.get('path')}#{heading}", "values": values, "rows": table})
     write_json(output, found)
     return output
+
+
+def unstated_values(values_file: Path, texts: Sequence[str]) -> list[dict[str, JsonValue]]:
+    """List the code spans of the cited design headings that none of a Story's spec documents states.
+
+    Only a heading some document cites (its ``<path>#<heading>`` appears in the document's text,
+    its front matter's ``decisionIds`` included) counts: the context names many headings whose
+    values are another Story's. A value is stated when its text appears, as written, in any of the
+    documents. The list is a warning for the author, never a refusal: a cited heading can state a
+    value that is not this Story's.
+
+    Args:
+        values_file: The design values file (:func:`design_values`).
+        texts: The text of each spec document of the Story.
+
+    Returns:
+        One ``{"citation", "values"}`` per cited heading with the code spans of it no document
+        states, in the file's order; a heading whose every span is stated is left out.
+
+    """
+    headings: list[dict[str, object]] = check_type(
+        json.loads(values_file.read_text(encoding="utf-8")),
+        list[dict[str, object]],
+    )
+    cited: list[dict[str, object]] = [
+        heading for heading in headings if any(str(heading["citation"]) in text for text in texts)
+    ]
+    missing: list[tuple[str, list[JsonValue]]] = [
+        (
+            str(heading["citation"]),
+            [
+                value
+                for value in check_type(heading.get("values", []), list[str])
+                if not any(value in text for text in texts)
+            ],
+        )
+        for heading in cited
+    ]
+    return [{"citation": citation, "values": values} for citation, values in missing if values]

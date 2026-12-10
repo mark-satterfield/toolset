@@ -309,7 +309,7 @@ def _accepted(name: str, path: Path, facts: Facts) -> str | None:
 
     """
     try:
-        document_checker(name, None, facts.matrix, facts.architecture)(path)
+        document_checker(name, None, facts.matrix, facts.architecture, obligations=None)(path)
     except DOCUMENT_ERRORS as error:
         return str(error)
     return None

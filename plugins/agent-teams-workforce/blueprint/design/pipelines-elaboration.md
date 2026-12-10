@@ -600,7 +600,11 @@ Notes on the diagram:
   `effective-architecture` review standard, and runs the step's scripted document checks itself
   (`atw-spec-check`, `orchestrator/flows/spec_check.py`) before it hands its documents over; the
   step runs the same checks on the handed-over documents, so every scripted check has passed
-  before any reviewer starts. The review runs once. Only a constitutive finding (one that breaks a
+  before any reviewer starts. The checks refuse a criterion only generated load or an induced
+  failure shows (the `acceptance-criteria` skill has it assert the configuration with a CDK
+  synthesis assertion) and a `usedAsBuilt` entry a requirement of the Epic's own TRD applies to.
+  `atw-spec-check` also lists, as warnings that fail nothing, each code span of a design heading
+  the Story's three spec documents cite that none of them states. The review runs once. Only a constitutive finding (one that breaks a
   hard rule) is worked on; a competitive finding is recorded as a finding of the Epic and carried
   forward. For constitutive findings at most three rounds follow, each round's sessions running
   together: one correction, the decider on the disputed findings, one revision to the ruling; no
