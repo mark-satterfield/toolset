@@ -232,12 +232,20 @@ Correction work is bounded by the accepted outcomes this dispatch recorded in th
 follows a failed one has its full allowance again, with the failing evidence the journal holds. Implementation
 and suite-quality correction have three rounds. Regression correction (`ATW_REGRESSION_CORRECTION_ROUNDS`,
 two by default) counts three kinds of round apart: a scope correction counts from the latest final
-verification that was corrected (or from the start of the build), because that verification
-reopens the scope for the changed tree; a final verification whose only error is changed
+verification that was corrected (or from the start of the build), because the corrections before
+it were spent on the scope that verification judged; a final verification whose only error is changed
 requirement source bytes is a reassessment of the scope; and any other failed final verification,
 an unmapped required layer or a blocking mapping review included, is a correction that writes the
-missing tests, runs the final suite and assesses the scope again before the evidence is mapped
-and verified again, which covers changed bytes too. A mapping review that did not approve and ran
+missing tests and runs the final suite before the evidence is mapped and verified again against
+the approved scope, assessing the scope again first only when source bytes also changed. A
+correction round asks for the gap, not the whole work again: an assessment answering a failed
+scope validation corrects only that validation's errors and its review's blocking findings and
+keeps every other requirement, mapping and run, and a reviewer that reviewed an earlier version of
+the same scope or mapping re-reviews only its previous blocking findings and what changed since.
+A round continues only while it shrinks the problems: when a corrected check fails again with
+checker errors that are not a subset of the earlier failure's, or with no fewer blocking review
+findings, or with exactly the same problems, what it finds is carried at once with the review's
+blocking findings, as when the allowance is spent. A mapping review that did not approve and ran
 under another plugin version than the running one (the version its step records as
 `regressionMappedReviewPlugin`, or none) is stale: the final verification has the existing mapping
 reviewed and verified again under the running plugin, once per running version, and spends no

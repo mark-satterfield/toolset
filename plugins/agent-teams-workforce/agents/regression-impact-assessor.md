@@ -113,8 +113,9 @@ Correct problems the brief names as Correction mode describes.
 When the brief names checks your artifact failed, or a review of it by the
 regression-coverage-reviewer, read them, resolve every error and every blocking finding from the
 requirement sources (in finalize mode, the saved test files and the approved scope), and write the
-whole artifact again to the candidate the brief assigns. A non-blocking finding is a note: take it
-up only where it changes nothing the scope rule bounds.
+whole artifact again to the candidate the brief assigns, changed only where an error or blocking
+finding requires: every other requirement, mapping and run stays as it was. A non-blocking finding
+is a note: take it up only where it changes nothing the scope rule bounds.
 
 ## Rules
 

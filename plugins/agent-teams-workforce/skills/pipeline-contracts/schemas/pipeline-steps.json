@@ -158,9 +158,9 @@
         },
         "build:regression-review": {
           "description": "Review the regression scope against the requirement sources",
-          "purpose": "The scope is approved by a reviewer that did not write it",
+          "purpose": "The scope is approved by a reviewer that did not write it; a scope it reviewed before in an earlier version is re-reviewed only against the previous review's blocking findings and what changed since",
           "runBy": "task-to-deploy",
-          "reads": ["worktree", "regressionPrevious", "regressionPlan", "requiredSources"],
+          "reads": ["worktree", "regressionPrevious", "regressionPlan", "regressionPlanReview", "requiredSources"],
           "records": [
             {"name": "requiredSourcesAdded", "kind": "value", "holds": "Each required source the assessed scope omitted, which this step added to its sourceFiles before the review; absent when none was omitted"},
             {"name": "regressionPlanReview", "kind": "file", "holds": "the regression-coverage-reviewer's review of the scope"}
@@ -169,9 +169,9 @@
         },
         "build:regression-reassess": {
           "description": "Correct the regression scope from its review",
-          "purpose": "The reviewer named findings in the scope, and the assessor that wrote it corrects them",
+          "purpose": "The reviewer named findings in the scope, and the assessor that wrote it corrects them: answering a failed scope validation, it corrects only that validation's errors and its review's blocking findings and keeps every other requirement, mapping and run unchanged",
           "runBy": "task-to-deploy",
-          "reads": ["worktree", "design", "provisioning", "regressionPrevious", "regressionPlan", "regressionPlanReview"],
+          "reads": ["worktree", "design", "provisioning", "regressionPrevious", "regressionPlan", "regressionPlanReview", "regressionCorrection"],
           "records": [
             {"name": "regressionPrevious", "kind": "file", "holds": "the requirements and mappings recorded before this Task"},
             {"name": "requiredSources", "kind": "file", "holds": "regression.py prepare's record of the Task's sources (its PRD, spec, criteria, TRD and data model files) that the scope must list in sourceFiles; the review step adds each one omitted"},
@@ -189,7 +189,7 @@
             {"name": "regressionCorrection", "kind": "file", "holds": "Failed validation evidence when a bounded correction is scheduled"}
           ],
           "adds": [
-            {"kinds": ["build:regression-reassess", "build:regression-review", "build:regression-validate"], "when": "the check fails below the configured correction allowance, counting the scope corrections after the latest corrected final verification; the failure evidence is recorded and the corrected assessment or mapping is independently reviewed and checked again"}
+            {"kinds": ["build:regression-reassess", "build:regression-review", "build:regression-validate"], "when": "the check fails below the configured correction allowance, counting the scope corrections after the latest corrected final verification, and, after an earlier correction in that count, the correction shrank the problems (the checker's errors a subset of the earlier failure's, the review's blocking findings no more, one of them fewer); the failure evidence is recorded and the corrected assessment is independently reviewed and checked again. A check whose problems did not shrink is carried at once with its review's blocking findings, as a spent allowance is"}
           ]
         },
         "build:execution-policy": {
@@ -539,9 +539,9 @@
         },
         "build:regression-map-review": {
           "description": "Review the regression mapping against the tests as written",
-          "purpose": "The mapping is approved by a reviewer that did not write it",
+          "purpose": "The mapping is approved by a reviewer that did not write it; a mapping it reviewed before in an earlier version is re-reviewed only against the previous review's blocking findings and what changed since",
           "runBy": "task-to-deploy",
-          "reads": ["worktree", "regressionMapped", "regressionPrevious"],
+          "reads": ["worktree", "regressionMapped", "regressionMappedReview", "regressionPrevious"],
           "records": [
             {"name": "regressionMappedReview", "kind": "file", "holds": "the regression-coverage-reviewer's review of the mapping"},
             {"name": "regressionMappedReviewPlugin", "kind": "value", "holds": "The version of the plugin the review ran under, from its manifest"}
@@ -575,7 +575,8 @@
           "adds": [
             {"kinds": ["build:regression-map-review", "build:regression-verify"], "when": "the mapping review did not approve and ran under another plugin version than the running one, or recorded none, the source bytes unchanged and the Task not yet sent back under the running version: the existing mapping is reviewed and verified again under the running plugin, spending no correction allowance; it is mapped again only as a correction when that review does not approve it"},
             {"kinds": ["build:regression-reassess", "build:regression-review", "build:regression-validate", "build:regression-remap", "build:regression-map-review", "build:regression-verify"], "when": "the requirement source bytes, the build's own changes included, changed since the scope was approved and that is the verification's only error (the mapping review is approved and every required layer is mapped), below the configured allowance of such reassessments: the scope is assessed, reviewed and validated for the current bytes, then mapped, reviewed and verified again"},
-            {"kinds": ["build:regression-tests", "build:final-suite", "build:regression-reassess", "build:regression-review", "build:regression-validate", "build:regression-remap", "build:regression-map-review", "build:regression-verify"], "when": "any other failure, a blocking mapping review or an unmapped required layer included and whether or not the source bytes also changed, below the configured correction allowance: the tests the review found missing are written and made to pass, the final review covers the changed tree, and the scope is assessed for it before the evidence is mapped, reviewed and verified again"}
+            {"kinds": ["build:regression-tests", "build:final-suite", "build:regression-reassess", "build:regression-review", "build:regression-validate", "build:regression-remap", "build:regression-map-review", "build:regression-verify"], "when": "any other failure while the source bytes also changed, below the configured correction allowance and, after an earlier such correction, with problems that shrank as for build:regression-validate: the tests the review found missing are written and made to pass, the final suite runs, and the scope is assessed for the changed bytes before the evidence is mapped, reviewed and verified again"},
+            {"kinds": ["build:regression-tests", "build:final-suite", "build:regression-remap", "build:regression-map-review", "build:regression-verify"], "when": "any other failure with the source bytes unchanged, a blocking mapping review or an unmapped required layer included, below the configured correction allowance and, after an earlier such correction, with problems that shrank: the tests the review found missing are written and made to pass, the final suite runs, and the evidence is mapped, reviewed and verified again against the approved scope. A failure whose problems did not shrink is carried at once with the mapping review's blocking findings, as a spent allowance is"}
           ]
         },
         "build:regression-tests": {

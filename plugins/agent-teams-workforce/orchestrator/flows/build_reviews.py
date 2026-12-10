@@ -106,13 +106,33 @@ REVIEW_PLUGIN: Final = "regressionMappedReviewPlugin"
 """The plugin version the final mapping review ran under, recorded on its step."""
 STALE_REVIEW: Final = "regressionStaleReview"
 """The plugin versions of a mapping review a final verification sent back to be judged again."""
+CORRECTION: Final = "regressionCorrection"
+"""The failure evidence a scope validation or final verification records when it schedules a correction."""
+UNAPPROVED: Final = "Independent source/coverage/supersession review is not approved"
+"""regression.py's error for a review that does not approve, which the review's blocking findings count instead."""
+STALLED_REASON: Final = (
+    "the regression check found no fewer problems than before its previous correction; the build continues with "
+    "them recorded"
+)
+"""Why the build carries what a regression check finds when a correction round did not shrink its problems."""
+GAP_ONLY_SCOPE: Final = (
+    "Correct only the blocking findings of the latest regressionPlanReview ({review}) and the errors in the latest "
+    "regressionCorrection ({correction}) in the latest regressionPlan ({plan}); keep every other requirement, "
+    "mapping and run unchanged"
+)
+"""The assessor's request when it answers a failed scope validation: the gap, not a new assessment."""
+RE_REVIEW: Final = (
+    "Re-review only against your previous blocking findings and what changed since; approved parts stay approved. "
+    "Your previous review is {review}, of the version {read}; the version under review is {current}"
+)
+"""The reviewer's request when it reviewed an earlier version of the same artifact."""
 
 
-def _carried(run: StepRun, errors: list[str], evidence: Path | None) -> ValueArtifact:
-    """Record what a regression check still finds once its rounds are spent, and carry it.
+def _carried(run: StepRun, errors: list[str], evidence: Path | None, reason: str = CARRY_REASON) -> ValueArtifact:
+    """Record what a regression check still finds once its rounds are spent or stopped shrinking, and carry it.
 
     Each error is one ``regression-carried`` finding for the Task (``core.findings``) and one
-    contract finding the build carries (``build_carried``).
+    contract finding the build carries (``build_carried``) with the reason given.
 
     Returns:
         The ``carriedFindings`` value artifact.
@@ -124,7 +144,7 @@ def _carried(run: StepRun, errors: list[str], evidence: Path | None) -> ValueArt
     for error in errors:
         record_for_run(run, str(run.bead), kind="regression-carried", detail=error, evidence=shown)
         findings.append({"severity": "improvement", "owner": "contract", "detail": error})
-    return build_carried.carry("regressionEvidence", findings, CARRY_REASON)
+    return build_carried.carry("regressionEvidence", findings, reason)
 
 
 def regression_document(run: StepRun, output: Path, result: CommandResult) -> dict[str, JsonValue]:
@@ -177,18 +197,24 @@ def _regression(run: StepRun, mode: str, plan: Path, extra: list[str]) -> tuple[
     return output, regression_document(run, output, result)
 
 
-def _scope(run: StepRun, final: bool) -> Completion:
-    """Have the regression specialist assess prior obligations or map their final evidence.
+def _scope_action(run: StepRun, final: bool) -> str:
+    """State what the assessor writes: the final mapping, the gap a failed scope validation found, or the scope.
 
     Returns:
-        The actual assessor session, with the shared regression schema.
+        The request, before any note on the repository's corrected declarations.
 
     """
-    name: str = "regressionMapped" if final else "regressionPlan"
-    action: str = (
-        "Map final test evidence against the approved regression scope for the components this Task changes"
-        if final
-        else "Assess cumulative regression scope from existing obligations and the full sources, for every "
+    if final:
+        return "Map final test evidence against the approved regression scope for the components this Task changes"
+    correction: Path | None = _open_scope_correction(run)
+    if correction is not None:
+        return GAP_ONLY_SCOPE.format(
+            review=_file(run, "regressionPlanReview"),
+            correction=correction,
+            plan=_file(run, "regressionPlan"),
+        )
+    return (
+        "Assess cumulative regression scope from existing obligations and the full sources, for every "
         "component this Task's Story changes across all of its Tasks (bd show the Task's parent Story and its "
         "children), so the later Tasks of the Story reuse this scope. Discovery reads every document the "
         f"{OTHER_SPECS} input lists: the specs other PRDs wrote for this repository (sameRepository) and the "
@@ -196,6 +222,20 @@ def _scope(run: StepRun, final: bool) -> Completion:
         "component the Story changes is in scope as the scope rule says, carried as existing or superseded with "
         "its source, and each listed document the scope does not cite is named in discovery.evidence with why"
     )
+
+
+def _scope(run: StepRun, final: bool) -> Completion:
+    """Have the regression specialist assess prior obligations or map their final evidence.
+
+    An assessment that answers a failed scope validation corrects only what that validation and
+    its review found (:func:`_scope_action`).
+
+    Returns:
+        The actual assessor session, with the shared regression schema.
+
+    """
+    name: str = "regressionMapped" if final else "regressionPlan"
+    action: str = _scope_action(run, final)
     if latest(run, REPOSITORY_SETUP_WORK) is not None:
         action += (
             ". This build corrected the repository's own declarations (repositorySetupWork); each run's setup "
@@ -208,6 +248,46 @@ def _scope(run: StepRun, final: bool) -> Completion:
         OutputContract(ARTIFACT_CONTRACTS / "regression-plan.schema.json", name),
         action,
     )
+
+
+def _recorded(run: StepRun, names: frozenset[str]) -> list[tuple[str, str, Path]]:
+    """List the file artifacts of the given names the accepted steps recorded, in walk order.
+
+    Returns:
+        Each one's recording step kind (empty for an agent step), name and file.
+
+    """
+    return [
+        (step.get("script", ""), artifact["name"], Path(artifact["path"]))
+        for step in accepted_steps(run)
+        for artifact in step["artifacts"]
+        if artifact["kind"] == "file" and artifact["name"] in names
+    ]
+
+
+def _last_named(recorded: list[tuple[str, str, Path]], name: str) -> Path | None:
+    """Find the latest recorded file of a name.
+
+    Returns:
+        Its file, or None when none of the records has the name.
+
+    """
+    return next((path for _, held, path in reversed(recorded) if held == name), None)
+
+
+def _open_scope_correction(run: StepRun) -> Path | None:
+    """Find the failed scope validation an assessment now answers.
+
+    Returns:
+        The latest ``regressionCorrection`` when a scope validation recorded it after the latest
+        ``regressionPlan``; None when the latest scope answers it or none was recorded.
+
+    """
+    recorded: list[tuple[str, str, Path]] = _recorded(run, frozenset({"regressionPlan", CORRECTION}))
+    if not recorded:
+        return None
+    kind, name, path = recorded[-1]
+    return path if name == CORRECTION and kind == VALIDATE else None
 
 
 def task_sources(run: StepRun) -> list[str]:
@@ -438,22 +518,49 @@ def _scope_final(run: StepRun) -> Completion:
 def _review(run: StepRun, final: bool) -> Completion:
     """Keep regression review separate from the author that produced its scope or mapping.
 
+    A review of an artifact the reviewer already reviewed in an earlier version judges only its
+    previous blocking findings and what changed since (:data:`RE_REVIEW`).
+
     Returns:
         The independent reviewer session.
 
     """
-    name: str = "regressionMappedReview" if final else "regressionPlanReview"
+    reviewed: str = "regressionMapped" if final else "regressionPlan"
+    name: str = f"{reviewed}Review"
     action: str = (
         "Review the final regression evidence mapping against the approved scope"
         if final
         else "Review cumulative regression source coverage and supersession evidence"
     )
+    previous: tuple[Path, Path] | None = _previous_review(_recorded(run, frozenset({reviewed, name})), reviewed, name)
+    if previous is not None:
+        action += ". " + RE_REVIEW.format(review=previous[0], read=previous[1], current=_file(run, reviewed))
     return reasoned(
         run,
         "regression-coverage-reviewer",
         OutputContract(ARTIFACT_CONTRACTS / "regression-review.schema.json", name),
         action,
     )
+
+
+def _previous_review(recorded: list[tuple[str, str, Path]], reviewed: str, name: str) -> tuple[Path, Path] | None:
+    """Find the latest review of an artifact and the version of the artifact it read.
+
+    Args:
+        recorded: The artifact's versions and its reviews, in walk order (:func:`_recorded`).
+        reviewed: The reviewed artifact's name.
+        name: The review's name.
+
+    Returns:
+        The latest review and the artifact version recorded before it, or None when no review of a
+        recorded version exists.
+
+    """
+    places: list[int] = [place for place, (_, held, _) in enumerate(recorded) if held == name]
+    if not places:
+        return None
+    read: Path | None = _last_named(recorded[: places[-1]], reviewed)
+    return None if read is None else (recorded[places[-1]][2], read)
 
 
 def _with_required_sources(run: StepRun) -> tuple[ValueArtifact, ...]:
@@ -510,8 +617,9 @@ def _review_final(run: StepRun) -> Completion:
 def _validate(run: StepRun, final: bool) -> Completion:
     """Validate or verify the exact regression schema, source seal and independent review.
 
-    A scope that still fails validation once its correction rounds are spent is carried
-    (:func:`_carried`) and accepted as the scope.
+    A scope that still fails validation once its correction rounds are spent, or whose problems a
+    correction did not shrink (:func:`_stalled`), is carried (:func:`_carried`) with its
+    review's blocking findings and accepted as the scope.
 
     Returns:
         Required evidence, bounded scope correction steps, or the carried scope.
@@ -544,17 +652,20 @@ def _validate(run: StepRun, final: bool) -> Completion:
     declared: Completion | None = _declare_packages(run, output, document)
     if declared is not None:
         return declared
-    if _scope_corrections(run) >= regression_rounds():
-        errors: list[str] = check_type(document.get("errors", []), list[str])
+    errors: list[str] = check_type(document.get("errors", []), list[str])
+    spent: bool = _scope_corrections(run) >= regression_rounds()
+    if spent or _stalled(run, False, errors):
+        carried: list[str] = [*errors, *_blocking_findings(review)]
+        reason: str = CARRY_REASON if spent else STALLED_REASON
         return Completion(
             artifacts=(
                 file_artifact("regressionScope", output),
-                _carried(run, errors or ["the regression scope failed validation"], output),
+                _carried(run, carried or ["the regression scope failed validation"], output, reason),
             ),
         )
     purpose: str = "Correct the regression scope and validate it again"
     return Completion(
-        artifacts=(file_artifact("regressionCorrection", output),),
+        artifacts=(file_artifact(CORRECTION, output),),
         add=(StepGroup(tuple(_new(kind, purpose) for kind in RESCOPE)),),
     )
 
@@ -701,21 +812,15 @@ def _corrections(run: StepRun) -> list[tuple[str, Path]]:
         Each correcting step's kind and evidence file, in walk order.
 
     """
-    recorded: list[tuple[str, Path]] = []
-    for step in accepted_steps(run):
-        recorded.extend(
-            (step["script"], Path(artifact["path"]))
-            for artifact in step["artifacts"]
-            if artifact["kind"] == "file" and artifact["name"] == "regressionCorrection"
-        )
-    return recorded
+    return [(kind, path) for kind, _, path in _recorded(run, frozenset({CORRECTION}))]
 
 
 def _scope_corrections(run: StepRun) -> int:
-    """Count the scope corrections since a corrected final verification last reopened the scope.
+    """Count the scope corrections since the latest corrected final verification.
 
-    A corrected final verification assesses the scope again for the changed tree, so the scope
-    corrections before it, the ones made before implementation included, are spent on another scope.
+    The scope corrections before a corrected final verification, the ones made before
+    implementation included, were spent on the scope that verification judged, so a scope the
+    build assesses after it starts a fresh count.
 
     Returns:
         The corrected scope validations after the latest corrected final verification, or since
@@ -750,9 +855,7 @@ def _verify_corrections(run: StepRun) -> tuple[int, int]:
 
     """
     failures: list[dict[str, JsonValue]] = [
-        json_object(json.loads(evidence.read_text(encoding="utf-8")))
-        for kind, evidence in _corrections(run)
-        if kind == VERIFY
+        _evidence(evidence) for kind, evidence in _corrections(run) if kind == VERIFY
     ]
     rescopes: int = sum(_drift_only(failed) for failed in failures)
     return rescopes, len(failures) - rescopes
@@ -801,13 +904,16 @@ def _verify_correction(run: StepRun, output: Path, document: dict[str, JsonValue
     mapping, so it has its own allowance. Any other failure, a blocking mapping review or an unmapped
     required layer included and whether or not the bytes also changed, is a correction: the test
     design lead selects the test writers for the tests the review found missing or not asserting
-    their requirement, implementers make a failing new test pass, the final review covers the changed
-    tree, and the scope is assessed for the changed tree before it is mapped, reviewed and verified
-    again, which covers changed bytes too. The mapping alone cannot write a test that does not exist.
+    their requirement, implementers make a failing new test pass, the final suite runs, and the
+    evidence is mapped, reviewed and verified again; the scope is assessed again first only when
+    source bytes also changed (:func:`_verify_steps`). The mapping alone cannot write a test that
+    does not exist.
 
     A blocking review judged under another plugin version is first sent back to be judged again
-    (:func:`_stale_review`), which is no correction. Once the failure's allowance is spent, each
-    error left is carried (:func:`_carried`) and the verification completes as a passing one does.
+    (:func:`_stale_review`), which is no correction. Once the failure's allowance is spent, or when a
+    correction did not shrink the problems the previous one answered (:func:`_stalled`), each error
+    left and each blocking finding of the mapping review is carried (:func:`_carried`) and the
+    verification completes as a passing one does.
 
     Returns:
         The stale review's re-review, the reassessment or correction steps, or the carried evidence.
@@ -818,24 +924,138 @@ def _verify_correction(run: StepRun, output: Path, document: dict[str, JsonValue
         return stale
     changed: bool = _drift_only(document)
     rescopes, corrections = _verify_corrections(run)
-    if (rescopes if changed else corrections) >= regression_rounds():
-        errors: list[str] = check_type(document.get("errors", []), list[str])
+    errors: list[str] = check_type(document.get("errors", []), list[str])
+    spent: bool = (rescopes if changed else corrections) >= regression_rounds()
+    stalled: bool = not changed and _stalled(run, True, errors)
+    if spent or stalled:
+        carried: list[str] = [*errors, *_blocking_findings(_file(run, "regressionMappedReview"))]
+        reason: str = CARRY_REASON if spent else STALLED_REASON
         return Completion(
             artifacts=(
                 file_artifact("regressionEvidence", output),
-                _carried(run, errors or ["the final regression verification failed"], output),
+                _carried(run, carried or ["the final regression verification failed"], output, reason),
             ),
         )
-    keys: tuple[str, ...] = (*RESCOPE, *REMAP) if changed else (*EVIDENCE_WORK, *RESCOPE, *REMAP)
-    purpose: str = (
-        "Assess the regression scope for the changed sources, then map and verify its evidence"
-        if changed
-        else "Write the tests the regression mapping review found missing, then map and verify the evidence"
-    )
+    keys, purpose = _verify_steps(document)
     return Completion(
-        artifacts=(file_artifact("regressionCorrection", output),),
+        artifacts=(file_artifact(CORRECTION, output),),
         add=(StepGroup(tuple(_new(kind, purpose) for kind in keys)),),
     )
+
+
+def _verify_steps(document: dict[str, JsonValue]) -> tuple[tuple[str, ...], str]:
+    """Choose the steps that answer a failed final verification.
+
+    Changed source bytes alone are answered by assessing the scope again before the evidence is
+    mapped again. Any other failure writes the missing tests and runs the final suite first; the
+    scope is assessed again only when source bytes also changed, since errors of the mapping and
+    its evidence leave the approved scope as it is.
+
+    Returns:
+        The step kinds and their purpose.
+
+    """
+    if _drift_only(document):
+        return (
+            *RESCOPE,
+            *REMAP,
+        ), "Assess the regression scope for the changed sources, then map and verify its evidence"
+    purpose: str = "Write the tests the regression mapping review found missing, then map and verify the evidence"
+    if document.get("sourcesChanged") is True:
+        return (*EVIDENCE_WORK, *RESCOPE, *REMAP), purpose
+    return (*EVIDENCE_WORK, *REMAP), purpose
+
+
+def _blocking_findings(review: Path) -> list[str]:
+    """State each blocking finding of a regression review, with the check it fails and its correction.
+
+    Returns:
+        Each finding the review does not mark non-blocking, as ``<check>: <finding> (correction: <correction>)``.
+
+    """
+    held: dict[str, JsonValue] = json_object(json.loads(review.read_text(encoding="utf-8")))
+    findings: list[JsonValue] = check_type(held.get("findings", []), list[JsonValue])
+    return [
+        f"{item.get('check', 'other')}: {item.get('finding')} (correction: {item.get('correction')})"
+        for item in map(json_object, findings)
+        if item.get("severity") != "non-blocking"
+    ]
+
+
+def _problems(errors: list[str], review: Path | None) -> tuple[frozenset[str], int]:
+    """Measure what a failed regression check found.
+
+    Returns:
+        The checker's errors other than the review's unapproval, and the number of the review's
+        blocking findings (none without a review).
+
+    """
+    blocking: int = 0 if review is None else len(_blocking_findings(review))
+    return frozenset(error for error in errors if error != UNAPPROVED), blocking
+
+
+def _previous_attempt(run: StepRun, final: bool) -> tuple[Path, Path | None] | None:
+    """Find the failed check the latest correction of the same allowance answered, with the review it judged.
+
+    Returns:
+        The failure evidence of the latest scope validation corrected since the scope was last reopened,
+        or of the latest final verification corrected for more than changed source bytes, and the
+        review recorded before it; None when this allowance has no correction yet.
+
+    """
+    review: str = "regressionMappedReview" if final else "regressionPlanReview"
+    recorded: list[tuple[str, str, Path]] = _recorded(run, frozenset({review, CORRECTION}))
+    kind: str = VERIFY if final else VALIDATE
+    attempts: list[tuple[Path, Path | None]] = [
+        (path, _last_named(recorded[:place], review))
+        for place, (script, name, path) in enumerate(recorded)
+        if name == CORRECTION and script == kind
+    ]
+    if final:
+        attempts = [attempt for attempt in attempts if not _drift_only(_evidence(attempt[0]))]
+    elif not _scope_corrections(run):
+        return None
+    return attempts[-1] if attempts else None
+
+
+def _evidence(path: Path) -> dict[str, JsonValue]:
+    """Read the failure evidence a regression check recorded.
+
+    Returns:
+        regression.py's result.
+
+    """
+    return json_object(json.loads(path.read_text(encoding="utf-8")))
+
+
+def _stalled(run: StepRun, final: bool, errors: list[str]) -> bool:
+    """Tell whether a correction round left a regression check's problems no fewer than before it.
+
+    A round continues only while the problems shrink: the checker's errors are a subset of the
+    previous failure's, the review's blocking findings are no more, and one of them is fewer.
+
+    Args:
+        run: The validation or verification step.
+        final: True for the final verification, False for the scope validation.
+        errors: The checker's errors now.
+
+    Returns:
+        True when an earlier correction of the same allowance exists and the problems did not shrink.
+
+    """
+    previous: tuple[Path, Path | None] | None = _previous_attempt(run, final)
+    if previous is None:
+        return False
+    evidence, judged = previous
+    before: tuple[frozenset[str], int] = _problems(
+        check_type(_evidence(evidence).get("errors", []), list[str]),
+        judged,
+    )
+    now: tuple[frozenset[str], int] = _problems(
+        errors,
+        _file(run, "regressionMappedReview" if final else "regressionPlanReview"),
+    )
+    return not (now[0] <= before[0] and now[1] <= before[1] and now != before)
 
 
 def _regression_tests(run: StepRun) -> Completion:
