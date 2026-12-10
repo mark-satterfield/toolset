@@ -41,8 +41,12 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["severity", "finding", "correction"],
+        "required": ["check", "severity", "finding", "correction"],
         "properties": {
+          "check": {
+            "description": "The checklist item of skills/cumulative-regression/SKILL.md (Plan review, Mapping review) the finding falls under, by its name; other when no item covers it, so findings are counted by what they check and a frequent other becomes a checklist item.",
+            "enum": ["components", "discovery", "requirements", "origin", "source-refs", "criteria-ownership", "supersession", "runs", "kept-mappings", "mapped-tests", "replacements", "run-collection", "source-files", "approved-scope", "other"]
+          },
           "severity": {
             "description": "blocking: the artifact misses or misstates an obligation, so the evidence the gate collects would not prove a current requirement; it fails approval and goes back to the assessor. non-blocking: a note that loses no evidence; it is carried with the review and fails nothing.",
             "enum": ["blocking", "non-blocking"]

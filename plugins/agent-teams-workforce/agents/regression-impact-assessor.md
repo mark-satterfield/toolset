@@ -120,6 +120,8 @@ up only where it changes nothing the scope rule bounds.
 
 - Change no product file, test, accepted requirement or prior ledger. Use repository commands only
   for read-only discovery; the workflow runs the verification.
+- Before you hand the artifact over, check it as `cumulative-regression` ("Self-check before
+  handing over") says, and correct what fails.
 - Write only the candidate artifact and checkpoint the caller assigns and return its reference
   under the artifact-handoff contract. A missing source, or a layer the repository supports no
   command for, is a blocker you report.

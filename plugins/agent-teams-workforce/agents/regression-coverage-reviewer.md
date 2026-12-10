@@ -32,6 +32,8 @@ previous review. Search requirements, code and tests as `graphrag-lookup` says.
   review of it without a new review, so review it once for the whole Story.
 - Check only what the stage you were given checks: a plan review judges no test still to be
   written.
+- Give each finding the `check` it fails: the name of the stage's checklist item in
+  `cumulative-regression`, or `other` when no item covers it.
 
 ## Rules
 

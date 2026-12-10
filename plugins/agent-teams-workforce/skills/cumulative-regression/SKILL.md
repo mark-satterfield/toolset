@@ -43,29 +43,43 @@ When given `regressionPlanPath`, read that artifact and the cited requirement se
 
 Use repository-supported test commands and reporting configuration; do not narrow the whole-suite gate to only the new tests, omit failing tests, or rewrite expected behavior to match the implementation. Report unsupported or unavailable execution/reporting capabilities explicitly. The deterministic gate executes each declared run after its setup and checks its fresh result: in a fresh JUnit report every mapped test of a requirement of origin task, and every mapped test the ledger records as proven, passing; or a check's zero exit status. An agent's claim, a stale report, a test run's exit code alone, a skipped/disabled test, or an unmapped green suite is insufficient. Cross-repository impacts need mapped execution evidence in the owning repository; inaccessible dependencies remain gaps rather than assumed passes.
 
+## Self-check before handing over
+
+The assessor checks its artifact against the review checklist below (Plan review, and in finalize mode Mapping review) before it hands the artifact over, and corrects what fails. These are the checks reviews most often find failed:
+
+- `runs`: a run whose command or setup invokes a program the repository's declared install does not provide (for example `uvx`) has a presence check for it in its setup.
+- `source-refs`: every sourceRef and every `sourceFiles` entry names a document that exists, holding the ids the requirement cites.
+- `criteria-ownership`: no requirement groups criteria owned by different Tasks; such a requirement is split, one per owning Task.
+
 ## Independent review
 
-The review's shape is artifact-handoff's `schemas/regression-review.schema.json`, whose descriptions define every member. Reviewers read source requirements, relevant code/contracts, the prior ledger, changed test assertions and current mappings, never the assessor's prose alone, and check omissions as well as listed entries. Report each finding with its source reference and a verifiable correction that the regression plan contract can express. Do not edit the producer's artifacts or approve your own assessment. The workflow retains the accepted cumulative ledger only after independent approval and deterministic execution evidence; unresolved gaps prevent completion.
+The review's shape is artifact-handoff's `schemas/regression-review.schema.json`, whose descriptions define every member. Reviewers read source requirements, relevant code/contracts, the prior ledger, changed test assertions and current mappings, never the assessor's prose alone, and check omissions as well as listed entries. Report each finding with its source reference, a verifiable correction that the regression plan contract can express, and the `check` it fails: the name of the checklist item below that it falls under, or `other` when no item covers it (the schema lists the names). The named checks make what reviews find countable, so each frequent `other` becomes a checklist item and an assessor self-check. Do not edit the producer's artifacts or approve your own assessment. The workflow retains the accepted cumulative ledger only after independent approval and deterministic execution evidence; unresolved gaps prevent completion.
 
 ### Plan review (before Red)
 
-Check the scope as the regression plan contract states it before any test is written:
+Check the scope as the regression plan contract states it before any test is written. Each item's name is the `check` a finding under it carries:
 
-- the changed components and their actual files;
-- discovery against the scope rule above, no further;
-- every requirement the scope rule reaches, carried forward or new, with each of its four layers assessed from the sources;
-- each requirement's origin: task exactly for what the Task's contract cites as what it builds, existing for every other, and a sourceRef that names the exact AC-n and DOD-n ids each requirement rests on after the spec or PRD they belong to. The gate raises a requirement the Task's contract cites to task and derives a missing origin, so neither is a blocking finding; a requirement the Task builds that its contract does not cite and the plan marks existing would let the gate pass without evidence for it, and is blocking;
-- supersession, and any test removal, weakening or newly skipped test, backed by an accepted source;
-- the runs the repository already supports, each with the setup its preconditions need, and the kept mappings of existing tests.
+- `components`: the changed components and their actual files;
+- `discovery`: discovery against the scope rule above, no further;
+- `requirements`: every requirement the scope rule reaches, carried forward or new, with each of its four layers assessed from the sources;
+- `origin`: each requirement's origin: task exactly for what the Task's contract cites as what it builds, existing for every other. The gate raises a requirement the Task's contract cites to task and derives a missing origin, so neither is a blocking finding; a requirement the Task builds that its contract does not cite and the plan marks existing would let the gate pass without evidence for it, and is blocking;
+- `source-refs`: each requirement's sourceRef names a document that exists and holds the exact AC-n and DOD-n ids the requirement rests on, written after the spec or PRD they belong to;
+- `criteria-ownership`: each requirement rests on the criteria of one owning Task. A requirement that groups acceptance criteria or Definition of Done items owned by different Tasks of the Story makes the Task citing any one of them answer for all of them, so it is split into one requirement per owning Task;
+- `supersession`: supersession, and any test removal, weakening or newly skipped test, backed by an accepted source;
+- `runs`: the runs the repository already supports, each with the setup its preconditions need, every program its command and setup invoke included: one the repository's declared install provides, or one the environment must supply (for example `uvx` on PATH) checked by a presence check (`command -v uvx`) in the setup;
+- `kept-mappings`: the kept mappings of existing tests.
 
 A plan review does not judge tests still to be written: not their design, not what they will assert, and not whether a mapping's assertions substantiate a requirement. Those belong to the mapping review.
 
 ### Mapping review (after Red)
 
-- Every mapped test exists, and its assertions substantiate the mapped requirement. One test may substantiate several requirements only when its actual assertions cover each; a file name, a test count or a collection count is not evidence.
-- Every replacement preserves the old requirement and assertion semantics.
-- The run commands and report configuration are real and collect the mapped tests; a green subset is insufficient. `sourceFiles` covers the actual requirement documents.
-- The approved scope is unchanged: components, discovery less its free-text `evidence`, requirements less their origin, and `sourceFiles`.
+Each item's name is the `check` a finding under it carries:
+
+- `mapped-tests`: every mapped test exists, and its assertions substantiate the mapped requirement. One test may substantiate several requirements only when its actual assertions cover each; a file name, a test count or a collection count is not evidence.
+- `replacements`: every replacement preserves the old requirement and assertion semantics.
+- `run-collection`: the run commands and report configuration are real and collect the mapped tests; a green subset is insufficient.
+- `source-files`: `sourceFiles` covers the actual requirement documents.
+- `approved-scope`: the approved scope is unchanged: components, discovery less its free-text `evidence`, requirements less their origin, and `sourceFiles`.
 
 ### Severity
 
