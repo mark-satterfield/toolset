@@ -1,6 +1,6 @@
 # DESIGN: the Python orchestrator for the Epic pipeline
 
-Failure handling: bounded transient retries and quota pauses remain. No check stops an item: after its bounded correction attempts the item continues and the problem is recorded as a finding (`core/findings.py`); only a Task's failing tests fail it. An item failure is recorded, and the driver backs the item off and dispatches it again, resuming at the failed step with every earlier output kept; other eligible items continue. Setup, code, schema, and runtime type defects preserve the original diagnostic and cost only their item; the plugin never requests the run-wide stop (`ATW_STOP_FILE`), and the driver stops a lane only for a known lane-wide cause (the flow fails to load, a handback states the cause `lane-wide`, `bd` cannot be executed, git or GitHub authentication fails, a required tool is missing). Named within-step corrective passes remain bounded content work; failed runs do not dispatch repair or diagnosis agents.
+How a pipeline run's failures are handled (transient retries, backoff, findings that stop nothing, lane stops, the account limit) is the blueprint's driver design, sections 5 and 5.1 ([pipelines-driver.md](../blueprint/design/pipelines-driver.md)); section 6 below covers how the orchestrator classifies and retries within a run.
 
 This document describes how the Epic (elaboration) pipeline runs as a Python orchestrator: where
 the code lives, how a step is declared and run, where a run begins, how agent sessions are started

@@ -6,126 +6,19 @@ The doctrine behind the system is simple to state: the agent is not the unit of 
 
 ## The workflows
 
-The owner starts the pipelines through the control repository's keeper. The foreground dispatches
-and reports; implementation belongs to bounded specialist sessions. Only the owner starts,
-stops or restarts keeper and supervisor runs.
+How the SDLC pipelines behave is stated once, in the [blueprint](blueprint/README.md): what each
+pipeline must do in [requirements/pipelines.md](blueprint/requirements/pipelines.md), and how in
+the design documents it links. Read the documents [blueprint/areas.json](blueprint/areas.json)
+names for an area before changing it.
 
-The pipeline blueprint is the requirements and design source. Read the area documents named
-by [blueprint/areas.json](blueprint/areas.json) before changing pipeline behavior. Code and
-documentation are editable implementations of the owner's requirements.
+| Pipeline | Design |
+| --- | --- |
+| The driver (`keeper.py`, `supervisor.py`), routing, ordering, statuses, retries and holds | [pipelines-driver.md](blueprint/design/pipelines-driver.md) |
+| Elaboration (`prd-to-spec`, `elaboration-correction`) | [pipelines-elaboration.md](blueprint/design/pipelines-elaboration.md), [architecture and matrix states](blueprint/design/pipelines-architecture-states.md) |
+| Build (`task-to-deploy`) | [pipelines-build.md](blueprint/design/pipelines-build.md) |
+| Deploy (`story-deploy`, `deploy-mechanism`, `story-deploy-fix`, `built-version`) | [pipelines-deploy.md](blueprint/design/pipelines-deploy.md), [matrix](blueprint/design/matrix.md) |
 
-### Python orchestration
-
-| Composite | Owner | Result |
-| --- | --- | --- |
-| `prd-to-spec` | Python orchestrator | Architecture, TRD, repository Stories, specs, Tasks, dependencies and scores |
-| `elaboration-correction` | Python orchestrator | Only the missing work added, or the wrong text corrected, for the records a done Epic owns |
-| `task-to-deploy` | Python orchestrator | Code and tests committed on the Story branch with the complete suite passing |
-| `story-deploy` | Control repository's Python driver | Deployment to AWS, verification, pull request and Story completion |
-| `deploy-mechanism` | Python orchestrator leaf | Whether the repository has anything to deploy to AWS, and by which recorded commands, read from the matrix and its code |
-| `story-deploy-fix` | Python orchestrator leaf | Genuine diagnosis and a resolution with its evidence: a code correction with measured tests and a normal-hook commit, a rerun the flow repeats, or a correction record for whoever must act |
-| `built-version` | Python orchestrator leaf | Measured built/effective architecture comparison and independently reviewed reconciliation |
-
-`orchestrator/run.py` dispatches Python composites. The composite and phase vocabulary is
-defined by the `pipeline-contracts` skill. The shared step journal holds stable step UUIDs,
-accepted artifacts, agent sessions and failures. A resumed build starts at the first unfinished
-step without discarding accepted work. The build owns its steps: a Task's journal records only the
-steps that ran and the steps a result added, and the build takes each up-front step from the current
-plan in `pipeline-steps.json` as it reaches it, so changing the build's steps needs no journal
-migration. Script steps run subprocesses directly; agents do
-reasoning, writing and code work. No model session relays a deterministic command or parses
-its exit status.
-
-### Elaboration
-
-Elaboration assumes a ready Epic already has its priority and dependency decisions. It creates
-architecture and design, a TRD, repository-scoped Stories, implementation specs and Tasks.
-Tasks describe activities; requirements remain in the PRD and TRD. Existing code is evidence
-to assess, never proof that behavior is complete. Tasks receive their dependency edges and
-WSJF values after creation. Every Task belongs to a Story under its Epic.
-
-Every Epic also gets one Story in the system test repository (type `tests`), whose Tasks write
-the Epic's functional tests (one item per PRD requirement) and system integration tests (one item
-per dependency between two of its Stories); each such Task names under `runsAfterStories` the
-Stories its tests need deployed, and its build writes the tests and checks they are collected,
-never running them. The first Story that touches a repository whose legacy code is not remediated
-gets one remediation Task there (`remediatesRepository`), on which every other Task of that Story
-in the repository depends; the Task bead is the record that the repository is remediated.
-
-A build that finds work missing or text wrong records it. The elaboration lane adds only that
-work, or corrects only that text, in the Epic that owns it, which stays done.
-
-See [the elaboration design](blueprint/design/pipelines-elaboration.md) and
-[architecture and matrix states](blueprint/design/pipelines-architecture-states.md).
-
-### Build
-
-A Story has one branch and worktree, reused by its Tasks. The Python build verifies that tree,
-runs the repository's declared install task and records the existing whole-suite baseline. The
-build writes and runs only the repository's own tests in the Task's worktree: unit tests that mock everything outside the repository, and deployment validation tests, with no mocks, that the Story deploy runs through the repository's `test:deployment` task after each deployment. It reads no PRD. Test specialists review, update, refactor or add tests in suite context,
-covering happy paths, negative cases, edge cases and boundaries. At the final suite the coverage gate runs the repository's own `task coverage` and requires at least 80% line coverage of the whole repository; a shortfall goes to `tdd-unit-test-generator`.
-
-Before the baseline, `build-execution-policy-author` writes the Task's execution policy (`build-execution-policy.schema.json`): a run or omit decision with a reason for each
-build stage, the verification methods the requirements and changed surfaces call for, and
-whether existing suite evidence may be reused. A script checks it, and code review, final
-review and the final suite always run. The build follows an accepted policy for the optional
-stages (tests, reuse audit, refactoring, documentation) only while the requirements it was
-written for are unchanged; with no accepted policy, a refused one or changed requirements,
-every stage runs and the reason is recorded. Infrastructure work keeps its tests stage
-so that CDK assertion and synthesis writers are selected. `test-design-lead` selects the test
-writers; `test-strategy-decider` decides only a strategy concern the selection names as
-unresolved. A passing suite result is reused only when the policy allows it and its evidence
-key (content tree, command, requirements, runtime and contract) matches. Each stage
-records its run, omit or reuse decision.
-
-Each role's `facts.json` carries an `accepted` section: pointers to the accepted artifacts that
-state its requirements and workspace, its own previous result, what was accepted since it last
-ran and the unresolved findings, with every other accepted artifact listed by reference. The
-role opens the step journal only for full primary evidence.
-
-Passing required behavior is accepted. No initial failure, sabotage or manufactured Red is
-required. New tests can be poor; a failing suite receives a quality judgment before being
-treated as a product defect. Test/setup defects return to test work, valid product failures
-go to implementation and unavailable environment facts stop meaningful verification.
-
-Architecture conformance, correctness, code quality and best practices receive review even
-when the suite already passes. Refactoring has an opportunity unless the accepted execution
-policy omits it or the accepted code review of the exact current tree found nothing above a
-note, with no-change accepted when no worthwhile improvement is warranted. Review findings
-are corrected by implementers selected for those findings only. A review finding is not an
-error and never stops the build: findings owned by the contract or the tooling, and findings
-still open when their correction allowance is spent, are carried as recorded residuals (the
-`carriedFindings` value artifact on the deciding step, and `carriedFindings` and the headline
-of the build handback), shown on the dashboard's detail pane, while the build continues. Only
-an error stops a build: a failed command or suite, a crash, an exhausted retry of failing work,
-unschedulable work or a missing input. A build that needs something another Task builds, or
-that nothing builds, records it for the elaboration lane and gives its slot back. Its Task waits
-and goes on from the same step. It never writes a copy of a shared capability or uses an
-unpublished library.
-
-Before commit, the resulting code and tests receive independent review, and the whole suite
-and the deterministic checks pass. Normal repository hooks run. A regressing
-refactor restores the recorded Green snapshot and rechecks the suite. Corrections and command
-deadlines are configurable through the shared driver-surface environment contract.
-
-See [the build design](blueprint/design/pipelines-build.md), `tdd-guide`,
-`implementer-contract` and `test-failure-mindset`.
-
-### Deployment and architecture
-
-The Story driver owns its deployment journal and dispatches Python leaves within named parent
-steps. A leaf cannot advance unrelated driver steps or close its driver-owned parent.
-Deployment and landing remain separate: deployment verifies actual AWS dev behavior; the
-Story's pull request and merge follow verified build/deployment work. A pull request alone is
-never deployment evidence. The owner's project rules govern authorization to change AWS.
-
-Architecture documents begin in review; the architect's accepted decision makes them
-effective. Approval records vetted feature/component architecture and persists across
-overlapping Epics unless their actual design changes. Verified records completed feature
-build work. Neither flag holds an Epic. The machine-local matrix is not a git artifact.
-
-See [the deployment design](blueprint/design/pipelines-deploy.md) and
-[the matrix design](blueprint/design/matrix.md).
+The composite and phase vocabulary is defined by the `pipeline-contracts` skill.
 
 ### Owner portfolio commands and optional judgment workflows
 
@@ -611,7 +504,7 @@ No workflow starts these agents; they remain for a spec written well before its 
 
 ### Test Design — Execution Team
 
-`task-to-deploy` has `test-design-lead` select the test writers the accepted execution policy and the Task's surfaces call for, only among the writers of unit tests and `smoke-test-author` for deployment validation tests (writers whose tests need deployed resources, other repositories or a running environment write for the project's system test repository), and starts `test-strategy-decider` only for a strategy concern that selection names as unresolved. The other agents here are available to a caller that chooses them. 16 agents.
+Which of these writers a build may select is the [build design](blueprint/design/pipelines-build.md) ("Tests and existing behavior"). The other agents here are available to a caller that chooses them. 16 agents.
 
 | Agent | Role | Character Types |
 | --- | --- | --- |

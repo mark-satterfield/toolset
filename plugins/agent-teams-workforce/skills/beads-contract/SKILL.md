@@ -220,24 +220,26 @@ That is the whole mechanism; there is no separate parent index and no dependency
 **A Story never gates a Task.** A Story is a roll-up parent for reporting and tracking; it is
 never a dispatch precondition.
 
-**Only its build closes a Task that releases a package** (`releases_package`), on proof of the
-release. `atw-bd` refuses every other command that would close one (`release_closing.py`).
+**Statuses.** The pipelines set the custom beads status `built` on a Task whose build succeeded (a
+release Task only on proof of its release) and `deployed` on a Story whose deploy succeeded; only
+the owner closes a Task or a Story. The rules are the blueprint's
+[requirements/pipelines.md](../../blueprint/requirements/pipelines.md), "Statuses, and the owner's
+acceptance".
 
-**A Story has no dependencies.** Only Epics and Tasks do: a Task's `blocks` edges name Tasks, and
-an Epic's `tracks` edges name Epics. `atw-bd` and the pipeline's writer refuse, before anything
+**A Story has no dependencies** ([requirements/pipelines.md](../../blueprint/requirements/pipelines.md),
+"Three lanes"): a Task's `blocks` edges name Tasks, and an Epic's `tracks` edges name Epics.
+`atw-bd` and the pipeline's writer refuse, before anything
 is written, every form of a `bd` command that would make a Story either end of an edge that
 orders work, and every form whose edges the command does not state (the rule and the forms are
 in `scripts/story_dependencies.py`). Removing an edge is allowed. Links that order nothing
 (`parent-child`, `discovered-from`, `related` and the like) are allowed.
 
-## Bug rules — standing, not negotiable
+## Bugs
 
-- **A bug is a REPORTING MECHANISM, not development work.** It records that something is wrong.
-- **A bug is never parented**, so nothing walks its ancestor chain looking for criteria, a spec,
-  or an Epic. It has no acceptance criteria and is not expected to.
-- **A bug is never dispatched to a build composite.** `route-build` skips it by name.
-- **A bug is triaged by a PERSON** into an Epic, a Task, or a closure. That is a judgment call, not
-  a routing rule, and no agent makes it. There is no triage composite to hand it to.
+A Bug is not pipeline work, and a person triages it
+([requirements/pipelines.md](../../blueprint/requirements/pipelines.md), "Bugs"). A bug is never
+parented, so nothing walks its ancestor chain looking for criteria, a spec or an Epic, and
+`route-build` skips it by name.
 
 An agent that sends a bug to a decomposition pass or a build lane is itself the
 defect. Report it and stop.

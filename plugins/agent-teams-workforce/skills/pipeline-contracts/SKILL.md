@@ -39,9 +39,10 @@ keeper runs it before it launches a supervisor.
 
 ## Correction records
 
-The build lane writes no Task, specification or dependency. What it finds missing or wrong is one
-record, `corrections/<id>.json` beside the step journals' folder, and only the elaboration lane's
-`elaboration-correction` flow acts on it. `orchestrator/core/corrections.py` is its only writer.
+Which lane corrects what, and when a record runs, is the blueprint's driver design, section 5
+([pipelines-driver.md](../../blueprint/design/pipelines-driver.md)). The record is
+`corrections/<id>.json` beside the step journals' folder; `orchestrator/core/corrections.py` is its
+only writer, and only the `elaboration-correction` flow acts on it.
 
 - **Kinds:** `edge` (a Task builds the output and its dependency is missing), `missing-work`
   (nothing builds it), `wrong-spec` (text is wrong), `release` (finished code needs a release Task)
@@ -49,8 +50,6 @@ record, `corrections/<id>.json` beside the step journals' folder, and only the e
 - **Identity:** the id comes from the kind and the key, so finding the same problem again adds to
   its record. Only a defunct record is deleted: every Task it waits for is gone from the tracker and
   no Epic can own it.
-- **Attempts:** one for each set of relevant inputs, and one more for a failed record at each
-  supervisor start. An interrupted attempt is the same attempt when it goes on.
 - **Journal:** each record has its own, `correction-journals/<record id>/<Epic>.step-journal.json`,
   with what its steps write in `work/` beside it. The Epic's state and its own journal are never
   changed. `atw-step-journal validate --dir .claude/workflow-runs/correction-journals` checks every
@@ -71,8 +70,8 @@ up front; `inner` lists the child steps a workflow script plans under a step it 
 
 - Python: `orchestrator/core/pipeline_steps.py` gives the up-front plan (`plans`), the plan of one
   step a result adds (`step_plan`) and `open_journal`, which opens a bead's journal for its pipeline.
-- The build owns its steps (`CODE_PLANNED`): a Task's journal records only the steps that ran and
-  the steps a result added at run time. `plan_next` adds the next up-front kind from the current
+- The build owns its steps (`CODE_PLANNED`; [pipelines-build.md](../../blueprint/design/pipelines-build.md),
+  "Execution and resumption"). `plan_next` adds the next up-front kind from the current
   plan once no step is left to run (the kind after the furthest up-front kind the journal holds; an
   up-front step is an outermost step of a plan kind no step records planning), `coming` lists the
   up-front steps still to reach for the dashboard's count, and `retired_steps` names the steps not

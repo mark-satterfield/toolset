@@ -233,7 +233,7 @@ No workflow starts these agents; they remain for a spec written well before its 
 
 ## Test Design
 
-`tdd-red` starts the writers its contract's surfaces call for (`tdd-unit-test-generator` always). The other agents here are available to a caller that chooses them. A Task's build selects only the writers of unit tests that mock everything outside the repository (`tdd-unit-test-generator`, `consumer-driven-contract-test-writer`, `data-pipeline-test-writer`, `ml-evaluation-tester`, `security-test-case-designer`) and `smoke-test-author` for deployment validation tests; the others write tests that need deployed resources, other repositories or a running environment, for the project's system test repository.
+`tdd-red` starts the writers its contract's surfaces call for (`tdd-unit-test-generator` always). The other agents here are available to a caller that chooses them. Which writers a Task's build may select is the [build design](blueprint/design/pipelines-build.md) ("Tests and existing behavior").
 
 | Agent | Category | Purpose |
 | --- | --- | --- |

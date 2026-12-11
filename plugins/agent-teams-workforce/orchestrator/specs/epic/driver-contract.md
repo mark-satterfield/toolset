@@ -1,28 +1,11 @@
 # Driver contract for the Epic pipeline (elaboration lane)
 
-Failure handling: bounded transient retries and quota pauses remain. Setup, code, schema, and runtime type defects preserve the original diagnostic and cost only their item; the plugin never requests the run-wide stop (`ATW_STOP_FILE`), and the driver stops a lane only for a known lane-wide cause (the flow fails to load, a handback states `LANE_WIDE_CAUSE`, `bd` cannot be executed, git or GitHub authentication fails, a required tool is missing). Failed runs do not dispatch repair or diagnosis agents.
-
-## Rules the plugin and the driver hold alike
-
-1. A `done` Epic is never dispatched for elaboration: `scripts/portfolio/elaboration.py start`
-   refuses it (`epic-done`) and the driver never selects it (`elabstate.candidacy` returns
-   `SKIP_DONE`). Nothing sets a `done` Epic back.
-2. No Story is specified again and no Epic or Story journal is set back by the pipeline. Only the
-   owner's `elabmark.py --start-at` sets a journal back.
-3. An item whose dispatch fails (a failed handback or a dispatch exception)
-   is never excluded for the rest of the supervisor invocation: the driver backs it off (300 s,
-   doubling, at most 21 600 s, cleared by an `ok` handback or `failure_requeued`; a transient cause
-   keeps its 30 s doubling backoff, at most 1 800 s) and dispatches it again, and the plugin resumes
-   the journal at the failed step, keeping every earlier output. Each bounded correction counts
-   only the rounds of the current dispatch (`RunContext.started`).
-4. A repeat lane stop (the same failure signature on three items in a row) pauses that lane for
-   1 800 s, then the lane dispatches again.
-5. A Task closes only when its tests pass. A suite still failing after its correction rounds is a
-   failed handback (rule 3), and the next dispatch gives the implementer the full allowance again,
-   with the failing evidence the journal holds.
-6. No other check stops an item. Each gets bounded correction attempts; after them the item
-   continues and the problem is recorded as a finding. A finding addressed to another Epic never
-   counts against the Epic that found it.
+The rules the plugin and the driver hold alike (a `done` Epic is never dispatched again, only the
+owner's `elabmark.py` sets a journal back, a failed item is backed off and dispatched again, the
+same failure on three items pauses a lane, a Task is set `built` only when its tests pass, and no
+other check stops an item) are the blueprint's driver design, sections 4, 5 and 5.1
+([pipelines-driver.md](../../../blueprint/design/pipelines-driver.md)). This contract states the
+exact data the two sides exchange.
 
 ### Findings
 
@@ -401,10 +384,10 @@ freshness check.
   assumes every Task it receives is ready. Neither the driver's selection nor `task-to-deploy`
   re-checks what elaboration guarantees (that elaboration wrote the Task, that it has acceptance
   criteria, a spec, a parent Story and a repository, or that its spec still matches): a Task is
-  selected for build when its type is buildable, it is scored, its blockers are closed, its
+  selected for build when its type is buildable, it is scored, its blockers are `built` or closed, its
   declared producer prerequisites are met and its Epic's elaboration is done. The build verifies
   its own work (tests, lint, quality gates, deploy verification) and its run-time environment.
-- **7.2** Only the owner runs the pipeline; nothing in this contract is run as a test.
+- **7.2** Only the owner runs the pipeline ([requirements/pipelines.md](../../../blueprint/requirements/pipelines.md), "Who runs the pipelines").
 - **7.8** Selection filters stay in `selection.py` / `elabstate.py` (§2), and only there: the
   driver is the only door, so `prd-to-spec` does not repeat them.
 
