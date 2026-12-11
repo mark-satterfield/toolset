@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # atw-preflight --runs <control repository>/.claude/workflow-runs — checks, without changing
 # anything, every saved run file the pipeline reads back (each step journal, each journal change
-# log, each correction record with its journal, and each Epic run record) with the current plugin's validators and journal rules.
+# log, and each Epic run record) with the current plugin's validators and journal rules.
 # orchestrator/preflight.py is the command. Prints one JSON object on stdout naming each file and
 # its defects, and exits 1 when any file has one. The keeper runs it before it launches a
 # supervisor. The command needs typeguard, jsonschema and PyYAML (scripts/requirements.txt),

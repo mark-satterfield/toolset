@@ -5,11 +5,11 @@ description: The one place for the pipeline contracts agents and code share outs
 
 # Pipeline contracts
 
-Six contracts live here. Each is defined once, in this skill's `schemas/`; agents read this file
+Five contracts live here. Each is defined once, in this skill's `schemas/`; agents read this file
 and the schema, and code loads the generated module or reads the definition through one loader.
 Nothing outside this skill restates a variable name, a denied tool, a composite id, a phase id or
 title, a role set, a progress marker, a field of the step journal, a journal change line, a step
-kind of the build and deploy pipelines, a finding kind or a field of a correction record.
+kind of the build and deploy pipelines or a finding kind.
 This skill also documents the one public rule of the plugin the driver runs, the build's
 tooling-path rule (below); its definition is code, not a schema.
 
@@ -19,7 +19,6 @@ tooling-path rule (below); its definition is code, not a schema.
 | Composite names and phases | [schemas/composites.json](schemas/composites.json) under [schemas/composites.schema.json](schemas/composites.schema.json) | `scripts/composites_contract.py`, `scripts/shared-blocks/composite-phases.js` (plugin root) | `scripts/generate_composites.py` | `scripts/check_composites_contract.py` |
 | Step journal (one file per bead: its steps, each with its status, its session, its inputs and its artifacts), and the journal change a workflow script reports on its log (`definitions/journalChange`) | [schemas/step-journal.schema.json](schemas/step-journal.schema.json) | `scripts/step_journal_contract.py` | `scripts/generate_step_journal_contract.py` | the same script with `--check` |
 | Build and deploy steps (every step kind, what it records and reads, which steps its result adds, and the steps planned up front) | [schemas/pipeline-steps.json](schemas/pipeline-steps.json) under [schemas/pipeline-steps.schema.json](schemas/pipeline-steps.schema.json) | none: `orchestrator/core/pipeline_steps.py` reads and validates the file, and `scripts/shared-blocks.mjs` copies it into the `step-journal` shared block | none | `node scripts/shared-blocks.mjs --check` for the shared block |
-| Corrections: the record of one problem ([below](#correction-records)), and the file each agent of its correction writes | [schemas/correction-request.schema.json](schemas/correction-request.schema.json); `correction-scope`, `-loop-map`, `-resplit`, `-design`, `-text`, `-review` and `-tasks` beside it | none: `orchestrator/core/corrections.py` reads and checks the record, and the step that asks for each agent's file checks it | none | none |
 | Findings (the kinds of problem a check records without stopping, and the `findings.jsonl` line the plugin and the driver both append) | `scripts/finding_contract.py` (hand-written; it imports only the standard library so the driver loads it by path) | none | none | `orchestrator/check_driver_contracts.py` compares every finding kind the driver writes with it |
 
 An agent reads and changes a step journal only through the command `atw-step-journal` (plugin
@@ -32,30 +31,10 @@ written in (`formatVersion`). A reader brings a file in an older format, or with
 to the current one through the file's migration table (`step_journal.JOURNAL_MIGRATIONS`,
 `manifest.RUN_MIGRATIONS`) before it validates it; a change to what either file holds adds the
 next format and its migration there. The preflight command `atw-preflight --runs
-<control repository>/.claude/workflow-runs` (plugin `bin/`, `orchestrator/preflight.py`) reads every step journal, journal change log, correction record, correction journal and run record
+<control repository>/.claude/workflow-runs` (plugin `bin/`, `orchestrator/preflight.py`) reads every step journal, journal change log and run record
 with the current validators and the journal rules that need the plugin's code
 (`step_journal.code_problems`), writes nothing, and exits 1 naming each file and defect; the
 keeper runs it before it launches a supervisor.
-
-## Correction records
-
-Which lane corrects what, and when a record runs, is the blueprint's driver design, section 5
-([pipelines-driver.md](../../blueprint/design/pipelines-driver.md)). The record is
-`corrections/<id>.json` beside the step journals' folder; `orchestrator/core/corrections.py` is its
-only writer, and only the `elaboration-correction` flow acts on it.
-
-- **Kinds:** `edge` (a Task builds the output and its dependency is missing), `missing-work`
-  (nothing builds it), `wrong-spec` (text is wrong), `release` (finished code needs a release Task)
-  and `repository` (a repository's creation is unfinished; it may concern no Task).
-- **Identity:** the id comes from the kind and the key, so finding the same problem again adds to
-  its record. Only a defunct record is deleted: every Task it waits for is gone from the tracker and
-  no Epic can own it.
-- **Journal:** each record has its own, `correction-journals/<record id>/<Epic>.step-journal.json`,
-  with what its steps write in `work/` beside it. The Epic's state and its own journal are never
-  changed. `atw-step-journal validate --dir .claude/workflow-runs/correction-journals` checks every
-  one.
-- **Waiting:** a Task waits only for its own records (`corrections.settled`), and its build goes
-  on from the same step when they are settled.
 
 ## The build and deploy steps
 

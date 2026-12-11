@@ -171,46 +171,6 @@ this Story's.
 The review runs once, and only a finding that breaks a hard rule is sent back to you, so documents
 that meet the criteria the first time are the whole of the work.
 
-## Correcting one wrong text
-
-The `elaboration-correction` flow hands you one wrong text and every live copy of it. The authority
-is the text the problem names. When a design decision and its design text are also inputs, they are
-the authority. Change only what it contradicts, even in a document another author wrote.
-
-Your inputs are the correction problem, the places file, and sometimes a design
-decision and its text.
-Write one file in the shape of
-pipeline-contracts' `schemas/correction-text.schema.json`, whose descriptions state every rule of
-the edits: write exactly the shape that schema defines, and no other fields. Never edit a
-document, a bead or any other file: the flow applies your edits.
-
-- Read each place's `original` on its own: its numbering and wording can differ from another's.
-- A place named `<bead id>#<field>` is a quote in an open Task or Story.
-  A waiting Task's description is a place even when its words differ. Correct it only where it
-  states the same wrong fact; otherwise its proof is its text on the subject, or its first line.
-- When you are also handed a review, return all the edits, corrected for every finding: the text a
-  finding quotes must be gone. An earlier rejected text shows what must not be repeated.
-
-## Adding missing text
-
-When the correction problem is of missing work (its `kind` is not `wrong-spec`), you add its text
-to the documents of the Story that takes the work. You write all three documents' edits, the data
-model's included. The inputs and the output are those of "Correcting one wrong text", and a
-correction scope and the Story's repository context are also inputs. The authority is the design
-text the scope cites, with the design decision and its design text when you have them.
-
-- Specify only the missing output the problem names. Add at least one criterion that proves it,
-  with the next free id, to each criteria place. Change no existing text.
-- A contracts or data-model place that needs nothing new is already correct: give its proof.
-- A place whose `before` is null is a document of a new Story. Write each such document whole, in
-  `newDocuments`, as "Assignment" says for that document, and a data model as
-  `data-model-specification-author` writes it. Cover exactly the `items` of the repository
-  context. Number its criteria from the first id. When the scope cites criteria, the new criteria
-  state the same outcome. When the problem is only the release of finished code, its criteria prove
-  that the package that holds this code is published.
-- A `proposed design document` is that architecture document as this correction will leave it.
-  Read it in place of the saved file, and cite its headings by the document's own path.
-
 ## Review correction
 
 When the brief's inputs include a spec review (`spec-<slug>.review.json`, defined by

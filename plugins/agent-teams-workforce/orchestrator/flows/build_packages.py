@@ -1,12 +1,13 @@
-"""Move a consumer Task to the proved versions of the packages its producers released.
+"""Move a consumer Task to the proved versions of its producers' packages, and every dependency to its latest release.
 
 A Task that depends on a closed release Task builds against a version that is proved to hold the
-released code (``release_proof``). ``build:integrate`` records those versions as ``packagesAvailable``
-and plans ``build:package-upgrade`` when a lock file resolves an earlier version, so the upgrade
-comes before the Task's first baseline, where a wait ends and at every safe point
-(``build_integrate.before``). The last one is ``build:commit``: a Task never
-commits a lock file that resolves such a package below its proved version or from anywhere
-but a package index, which serves published versions only.
+released code (``release_proof``), and dependencies are never held back: the upgrade moves every
+dependency to its latest release, the project's own libraries to their latest Published version.
+``build:integrate`` records the proved versions as ``packagesAvailable`` and plans
+``build:package-upgrade`` when a lock file resolves an earlier version, so the upgrade comes before
+the Task's first baseline, where a wait ends and at every safe point (``build_integrate.before``).
+The last one is ``build:commit``: a Task never commits a lock file that resolves such a package
+below its proved version or from anywhere but a package index, which serves published versions only.
 """
 
 from __future__ import annotations
@@ -199,8 +200,9 @@ def upgrade(run: StepRun) -> Completion:
         UPGRADER,
         OutputContract(CONTRACTS / "build-implementation.schema.json", WORK),
         f"Move this repository to the proved versions of the packages its producers released: {'; '.join(wrong)}. "
-        "In the folder of each named lock file run `uv lock --upgrade-package <package>` for exactly the packages "
-        "named and upgrade nothing else; the index credentials are the ones the repository's install task uses. "
+        "In the folder of each named lock file run `uv lock --upgrade`, which moves every dependency to its latest "
+        "release, and the project's own libraries to their latest Published version; the index credentials are the "
+        "ones the repository's install task uses. "
         "Widen a constraint in pyproject.toml only when it excludes the proved version. Replace a path, git or "
         "editable source of a named package with the repository's package index. Never use a version that is not "
         "published",

@@ -46,7 +46,7 @@
           "slug": {
             "type": "string",
             "minLength": 1,
-            "description": "The slug of the Story that builds these items, when it is not the repository's own. Only the elaboration-correction flow states it, for a Story it adds to a repository; that span is the Story's own file, and is not the Epic's span."
+            "description": "The slug of the Story that builds these items, when it is not the repository's own."
           }
         }
       }

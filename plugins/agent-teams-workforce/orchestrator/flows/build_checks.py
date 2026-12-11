@@ -15,7 +15,7 @@ group texts and cfn-lint errors AWS refuses only at deploy): the environment's n
 profile the CDK CLI resolves the app's account and region from. Any change can alter what an app
 synthesizes, and a defect already on the integration branch that the Task did not write fails the
 deploy all the same, so a failing synth or template check is the Task's own work: the build routes it
-to the CDK implementer, never to a correction record. At the final suite only, the coverage gate
+to the CDK implementer. At the final suite only, the coverage gate
 (``build_coverage``: ``task coverage`` and its report, at least 80% of the whole repository) runs last
 when the repository declares a ``coverage`` task; coverage below it goes to the unit test writer. A
 repository that declares none yet is not measured: the checks record that as a note and pass.

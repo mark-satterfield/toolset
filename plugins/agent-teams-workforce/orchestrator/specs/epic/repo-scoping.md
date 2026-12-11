@@ -117,12 +117,8 @@ The order is fixed, and only the stacks of what the Stories build are reached:
    `polyrepo create` left unfinished included, whatever records of it exist: its stacks must have
    one app.
 5. `_create_missing` makes the creation attempt of each missing repository
-   (`repository_creation.attempt_for`). The repository has one correction record, of the kind
-   `repository`: its key is the repository, and its relevant inputs are its name and the app and
-   repository of each stack that names it. `create` makes a whole attempt under the repository's
+   (`repository_creation.attempt_for`). `create` makes a whole attempt under the repository's
    creation lock (a file beside the matrix's lock, named for the repository):
-   - It runs only when the record allows an attempt: the record is new, its inputs changed, or a
-     supervisor start released it. An attempt that was interrupted goes on.
    - It reads the inventory for that name again. A repository that now exists by the same rule
      (another Epic created it meanwhile) is used.
    - Any other is created, since `polyrepo create` completes a repository an earlier run made in
@@ -137,23 +133,20 @@ The order is fixed, and only the stacks of what the Stories build are reached:
      next `polyrepo create` of the name replaces. A failed GitHub creation or push after the first
      commit leaves the scaffold commit, and the next `polyrepo create` of the name continues from
      the push and the manifest entry. A failed step after the push to GitHub (formatting, matrix,
-     beads, GitNexus) that leaves the creation finished is kept in the creation record as a
-     problem; one that leaves it unfinished (a product repository's branches wait for the matrix,
+     beads, GitNexus) that leaves the creation finished is a problem the creation reports; one that
+     leaves it unfinished (a product repository's branches wait for the matrix,
      beads and GitNexus steps) is a failed creation, and the next one finishes it.
-   - A failed creation finishes the attempt as failed, is recorded as a `correction-failed`
-     finding and in the creation record, and fails no step. The span goes on with the folder the
+   - A failed creation is recorded as a `repository-creation-failed` finding and fails no step. The span goes on with the folder the
      creation left, so every other repository, and this one's specifications, Story and Tasks,
      continue. A setup, transient or pipeline failure finishes no attempt and fails the step.
    - The step fails as an item failure at stage `repo-creation` only when a missing repository
      has no folder, after every other one was attempted.
 
-   Two other steps of the elaboration lane make the same attempt: `spec_authoring.context`, when
-   the repository of its container is unfinished, and `correction.resolve`, for the record itself.
-   The second does not touch the Epic or its journal. The build lane never creates a repository.
-   While the repository's creation stopped part way (`create_unfinished`), or it is neither cloned
-   nor on GitHub, `build:workspace` adds the Task to the record and holds it, with no worktree and
-   no failure, until the record is done (`build_correction_wait.hold_for_repository`). A missing
-   manifest entry alone holds no Task.
+   Two other steps make the same attempt: `spec_authoring.context`, when the repository of its
+   container is unfinished, and `build:workspace`, when the repository of the Task's Story is
+   unfinished (`build_held.hold_for_repository`). While that attempt still fails, the Task is held,
+   stopped until its inputs change, with no worktree and no failure. A missing manifest entry alone
+   holds no Task.
    `span-elements.json` is replaced only after the creation attempts, so a step that fails there
    leaves the items the next run compares with as they were.
 6. When the created repository's name differs from the one recorded, the step records it on each

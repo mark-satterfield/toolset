@@ -8,15 +8,14 @@ dependency added to a started Task takes effect. A step planned only to put the 
 back leaves the rest of the tree alone, so a review of it stands.
 
 Nothing is brought in, and the Task waits for the open Tasks (``build_waits``), while it has an
-open blocker, while a producer's work shares a commit with an open Task's work, or while the work
-it needs is an open Task's and no dependency says so.
+open blocker, or while a producer's work shares a commit with an open Task's work.
 
 A conflict no rule settles stops in place: the step records it and hands it to one
 ``code-refactoring-specialist`` session. ``build:integrate-finish`` checks the result, concludes
 the operation and continues with what is left. A resolution that holds unfinished work is
 corrected once. When it still does, or the specialist names the unfinished Task the change cannot
-work without, the missing dependency is recorded for the elaboration lane (``corrections``), the
-attempt is kept under a ref and leaves the tree, and the Task waits for that Task. A conflict left
+work without, a finding names that Task, the attempt is kept under a ref and leaves the tree, and
+the Task waits for that Task. A conflict left
 unresolved for any other reason holds the Task until its worktree changes, with everything kept.
 """
 
@@ -31,7 +30,7 @@ import beadgraph
 from step_journal_contract import BeadId
 from typeguard import check_type
 
-from orchestrator.core import corrections, step_journal
+from orchestrator.core import step_journal
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.io import JsonValue, json_object
 from orchestrator.core.journal_steps import Completion, StepGroup, StepRun, value_artifact
@@ -198,12 +197,10 @@ def _blocking(run: StepRun, graph: beadgraph.Graph) -> dict[str, str]:
     """Name the open Tasks this Task waits for before anything is brought in.
 
     Returns:
-        Each open Task it depends on, or needs by a recorded missing dependency, and why.
+        Each open Task it depends on, and why.
 
     """
-    runs: Path = run.journal_path.parent.parent
     reasons: dict[str, str] = dict.fromkeys(graph.beads[str(run.bead)].blockers, "it blocks this Task")
-    reasons.update(dict.fromkeys(corrections.needed(runs, str(run.bead)), "its work is needed, with no dependency yet"))
     return {
         task: reason
         for task, reason in reasons.items()
@@ -494,7 +491,7 @@ def conflict(run: StepRun, what: str, paths: list[str]) -> Completion:
 
 
 def _needs(run: StepRun, graph: beadgraph.Graph, source: str, reasons: Mapping[str, str]) -> NoReturn:
-    """Record the missing dependencies, keep the attempt under a ref, and wait for the unfinished Tasks.
+    """Record what the change needs as findings, keep the attempt under a ref, and wait for the unfinished Tasks.
 
     The pick is left: once those Tasks close, their work arrives with the producer's.
 
@@ -511,24 +508,9 @@ def _needs(run: StepRun, graph: beadgraph.Graph, source: str, reasons: Mapping[s
     ref: str = build_tree.set_aside(run.tools, tree, bead.id, f"picking {source} needs {', '.join(reasons)}")
     run.tools.git(tree, ["update-ref", "-d", build_integration.PICK_HEAD], stage=FINISH_STAGE)
     evidence: str = str(latest(run, WORK) or run.journal_path)
+    kept: tuple[str, ...] = (evidence, source, *([ref] if ref else []))
     for task, reason in reasons.items():
         detail: str = f"{bead.id} needs the work of {task} ({reason}), and no dependency says so"
-        need: corrections.Need = {
-            "output": reason,
-            "requiredStage": "built",
-            "matrixIds": [],
-            "repository": build_packages.repository_of(graph, bead),
-            "statement": detail,
-            "evidence": [evidence],
-        }
-        key: corrections.EdgeKey = {"consumer": bead.id, "producer": task}
-        row: corrections.Waiting = corrections.waiting(bead.id, bead.parent or "", evidence, blocking=True)
-        record: Path = corrections.record_problem(
-            run.journal_path.parent.parent,
-            corrections.edge(key, need),
-            row,
-        )
-        kept: tuple[str, ...] = (str(record), source, *([ref] if ref else []))
         record_for_run(run, bead.id, kind="prerequisite-carried", detail=detail, evidence=kept)
     build_waits.wait_for(run, graph, reasons)
 

@@ -14,12 +14,11 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
 #: SHA-256 of the schema and composites.json this module was generated from.
-SOURCE_SHA256: Final[str] = "dd81e45eb6168312c6e751bebeead145a33555658c9c998e4c863a7c2018a4c9"
+SOURCE_SHA256: Final[str] = "b95a7e510eaed73e4703d14043aa1b3ab2e2d50a4a50db584977cd4c111ee3c2"
 
 #: Every composite id, active then retired.
 type CompositeId = Literal[
     "prd-to-spec",
-    "elaboration-correction",
     "task-to-deploy",
     "story-deploy",
     "story-deploy-fix",
@@ -27,13 +26,13 @@ type CompositeId = Literal[
     "built-version",
     "probe",
     "repair",
+    "elaboration-correction",
     "incident",
     "dependency-assessment",
     "task-dependency-assessment",
     "wsjf-scoring",
 ]
 PRD_TO_SPEC: Final[CompositeId] = "prd-to-spec"
-ELABORATION_CORRECTION: Final[CompositeId] = "elaboration-correction"
 TASK_TO_DEPLOY: Final[CompositeId] = "task-to-deploy"
 STORY_DEPLOY: Final[CompositeId] = "story-deploy"
 STORY_DEPLOY_FIX: Final[CompositeId] = "story-deploy-fix"
@@ -41,6 +40,7 @@ DEPLOY_MECHANISM: Final[CompositeId] = "deploy-mechanism"
 BUILT_VERSION: Final[CompositeId] = "built-version"
 PROBE: Final[CompositeId] = "probe"
 REPAIR: Final[CompositeId] = "repair"
+ELABORATION_CORRECTION: Final[CompositeId] = "elaboration-correction"
 INCIDENT: Final[CompositeId] = "incident"
 DEPENDENCY_ASSESSMENT: Final[CompositeId] = "dependency-assessment"
 TASK_DEPENDENCY_ASSESSMENT: Final[CompositeId] = "task-dependency-assessment"
@@ -59,11 +59,6 @@ type PhaseId = Literal[
     "task-edges",
     "finish",
     "run-ledger",
-    "resolve",
-    "design",
-    "specification",
-    "tasks",
-    "apply",
     "workspace",
     "infra-intent",
     "baseline",
@@ -158,18 +153,6 @@ COMPOSITES: Final[Mapping[CompositeId, CompositeSpec]] = MappingProxyType({
         "sets": frozenset({"orchestrated", "elaboration"}),
         "openingKind": "epic",
     },
-    ELABORATION_CORRECTION: {
-        "runner": "orchestrator",
-        "phases": (
-            {"id": "resolve", "title": "Resolve"},
-            {"id": "design", "title": "Design"},
-            {"id": "specification", "title": "Specification"},
-            {"id": "tasks", "title": "Tasks"},
-            {"id": "apply", "title": "Apply"},
-        ),
-        "sets": frozenset({"orchestrated"}),
-        "openingKind": "epic",
-    },
     TASK_TO_DEPLOY: {
         "runner": "orchestrator",
         "phases": (
@@ -257,7 +240,6 @@ EVENT_PHASES: Final[Mapping[CompositeId, tuple[PhaseId, ...]]] = MappingProxyTyp
 #: The orchestrated set.
 ORCHESTRATED: Final[frozenset[CompositeId]] = frozenset({
     PRD_TO_SPEC,
-    ELABORATION_CORRECTION,
     TASK_TO_DEPLOY,
     STORY_DEPLOY_FIX,
     DEPLOY_MECHANISM,
@@ -284,6 +266,7 @@ ELABORATION_COMPOSITE: Final[CompositeId] = PRD_TO_SPEC
 #: Ids no longer dispatched, kept only to attribute historical cost and ledger rows.
 RETIRED: Final[frozenset[CompositeId]] = frozenset({
     REPAIR,
+    ELABORATION_CORRECTION,
     INCIDENT,
     DEPENDENCY_ASSESSMENT,
     TASK_DEPENDENCY_ASSESSMENT,
@@ -294,7 +277,6 @@ KNOWN: Final[frozenset[CompositeId]] = frozenset(COMPOSITES) | RETIRED
 #: Composite -> the kind of bead it opens a run budget for.
 OPENING_KIND: Final[Mapping[CompositeId, OpeningKind]] = MappingProxyType({
     PRD_TO_SPEC: "epic",
-    ELABORATION_CORRECTION: "epic",
     TASK_TO_DEPLOY: "task",
 })
 

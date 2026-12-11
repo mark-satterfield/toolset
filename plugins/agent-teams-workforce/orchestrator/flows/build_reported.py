@@ -16,7 +16,6 @@ from typing import TYPE_CHECKING, Final
 from typeguard import check_type
 
 from orchestrator.core.io import JsonValue, json_object
-from orchestrator.flows.build_corrections import CONTRACT, SPECIFICATION
 from orchestrator.flows.build_sessions import accepted_steps
 from orchestrator.flows.build_state import artifact_document, new_step
 
@@ -25,6 +24,10 @@ if TYPE_CHECKING:
 
     from orchestrator.core.journal_steps import NewStep, StepRun
 
+CONTRACT: Final = "contract"
+"""The owner of a review finding whose cause is the Task's contract (its specification)."""
+SPECIFICATION: Final = "specification"
+"""The member of a review finding that names exact wrong specification text."""
 PLAN_CODE: Final = "build:plan-code"
 REFACTOR: Final = "build:refactor"
 RECHECK: Final = "build:implementation-recheck"

@@ -6,7 +6,7 @@ tracker records (``beads``) of the Task, its blockers and the Tasks its inputs n
 ``{"states": [...]}``, one state for each hold, in order. ``error`` says why a hold could not be
 read, and that hold's other two values are null.
 
-``inputs`` is ``corrections.held_state``, which the plugin also puts in the handback. ``work`` is
+``inputs`` is ``held_inputs.held_state``, which the plugin also puts in the handback. ``work`` is
 what the Task itself has in the Story's worktree (:func:`work`). Another Task of the Story can use
 that worktree while this one is held, and nothing it does there is this Task's work. Nothing here
 takes the worktree's lock, so a dispatch never finds the worktree in use because of a read.
@@ -31,7 +31,7 @@ if __package__ in {None, ""}:
 import beadgraph
 from typeguard import CollectionCheckStrategy, TypeCheckError, check_type
 
-from orchestrator.core import corrections
+from orchestrator.core import held_inputs
 from orchestrator.core.handback_contract import CONTENTION_CAUSE, HoldInputs
 from orchestrator.core.io import JsonValue
 from orchestrator.core.models import StepError
@@ -181,13 +181,7 @@ def state(tools: Tools, held: Held) -> State:
         beads: dict[str, beadgraph.Bead] = {str(record["id"]): beadgraph.bead_of(record) for record in held["beads"]}
         graph: beadgraph.Graph = beadgraph.Graph(beads=beads, source="the driver", records=held["beads"])
         return {
-            "inputs": corrections.held_state(
-                graph,
-                inputs["task"],
-                inputs["tasks"],
-                inputs["files"],
-                inputs["records"],
-            ),
+            "inputs": held_inputs.held_state(graph, inputs["task"], inputs["tasks"], inputs["files"]),
             "work": work(tools, held, graph),
             "error": "",
         }

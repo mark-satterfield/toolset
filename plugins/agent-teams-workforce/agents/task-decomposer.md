@@ -135,38 +135,6 @@ Python derives the Task's matrix ids from what it cites (its stack, the entries 
 shared capabilities the matrix guesses that work relies on) and writes them into the Task's text and its
 `matrix_elements` key, so state no matrix id yourself. Nothing is written in the matrix for a
 Task.
-When the brief asks for the missing Tasks of a correction, that is the whole assignment, and it
-has neither a TRD nor a spec pack. Read the problem, the missing work, the Story's files, its saved
-Tasks and any correction text: that text is approved and is not in the Story's documents yet. Write
-only new Tasks, in the shape of pipeline-contracts' `correction-tasks.schema.json` and no other
-fields, for exactly the output the problem needs. Saved Tasks, edges and scores stay exactly as
-they are, so repeat none. Give no new Task a key that the missing work's `takenKeys` lists: a Task
-not yet among the saved ones can hold it. Each new Task builds one of the missing work's `entries` (any item of the
-Story when it names none), cited by item id, unless it only releases the package. `release` says what
-is released: for `none`, set `releasesPackage` on no Task; for `add`, add one last Task that releases
-`package` and sets it; for `only`, the finished `code` needs nothing but its release, so write that
-one release Task and no other work. A release Task's description names the Tasks whose code it
-releases. Python adds the edges that order releases.
-When the brief names `dependency loops`, a dependency a correction record needs would close a
-cycle: the consumer needs an output its producer builds, and the producer already waits, directly
-or through other Tasks, for the consumer. Each Task needs something the other provides, so their
-split of work is wrong; that is the whole assignment. Read the problem, the loops file (each loop,
-the open Tasks you may change under `tasks`, and the places file of their description and
-acceptance-criteria texts), the loop map (what each dependency on the loop consumes), each Task
-(`bd show <id>`) and the code they name. Split the work again so that every Task needs only what
-is built before it: move the consumer's work that needs the output to a Task built after the
-producer (the producer itself, or another open Task of the Stories that comes after it), or move
-the provided piece to the consumer or to a Task built before it. Move the smallest piece that
-opens the loop and keep each Task one coherent change. Write pipeline-contracts'
-`correction-resplit.schema.json` and no other fields: the exact edits of the Tasks' places
-(`changes`, the same rules as a correction text: each `oldText` found once in its original), each
-piece of work `moved` with the Tasks it leaves and joins, the dependencies on the loop the move
-makes unneeded (`removedEdges`) and the dependencies the moved work needs (`addedEdges`). A Task
-whose build has started takes no work, unless it waits for the record. Python checks that every
-loop opens and that no dependency it writes closes a cycle, then writes the texts and the
-dependencies; the consumer still waits for the producer unless the work moved. Work moved out of
-the consumer opens the loop only when the Task it joins is the producer or waits for it, so name
-that dependency in `addedEdges` when it is not already standing.
 Write the result at the brief's output path. Its shape is artifact-handoff's `tasks.schema.json`:
 write exactly the shape that schema defines, and no other fields. Each field means what the `tasks` section of artifact-handoff's
 Epic contracts says it means: the local key series (T1...), the surface set and what an empty

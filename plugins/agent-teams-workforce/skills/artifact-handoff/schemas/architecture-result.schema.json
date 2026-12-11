@@ -113,8 +113,8 @@
         "stateValues": {"description": "One sentence for each element value whose `elementValues` entry is filled (it applies and names a value and a home document and heading) while that heading does not exist or does not state the value word for word. The check hands these to one architecture-maintainer step, as facts to state at those homes, not to the solutions architect; absent when there is none.", "type": "array", "items": {"type": "string"}},
         "unansweredCriteria": {"description": "The ids of the architecture and technical-requirement criteria the result gives no answer for.", "type": "array", "items": {"type": "string"}},
         "corrections": {"description": "How many corrections of mechanical defects came before this check.", "type": "integer", "minimum": 0},
-        "recorded": {"description": "The problems of the matrix file left when the corrections were spent, each recorded as an `architecture` correction record for this Epic, which the elaboration lane's solutions architect corrects in one matrix change file; the step continues without them. Any other problem left then stops the step.", "type": "array", "items": {"type": "string"}},
-        "otherEpics": {"description": "The matrix problems that name no entry this Epic adds, changes or owns, each recorded once as an `architecture` correction record for the Epic that owns it (a matrix-problem finding when it names no entry); they are never this Epic's problems.", "type": "array", "items": {"type": "string"}}
+        "recorded": {"description": "The problems of the matrix file left when the corrections were spent, each recorded as a `matrix-problem` finding for this Epic; the step continues without them. Any other problem left then stops the step.", "type": "array", "items": {"type": "string"}},
+        "otherEpics": {"description": "The matrix problems that name no entry this Epic adds, changes or owns, each recorded as a `matrix-problem` finding for the Epic that owns it; they are never this Epic's problems.", "type": "array", "items": {"type": "string"}}
       }
     },
     "ArchitectureState": {

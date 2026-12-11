@@ -6,9 +6,9 @@
   "properties": {
     "cause": {"type": "string"},
     "resolution": {
-      "description": "How the failure is resolved. changed: the files in changedFiles fix it. rerun: the failure does not come back, as the command in rerunEvidence shows, so the deploy runs again with no change. design: the approved specification or design requires what AWS refuses, so the text in specCorrection must change. outside: the cause lies outside this repository, and owner must act.",
+      "description": "How the failure is resolved. changed: the files in changedFiles fix it. rerun: the failure does not come back, as the command in rerunEvidence shows, so the deploy runs again with no change. outside: the cause lies outside this repository, and owner must act.",
       "type": "string",
-      "enum": ["changed", "rerun", "design", "outside"]
+      "enum": ["changed", "rerun", "outside"]
     },
     "changedFiles": {"type": "array", "items": {"type": "string"}},
     "rerunEvidence": {
@@ -19,18 +19,6 @@
       "properties": {
         "command": {"type": "string", "minLength": 1},
         "exitCode": {"type": "integer"}
-      }
-    },
-    "specCorrection": {
-      "description": "For resolution design: the absolute path of the specification or design document, its exact current text, the text that would let a deployable stack meet it, and why AWS refuses what the current text requires.",
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["file", "currentText", "proposedText", "reason"],
-      "properties": {
-        "file": {"type": "string", "minLength": 1},
-        "currentText": {"type": "string", "minLength": 1},
-        "proposedText": {"type": "string", "minLength": 1},
-        "reason": {"type": "string", "minLength": 1}
       }
     },
     "owner": {
@@ -58,7 +46,6 @@
   },
   "allOf": [
     {"if": {"properties": {"resolution": {"const": "rerun"}}}, "then": {"required": ["rerunEvidence"]}},
-    {"if": {"properties": {"resolution": {"const": "design"}}}, "then": {"required": ["specCorrection"]}},
     {"if": {"properties": {"resolution": {"const": "outside"}}}, "then": {"required": ["owner"]}}
   ]
 }

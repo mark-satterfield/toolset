@@ -9,7 +9,7 @@ from typeguard import check_type
 from orchestrator.core.io import JsonValue, json_object
 from orchestrator.core.journal_registry import Registry
 from orchestrator.core.journal_steps import Completion, NewStep, StepGroup, StepRun, value_artifact
-from orchestrator.flows import build_carried, build_corrections, build_policy, build_reuse
+from orchestrator.flows import build_carried, build_policy, build_reuse
 from orchestrator.flows.build_sessions import OutputContract, reasoned
 from orchestrator.flows.build_state import CONTRACTS, build_rounds
 from orchestrator.flows.build_state import (
@@ -135,7 +135,6 @@ def audit_reviewed(run: StepRun) -> Completion:
         return Completion()
     review: dict[str, JsonValue] = _document(run, name)
     required: list[JsonValue] = build_carried.required(check_type(review["findings"], list[JsonValue]))
-    build_corrections.record_findings(run, name, required)
     work: list[JsonValue] = build_carried.owned_here(required)
     reason: str = "its correction belongs to the contract or the tooling, or its correction allowance is spent"
     carried: tuple[ValueArtifact, ...] = (build_carried.carry(run, name, required, reason),) if required else ()

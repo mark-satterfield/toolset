@@ -4,10 +4,8 @@ The command reads every file a run reads back and this plugin has a validator fo
 journal (``step-journals/*.step-journal.json``) against the schema, the four rules a journal alone
 states and the rules that need the current plugin's code (``step_journal.code_problems``); each
 change log a workflow run saved beside the journals (``step-journals/changes/*.jsonl``), which must
-belong to a journal that exists and hold JSON strings; each correction's step journal
-(``correction-journals/<record id>/*.step-journal.json``), in the same way but with the correction
-steps; each correction record (``corrections/*.json``), as ``corrections.load`` reads it; and each
-Epic run record (``artifacts/<bead>/run.json``) against ``RunManifest``. Files in an older format are read through
+belong to a journal that exists and hold JSON strings; and each Epic run record
+(``artifacts/<bead>/run.json``) against ``RunManifest``. Files in an older format are read through
 their migration tables, as a run reads them. The history records (``archive/`` and
 ``constitutional-precedents.jsonl``) are not read.
 
@@ -27,12 +25,10 @@ from typing import TYPE_CHECKING, Final, TypedDict
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from orchestrator.core import corrections, pipeline_steps, step_journal
-from orchestrator.core.correction_owner import JOURNALS_FOLDER
+from orchestrator.core import pipeline_steps, step_journal
 from orchestrator.core.journal_registry import REGISTRY, Registry
 from orchestrator.core.manifest import RUN_MANIFEST_FILE, read_manifest
 from orchestrator.flows import prd_to_spec  # ruff: ignore[unused-import] - Importing the elaboration flows fills REGISTRY.
-from orchestrator.flows.elaboration_correction import step_registry
 
 # isort: split
 # step_journal puts the pipeline-contracts scripts directory on sys.path; the contract import follows it.
@@ -72,8 +68,6 @@ class Checked(TypedDict):
 
     stepJournals: int
     changeLogs: int
-    correctionJournals: int
-    correctionRecords: int
     runRecords: int
 
 
@@ -161,7 +155,7 @@ class LaneCode:
             return None
         return kind.params
 
-    def plans_child_containers(self, container: str) -> bool:  # ruff: ignore[no-self-use, unused-method-argument] - StepCode method.
+    def plans_child_containers(self, container: str) -> bool:  # ruff: ignore[unused-self, unused-method-parameter] - StepCode method.
         """Tell whether a container's child containers are each planned by a step's result.
 
         Returns:
@@ -280,17 +274,12 @@ def preflight(runs: Path) -> PreflightReport:
         raise ValueError(message)
     journals_directory: Path = step_journal.journals_directory(runs)
     codes: dict[Pipeline, step_journal.StepCode] = _codes()
-    correction_code: dict[Pipeline, step_journal.StepCode] = {PIPELINE_ELABORATION: ElaborationCode(step_registry())}
-    corrected: list[Path] = sorted((runs / JOURNALS_FOLDER).glob(f"*/{JOURNAL_GLOB}"))
-    loaded: corrections.Loaded = corrections.load(runs)
     journals: list[Path] = sorted(journals_directory.glob(JOURNAL_GLOB))
     change_logs: list[Path] = sorted((journals_directory / step_journal.CHANGES_DIRECTORY).glob(CHANGE_LOG_GLOB))
     records: list[Path] = sorted((runs / ARTIFACTS_DIRECTORY).glob(f"*/{RUN_MANIFEST_FILE}"))
     defects: list[Defect] = [
         *_defects_of(journals, lambda path: _journal_defects(path, codes)),
         *_defects_of(change_logs, lambda path: _change_log_defects(path, journals_directory)),
-        *_defects_of(corrected, lambda path: _journal_defects(path, correction_code)),
-        *(Defect(file=str(path), defect=found) for path, found in loaded.unreadable.items()),
         *_defects_of(records, _run_record_defects),
     ]
     return {
@@ -299,8 +288,6 @@ def preflight(runs: Path) -> PreflightReport:
         "checked": {
             "stepJournals": len(journals),
             "changeLogs": len(change_logs),
-            "correctionJournals": len(corrected),
-            "correctionRecords": len(loaded.records) + len(loaded.unreadable),
             "runRecords": len(records),
         },
         "defects": defects,

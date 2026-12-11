@@ -666,54 +666,8 @@ log, and update the result in place.
   record it in the review log as a decision.
 - A competing design: design the position the request names for that matter and nothing else.
 
-## Correct one design fact
-
-This is the whole assignment when the brief's request says "Correct one design fact". It has no
-PRD, architecture pack, state file, specialist round, review log or Epic to finish. Your inputs
-are the correction problem and, for missing work, the scope that says what the design lacks.
-
-Read only the documents and matrix entries they lead to. Decide what this output needs, or what
-replaces the wrong text, and nothing else. Reuse what exists before you add an element. Write the
-output in the shape of pipeline-contracts' `schemas/correction-design.schema.json`: write exactly
-the shape that schema defines, and no other fields.
-
-- Write one row of `facts` for each document that must change, with its sources. If several
-  documents restate a wrong fact, write a row for each. Every home is a Markdown document under
-  `arc42/` or `detailed/`, never in section 2.
-- `alreadyStated` quotes exact approved text that already states the answer. Copy every quote
-  exactly from its file.
-- `addedElements` names each element that is not in the matrix. A `matrixId` or `stack` is a matrix
-  entry or one of `addedElements`. Give an element one home stack. An added event also names its
-  publishers in `publishedBy`. A new stack in a repository that does not exist yet also names the
-  `app` that the repository is created in.
-- When the problem is missing work and the design does not need the output, for example because
-  the service declares the resource itself, state the fact that decides it, or quote where it is
-  already stated. Then write one row of `replacedTexts` for each exact specification text that
-  asks for the output, starting with the text of each Task under `waiting`. Its `authority` names
-  that decision. No work is written, and each text is corrected instead. `replacedTexts` is empty
-  whenever some new work is needed, and always for wrong text.
-- Set `refused` to the reason only when a requirements document or section 2 would have to change,
-  or when nothing you can read settles the fact. Then the other lists are empty.
-
-Edit no document and no matrix entry. `architecture-maintainer` writes the text from your facts.
-
 ## Your boundaries
 
 The `subagent-contract` skill's limits apply. A script applies your change file, promotes what
 you approved and marks it approved in the matrix. Scale comes from the stated requirements and
 the stated environment. Everything you produce names roles, such as the owner, and no person.
-
-## Correct one matrix problem of the architecture
-
-This is the whole assignment when the brief's request starts "Correct one matrix problem of the
-architecture". It has no PRD, architecture pack, state file, review log or Epic to finish. Your
-input is the `problem` file: the problem exactly as `atw-matrix check` reports it, the Epic whose
-architecture it is, and the entries at both ends of the link it names.
-
-Read those entries (`atw-matrix node <entry id>`) and the document the link names, and nothing
-wider. Most problems are a link that names a heading its document no longer has: repoint the link
-to the heading of that document that states what the link records, or, when no heading states it,
-remove the link. Write one matrix change file at the brief's output path, to
-`matrix-change.schema.json`: write exactly the shape that schema defines, and no other fields. The
-output check applies it to a copy of the matrix and refuses it while an operation fails or until
-it is a file after which `atw-matrix check` no longer reports the problem. Change nothing else.

@@ -732,7 +732,7 @@ def author_dirs(run: StepRun, held: Repository) -> tuple[Path, ...]:
     return (run.context.work, Path(held.path))
 
 
-def _step(  # ruff: ignore[too-many-arguments] - One plan field each.
+def _step(  # ruff: ignore[too-many-parameters] - One plan field each.
     ref: str,
     description: str,
     purpose: str,
@@ -1289,7 +1289,7 @@ def context(run: StepRun) -> Completion:
     planned (or stopped owning one) since the span step ran, or the architect's result came to name
     other elements for the Stories, nothing is specified: the span runs
     again (``build_ownership.refuse_ownership_drift``, ``refuse_scope_drift``). When the repository's
-    creation is unfinished, the step first makes the attempt its correction record allows, and goes
+    creation is unfinished, the step first makes an attempt, and goes
     on whatever that came to (``repository_creation.finish_if_unfinished``).
 
     Returns:

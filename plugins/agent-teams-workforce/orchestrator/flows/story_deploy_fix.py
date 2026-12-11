@@ -1,4 +1,4 @@
-"""Diagnose deployment failures, then measure and commit the resulting Story changes, or record who must act.
+"""Diagnose deployment failures, then measure and commit the resulting Story changes, or name who must act.
 
 A failed ``integrate`` step leaves a merge or pick in progress in the Story's worktree: the fixer
 resolves it in place, and the commit step concludes it with the fix.
@@ -6,11 +6,11 @@ resolves it in place, and the commit step concludes it with the fix.
 The fixer names how the failure is resolved (``resolution``). ``changed``: its files fix it; they are
 measured, the test command it names must pass, and they are committed. ``rerun``: the failure no
 longer occurs with no change; the command it ran to show that runs again here and must exit 0, and the
-driver deploys again with no agent. ``design``: the approved specification requires what AWS refuses;
-its text is recorded as a ``wrong-spec`` correction (``deploy_corrections``) and the Story waits for
-it. ``outside``: another repository must change, recorded as a ``missing-work`` correction for that
-repository that the Story waits for; or AWS dev itself holds what blocks the deploy (owner
-``aws-dev``), which the driver's recovery does not clear, and the Story stops with a finding naming it.
+driver deploys again with no agent. Where the approved specification requires what AWS refuses, the
+fixer changes the code to what AWS accepts (``changed``) and states the departure; the Story's deploy
+records what was built in the architecture. ``outside``: the cause lies outside the repository; the
+fixer names its owner (another repository, ``pipeline`` for the pipeline's own check, or ``aws-dev``
+for what AWS dev itself holds), and the driver holds or stops the Story with a finding naming it.
 
 A fix that fails its measurement or its commit is handed back to the fixer once within the same
 dispatch, with the failure as its feedback (:func:`_attempt_again`). A commit the repository's hooks
@@ -23,23 +23,20 @@ and the driver stops the Story with a finding until its inputs change.
 from __future__ import annotations
 
 import json
-import re
 from itertools import starmap
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
-import beadgraph
 from step_journal_contract import STATUS_FAILED, StepId
 from typeguard import check_type
 
-from orchestrator.core import corrections, step_journal
+from orchestrator.core import step_journal
 from orchestrator.core.handback_contract import OTHER_CAUSE
-from orchestrator.core.io import json_object, safe_key, write_json
+from orchestrator.core.io import json_object, safe_key
 from orchestrator.core.journal_registry import Registry
 from orchestrator.core.journal_steps import Completion, StepRun, value_artifact
 from orchestrator.core.models import RunContext, StepError
-from orchestrator.core.tool_locks import control_repo
-from orchestrator.flows import build_findings, build_hooks, build_integration, deploy_corrections, deploy_integration
+from orchestrator.flows import build_findings, build_hooks, build_integration, deploy_integration
 from orchestrator.flows.build_sessions import OutputContract, attach, latest, reasoned
 from orchestrator.flows.build_suite import SuiteResult, run_suite
 from orchestrator.flows.build_workspace import (
@@ -73,14 +70,11 @@ DEPLOYED_TESTS: Final = "deployed-tests"
 """The failed step whose deployment validation tests (``task test:deployment``) failed after a deploy succeeded."""
 CHANGED: Final = "changed"
 RERUN: Final = "rerun"
-DESIGN: Final = "design"
 OUTSIDE: Final = "outside"
 AWS_DEV: Final = "aws-dev"
 """The owner of a cause that AWS dev itself holds, which no repository's code removes."""
 PIPELINE: Final = "pipeline"
 """The owner of a check the pipeline provides that rejects what AWS accepts."""
-UNRECORDED_OWNERS: Final = frozenset({AWS_DEV, PIPELINE})
-"""Owners the driver holds or stops the Story for itself, with no correction record."""
 TEST_TAIL: Final = 40
 """How many of the last lines of a failed command's output a failure carries."""
 RESOLVE: Final = (
@@ -110,9 +104,9 @@ ADDRESS: Final = (
 RESOLUTIONS: Final = (
     "Report resolution. changed: the files you changed fix it, and your testCommand passes. rerun: the failure "
     "no longer occurs with no change; give rerunEvidence, the one command you ran from the tree root that shows "
-    "it and its exit status, which the host runs again and requires to exit 0. design: the approved specification "
-    "or design requires what AWS refuses; change no file and give specCorrection (the document's absolute path, "
-    "its exact current text, the text that would let a deployable stack meet it, and why). outside: the cause "
+    "it and its exit status, which the host runs again and requires to exit 0. Where the approved specification or "
+    "design requires what AWS refuses, change the code to what AWS accepts and state the departure in notes. "
+    "outside: the cause "
     "lies outside this repository; change no file and give owner, the repository whose code must change, or "
     "aws-dev when the account itself holds what blocks the deploy and no repository's code removes it. "
 )
@@ -209,7 +203,7 @@ def _resolution(run: StepRun) -> str:
     """Read how the fixer resolved the failure.
 
     Returns:
-        ``changed``, ``rerun``, ``design`` or ``outside``.
+        ``changed``, ``rerun`` or ``outside``.
 
     """
     return check_type(latest(run, "resolution") or CHANGED, str)
@@ -224,11 +218,11 @@ def _cause(run: StepRun) -> JsonValue:
 
 
 def _verify(run: StepRun) -> Completion:
-    """Act on the fixer's resolution: measure and test its change, rerun its command, or record who must act.
+    """Act on the fixer's resolution: measure and test its change, rerun its command, or name who must act.
 
     Returns:
         The resolution, the cause, and what the resolution produced: the changed paths, test command and
-        test verdict; the rerun command; or the correction record and the owner. A resolution whose
+        test verdict; the rerun command; or the owner. A resolution whose
         evidence does not hold raises the ``StepError`` of the function that checks it.
 
     """
@@ -237,8 +231,8 @@ def _verify(run: StepRun) -> Completion:
     shared: tuple[JsonValue, ...] = (resolution, _cause(run))
     if resolution == RERUN:
         return _rerun(run, tree, shared)
-    if resolution in {DESIGN, OUTSIDE}:
-        return _elsewhere(run, resolution, shared)
+    if resolution == OUTSIDE:
+        return _resolved(shared, ("fixOwner", check_type(latest(run, "owner") or "", str)))
     return _changed(run, tree, shared)
 
 
@@ -270,83 +264,6 @@ def _rerun(run: StepRun, tree: Path, shared: tuple[JsonValue, ...]) -> Completio
         stated: str = f"the rerun command `{command}` exited {result.exit_code}, so the failure still occurs"
         raise StepError(VERIFY, OTHER_CAUSE, (stated, str(result.evidence), _tail(result)))
     return _resolved(shared, ("fixRerun", {"command": command, "exitCode": result.exit_code}))
-
-
-def _failure_file(run: StepRun) -> Path:
-    """Write the failure the fixer worked from, as the evidence of a correction record.
-
-    Returns:
-        The file.
-
-    """
-    path: Path = run.context.work / FIX_FOLDER / f"{safe_key(str(run.step['id']))}-failure.json"
-    write_json(path, run.context.args["failure"])
-    return path
-
-
-def _elsewhere(run: StepRun, resolution: str, shared: tuple[JsonValue, ...]) -> Completion:
-    """Record what the fixer found must change outside the Story's code, for the Story to wait on.
-
-    Returns:
-        The resolution, the owner and the correction record; no record for owner ``aws-dev`` or ``pipeline``.
-
-    Raises:
-        StepError: The record cannot be written; the fixer gets the reason as feedback.
-
-    """
-    story: str = str(run.bead)
-    failure: Path = _failure_file(run)
-    owner: str = check_type(latest(run, "owner") or "", str) if resolution == OUTSIDE else ""
-    if owner in UNRECORDED_OWNERS:
-        return _resolved(shared, ("fixOwner", owner))
-    graph: beadgraph.Graph = run.tools.portfolio_read(VERIFY, beadgraph.load, control_repo())
-    try:
-        problem: corrections.Problem = (
-            _design_problem(run, failure) if resolution == DESIGN else _outside_problem(run, owner, failure)
-        )
-        record: Path = deploy_corrections.record(graph, story, problem, str(failure))
-    except deploy_corrections.DeployCorrectionError as error:
-        raise StepError(VERIFY, OTHER_CAUSE, (f"the {resolution} resolution cannot be recorded", str(error))) from error
-    return _resolved(shared, ("fixOwner", owner), ("fixCorrection", str(record)))
-
-
-def _design_problem(run: StepRun, failure: Path) -> corrections.Problem:
-    """State the specification text the fixer found no deployable stack can meet.
-
-    Returns:
-        The ``wrong-spec`` problem, whose authority is the failure and the fixer's reason.
-
-    """
-    correction: dict[str, JsonValue] = json_object(latest(run, "specCorrection"))
-    reason: str = check_type(correction["reason"], str)
-    heading: str = f"# The deploy of Story {run.bead} fails in AWS dev"
-    authority: Path = failure.with_name(f"{failure.stem}-authority.md")
-    authority.write_text(f"{heading}\n\n{_cause(run)}\n\n{reason}\n", encoding="utf-8")
-    entry: dict[str, JsonValue] = {
-        "file": correction["file"],
-        "wrongText": correction["currentText"],
-        "reason": f"{reason} Proposed text: {correction['proposedText']}",
-        "authority": {"path": str(authority), "heading": heading, "text": reason},
-    }
-    return deploy_corrections.wrong(entry, [str(failure), str(authority)])
-
-
-def _outside_problem(run: StepRun, owner: str, failure: Path) -> corrections.Problem:
-    """State the work another repository must do before the Story's deploy can succeed.
-
-    Returns:
-        The ``missing-work`` problem of that repository, one per repository and Story.
-
-    """
-    story: str = str(run.bead)
-    tree: str = Path(check_type(run.context.args["repoPath"], str)).name
-    statement: str = (
-        f"The deploy of Story {story} ({tree}) to AWS dev fails, and its deploy fixer found the cause in {owner}: "
-        f"{_cause(run)}. The work is the change in {owner} that removes it; the Story deploys again once it is done"
-    )
-    output: str = f"the change in {owner} that lets Story {story} deploy"
-    key: str = "-".join(re.findall(r"[a-z0-9]+", f"story-deploy-{story}".lower()))
-    return deploy_corrections.missing(owner, key, output, statement, [str(failure)])
 
 
 def _changed(run: StepRun, tree: Path, shared: tuple[JsonValue, ...]) -> Completion:
@@ -572,7 +489,7 @@ def run(context: RunContext) -> dict[str, JsonValue]:
     """Run the existing deploy-fix child plan through the Python journal runner.
 
     Returns:
-        The driver's fix result, preserving its resolution, cause, changes, tests, commit and correction fields.
+        The driver's fix result, preserving its resolution, cause, changes, tests, commit and owner fields.
 
     """
     args = arguments(context, "StoryDeployFixArgs")
@@ -587,7 +504,7 @@ def run(context: RunContext) -> dict[str, JsonValue]:
     lock.release()
     results = recorded(
         runner,
-        ("fixResolution", "fixCause", "fixChangedFiles", "fixTestsPassed", "fixCommit", "fixOwner", "fixCorrection"),
+        ("fixResolution", "fixCause", "fixChangedFiles", "fixTestsPassed", "fixCommit", "fixOwner"),
     )
     return handback(
         context,
@@ -599,5 +516,4 @@ def run(context: RunContext) -> dict[str, JsonValue]:
         testsPassed=results.get("fixTestsPassed", False),
         commit=results.get("fixCommit"),
         owner=results.get("fixOwner"),
-        correction=results.get("fixCorrection"),
     )

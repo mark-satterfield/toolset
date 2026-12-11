@@ -3,9 +3,8 @@
 A diagnosis identifies the failure by a fingerprint of what fails (the failing test ids, or the
 failing check's findings) and the Task's own inputs (:func:`problem_fingerprint`), recorded once per
 diagnosis as ``prerequisiteFingerprint``; an implementer's edit that leaves the same tests failing is
-the same failure. The suite
-runs again only after something the failing tests depend on changed (:func:`continuation`): the
-repository's declarations or specification text corrected, a prerequisite Task finished, or the
+the same failure. The suite runs again only after something the failing tests depend on changed
+(:func:`continuation`): the repository's declarations corrected, a prerequisite Task finished, or the
 environment observed ready. A diagnosis that leaves something this Task can change hands the
 failure, once, to the implementers with the diagnosis as feedback (:func:`hand_off`). The same
 failure on unchanged inputs is never diagnosed again.
@@ -25,7 +24,7 @@ import beadgraph
 from driver_surface_types import PROJECT_ROOT_ENV
 from typeguard import check_type
 
-from orchestrator.core import corrections, step_journal
+from orchestrator.core import held_inputs, step_journal
 from orchestrator.core.journal_steps import UNDER_CONTAINER, Completion, NewStep, StepGroup, StepRun, value_artifact
 from orchestrator.core.step_findings import record_for_run
 from orchestrator.core.tool_locks import control_repo
@@ -50,13 +49,10 @@ SUITE_REVIEWED: Final = "build:suite-reviewed"
 """The red-phase suite judgment a diagnosis can resume."""
 FINGERPRINT: Final = "prerequisiteFingerprint"
 """The inputs fingerprint each accepted diagnosis records, once, on its ``build:prerequisites-diagnosed`` step."""
-HELD: Final = "prerequisiteHeld"
-"""The inputs fingerprint of a report whose diagnosis says work is missing that could not be recorded."""
 HANDOFF: Final = "prerequisiteHandoff"
 """The inputs fingerprint whose failure was handed to the implementers because its diagnosis changed nothing."""
 ROUND_SCRIPTS: Final = (
     "build:prerequisite",
-    "build:correction-ready",
     "build:repository-setup",
 )
 """The script prefixes of the steps a prerequisite round plans; a new round goes beside them, not inside."""
@@ -99,12 +95,7 @@ def problem_fingerprint(
         control_repo(),
         with_description=True,
     )
-    inputs: str = corrections.task_inputs(
-        graph,
-        str(run.bead),
-        run.journal_path.parent.parent,
-        env_path(PROJECT_ROOT_ENV),
-    )
+    inputs: str = held_inputs.task_inputs(graph, str(run.bead), env_path(PROJECT_ROOT_ENV))
     failing: list[str] = [] if again == BASELINE else failure_ids(failed or latest_suite(run))[1]
     subject: tuple[str, JsonValue | list[str]] = (again, failing or tree["treeDigest"])
     if again in build_reported.REPORTS:

@@ -99,7 +99,7 @@
                 }
               }
             },
-            "description": "Only for a contract finding, when exact specification text is wrong and other exact text proves it. The elaboration lane corrects that text; the build goes on."
+            "description": "Only for a contract finding, when exact specification text is wrong and other exact text proves it. The finding is carried, and the implementers depart from that text; the build goes on."
           }
         }
       }

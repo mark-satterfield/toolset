@@ -1,10 +1,9 @@
-"""Finish the creation of a repository, in the elaboration lane only, once for each set of inputs.
+"""Finish the creation of a repository, under the lock of its creation, whichever step needs it.
 
-The repository has one correction record (kind ``repository``). Its attempt is made here, whether
-the span step, the first step of the repository's container or the record's own correction starts
-it. A failed creation fails no step: the record says why, and allows another attempt after its
-inputs change or the supervisor starts. The build lane reads whether a creation is unfinished
-(:func:`unfinished`) and never creates.
+The span step, the first step of the repository's container and a Task's workspace step make the
+attempt (:func:`create`). A failed creation fails no step: the step records a
+``repository-creation-failed`` finding that says why, and the next step that needs the repository
+makes the attempt again, which finishes what the earlier one left.
 """
 
 from __future__ import annotations
@@ -23,7 +22,6 @@ from matrixwrite import put
 from naming_command import NamingCommandError, check_repository
 from typeguard import CollectionCheckStrategy, check_type, typechecked
 
-from orchestrator.core import correction_owner, corrections
 from orchestrator.core.agent_context import SessionSetupError
 from orchestrator.core.handback import failure_for
 from orchestrator.core.handback_contract import OTHER_CAUSE
@@ -32,13 +30,11 @@ from orchestrator.core.models import StepError
 from orchestrator.core.step_findings import record_for_run
 from orchestrator.core.tool_locks import file_lock, seconds
 from orchestrator.core.tools import Tools, env_path
-from orchestrator.flows.correction_state import read_facts
 from orchestrator.flows.elaboration_support import REPO_SCOPING_PHASE
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
-    from orchestrator.core.corrections import Attempt, Correction, Facts
     from orchestrator.core.journal_steps import StepRun
 
 CREATION_STAGE: Final = "repo-creation"
@@ -76,11 +72,12 @@ class Made(NamedTuple):
 
 
 class Creation(NamedTuple):
-    """What a repository's record says after :func:`create`."""
+    """What an attempt to create a repository came to (:func:`create`)."""
 
-    record: Correction
     made: Made | None
-    """The repository when this call found or made it; None when the attempt failed or none was allowed."""
+    """The repository when this call found or made it; None when the attempt failed."""
+    error: str | None
+    """Why the attempt failed; None when it did not."""
 
 
 def objects(value: object) -> list[dict[str, JsonValue]]:
@@ -368,114 +365,71 @@ def _ensure(name: str, tools: Tools, entries: Sequence[Entry | None]) -> Made:
     return _create(name, tools, [stack.id for stack in stacks], min(apps))
 
 
-def record_unfinished(
-    matrix: Matrix,
-    journal: Path,
-    epic: str,
-    name: str,
-    row: corrections.Waiting | None = None,
-) -> Path | None:
-    """Record that a repository's creation is unfinished, in its one record.
-
-    Args:
-        matrix: The matrix, whose stacks name the repository.
-        journal: The step journal of the Epic or Task that needs it, which is the evidence.
-        epic: The Epic that needs it.
-        name: The repository.
-        row: The Task that waits for it; None when the elaboration needs it.
+def _stacks_of(matrix: Matrix, name: str) -> list[Entry]:
+    """Find the stacks that name a repository.
 
     Returns:
-        The record's file; None when no stack names the repository, so nothing can create it.
+        Each stack whose repository attribute is the name, whatever its case.
 
     """
-    stacks: list[Entry] = [
+    return [
         entry
         for entry in matrix.entries((KIND_STACK,))
         if str(entry.attributes.get(ATTR_REPOSITORY, "")).casefold() == name.casefold()
     ]
-    if not stacks:
-        return None
-    need: corrections.RepositoryNeed = {
-        "epic": epic,
-        "repository": min(str(stack.attributes[ATTR_REPOSITORY]) for stack in stacks),
-        "matrixIds": sorted(str(stack.id) for stack in stacks),
-        "statement": f"The creation of {name} is unfinished, so nothing can be built in it",
-        "evidence": [str(journal)],
-    }
-    return corrections.record_problem(journal.parents[1], corrections.unfinished_repository(need), row)
 
 
-def create(tools: Tools, path: Path, epic: str) -> Creation:
-    """Make the attempt a repository's record allows, under the lock of its creation.
+def create(tools: Tools, matrix: Matrix, name: str) -> Creation | None:
+    """Make one attempt to create a repository, under the lock of its creation.
 
     Every caller makes the whole attempt inside the lock, so no two run ``polyrepo create`` on
-    the same inputs. The inventory is read again there, so a repository another Epic created
-    meanwhile is used. A failure that clears with time, a stop and a setup failure finish no
-    attempt: they propagate, and the next call goes on with it.
+    the same repository at once. The inventory is read again there, so a repository another step
+    created meanwhile is used. A failure that clears with time, a stop and a setup failure
+    propagate, and the next call goes on with it.
 
     Args:
         tools: The step's tools.
-        path: The ``repository`` record's file.
-        epic: The Epic that runs it, which names the correction's journal when it has none.
+        matrix: The matrix, whose stacks name the repository.
+        name: The repository.
 
     Returns:
-        The record, ``done`` or ``failed``, and the repository when this call found or made it.
+        The repository, or why its creation failed; None when no stack names it, so nothing can create it.
 
     Raises:
         StepError: A failure that is not the creation's own.
 
     """
-    key: str = str(json_object(corrections.read(path)["key"])["repository"])
+    stacks: list[Entry] = _stacks_of(matrix, name)
+    if not stacks:
+        return None
+    key: str = min(str(stack.attributes[ATTR_REPOSITORY]) for stack in stacks)
     with file_lock(_creation_lock(key), seconds(CREATE_TIMEOUT_ENV, CREATE_TIMEOUT) * 2):
-        facts: Facts = read_facts(tools, CREATION_STAGE)
-        journal: Path = correction_owner.journal_file(path.parent.parent, path.stem, epic)
-        attempt: Attempt | None = corrections.begin(path, facts, journal)
-        record: Correction = corrections.read(path)
-        if attempt is None:
-            return Creation(record, None)
         try:
-            made: Made = _ensure(
-                key,
-                tools,
-                [facts.matrix.find(EntryId(name)) for name in record["need"]["matrixIds"]],
-            )
+            return Creation(_ensure(key, tools, stacks), None)
         except StepError as exc:
             if failure_for(CREATION_STAGE, exc, agent_started=False)["classification"] != "item":
                 raise
-            return Creation(corrections.finish(path, "failed", str(exc)), None)
-        detail: str = "; ".join([f"{key} is at {made.path}", *made.problems])
-        result: corrections.Result = {
-            "tasks": [],
-            "stories": [],
-            "edges": [],
-            "moved": [],
-            "files": [],
-            "documents": [],
-            "served": [],
-        }
-        return Creation(corrections.finish(path, "done", detail, result), made)
+            return Creation(None, str(exc))
 
 
-def attempt_for(run: StepRun, matrix: Matrix, name: str) -> Creation | None:
-    """Make the attempt an Epic's elaboration step needs, and record a failed creation as a finding.
+def attempt_for(run: StepRun, matrix: Matrix, name: str, owner: str | None = None) -> Creation | None:
+    """Make the attempt a step needs, and record a failed creation as a finding.
 
     Args:
-        run: The Epic's step, which goes on whatever the creation came to.
+        run: The step, which goes on whatever the creation came to.
         matrix: The matrix.
         name: The repository.
+        owner: The bead the finding is for; the step's own bead when None.
 
     Returns:
-        What the record says now; None when no stack names the repository.
+        What the attempt came to; None when no stack names the repository.
 
     """
-    epic: str = str(run.bead)
-    path: Path | None = record_unfinished(matrix, run.journal_path, epic, name)
-    if path is None:
-        return None
-    creation: Creation = create(run.tools, path, epic)
-    if creation.record["status"] == "failed":
-        detail: str = " ".join(f"{path.stem}: {creation.record['attempts'][-1]['detail']}".split())
-        record_for_run(run, epic, kind="correction-failed", detail=detail, evidence=(str(path),))
+    creation: Creation | None = create(run.tools, matrix, name)
+    if creation is not None and creation.error is not None:
+        detail: str = " ".join(f"the creation of {name} failed: {creation.error}".split())
+        evidence: tuple[str, ...] = (str(run.journal_path),)
+        record_for_run(run, owner or str(run.bead), kind="repository-creation-failed", detail=detail, evidence=evidence)
     return creation
 
 

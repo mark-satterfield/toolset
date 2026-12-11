@@ -35,13 +35,12 @@ from orchestrator.core.tools import Tools
 from orchestrator.flows import (
     build_carried,
     build_checks,
-    build_correction_wait,
-    build_corrections,
     build_coverage,
     build_delivery,
     build_findings,
     build_follow,
     build_gate,
+    build_held,
     build_hook_spec,
     build_hooks,
     build_integrate,
@@ -347,7 +346,7 @@ def _reported_conflicts(run: StepRun) -> list[JsonValue]:
 
 
 def _spec_conflicts(run: StepRun, suite: dict[str, JsonValue], authority: str) -> Completion | None:
-    """Record the specification text a failing check rejects, when its producers reported it, before any commit.
+    """Hand the specification conflicts a failing check reports to the implementers, before any commit.
 
     Args:
         run: The step that ran the failing check.
@@ -355,8 +354,7 @@ def _spec_conflicts(run: StepRun, suite: dict[str, JsonValue], authority: str) -
         authority: The value artifact the step records it as (``greenRun`` or ``redRun``).
 
     Returns:
-        The gathered conflicts whose finding the check's output reports, and ``build:hook-spec``, after
-        which the Task waits at ``build:correction-ready`` and resumes at its green judgment; None
+        The gathered conflicts whose finding the check's output reports, and ``build:hook-spec``; None
         when no reported conflict names a finding of this output.
 
     """
@@ -369,12 +367,7 @@ def _spec_conflicts(run: StepRun, suite: dict[str, JsonValue], authority: str) -
     path: Path = run.context.work / "build" / str(run.step["id"]) / "spec-conflicts.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     write_json(path, {build_hooks.CONFLICTS: conflicts})
-    spec: NewStep = build_hook_spec.planned(
-        IMPLEMENTATION_CONFLICTS,
-        authority,
-        "Record the specification the checks reject",
-        GREEN_REVIEWED,
-    )
+    spec: NewStep = build_hook_spec.planned(IMPLEMENTATION_CONFLICTS, authority)
     return Completion(artifacts=(file_artifact(IMPLEMENTATION_CONFLICTS, path),), add=(StepGroup((spec,)),))
 
 
@@ -401,7 +394,7 @@ def _check_routed(run: StepRun, suite: dict[str, JsonValue], check_again: str, a
     if conflicts is not None:
         return conflicts
     if suite.get("check") in build_checks.LINT_KINDS:
-        return build_lint_fix.route(run, suite, check_again, GREEN_REVIEWED)
+        return build_lint_fix.route(run, suite, check_again)
     coverage: Completion | None = _coverage_routed(run, suite, check_again)
     return coverage if coverage is not None else _assembly_routed(run, suite)
 
@@ -458,7 +451,7 @@ def _assembly_routed(run: StepRun, suite: dict[str, JsonValue]) -> Completion | 
     """Send a synth or template check that ran and failed straight to the CDK implementer.
 
     The deploy fails on it whoever wrote the failing code, so it is the Task's own work: never
-    upstream, never the environment and never a correction record. ``StepError`` propagates from
+    upstream and never the environment. ``StepError`` propagates from
     :func:`_spend` when this dispatch's correction rounds are spent.
 
     Returns:
@@ -530,7 +523,7 @@ def _workspace_step(run: StepRun) -> Completion:
     bead: dict[str, JsonValue] = _object(run, "bead")
     repository: Path = Path(check_type(bead["repoPath"], str))
     story: str = check_type(json_object(bead["story"])["id"], str)
-    build_correction_wait.hold_for_repository(run, repository, story)
+    build_held.hold_for_repository(run, repository, story)
     workspace: Workspace = provision(run.tools, repository, story)
     additions: list[NewStep] = []
     if bead.get("cdsDesignSource") in {"bundle", "cds"}:
@@ -1191,7 +1184,7 @@ def _stalled(run: StepRun, again: str, suite: dict[str, JsonValue], evidence: tu
     """Hold a Task whose correction round left the same failures, or more, until its inputs change.
 
     The finding names the failures; the held suite runs again in a later dispatch and is judged
-    only when its failures or the Task's inputs changed (``build_correction_wait.stop``).
+    only when its failures or the Task's inputs changed (``build_held.stop``).
 
     Returns:
         The held suite.
@@ -1202,7 +1195,7 @@ def _stalled(run: StepRun, again: str, suite: dict[str, JsonValue], evidence: tu
         f"correction rounds no longer reduce the {label} ({', '.join(ids) or 'none named'}): the Task waits until "
         "its specification, its inputs or the plugin's specialists change"
     )
-    return build_correction_wait.stop(
+    return build_held.stop(
         run,
         again,
         (build_prerequisite_round.story_of(run), NO_PROGRESS, detail),
@@ -1302,14 +1295,13 @@ def _review_ownership(run: StepRun, findings: list[JsonValue]) -> Completion | N
     )
 
 
-def _review_reported(run: StepRun, required: list[JsonValue]) -> Completion | None:
-    """Record the wrong text a code review names, and diagnose the missing work it reports.
+def _review_reported(run: StepRun) -> Completion | None:
+    """Diagnose the missing work a code review reports.
 
     Returns:
         The diagnosis; None when the review can be acted on.
 
     """
-    build_corrections.record_findings(run, "codeReview", required)
     return build_prerequisites.reported(run, build_reported.RECHECK)
 
 
@@ -1330,7 +1322,7 @@ def _code_reviewed(run: StepRun) -> Completion:
     review: dict[str, JsonValue] = _document(run, "codeReview")
     suite: dict[str, JsonValue] = latest_suite(run)
     required: list[JsonValue] = build_carried.required(check_type(review["findings"], list[JsonValue]))
-    first: Completion | None = _review_ownership(run, required) or _review_reported(run, required)
+    first: Completion | None = _review_ownership(run, required) or _review_reported(run)
     if first is not None:
         return first
     required = build_carried.contract_unless_owned(required)
@@ -1921,11 +1913,11 @@ def _prerequisites_suite(run: StepRun) -> Completion:
     previous: JsonValue = latest(run, "testPrint")
     if again == "build:green-reviewed" and isinstance(previous, dict) and previous.get("files") != fingerprint["files"]:
         return _rule_changed_tests(run, previous, fingerprint)
-    held: Completion | None = build_correction_wait.before_suite(run, again)
+    held: Completion | None = build_held.before_suite(run, again)
     if held is not None:
         return held
     suite: dict[str, JsonValue] = _suite(run, "prerequisites", fresh=True)
-    build_correction_wait.hold_if_unchanged(run, again, suite, latest_suite(run))
+    build_held.hold_if_unchanged(run, again, suite, latest_suite(run))
     return Completion(
         artifacts=(
             *_suite_artifacts("greenRun" if again == "build:green-reviewed" else "redRun", suite, "prerequisites"),
@@ -2246,7 +2238,6 @@ def _final_review_checked(run: StepRun) -> Completion:
     review: dict[str, JsonValue] = _document(run, "finalCodeReview")
     required: list[JsonValue] = build_carried.required(check_type(review["findings"], list[JsonValue]))
     work: list[JsonValue] = build_carried.owned_here(required)
-    build_corrections.record_findings(run, "finalCodeReview", required)
     missing: Completion | None = build_prerequisites.reported(run, build_reported.FINAL_REVIEW)
     if missing is not None:
         return missing
@@ -2363,7 +2354,6 @@ def _registry() -> Registry:
         "build:plan-code": _plan_code,
         "build:implementation-recheck": _implementation_recheck,
         "build:prerequisites-diagnosed": build_prerequisites.diagnosed,
-        **build_correction_wait.HANDLERS,
         "build:prerequisites-rediagnose": _prerequisites_rediagnose,
         "build:prerequisites-suite": _prerequisites_suite,
         "build:prerequisites-assess": _prerequisites_assess,
@@ -2471,16 +2461,10 @@ def _waiting(
     """Give the build slot back while the journal's next step waits.
 
     Returns:
-        The handback of a wait for what the Task needs, or for a release pull request; None when the
-        next step can run.
+        The handback of a wait for a release pull request; None when the next step can run.
 
     """
-    return build_correction_wait.waiting(context, path, journal, tools) or build_release.waiting(
-        context,
-        path,
-        journal,
-        tools,
-    )
+    return build_release.waiting(context, path, journal, tools)
 
 
 def _built(context: RunContext, path: Path) -> dict[str, JsonValue]:

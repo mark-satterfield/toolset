@@ -25,7 +25,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "skills" / "pipe
 from composites_contract import (
     BUILT_VERSION,
     DEPLOY_MECHANISM,
-    ELABORATION_CORRECTION,
     ORCHESTRATED,
     PRD_TO_SPEC,
     STORY_DEPLOY_FIX,
@@ -52,7 +51,6 @@ from orchestrator.core.models import RunContext, StepError
 from orchestrator.core.tools import env_path
 from orchestrator.flows.built_version import run as built_version
 from orchestrator.flows.deploy_mechanism import run as deploy_mechanism
-from orchestrator.flows.elaboration_correction import run as correct
 from orchestrator.flows.prd_to_spec import run as elaborate
 from orchestrator.flows.story_deploy_fix import run as story_deploy_fix
 from orchestrator.flows.task_to_deploy import run as build_task
@@ -61,7 +59,6 @@ type SignalHandler = Callable[[int, FrameType | None], None] | int | None
 
 FLOWS: dict[str, Callable[[RunContext], dict[str, JsonValue]]] = {
     PRD_TO_SPEC: elaborate,
-    ELABORATION_CORRECTION: correct,
     TASK_TO_DEPLOY: build_task,
     DEPLOY_MECHANISM: deploy_mechanism,
     STORY_DEPLOY_FIX: story_deploy_fix,

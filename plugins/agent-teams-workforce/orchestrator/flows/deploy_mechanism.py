@@ -9,39 +9,31 @@ A repository with neither is ``no-deploy-task`` when its type (the suffix of its
 main repository folder: ``build_delivery.repository_name`` and ``build_delivery.kind_of``) delivers
 through a ``deploy`` task, or when its Taskfile declares a task whose name holds ``deploy`` under
 another name. That is missing work in the repository, not a failed
-deploy: the step records it as a ``missing-work`` correction record for the repository
-(``core.corrections``), which the elaboration lane turns into a Task the build lane builds, and the
-ruling names the record. Any other repository with neither has nothing to deploy.
+deploy: the ruling's ``reason`` states the work and the file that shows it, and the Story's deploy
+fix adds the task in the Story's worktree. Any other repository with neither has nothing to deploy.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import Final
 
-import beadgraph
 import declaredtasks
 from typeguard import check_type
 
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.io import JsonValue, json_object, safe_key, write_json
 from orchestrator.core.models import RunContext, StepError
-from orchestrator.core.tool_locks import control_repo
 from orchestrator.core.tools import Tools
-from orchestrator.flows import build_delivery, deploy_corrections
+from orchestrator.flows import build_delivery
 from orchestrator.flows.deploy_support import arguments, handback
-
-if TYPE_CHECKING:
-    from orchestrator.core import corrections
 
 STAGE: Final = "deploy:mechanism"
 CDK_APP_FILE: Final = "cdk.json"
 INTEGRATION_REF: Final = declaredtasks.INTEGRATION_REF
 NO_DEPLOY_TASK: Final = "no-deploy-task"
 """The cause of a repository that must deploy and has neither a root CDK app nor a ``deploy`` task."""
-OUTPUT_KEY: Final = "deploy-entry-point"
-"""The output key of the correction record that adds a repository's ``deploy`` task, one per repository."""
 
 
 def _has(tools: Tools, tree: Path, revision: str) -> bool:
@@ -114,7 +106,7 @@ def missing_deploy(repository: str, declared: frozenset[str]) -> str | None:
 
 
 def _statement(repository: str, why: str) -> str:
-    """Say what the missing work is, for the elaboration lane and the Task it writes.
+    """Say what the missing work is, for the Story's deploy fix.
 
     Returns:
         The statement.
@@ -130,41 +122,9 @@ def _statement(repository: str, why: str) -> str:
     )
     return (
         f"{NO_DEPLOY_TASK}: {why}. A Story of {repository} cannot deploy until the Taskfile.yml of {repository} "
-        f"declares the standard `{declaredtasks.DEPLOY}` task, which must {how}. The work is that task, built "
-        "by a Task of this repository; the Story's deploy runs again once its code holds it"
+        f"declares the standard `{declaredtasks.DEPLOY}` task, which must {how}. The work is that task, which the "
+        "Story's deploy fix adds in the Story's worktree; the Story's deploy runs again once its code holds it"
     )
-
-
-def record_missing_deploy(tools: Tools, repository: str, story: str, evidence: Path, why: str) -> Path:
-    """Record the missing ``deploy`` task as the repository's one correction record, for the Story's Tasks.
-
-    Args:
-        tools: The step's tools.
-        repository: The repository's name.
-        story: The Story whose deploy found it.
-        evidence: The absolute path of what shows it.
-        why: Why the repository must deploy.
-
-    Returns:
-        The record's file.
-
-    Raises:
-        StepError: The Story has no Task to record it for, or the record cannot be written.
-
-    """
-    graph: beadgraph.Graph = tools.portfolio_read(STAGE, beadgraph.load, control_repo())
-    output: str = f"the `{declaredtasks.DEPLOY}` task of the Taskfile.yml of {repository}"
-    problem: corrections.Problem = deploy_corrections.missing(
-        repository,
-        OUTPUT_KEY,
-        output,
-        _statement(repository, why),
-        [str(evidence)],
-    )
-    try:
-        return deploy_corrections.record(graph, story, problem, str(evidence))
-    except deploy_corrections.DeployCorrectionError as error:
-        raise StepError(STAGE, OTHER_CAUSE, (f"{why}; {error}",)) from error
 
 
 @dataclass(frozen=True)
@@ -189,11 +149,11 @@ def read_code(tools: Tools, tree: Path, story: str) -> Code:
     return Code(revisions, app, _declared(tree, revisions))
 
 
-def _correction(context: RunContext, repository: str, story: str, code: Code, why: str) -> tuple[str, Path]:
-    """Keep what shows a ``no-deploy-task`` and record its correction.
+def _missing(context: RunContext, repository: str, story: str, code: Code, why: str) -> str:
+    """Keep what shows a ``no-deploy-task``, and state the work.
 
     Returns:
-        The handback's headline and the record's file.
+        The statement of the work, naming the file that shows it.
 
     """
     evidence: Path = context.work / "evidence" / f"{NO_DEPLOY_TASK}-{safe_key(repository)}-{safe_key(story)}.json"
@@ -204,16 +164,15 @@ def _correction(context: RunContext, repository: str, story: str, code: Code, wh
         "why": why,
     }
     write_json(evidence, shown)
-    record: Path = record_missing_deploy(Tools(context.work / "evidence"), repository, story, evidence, why)
-    return f"{repository}: {NO_DEPLOY_TASK}; the build lane adds its `{declaredtasks.DEPLOY}` task ({record})", record
+    return f"{_statement(repository, why)} (evidence {evidence})"
 
 
 def run(context: RunContext) -> dict[str, JsonValue]:
     """Resolve whether the Story's repository deploys, and how, from the code it deploys.
 
     Returns:
-        The mechanism handback; for a repository that must deploy and cannot, its ``correction``
-        names the correction record that adds the ``deploy`` task.
+        The mechanism handback; for a repository that must deploy and cannot, its ``reason`` starts
+        with ``no-deploy-task`` and states the work the Story's deploy fix does.
 
     """
     args = arguments(context, "DeployMechanismArgs")
@@ -233,6 +192,6 @@ def run(context: RunContext) -> dict[str, JsonValue]:
     why: str | None = None if code.app or task else missing_deploy(repository, code.declared)
     if why is None:
         return handback(context, "ask", f"{repository}: whether it deploys to AWS was read", mechanism=mechanism)
-    headline, record = _correction(context, repository, story, code, why)
-    mechanism.update({"reason": f"{NO_DEPLOY_TASK}: {why}", "correction": str(record)})
+    mechanism["reason"] = _missing(context, repository, story, code, why)
+    headline: str = f"{repository}: {NO_DEPLOY_TASK}; the Story's deploy fix adds its `{declaredtasks.DEPLOY}` task"
     return handback(context, "ask", headline, mechanism=mechanism)

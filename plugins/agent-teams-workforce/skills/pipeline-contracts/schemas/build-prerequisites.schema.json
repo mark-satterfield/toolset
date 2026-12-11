@@ -24,7 +24,7 @@
     },
     "producers": {
       "type": "array",
-      "description": "The producer Tasks this Task waits for. built: code of the same repository. published: a package, whose producer is the Task that releases it. A test of deployed resources runs at the Story's deployment and is never a prerequisite. Each row stands by itself, on any route. Empty on the prerequisites route when nothing the Task needs is missing.",
+      "description": "The producer Tasks whose work this Task needs; the build waits only for an open one of another repository, and builds what it needs of its own repository itself. built: code of the same repository. published: a package, whose producer is the Task that releases it. A test of deployed resources runs at the Story's deployment and is never a prerequisite. Each row stands by itself, on any route. Empty on the prerequisites route when nothing the Task needs is missing.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -81,7 +81,7 @@
             "type": "string",
             "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
             "maxLength": 80,
-            "description": "A short name of the output; a Story's title carries it. Reuse the one the context's missingWork gives the same output, with its repository and matrixIds."
+            "description": "A short name of the output."
           },
           "output": {
             "type": "string",
@@ -147,7 +147,7 @@
           "file": {
             "type": "string",
             "pattern": "^/.*(\\.md|/tasks-[^/]+\\.json)$",
-            "description": "The absolute path of the specification or design document (a Markdown file), in the vault or among the pipeline's run files, or of the Epic's Tasks file (tasks-<slug>.json) when the wrong text is a Task's: the correction changes the beads that quote it. Never a requirements document (a BRD or PRD) or arc42 section 2; either can be the authority."
+            "description": "The absolute path of the specification or design document (a Markdown file), in the vault or among the pipeline's run files, or of the Epic's Tasks file (tasks-<slug>.json) when the wrong text is a Task's. Never a requirements document (a BRD or PRD) or arc42 section 2; either can be the authority."
           },
           "wrongText": {
             "type": "string",
@@ -184,7 +184,7 @@
           },
           "affectsSuite": {
             "type": "boolean",
-            "description": "Whether a failing test depends on this text. The Task waits for its correction only when one does."
+            "description": "Whether a failing test depends on this text. The implementers depart from it in this Task when one does, and state the departure."
           },
           "matrixIds": {
             "type": "array",

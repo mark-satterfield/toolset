@@ -65,8 +65,7 @@ and name it even when waiting for it would close a cycle through standing edges;
 pre-empt that cycle. Return `missing-work` when no actual Task builds a consumed output, or when
 wrong specification text affects the suite. Name every cause, not only the first: list each
 missing output in `missing`, each exact wrong text in `wrongSpecs` with the exact text that proves
-it wrong, and each actual producer in `producers`, all in one result. Reuse the `outputKey`, repository
-and matrix ids of the context's `missingWork` for the same output. Set `affectsSuite` only when a
+it wrong, and each actual producer in `producers`, all in one result. Set `affectsSuite` only when a
 failing test depends on the wrong text or, for reported work, when the Task cannot be finished
 correctly with it. For reported work, judge what the Task needs to be finished correctly, and
 return `prerequisites` with no producers when nothing it needs is missing. A requirements document or arc42 section 2 can be the
@@ -81,43 +80,11 @@ packages the configuration names as devDependencies; add an overrides entry that
 conflict); the build makes that correction in its worktree and reassesses the setup. Use
 `environment` only for a cause outside the repository: a missing tool or runtime, credentials,
 network or service availability, never unfinished producer work.
-The caller checks each entry by itself and records it for the elaboration lane, which checks
-cycles and writes the dependencies and the missing work. The Task's build slot is released, and
-the exact suite runs again with a new assessment once what the Task waits for is there.
-
-## In a correction: what exists for one missing output
-
-The `elaboration-correction` flow hands you one correction problem and
-`correction-scope.schema.json` from pipeline-contracts, and names the record that holds the problem
-with its evidence. Its `need` names one output that a Task in `waiting` needs, as code or in a published package. For a `release` record, the output is the release of
-the finished code its `tasks` built. Read the Tasks, the design documents and the specifications
-that the record's matrix entries lead to, and state only what exists for exactly that output:
-
-- `existingTask`: the Task, finished or not, whose own work builds exactly the output. A Task that
-  builds another part of the same matrix entry does not, and a Task that waits for the record never does.
-  When the record names matrix entries, the Task must be recorded as building one of them.
-- `designHeadings` and `specificationCriteria`: each place that states the output, with the exact
-  text. A criterion that states only related behavior is not one.
-- `designGap`: the fact the output needs and the design does not state, or states wrongly. Never
-  decide that fact: the solutions architect does.
-
-Read every file you cite. The flow refuses a citation it cannot find in its file. Write nothing
-but the output file.
-
-## In a correction: the dependencies on a loop
-
-When the brief names `dependency loops`, a dependency the correction record needs would close a
-cycle: its producer already waits, directly or through other Tasks, for its consumer. The loops
-file names each loop (its `consumer`, `producer` and `cycle`), every standing dependency on it
-under its `edges`, and under its `judge` the ones to judge: the shortest cycle's, and each one
-that leads into the consumer or out of the producer. Judge each of those by the edge test below,
-once, and write
-`correction-loop-map.schema.json` from pipeline-contracts: `consumes` states what the dependent's
-build consumes that the blocker provides, or null when it consumes nothing (a runtime call, work
-both Tasks plan, an order chosen for convenience), with the text or file that shows it as
-`evidence`. Read both Tasks (`bd show <id>`) and the code or documents they name. The flow removes
-each dependency you judge to consume nothing; when that opens every loop, nothing else is done,
-otherwise the task-decomposer splits the work again. Write nothing but the output file.
+The caller checks each entry by itself. The build waits only for an open producer Task of another
+repository, whose work reaches this one in a release; everything else your diagnosis names (missing
+work, wrong specification text, a producer of the same repository) goes to the Task's implementers,
+who build it in the Task's worktree and state each departure from the specification. The exact
+suite runs again with a new assessment once what the Task waits for is there.
 
 ## The edge test
 
@@ -170,8 +137,8 @@ other in both directions as long as no Task depends on itself through others.
 Write the output file at the brief's output path. Its shape is `task-deps.schema.json`, the one
 definition of its keys, edge direction and kinds: write exactly the shape that schema defines, and no other fields. Run no submission or checkpoint helper here: the step validates the file
 against that contract and the span's Task keys and refuses an edge that closes a cycle, then writes
-the beads edges. An edge the write still leaves out for a cycle with other beads becomes a correction
-that splits the producer Task. Validation errors, when present, are another input file; repair those specific findings and keep the valid content. No
+the beads edges. An edge the write still leaves out for a cycle with other beads is recorded as a
+`dependency-cycle` finding, and the dependent Task's build does what it needs itself. Validation errors, when present, are another input file; repair those specific findings and keep the valid content. No
 edge you add is written into the matrix; the beads edge alone carries build order. No Task
 creation, readiness assessment or WSJF calculation.
 

@@ -16,12 +16,12 @@ hook or check, file, line, rule, message).
   (``build_hooks.run_repair``, recorded as ``checkRepair``), and the check runs again. When the same
   failure comes back after that repair, a ``tooling-finding`` names the check and its output, and
   the Task is held until its worktree changes: only the repository's tooling owner can correct it.
-- The first failure since the Task last waited for a correction of its specification:
+- The first failure since the implementers were last handed the specification conflicts:
   ``build:lint-fix`` (:func:`fix`) hands every finding to ``lint-finding-fixer`` with the request
   the hook fixer gets (``build_hooks.fix_request``), then the check runs again.
-- After a round whose fixer reported ``specConflicts``: ``build:hook-spec`` records the
-  specification text for the elaboration lane (``build_hook_spec.planned`` with ``lintFixWork`` and
-  ``checkFindings``), and the Task waits for it, resuming at the judgment ``phase`` names.
+- After a round whose fixer reported ``specConflicts``: ``build:hook-spec`` hands them to the
+  implementers, who make the code pass the check and depart from the specification text where they
+  must (``build_hook_spec.planned`` with ``lintFixWork`` and ``checkFindings``).
 - After a round that left fewer distinct findings than the round before it, within
   ``build_rounds()`` rounds: when the fixer reported ``behaviorChanges``, the implementation lead
   selects the specialists that own them and their code work runs; otherwise the fixer gets another
@@ -170,7 +170,7 @@ def _held(run: StepRun, failed: dict[str, JsonValue], findings: tuple[build_find
     build_hooks.hold(run, "check-rejected", cause, headline)
 
 
-def route(run: StepRun, failed: dict[str, JsonValue], check_again: str, phase: str) -> Completion:
+def route(run: StepRun, failed: dict[str, JsonValue], check_again: str) -> Completion:
     """Plan the next round for a failing lint or hooks check, as the module's docstring states.
 
     Args:
@@ -181,8 +181,6 @@ def route(run: StepRun, failed: dict[str, JsonValue], check_again: str, phase: s
             file) and ``unrunnable``.
         check_again: The step that runs the suite and checks again after the round (for example
             ``build:green-check``).
-        phase: The judgment a specification correction resumes at (``build:green-reviewed`` or
-            ``build:suite-reviewed``).
 
     Returns:
         The recorded ``checkFindings`` and the round's steps, then ``check_again``. A Task whose
@@ -208,12 +206,7 @@ def route(run: StepRun, failed: dict[str, JsonValue], check_again: str, phase: s
     if not rounds:
         return Completion(artifacts=artifacts, add=(StepGroup((fix_step, again)),))
     if _reported(run, build_hooks.CONFLICTS):
-        spec: NewStep = build_hook_spec.planned(
-            WORK,
-            FINDINGS,
-            "Record the specification the lint check rejects",
-            phase,
-        )
+        spec: NewStep = build_hook_spec.planned(WORK, FINDINGS)
         return Completion(artifacts=artifacts, add=(StepGroup((spec,)),))
     previous: list[str] = check_type(rounds[-1].get("keys", []), list[str])
     if len(rounds) >= build_rounds() or not build_findings.shrank(previous, keys):

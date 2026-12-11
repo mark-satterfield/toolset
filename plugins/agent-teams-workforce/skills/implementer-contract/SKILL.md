@@ -1,6 +1,6 @@
 ---
 name: implementer-contract
-description: How an implementer develops required behavior, reports missing prerequisites, resolves scoped quality findings, works with test authors in the existing suite, uses shared capabilities and returns factual build evidence.
+description: How an implementer develops required behavior, builds the missing work of its own repository and reports what another repository must provide, resolves scoped quality findings, works with test authors in the existing suite, uses shared capabilities and returns factual build evidence.
 user-invocable: false
 ---
 
@@ -34,11 +34,13 @@ in `tdd-guide` and in your specialty definition.
 
 ## The change
 
-1. Develop required behavior and warranted improvements in the assigned scope. Report a missing prerequisite and never build it (see "Missing prerequisites"). A passing suite does not eliminate architecture and code-quality review. Make no unrelated cleanup and manufacture no failure.
+1. Develop required behavior and warranted improvements in the assigned scope. Build what is missing in this Task's repository, and report what another repository must provide (see "Missing prerequisites"). A passing suite does not eliminate architecture and code-quality review. Make no unrelated cleanup and manufacture no failure.
 2. Build to the contract. What the Task, its spec, the architecture views and the matrix record is
    decided: use every name and decision they give as given, read by the paths the brief names, and
    decide only a pure build detail none of them records. Never build, convert or change a name they
-   give.
+   give, except where a check rejects what they give or the build's diagnosis shows their text is
+   wrong: then build what works and state each departure in `notes`. The Story's deploy records what
+   was built in the architecture.
 3. A value known only at deploy time, such as the account, the region or the environment, is resolved
    at deploy time (a CDK prop or deploy-time reference, or an environment variable the stack sets).
    Write no literal for it and do not report a normal deploy-time value as a missing prerequisite.
@@ -50,6 +52,13 @@ in `tdd-guide` and in your specialty definition.
    change it.
 6. Existing code and infrastructure as code are never final: change what the Task needs changed,
    as the `software-engineering` skill ("The smallest complete change") says.
+7. Dependencies are never held back. When the Task changes a manifest or a lock file, or a stale
+   dependency version or a changed library interface stops it, move the dependencies to their latest
+   release: the project's own libraries to their latest Published version, with
+   `uv lock --upgrade-package <library>`, and change the code to the interface that release has. A
+   specification or Task that names a version names what was current when it was written, not a pin.
+   Pin or cap a version only for a real reason stated next to it (the `software-engineering` skill,
+   "Versions of tools, packages and dependencies").
 
 ## Shared capabilities
 
@@ -87,15 +96,17 @@ configuration to change.
 ## Missing prerequisites
 
 A prerequisite is a package, stack, parameter, table, service or shared capability that the assigned
-behavior needs and this Task does not build. When no code provides it, never build it, in this
-repository or another, and invent no local substitute. Report it in `prerequisites`, finish
-everything that does not need it, and report the real suite result. The build diagnoses each report
-even when the suite passes. When work is missing, the elaboration lane adds the Task that builds
-it, and this Task waits. Its implementers then build what needed it. When only another session
-reported it, such as the refactoring, the Task is reviewed again and they correct what those reviews
-find; during a release, the release checks run again. Report it again in
-each later result while it is still missing. An unavailable external authority or
-library publication is an explicit blocking fact too.
+behavior needs and this Task does not build. When no code provides it and it belongs in this Task's
+repository, build it as part of this Task and state in `notes` that you did: the build trusts the
+plan and fixes what stops its Task inside the Task's repository. When it belongs in another
+repository, never build it there and invent no local substitute: report it in `prerequisites`,
+finish everything that does not need it, and report the real suite result. The build diagnoses each
+report even when the suite passes. It waits for an open producer Task of that repository; once that
+Task is finished, move this repository to the latest Published release of the producer's package
+and build what needed it. When only another session reported it, such as the refactoring, the Task
+is reviewed again and they correct what those reviews find; during a release, the release checks run
+again. Report it again in each later result while it is still missing. An unavailable external
+authority or library publication is an explicit blocking fact too.
 
 ## An assigned repair scope
 
@@ -125,7 +136,7 @@ Return, to the output schema the caller gives:
 - `changedFiles`: every file you created or changed, relative to the tree.
 - `evidence`: actual suite and targeted execution evidence, including failures.
 - `testIssues`: tests that need their author's ruling against the full contract.
-- `prerequisites`: each missing prerequisite you did not build, with the repository that would hold it,
+- `prerequisites`: each missing prerequisite of another repository, which you did not build, with the repository that would hold it,
   this Task's worktree and the evidence that it is missing.
 
 The exact Python result contract is `skills/pipeline-contracts/schemas/build-implementation.schema.json`.

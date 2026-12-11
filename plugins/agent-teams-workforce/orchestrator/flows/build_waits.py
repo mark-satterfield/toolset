@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Final, NoReturn
 import beadgraph
 from driver_surface_types import PROJECT_ROOT_ENV
 
-from orchestrator.core import corrections
+from orchestrator.core import held_inputs
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.models import StepError
 from orchestrator.core.step_findings import record_for_run
@@ -37,20 +37,13 @@ ROSTER: Final = PLUGIN / "agents"
 """The agent roster whose definitions a selection chooses from."""
 
 
-def hold_inputs(
-    graph: beadgraph.Graph,
-    task: str,
-    tree: Path,
-    records: Iterable[Path] = (),
-    tasks: Iterable[str] = (),
-) -> HoldInputs:
+def hold_inputs(graph: beadgraph.Graph, task: str, tree: Path, tasks: Iterable[str] = ()) -> HoldInputs:
     """Name what, besides its worktree, ends a Task's hold.
 
     Args:
         graph: The tracker with descriptions, read before the decision to hold the Task.
         task: The held Task.
         tree: Its worktree. A file in it is left out: only the Task's own work there counts.
-        records: The correction records it waits for.
         tasks: Other Tasks it waits for that need not block it.
 
     Returns:
@@ -58,16 +51,14 @@ def hold_inputs(
 
     """
     held: dict[str, JsonValue] = next((record for record in graph.records if record.get("id") == task), {})
-    specified: set[Path] = corrections.specification_files(held, env_path(PROJECT_ROOT_ENV))
+    specified: set[Path] = held_inputs.specification_files(held, env_path(PROJECT_ROOT_ENV))
     files: list[str] = sorted(str(path) for path in specified if not path.is_relative_to(tree))
-    named: list[str] = sorted({str(path) for path in records})
     waited: list[str] = sorted(set(tasks))
     return {
         "task": task,
         "tasks": waited,
         "files": files,
-        "records": named,
-        "fingerprint": corrections.held_state(graph, task, waited, files, named),
+        "fingerprint": held_inputs.held_state(graph, task, waited, files),
     }
 
 
@@ -84,13 +75,12 @@ def wait_for(run: StepRun, graph: beadgraph.Graph, reasons: Mapping[str, str]) -
 
     """
     headline: str = f"{run.bead} waits for " + "; ".join(f"{task}: {reasons[task]}" for task in sorted(reasons))
-    records = corrections.blocking_records(run.journal_path.parent.parent, str(run.bead))
     tree: Path = workspace_of(run).tree
     raise build_hooks.TaskHeldError(
         headline,
         StepError(run.step["script"], OTHER_CAUSE, (headline,)),
         {"worktree": str(tree), "refs": []},
-        hold_inputs(graph, str(run.bead), tree, records, reasons),
+        hold_inputs(graph, str(run.bead), tree, reasons),
     )
 
 
@@ -117,15 +107,13 @@ def roster_held(run: StepRun, selector: str, detail: str) -> NoReturn:
         with_description=True,
     )
     tree: Path = workspace_of(run).tree
-    records = corrections.blocking_records(run.journal_path.parent.parent, str(run.bead))
-    held: HoldInputs = hold_inputs(graph, str(run.bead), tree, records)
+    held: HoldInputs = hold_inputs(graph, str(run.bead), tree)
     files: list[str] = sorted({*held["files"], *(str(path) for path in ROSTER.glob("*.md"))})
     inputs: HoldInputs = {
         "task": held["task"],
         "tasks": held["tasks"],
         "files": files,
-        "records": held["records"],
-        "fingerprint": corrections.held_state(graph, held["task"], held["tasks"], files, held["records"]),
+        "fingerprint": held_inputs.held_state(graph, held["task"], held["tasks"], files),
     }
     headline: str = (
         f"{run.bead} is stopped until the agent roster changes: {selector} selected no specialist after it was "
@@ -163,8 +151,7 @@ def parameters_held(run: StepRun, headline: str, parameters: ParameterHold) -> N
         with_description=True,
     )
     tree: Path = workspace_of(run).tree
-    records = corrections.blocking_records(run.journal_path.parent.parent, str(run.bead))
-    held: HoldInputs = hold_inputs(graph, str(run.bead), tree, records)
+    held: HoldInputs = hold_inputs(graph, str(run.bead), tree)
     held["parameters"] = parameters
     stated: str = f"{run.bead} {headline}"
     raise build_hooks.TaskHeldError(

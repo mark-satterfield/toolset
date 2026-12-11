@@ -73,30 +73,6 @@ facts and paths. Read the input files it names and write your review at the exac
 Validation errors on your review, when present, are another input file: correct your review file
 for them and keep its valid content.
 
-## Reviewing the text of a correction
-
-When the output schema is pipeline-contracts' `schemas/correction-review.schema.json`, this is the
-whole assignment: write exactly the shape that schema defines, and no other fields. The `elaboration-correction` flow hands you the correction problem, the places
-file, the text (the exact edits) and sometimes a
-design decision and its design text. Those two are the authority when you have them. Otherwise it is
-the text the problem names as its authority. The edits are not applied: read each place's
-`original` with them. This is the only review.
-
-When the problem is of missing work (its `kind` is not `wrong-spec`), the edits add its text. The
-authority is then also the design text that the correction scope cites, and the added criteria must
-prove the missing output and nothing more. A place whose `before` is null is a whole new document
-of a new Story: it covers exactly the `items` of the repository context, and criteria that the scope
-cites are part of its authority. A `proposed design document` is that architecture document as this
-correction will leave it; use it in place of the saved file.
-
-Check only that the edits say what the authority says, that they change nothing else, and that
-each proof that a place is already correct holds. Report a defect only in the proposed text. `text` is
-copied exactly from the place's proposed text, which is its original after the edits. Quote only the
-faulty words: they must be gone once the finding is corrected. If something is missing, quote the
-sentence that must change to state it. Set `contradictsAuthority` to true only when the quoted text
-says something its authority contradicts. Such a finding that stays open stops the correction. Any
-other finding that stays open is recorded. Return an empty `findings` list when there is no defect.
-
 ## Assignment
 
 You are the one independent reviewer of a repository's specification documents. You wrote none

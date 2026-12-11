@@ -1167,19 +1167,19 @@ def _creation_error(creation: Creation | None, name: str) -> str | None:
     """Say why a missing repository's creation is not finished.
 
     Returns:
-        Why; None when its record is done.
+        Why; None when it is finished.
 
     """
     if creation is None:
         return f"no stack of the matrix names {name}"
-    return None if creation.record["status"] == "done" else creation.record["attempts"][-1]["detail"]
+    return creation.error
 
 
 def _create_missing(run: StepRun, matrix: Matrix, ruling: PlacementRuling) -> Path:
     """Make the creation attempt of each missing repository, and give its placement the repository's path.
 
-    A repository whose creation stopped part way has its folder, so its Story is specified there
-    while its record waits for another attempt, and only its Tasks wait for the creation.
+    A repository whose creation stopped part way has its folder, so its Story is specified there,
+    and the next step that needs the repository makes the attempt again.
 
     Returns:
         The creation record.
@@ -1235,10 +1235,9 @@ def span(run: StepRun) -> Completion:
 
     What it lists that cannot be built (:func:`story_build_problems`) and a repository it cannot
     place in are recorded as ``span-problem`` findings and the span continues with what can be
-    placed. A failed creation is in its repository's correction record and a finding, and the span
-    continues with the folder the creation left. The step fails as an item failure only when a
-    missing repository has no folder, for example when the naming command refuses its name. The
-    creation is tried again only as its record allows. Only a span that can be recorded replaces
+    placed. A failed creation is a finding, and the span continues with the folder the creation
+    left. The step fails as an item failure only when a missing repository has no folder, for example
+    when the naming command refuses its name. Only a span that can be recorded replaces
     the elements file, which the next one compares its items with.
 
     Returns:

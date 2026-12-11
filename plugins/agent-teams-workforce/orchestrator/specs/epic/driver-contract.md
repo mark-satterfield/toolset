@@ -19,8 +19,7 @@ first `.`), appended under an exclusive `fcntl.flock` on the file, with exactly 
 `contract-finding`, `producer-missing`, `completion-cycle`, `prerequisite-unscheduled`,
 `regression-carried`, `prerequisite-carried`, `respec-request-converted`,
 `producer-epic-unordered`, `deploy-stopped`, `commit-hook-rejected`, `release-held`,
-`correction-failed`, `correction-stalled`,
-`dependency-cycle`, `spend-without-progress` and `tooling-finding` (a repository's hooks, checks or
+`repository-creation-failed`, `dependency-cycle`, `spend-without-progress` and `tooling-finding` (a repository's hooks, checks or
 their configuration need a tier 2 change: the build records it once per detail and repository, and the
 Task that found it is held or continues as its step says), `check-rejected` (a failing lint or hooks check
 whose correction rounds no longer reduce its findings, listed one by one), `roster-finding` (a selection
@@ -81,15 +80,7 @@ events, holds or backs off the Epic, files finished documents in the vault, and 
 token cost. The Epic pipeline's own behaviour is specified in `<orch>/specs/epic/prd-to-spec.md`
 and the per-workflow specs beside it; this file covers only the boundary with the driver.
 
-The lane also dispatches the `elaboration-correction` composite, over the same transport, for a done
-Epic whose correction records have something to run. Its only flow-specific argument is
-`KEY_CORRECTIONS`, the records' absolute paths. Its handback never marks the Epic elaborated
-(`lifecycleDone` false) and names what became of each record (`corrections`). It is `ok` unless an
-attempt could not be run to its end: a failed attempt is finished in its record and is a
-`correction-failed` finding. Before dispatch the driver runs `<orch>/flows/correction_items.py`,
-which chooses the records and the Epic each runs under.
-`<plugin>/blueprint/design/pipelines-elaboration.md` section 9 describes the flow. Sections 2 to 5
-below describe `prd-to-spec`.
+After an Epic is `done`, no elaboration runs for it again unless the owner sets its beads status back to `ready` or `in_progress`; its Stories and Tasks continue in the build and deploy lanes.
 
 ## 2. Selection facts the driver decides before dispatch
 

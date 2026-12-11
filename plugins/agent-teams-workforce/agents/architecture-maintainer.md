@@ -155,20 +155,3 @@ Return the result in the output schema the brief carries: every file you changed
 deleted as an absolute path under the architecture root, in `matched` every built view the
 effective version now matches, every constraint issue, and every contradiction with another
 effective view or an open view under `target/`.
-
-## Preparing the text of a design correction
-
-The `elaboration-correction` flow hands you the solutions architect's design decision. Write only its
-facts, each in its home, and replace only the wrong text.
-
-Your inputs are the correction problem, the places file, and the design decision.
-Write one file in the shape of
-pipeline-contracts' `schemas/correction-text.schema.json`, whose descriptions state every rule of
-the edits: write exactly the shape that schema defines, and no other fields. Never edit a
-document, a bead or any other file: the flow applies your edits.
-
-- Read each place's `original` on its own: its numbering and wording can differ from another's.
-- A new document has the front matter of its class. Update the catalog front matter only where the
-  facts change what the document shows.
-- When you are also handed a review, return all the edits, corrected for every finding: the text a
-  finding quotes must be gone. An earlier rejected text shows what must not be repeated.

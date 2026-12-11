@@ -12,8 +12,8 @@ corrects it (the architect, or the architecture maintainer for a decided value i
 does not state), a matter the architect could not settle goes to the lead, and otherwise the TRD
 write from the architect's decisions when its changes are not yet written (``trd_steps``) and then
 the promotion step follow. A matrix problem of another Epic, and a problem of the matrix file left
-once the corrections are spent, becomes an ``architecture`` correction record for the Epic whose
-architecture corrects it; any other problem left then stops the step. The architect runs the same
+once the corrections are spent, becomes a ``matrix-problem`` finding for the Epic whose
+architecture it is, and the check goes on; any other problem left then stops the step. The architect runs the same
 checks in its session (``atw-architecture-check``, ``architecture_self_check``). Nothing reviews
 the architect's work: the architect reviews and approves its own architecture against the
 criteria, and the review log is the record of that review. The step judges nothing and records
@@ -68,7 +68,7 @@ from review_log import problems as review_log_problems
 from step_journal_contract import STATUS_DONE
 from typeguard import CollectionCheckStrategy, TypeCheckError, check_type
 
-from orchestrator.core import corrections, step_journal
+from orchestrator.core import step_journal
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.io import JsonValue, json_object, write_json
 from orchestrator.core.journal_registry import script_step
@@ -139,8 +139,8 @@ MAX_CORRECTIONS: Final = 3
 """How many times the mechanical check sends its defects to the agents that correct them.
 
 Once the corrections are spent, an element value left unfilled is no longer a problem of the check
-(:func:`_checklist`), a problem of the matrix file left is recorded for the elaboration lane, and
-any other problem left stops the step (:func:`_spent`)."""
+(:func:`_checklist`), a problem of the matrix file left is a ``matrix-problem`` finding, and any
+other problem left stops the step (:func:`_spent`)."""
 ARTIFACT_CHECKLIST: Final = "element checklist"
 """The artifact of a check: the values the elements must state and those left unfilled."""
 NO_VERDICT_KINDS: Final[frozenset[EntryKind]] = frozenset({KIND_EPIC, KIND_REQUIREMENT})
@@ -698,52 +698,27 @@ def _promotion(run: StepRun, result: ArchitectureResult) -> Completion:
     return Completion(add=(StepGroup(steps),))
 
 
-def record_matrix_problem(run: StepRun, owner: str, problem: str) -> Path | None:
-    """Record one matrix problem as an ``architecture`` correction record for the Epic that corrects it.
+def record_matrix_problem(run: StepRun, owner: str, problem: str) -> None:
+    """Record one matrix problem as a ``matrix-problem`` finding for the Epic whose architecture it is.
 
-    The record's key is the Epic and the problem's sentence, which names the link and its heading,
-    so a problem found again by any check adds nothing to its record (``corrections.record_problem``);
-    its evidence is the matrix file, which every finding shares. The elaboration lane's correction
-    of the record is one session of the solutions architect (``correction_architecture``).
+    Its evidence is the matrix file, which every finding shares. The check goes on: the solutions
+    architect of a later Epic, or the Story's deploy where it records what was built, sees it.
 
     Args:
         run: The check step.
-        owner: The Epic whose architecture corrects the problem.
+        owner: The Epic whose architecture the problem is in.
         problem: The problem as ``atw-matrix check`` reports it.
 
-    Returns:
-        The record's file; None when the problem names no entry, so no record can say what to
-        correct, and it is recorded as a ``matrix-problem`` finding for the Epic instead.
-
     """
-    entries: list[str] = problem_entries(problem)
-    if not entries:
-        record_for_run(run, owner, kind="matrix-problem", detail=problem, evidence=(str(matrix_file()),))
-        return None
-    found_by: str = "its own architecture check" if owner == str(run.bead) else f"the architecture check of {run.bead}"
-    need: corrections.ArchitectureNeed = {
-        "epic": owner,
-        "problem": problem,
-        "matrixIds": entries,
-        "statement": (
-            f"atw-matrix check reports this problem of the architecture of {owner}, found by {found_by}; the "
-            "solutions architect repoints or removes the link it names"
-        ),
-        "evidence": [str(matrix_file())],
-    }
-    return corrections.record_problem(
-        run.journal_path.parent.parent,
-        corrections.architecture_problem(need),
-        None,
-    )
+    record_for_run(run, owner, kind="matrix-problem", detail=problem, evidence=(str(matrix_file()),))
 
 
 def _spent(run: StepRun, check: CheckResult, path: Path) -> CheckResult:
     """Settle the problems left once the corrections are spent.
 
-    Each problem of the matrix file that is this Epic's becomes an ``architecture`` correction
-    record for this Epic (:func:`record_matrix_problem`), which the elaboration lane corrects. Any
-    other problem is the architect's result's own, which no later step corrects: the step stops.
+    Each problem of the matrix file that is this Epic's becomes a ``matrix-problem`` finding for
+    this Epic (:func:`record_matrix_problem`). Any other problem is the architect's result's own,
+    which no later step corrects: the step stops.
 
     Returns:
         The check result, valid, with the recorded problems under ``recorded``.
@@ -755,8 +730,9 @@ def _spent(run: StepRun, check: CheckResult, path: Path) -> CheckResult:
     """
     matrix_problems: set[str] = set(_matrix(matrix_file())[1])
     recordable: list[str] = [problem for problem in check["problems"] if problem in matrix_problems]
-    recorded: list[str] = [problem for problem in recordable if record_matrix_problem(run, str(run.bead), problem)]
-    left: list[str] = [problem for problem in check["problems"] if problem not in recorded]
+    for problem in recordable:
+        record_matrix_problem(run, str(run.bead), problem)
+    left: list[str] = [problem for problem in check["problems"] if problem not in matrix_problems]
     if left:
         stopped: str = (
             f"after {MAX_CORRECTIONS} corrections the solutions architect's result for {run.bead} still has "
@@ -764,7 +740,7 @@ def _spent(run: StepRun, check: CheckResult, path: Path) -> CheckResult:
             f"result is corrected ({path})"
         )
         raise StepError(CHECK, OTHER_CAUSE, (stopped, *left))
-    return {**check, "valid": True, "problems": [], "recorded": recorded}
+    return {**check, "valid": True, "problems": [], "recorded": recordable}
 
 
 def _correction(run: StepRun, check: CheckResult, unstated: list[FactEntry], folder: Path) -> Completion:
@@ -817,11 +793,11 @@ def _review_files(folder: Path, scope: ReviewScope, unlinked: EpicView) -> list[
 def check(run: StepRun) -> Completion:
     """Check what code can check, list what is in review, and plan what follows by rule.
 
-    A matrix problem of another Epic is recorded once, as an ``architecture`` correction record for
-    that Epic (:func:`record_matrix_problem`), and is never this Epic's problem. A defect is sent
+    A matrix problem of another Epic is recorded as a ``matrix-problem`` finding for that Epic
+    (:func:`record_matrix_problem`), and is never this Epic's problem. A defect is sent
     to the agent that corrects it at most :data:`MAX_CORRECTIONS` times (:func:`_correction`); after
     that an element value left unfilled is no longer a problem (:func:`_checklist`), each problem
-    of the matrix file left becomes a correction record for this Epic, and any other problem left
+    of the matrix file left becomes a finding for this Epic, and any other problem left
     stops the step (:func:`_spent`). Every file the step writes is in its own folder, named for
     the step, so a later check never overwrites what an earlier one recorded.
 

@@ -95,11 +95,9 @@ the changed files and the generators' `--check` when a schema or shared block ch
 check suite exists for the pipeline tooling and none is written; a sanity check is not kept,
 committed, wired into a hook or run again by a later step. The owner's pipeline run is the test.
 
-The elaboration lane dispatches two flows. `prd-to-spec` elaborates an Epic: its work is the steps
-of the Epic's journal (section 2.1), not separate flows. `elaboration-correction` runs the correction
-records a done Epic owns, each from a journal of its own with its own step registry, and never
-reads or writes the Epic's state or journal (`blueprint/design/pipelines-elaboration.md` section
-9). The only entry into either is the driver (CONTEXT 7.18).
+The elaboration lane dispatches one flow. `prd-to-spec` elaborates an Epic: its work is the steps
+of the Epic's journal (section 2.1), not separate flows. After an Epic is `done`, no elaboration runs for it again unless the owner sets its beads status back to `ready` or `in_progress`; its Stories and Tasks continue in the build and deploy lanes. The build and deploy
+lanes fix in their own worktrees what stops their work. The only entry is the driver (CONTEXT 7.18).
 
 **Reasons and evidence.**
 - The flows call the plugin's agent definitions, skills and `scripts/portfolio/` modules, and must
@@ -689,11 +687,6 @@ records the model in `run.json`; it passes no effort.
 | `task-decomposer` | | by the script, in a repository's container under Tasks: the decomposition, and one correction when the plan has a gap |
 | `task-dependency-mapper` | | by the script, under Task edges, when the span has two or more repositories |
 
-A correction also launches `task-dependency-mapper`, `aws-solutions-architect`,
-`architecture-maintainer`, `architecture-conformance-reviewer`, `api-specification-author`,
-`data-model-specification-author`, `spec-reviewer` and `task-decomposer`, each from a step its
-script plans.
-
 No code chooses an agent for a subject: the architect and the lead choose from the
 `find-specialists` catalog, and the script starts the agent they name. `ATW_MATRIX_ROLE` is the
 launched agent's role, which decides the `atw-matrix` commands it may run.
@@ -822,9 +815,8 @@ owner-run portfolio commands goes through:
   each as a `dependency-cycle` finding for its Epic (`core/findings.py`
   `record_skipped_cycles`), so the Epic goes on. Before that, the Task-edge step's output check
   refuses a mapper edge that closes a cycle with the same-Story or closure edges and names the
-  loop, so the mapper withdraws it; an edge the Task-edge write still leaves out also becomes a
-  `missing-work` correction for the blocker Story's repository that splits the blocker Task, and
-  the dependent Task waits for it (`task_edges._route_cycles`). `bd`'s
+  loop, so the mapper withdraws it; the dependent Task's build does what it needs of an edge the
+  Task-edge write still leaves out itself. `bd`'s
   own per-edge check is a recursive query that outgrows the database client's read timeout once the graph is dense,
   and only the bulk `--file` form skips it: a positional `bd dep add` runs it whatever its flags.
 - **The workspace gate is a wait, not a failure.** While a `bd` maintenance operation (the
@@ -1155,10 +1147,10 @@ its own architecture against the criteria; nothing else reviews it.
 - **The check step** (`flows/architecture_check.py`) judges nothing; every branch is a rule over
   the matrix, the criteria file, the architect's result and the Epic's review log. It writes
   `architecture/checks/<step id>/check.json`. A problem plans one correction by the agent that
-  corrects it and a new check, at most 3 times; after that each matrix defect left becomes an
-  `architecture` correction record for the Epic (`flows/correction_architecture.py`) and any other
-  problem left fails the step. A matrix defect that names no entry of the Epic is recorded once as
-  an `architecture` record for the Epic that owns it, never as this Epic's problem. A problem is a matrix defect, an
+  corrects it and a new check, at most 3 times; after that each matrix defect left becomes a
+  `matrix-problem` finding for the Epic and the check goes on, and any other problem left fails
+  the step. A matrix defect that names no entry of the Epic is recorded as a `matrix-problem`
+  finding for the Epic that owns it, never as this Epic's problem. A problem is a matrix defect, an
   architecture or technical-requirement criterion with no answer, or a problem of the review log
   at the context's `reviewLogPath` as the `log-architecture-review` skill's check reports it: a
   missing or malformed log, a decision without two options, its choice or its reason, an AWS
@@ -1210,11 +1202,11 @@ cloned, on GitHub and in the manifest (`present`), its creation finished (`creat
 commit (`last_commit`). One that does not exist is created by the elaboration lane with
 `polyrepo.py create`, which requires `--space` and takes the template from the name. A folder an
 earlier failed `create` left is `create`'s own output, which the next `create` replaces or
-finishes. Each repository's creation is one correction record with one attempt for each set of
-inputs (`flows/repository_creation.py`): a failed one is a finding, the span goes on with the
-folder it left, and the record, the repository's first specification step or a span that runs
-again makes the next attempt the record allows. Only the elaboration lane creates. A Task of the
-repository is held until the record is done.
+finishes. The span, the repository's first specification step and the build of a Task of the
+repository each attempt the creation while it is unfinished (`flows/repository_creation.py`,
+under one file lock): a failed attempt is a `repository-creation-failed` finding, the span goes on
+with the folder it left, and a Task of the repository is held, stopped until its inputs change,
+while the creation still fails (`build_held.hold_for_repository`).
 The tool records the stack the new repository holds in the matrix.
 
 - **The template** is the type of the repository's stacks, the last token of a stack's name

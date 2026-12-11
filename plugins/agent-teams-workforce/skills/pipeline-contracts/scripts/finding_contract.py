@@ -34,8 +34,7 @@ type FindingKind = Literal[
     "deploy-stopped",
     "commit-hook-rejected",
     "release-held",
-    "correction-failed",
-    "correction-stalled",
+    "repository-creation-failed",
     "dependency-cycle",
     "spend-without-progress",
     "tooling-finding",
@@ -146,7 +145,7 @@ def parse_source(value: str) -> FindingSource:
     raise FindingError(message)
 
 
-def finding(  # ruff: ignore[too-many-arguments] - One finding names each of its fields.
+def finding(  # ruff: ignore[too-many-parameters] - One finding names each of its fields.
     owner: str,
     origin: str,
     *,

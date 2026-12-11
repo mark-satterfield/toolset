@@ -252,15 +252,14 @@ class Refusal(TypedDict):
 class DeployMechanism(TypedDict):
     """Whether a Story's repository has anything to deploy to AWS, and ``task deploy`` when its Taskfile deploys it.
 
-    ``correction`` is the correction record of a repository that must deploy and has neither a root
-    CDK app nor a ``deploy`` task (``no-deploy-task``): the Story's deploy waits for its code to gain one.
+    A repository that must deploy and has neither a root CDK app nor a ``deploy`` task is
+    ``no-deploy-task``: its ``reason`` states the work, which the Story's deploy fix adds.
     """
 
     repository: str
     deploys: bool
     commands: list[str]
     reason: str
-    correction: NotRequired[str]
 
 
 class ToolingRecommendation(TypedDict):
@@ -309,10 +308,8 @@ class HoldInputs(TypedDict):
     """Other Tasks it waits for that need not block it: each counts by whether it is closed."""
     files: list[str]
     """Each counts by its content, or by its absence."""
-    records: list[str]
-    """Correction records, each by whether the Task is settled and its own part of the result."""
     fingerprint: str
-    """``corrections.held_state`` of all of it, read before the build decided to hold the Task.
+    """``held_inputs.held_state`` of all of it, read before the build decided to hold the Task.
 
     The driver compares with this, so a change made between that decision and its record of the
     hold ends the hold.
@@ -816,12 +813,11 @@ def _check_hold_inputs(value: Mapping[str, object]) -> None:
         _reject("handback.holdInputs", f"present only at stage {HELD_STAGE!r}", inputs, value)
     if inputs["task"] != value.get("beadId"):
         _reject("handback.holdInputs.task", "the handback's beadId", inputs["task"], value)
-    for key in ("tasks", "files", "records"):
+    for key in ("tasks", "files"):
         if inputs[key] != sorted(set(inputs[key])):
             _reject(f"handback.holdInputs.{key}", "sorted, without repeats", inputs[key], value)
-    for key in ("files", "records"):
-        if not all(Path(path).is_absolute() for path in inputs[key]):
-            _reject(f"handback.holdInputs.{key}", "absolute paths", inputs[key], value)
+    if not all(Path(path).is_absolute() for path in inputs["files"]):
+        _reject("handback.holdInputs.files", "absolute paths", inputs["files"], value)
 
 
 def validate_package_release(value: object) -> PackageRelease:

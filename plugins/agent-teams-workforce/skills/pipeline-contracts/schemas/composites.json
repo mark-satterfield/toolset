@@ -28,18 +28,6 @@
         {"id": "run-ledger", "title": "Run Ledger"}
       ]
     },
-    "elaboration-correction": {
-      "runner": "orchestrator",
-      "openingKind": "epic",
-      "sets": ["orchestrated"],
-      "phases": [
-        {"id": "resolve", "title": "Resolve"},
-        {"id": "design", "title": "Design"},
-        {"id": "specification", "title": "Specification"},
-        {"id": "tasks", "title": "Tasks"},
-        {"id": "apply", "title": "Apply"}
-      ]
-    },
     "task-to-deploy": {
       "runner": "orchestrator",
       "openingKind": "task",
@@ -106,6 +94,7 @@
   },
   "retired": {
     "repair": {"sets": ["attaching"]},
+    "elaboration-correction": {"sets": []},
     "incident": {"sets": ["attaching"]},
     "dependency-assessment": {"sets": ["former-trigger"]},
     "task-dependency-assessment": {"sets": ["former-trigger"]},

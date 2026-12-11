@@ -1,13 +1,17 @@
-"""Diagnose real producer work and release a consumer while its prerequisites progress.
+"""Diagnose what stops a Task's suite, and have the build fix it in the Task's own worktree.
 
-The suite runs again only after something its failing tests depend on changed
-(``build_prerequisite_round``). Missing dependencies, missing work and wrong text are recorded for
-the elaboration lane (``build_corrections``), and the Task waits for them at
-``build:correction-ready`` (``build_correction_wait``). A failure goes to the implementers, once,
-only when its diagnosis leaves something this Task can change. Otherwise the Task is held, with no
-failure. The same failure on unchanged inputs is never diagnosed again. Missing work that a review
-or any session that changes files reports (``build_reported``) is diagnosed the same way, also when
-the suite passes (:func:`reported`).
+The build trusts what elaboration planned and fixes whatever stops its Task inside the Task's
+repository. A diagnosis that names missing work, wrong specification text or work of another Task of
+the same repository hands the failure, once, to the implementers with the diagnosis as feedback: the
+Task does that work itself and departs from wrong text, and the Story's deploy records what was
+built in the architecture. A producer Task of another repository, whose work reaches this one only
+in a release, is waited for (``build_waits.wait_for``), with no failure; once it is closed the failure
+goes to the implementers, who move the repository to its latest Published release. The repository's
+own declarations go to its declaration specialists (``build_repository_setup``), and a cause in the
+environment holds the Task at its suite (``build_held``). The suite runs again only after something
+its failing tests depend on changed (``build_prerequisite_round``), and the same failure on unchanged
+inputs is never diagnosed again. Missing work that a review or any session that changes files reports
+(``build_reported``) is diagnosed the same way, also when the suite passes (:func:`reported`).
 """
 
 from __future__ import annotations
@@ -17,18 +21,20 @@ from typing import TYPE_CHECKING, Final
 from orchestrator.core import portfolio_bootstrap  # ruff: ignore[unused-import] - Install shared contract paths.
 
 # isort: split
+import beadgraph
 from typeguard import check_type
 
-from orchestrator.core import corrections
 from orchestrator.core.io import JsonValue, json_object, write_json
-from orchestrator.core.journal_steps import Completion, StepGroup, StepRun, value_artifact
+from orchestrator.core.journal_steps import Completion, StepRun, value_artifact
+from orchestrator.core.tool_locks import control_repo
 from orchestrator.flows import (
-    build_correction_wait,
-    build_corrections,
+    build_held,
     build_integrate,
+    build_packages,
     build_prerequisite_round,
     build_reported,
     build_repository_setup,
+    build_waits,
 )
 from orchestrator.flows.build_sessions import OutputContract, latest, reasoned
 from orchestrator.flows.build_state import (
@@ -41,7 +47,6 @@ from orchestrator.flows.build_state import (
 if TYPE_CHECKING:
     from pathlib import Path
 
-    import beadgraph
     from finding_contract import FindingKind
 
     from orchestrator.core.journal_steps import NewStep
@@ -102,10 +107,10 @@ def _stopped(run: StepRun, detail: str, *evidence: str) -> Completion:
     """Stop at a failure this Task cannot change.
 
     Returns:
-        The held suite (``build_correction_wait.stop``).
+        The held suite (``build_held.stop``).
 
     """
-    return build_correction_wait.stop(
+    return build_held.stop(
         run,
         check_type(run.params()["again"], str),
         (build_prerequisite_round.story_of(run), "prerequisite-carried", detail),
@@ -122,17 +127,12 @@ def reported(run: StepRun, again: str) -> Completion | None:
         again: The kind of report (``build_reported``).
 
     Returns:
-        The diagnosis; None when nothing is reported, or its diagnosis left nothing to wait for.
-        A report whose missing work could not be recorded holds the Task.
+        The diagnosis; None when nothing is reported, or it was already diagnosed.
 
     """
     if not build_reported.rows(run, again):
         return None
     fingerprint: str = build_prerequisite_round.problem_fingerprint(run, again)[0]
-    if build_prerequisite_round.recorded(run, build_prerequisite_round.HELD, fingerprint):
-        reason: str = "its diagnosis says that work it needs is missing, and could not record it"
-        build_correction_wait.hold_if_same_inputs(run, again, fingerprint, reason)
-        return diagnose(run, again)
     if build_prerequisite_round.recorded(run, build_prerequisite_round.FINGERPRINT, fingerprint):
         return None
     return diagnose(run, again)
@@ -176,7 +176,6 @@ def diagnose(run: StepRun, again: str, observation: dict[str, JsonValue] | None 
         "records": [*graph.records],
         "tree": tree,
         "review": review,
-        "missingWork": _recorded_outputs(run.journal_path.parent.parent),
     }
     write_json(path, context)
     planned: Completion = reasoned(
@@ -197,12 +196,11 @@ def diagnose(run: StepRun, again: str, observation: dict[str, JsonValue] | None 
         "Task's own text and current code, and read every mention of the suite here as finishing this Task correctly. "
         "Then wrong text affects the suite when the Task cannot be finished correctly with it. Route prerequisites "
         "with no producers when nothing it needs is missing, and say in evidence where each reported thing is. "
-        "Name every cause: list each actual Task that builds a consumed output in producers, even when waiting for "
-        "it would close a cycle with standing edges, each output no Task builds in missing, and each exact "
-        "specification text that is wrong in wrongSpecs with the exact text that proves it. Reuse the outputKey, "
-        "repository and matrixIds of an entry of the context's missingWork for the same output. Route missing-work "
-        "when work is missing or wrong text affects the suite, also when you name producers; "
-        "route prerequisites when only named producers hold the suite. "
+        "Name every cause: list each actual Task that builds a consumed output in producers, each output no Task "
+        "builds in missing, and each exact specification text that is wrong in wrongSpecs with the exact text that "
+        "proves it; this Task's build does the missing work and departs from the wrong text itself, in its own "
+        "repository. Route missing-work when work is missing or wrong text affects the suite, also when you name "
+        "producers; route prerequisites when only named producers hold the suite. "
         "Route repository when the fresh evidence shows the cause is in the Task's own repository: a dependency "
         "declaration, lock file, override, peer-dependency conflict, or a test or build configuration that names a "
         "package no manifest declares; name in evidence the files and the correction, which the build makes in its "
@@ -225,21 +223,6 @@ def diagnose(run: StepRun, again: str, observation: dict[str, JsonValue] | None 
     )
 
 
-def _recorded_outputs(runs: Path) -> list[JsonValue]:
-    """List the missing outputs already recorded, so a diagnosis names the same output the same way.
-
-    Returns:
-        The key, the output and the statement of each ``missing-work`` record that is not done.
-
-    """
-    return [
-        {**json_object(record["key"]), "output": need["output"], "statement": need["statement"]}
-        for record in corrections.load(runs).records
-        if record["kind"] == "missing-work" and record["status"] != "done"
-        for need in (json_object(record["need"]),)
-    ]
-
-
 def _already_diagnosed(run: StepRun, again: str, evidence: str, fingerprint: str) -> Completion:
     """Follow a failure that persists on inputs already diagnosed.
 
@@ -254,26 +237,25 @@ def _already_diagnosed(run: StepRun, again: str, evidence: str, fingerprint: str
     if not handed and artifact_document(run, "prerequisiteDiagnosis")["route"] in OWNED_ROUTES:
         finding: tuple[str, FindingKind, str] = (owner, "prerequisite-carried", detail)
         return build_prerequisite_round.hand_off(run, again, finding, (evidence,), fingerprint)
-    return build_correction_wait.stop(run, again, (owner, "prerequisite-carried", detail), (evidence,), fingerprint)
+    return build_held.stop(run, again, (owner, "prerequisite-carried", detail), (evidence,), fingerprint)
 
 
 def diagnosed(run: StepRun) -> Completion:
-    """Record what a diagnosis names for the elaboration lane, and wait only for what holds the suite.
+    """Follow a diagnosis: wait for a producer of another repository, or fix the cause in this Task.
 
     Every applied diagnosis records its inputs fingerprint here, the one place it is recorded,
     so the same failure on unchanged inputs is never diagnosed again.
 
     Returns:
-        The slot-releasing correction gate, a correction of the repository's own declarations, or,
-        when nothing is left to wait for, what :func:`_apply` says.
+        What :func:`_apply` says. ``TaskHeldError`` propagates while a producer of another
+        repository is open.
 
     """
     again: str = check_type(run.params()["again"], str)
     diagnosis: dict[str, JsonValue] = artifact_document(run, "prerequisiteDiagnosis")
     fingerprint: str = check_type(run.params()["fingerprint"], str)
     applied: Completion = _apply(run, diagnosis, again)
-    held: bool = any(artifact["name"] == build_prerequisite_round.HELD for artifact in applied.artifacts)
-    taken: bool = again in build_reported.OTHERS and not held
+    taken: bool = again in build_reported.OTHERS
     return Completion(
         artifacts=(
             value_artifact(build_prerequisite_round.FINGERPRINT, fingerprint),
@@ -289,46 +271,60 @@ def _apply(run: StepRun, diagnosis: dict[str, JsonValue], again: str) -> Complet
     """Follow the diagnosis's route.
 
     Returns:
-        What the route plans (:func:`diagnosed`). A ``missing-work`` diagnosis that names no exact
-        work or text is an earlier one, and is made once more, unless it answers a report. With
-        nothing left to wait for, a ``prerequisites`` failure goes once to the implementers and a
-        ``missing-work`` one is held.
-
-    """
-    missing: bool = diagnosis["route"] == "missing-work"
-    unnamed: bool = missing and not diagnosis.get("missing") and not diagnosis.get("wrongSpecs")
-    if unnamed and again not in build_reported.REPORTS:
-        rediagnose = new_step("build:prerequisites-rediagnose", "Name the exact missing work", {"again": again})
-        return Completion(add=(StepGroup((rediagnose,)),))
-    wait: build_corrections.Wait = build_corrections.record_diagnosis(run, diagnosis)
-    if wait.records or wait.producers:
-        gate = new_step(build_correction_wait.GATE, "Wait for what the elaboration lane corrects", {"again": again})
-        return Completion(
-            artifacts=(value_artifact(build_correction_wait.WAIT, wait.artifact()),),
-            add=(StepGroup((gate,)),),
-        )
-    if diagnosis["route"] == "repository":
-        return build_repository_setup.start(again)
-    return _nothing_to_wait_for(run, diagnosis["route"])
-
-
-def _nothing_to_wait_for(run: StepRun, route: JsonValue) -> Completion:
-    """Follow a diagnosis that leaves nothing to wait for and no repository file to correct.
-
-    Returns:
-        What can still be done (:func:`_apply`). A ``missing-work`` diagnosis is recorded as held,
-        so a report it answers holds the Task too.
+        The repository's declaration specialists for ``repository``, the held suite for
+        ``environment``; otherwise, once no producer of another repository is open, the failure
+        handed once to the implementers. ``TaskHeldError`` propagates while one is open.
 
     """
     evidence: str = str(artifact_file(run, "prerequisiteDiagnosis"))
-    if route == "prerequisites":
-        return _unchanged(run, "prerequisite-carried", "every producer it names is there or was refused", evidence)
-    if route == "environment":
+    if diagnosis["route"] == "repository":
+        return build_repository_setup.start(again)
+    if diagnosis["route"] == "environment":
         return _stopped(run, "the reported cause is in the environment, where no Task builds anything", evidence)
-    stopped: Completion = _stopped(
-        run,
-        "the diagnosis names nothing left to wait for, and nothing this Task can change",
-        evidence,
+    graph: beadgraph.Graph = run.tools.portfolio_read(
+        run.step["script"],
+        beadgraph.load,
+        control_repo(),
+        with_description=True,
     )
-    held: str = build_prerequisite_round.diagnosis_fingerprint(run)
-    return Completion(artifacts=(value_artifact(build_prerequisite_round.HELD, held),), add=stopped.add)
+    waited: dict[str, str] = _released_elsewhere(graph, str(run.bead), diagnosis)
+    if waited:
+        build_waits.wait_for(run, graph, waited)
+    detail: str = (
+        "its diagnosis names missing work or wrong text, which this Task builds or departs from itself"
+        if diagnosis["route"] == "missing-work"
+        else "every producer it names is finished or is this repository's own work"
+    )
+    return _unchanged(run, "prerequisite-carried", detail, evidence)
+
+
+def _released_elsewhere(graph: beadgraph.Graph, task: str, diagnosis: dict[str, JsonValue]) -> dict[str, str]:
+    """Name the open producer Tasks of another repository, whose work reaches this one only in a release.
+
+    A producer of this Task's own repository is never waited for: this Task does what it needs itself.
+
+    Returns:
+        Each such open Task, and what this Task needs of it.
+
+    """
+    home: str = build_packages.repository_of(graph, graph.beads[task])
+    rows: list[dict[str, JsonValue]] = [
+        json_object(row) for row in check_type(diagnosis.get("producers", []), list[JsonValue])
+    ]
+    return {
+        str(row["task"]): f"it releases {row['output']}"
+        for row in rows
+        if _is_open_elsewhere(graph, graph.beads.get(str(row["task"])), task, home)
+    }
+
+
+def _is_open_elsewhere(graph: beadgraph.Graph, bead: beadgraph.Bead | None, task: str, home: str) -> bool:
+    """Tell whether a producer is another open Task of another repository.
+
+    Returns:
+        True for an open Task, other than ``task``, whose repository is not ``home``.
+
+    """
+    if bead is None or bead.kind != "task" or bead.id == task or bead.closed:
+        return False
+    return build_packages.repository_of(graph, bead) != home

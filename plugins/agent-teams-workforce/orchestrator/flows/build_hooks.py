@@ -7,14 +7,14 @@ ids, their trimmed output and the command evidence) and acts on it (:func:`corre
 - Every failed hook only changed the files it checked (``build_workspace.HookAutoFixedError``): the
   step commits again at once, with the hooks' edits staged and no fixer session, once per step and
   dispatch.
-- The first rejection since the Task last waited for a correction of its specification:
+- The first rejection since the implementers were last handed the specification conflicts:
   ``build:hook-fix`` hands every finding to ``lint-finding-fixer``, in a findings file the step writes
   from the command evidence (``build_findings``: hook, file, line, rule, message; none trimmed), and
   the step commits again.
 - A rejection after a round whose fixer reported, in its ``specConflicts``, a finding it could not
   fix because the approved specification requires the rejected code: ``build:hook-spec``
-  (``build_hook_spec``) records the specification text for the elaboration lane to correct, and the
-  Task waits for it.
+  (``build_hook_spec``) hands them to the implementers, who make the code pass the hooks and depart
+  from the specification text where they must.
 - A rejection after a round that left fewer distinct findings than the round before it (the line
   number left out), within ``build_rounds()`` rounds: when the fixer reported findings whose only
   fix changes tested behavior or a public contract (``behaviorChanges``), the implementation lead
@@ -92,7 +92,7 @@ SELECTION: Final = "implementationSelection"
 SELECTOR: Final = "implementation-lead"
 PLAN_CODE: Final = "build:plan-code"
 SPEC_STAGE: Final = "build:hook-spec"
-"""The step that records the specification text the hooks reject for the elaboration lane (``build_hook_spec``)."""
+"""The step that hands the specification conflicts the checks report to the implementers (``build_hook_spec``)."""
 SPEC_SCRIPTS: Final = frozenset({"build:refactor-snapshot", "build:commit"})
 """The committing steps of the Task's own code, the only ones whose rejection a specification can cause."""
 REPAIR: Final = "hookRepair"
@@ -184,7 +184,7 @@ def configuration_held(run: StepRun, blocked: HookConfigurationError) -> NoRetur
 
 
 def since_specification(run: StepRun) -> list[Step]:
-    """List the done steps after the latest correction wait a rejection's specification caused.
+    """List the done steps after the latest hand-over of specification conflicts to the implementers.
 
     Returns:
         The journal's done steps in walk order, after the latest done step a ``build:hook-spec``
@@ -200,7 +200,7 @@ def since_specification(run: StepRun) -> list[Step]:
 
 
 def _rounds(run: StepRun, script: str) -> list[dict[str, JsonValue]]:
-    """List this committing step's correction rounds since the latest correction wait its specification caused.
+    """List this committing step's correction rounds since the latest hand-over of specification conflicts.
 
     Returns:
         The recorded rejection of each done step of the same script whose rejection was not
@@ -337,8 +337,8 @@ def correction(run: StepRun, failure: HookFailureError) -> Completion:
             add=_again(run, script, "Commit again after the hook findings are fixed", fix_step),
         )
     if _reported(run, script, CONFLICTS):
-        spec_step: NewStep = _new(SPEC_STAGE, "Record the specification the hooks reject")
-        corrected: str = "Commit again once the specification the hooks reject is corrected"
+        spec_step: NewStep = _new(SPEC_STAGE, "Make the code pass the hooks the specification conflicts with")
+        corrected: str = "Commit again once the code passes the hooks"
         return Completion(artifacts=rejection, add=_again(run, script, corrected, spec_step))
     current: list[str] = build_findings.keys(failure.findings)
     if len(rounds) >= build_rounds() or not build_findings.shrank(_keys(rounds[-1]), current):
