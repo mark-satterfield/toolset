@@ -42,9 +42,7 @@ from beadcontracts import (
     ReplacedTask,
     RepointedEdge,
     RepointedPrerequisite,
-    StoriesClosed,
     StoryBuild,
-    StoryCloseFailure,
     StoryEdgeWrite,
     StoryTasksOptions,
     StoryTasksWrite,
@@ -1412,95 +1410,27 @@ def write_task(
     }
 
 
-NO_TASKS_REASON: Final = "no Tasks"
-#: The `bd close` flag that closes a bead its open blockers would otherwise keep open.
-FORCE_CLOSE: Final = "--force"
-
-
-def _open_blockers(graph: Graph, bead: Bead) -> list[str]:
-    """Name the beads one bead still waits for.
-
-    Args:
-        graph: The tracker graph.
-        bead: The bead.
-
-    Returns:
-        Each `blocks` target `bd` counts as open: one that is not closed, built and deployed included,
-        or that the graph does not hold.
-
-    """
-    return [
-        blocker
-        for blocker in bead.blockers
-        if blocker not in graph.beads or graph.beads[blocker].status != beadgraph.CLOSED
-    ]
-
-
-def _failure(story_id: str, error: beadgraph.GraphError) -> StoryCloseFailure:
-    """Record why one Story with no Task stayed open.
-
-    An error whose cause the enclosing operation retries is raised again instead.
-
-    Args:
-        story_id: The Story.
-        error: The tracker error.
-
-    Returns:
-        The failure.
-
-    """
-    if error.cause in beadgraph.RETRIED_CAUSES:
-        raise error
-    return {"story": story_id, "error": str(error)}
-
-
-def _close_empty_story(graph: Graph, writer: Writer, story_id: str) -> StoryCloseFailure | None:
-    """Close one Story with reason "no Tasks", forced when it is blocked.
-
-    Returns:
-        The failure that kept the Story open, or None.
-
-    """
-    force: list[str] = [FORCE_CLOSE] if _open_blockers(graph, graph.beads[story_id]) else []
-    try:
-        writer.bd(["close", story_id, "--reason", NO_TASKS_REASON, *force])
-    except beadgraph.GraphError as exc:
-        return _failure(story_id, exc)
-    return None
-
-
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def close_stories_without_tasks(graph: Graph, writer: Writer, epic_id: str) -> StoriesClosed:
-    """Close, with reason "no Tasks", every open Story of the Epic that has no Task.
+def stories_without_tasks(graph: Graph, epic_id: str) -> list[str]:
+    """Name every open Story of the Epic that has no Task.
 
-    A Story exists only with its Tasks, so an open Story left with no Task when the Epic's
-    elaboration finishes is closed, never deleted; it is force-closed (`FORCE_CLOSE`) when a
-    blocker of its own is still open.
-    A Story that fails to close is recorded and the others are still closed; a failure the
-    enclosing operation retries is raised.
+    A Story exists only with its Tasks, so a Story left with no Task when the Epic's elaboration
+    finishes is reported; only the owner closes a Story, so it stays open.
 
     Args:
         graph: The tracker graph.
-        writer: The tracker writer; a dry-run writer records the writes instead.
         epic_id: The Epic.
 
     Returns:
-        The Stories closed, in id order, and each Story that stayed open with its error.
+        The Stories with no Task, in id order.
 
     """
-    empty: list[str] = [
+    return sorted(
         story.id
         for story in _children(graph, epic_id, "story")
         if not story.closed
         and not any(bead.parent == story.id and bead.kind == "task" for bead in graph.beads.values())
-    ]
-    outcomes: list[tuple[str, StoryCloseFailure | None]] = [
-        (story_id, _close_empty_story(graph, writer, story_id)) for story_id in empty
-    ]
-    return {
-        "closed": [story_id for story_id, failure in outcomes if failure is None],
-        "failed": [failure for _, failure in outcomes if failure is not None],
-    }
+    )
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)

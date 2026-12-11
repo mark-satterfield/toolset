@@ -287,20 +287,6 @@ class TaskReplacement(TypedDict):
     summary: ReplacementSummary
 
 
-class StoryCloseFailure(TypedDict):
-    """One Story with no Task that stayed open, and the error that kept it open."""
-
-    story: str
-    error: str
-
-
-class StoriesClosed(TypedDict):
-    """What closing an Epic's Stories with no Task did: each Story closed and each failure."""
-
-    closed: list[str]
-    failed: list[StoryCloseFailure]
-
-
 class RepointedEdge(TypedDict):
     """One `blocks` edge moved from a deleted Task onto a Task that now builds the same item."""
 
