@@ -46,6 +46,10 @@ preflight requires) and those it hands only in some cases (`optionalParams`), th
 records and reads, the steps its result adds, the rule by
 which it declines to add another correction, and what it waits for. `plan` lists the kinds planned
 up front; `inner` lists the child steps a workflow script plans under a step it performs.
+A Task's build ends with `build:pull-request` and `build:merge-wait`, which open the Task's own pull
+request with `skillspoke-pr` and wait for its merge into `develop`
+([pipelines-build.md](../../blueprint/design/pipelines-build.md), "The Task's pull request"); the
+deploy plans no pull request step of its own.
 
 - Python: `orchestrator/core/pipeline_steps.py` gives the up-front plan (`plans`), the plan of one
   step a result adds (`step_plan`) and `open_journal`, which opens a bead's journal for its pipeline.
@@ -76,7 +80,7 @@ Change a contract by editing its schema or `composites.json`, then run its gener
 
 ## The build's tooling-path rule
 
-Which changed paths of a Story worktree a build checkpoint commits, and which tooling it leaves
+Which changed paths of a Task worktree a build checkpoint commits, and which tooling it leaves
 uncommitted for delivery through tier 2 `main`, is stated once, by
 `orchestrator.flows.build_workspace.classify_tooling_paths(tools, tree, paths=None)`, which returns
 `ToolingPaths(product, preserved, refused)`. The checkpoint commits by it and stops on any refused

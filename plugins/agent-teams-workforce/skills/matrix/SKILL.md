@@ -289,7 +289,7 @@ After `build:commit` commits a Task, the build fetches the repository's `origin`
 `build:matrix-follow`, which calls `follow-code` in process (`scripts/portfolio/matrixfollow.py`;
 on the command line, which fetches first:
 `atw-matrix follow-code --task <beads id> --ids <id> ... --worktree <path> --files <path> ...`)
-with the ids in the Task's `matrix_elements`, its Story worktree and the files its own commits
+with the ids in the Task's `matrix_elements`, its Task worktree and the files its own commits
 changed. A wrong removal is worse than a stale guess, so
 what cannot be judged safely is deferred, never written. It corrects the architecture-side
 `supportedBy` relationships of the features the Task builds:
@@ -298,9 +298,9 @@ what cannot be judged safely is deferred, never written. It corrects the archite
   is held by a stack whose `repository` is the repository the worktree is a clone of. A Task whose
   ids span two repositories judges nothing of the other one.
 - A relied `provides` item whose use signals occur nowhere is dropped from `relies`; the
-  relationship is unlinked when no item is left. Nowhere means: not in the Story worktree's
-  tracked source, and not in the committed source of the integration branch (`origin/HEAD`) or of
-  any Story branch, local or on the remote. It is written only when no other Task still builds
+  relationship is unlinked when no item is left. Nowhere means: not in the Task worktree's
+  tracked source, and not in the committed source of `develop` (`origin/HEAD`) or of any open
+  `task/*` branch on the remote. It is written only when no other Task still builds
   the feature in that repository: an open Task, or a closed Task of another Story that is not
   closed yet.
 - A capability item whose code-shaped use signals occur in the code of the Task's changed product

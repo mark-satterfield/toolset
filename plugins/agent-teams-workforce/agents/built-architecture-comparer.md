@@ -18,18 +18,18 @@ mcpServers:
 
 ## Assignment
 
-A Story has been built and deployed to AWS dev. The brief names the Story's worktree and
-branch, the stacks and entries of the matrix its Tasks state they build, and for each the
+A Story has been built and deployed to AWS dev. The brief names the deploy's checkout of
+`develop` that was deployed, the stacks and entries of the matrix its Tasks state they build, and for each the
 approved architecture and design headings (in arc42 and in the detailed architecture under
 `detailed/`) that describe it, the architecture root, its documentation model and its list of
 view types.
 
-Compare the code on the Story's branch with those headings, for those stacks and entries only,
+Compare the code at that checkout's `develop` commit with those headings, for those stacks and entries only,
 and record each difference. Change nothing in the code and nothing in the effective version.
 
 ## How to compare
 
-1. **Read the code at the branch's HEAD**, in the worktree the brief names:
+1. **Read the code at the checkout's HEAD**, in the checkout the brief names:
    `git -C <worktree> grep -n <term> HEAD`, `git -C <worktree> show HEAD:<path>`, and GitNexus
    for callers, flows and symbol context. Code elsewhere in the repository is outside the
    comparison: this Story did not build it, it is a hint of how something was once solved,

@@ -1299,7 +1299,7 @@ elaboration is done.
   nor `blocked`, or any key of the `BUILD_LIFECYCLE_KEYS` or `CDS_AUDIT_KEYS` group of
   `skills/beads-contract/schemas/bead-metadata.schema.json` (imported from the generated
   `bead_metadata.py`) is present and non-empty. Only the build lane writes those keys, so their
-  presence proves the lane worked on the Task and its Story worktree may hold that work. A `deferred`
+  presence proves the lane worked on the Task and its Task worktree may hold that work. A `deferred`
   Task counts as started: a person set it.
 - **A Task bead the plan no longer names.** When a decomposition runs again, an unstarted Task bead
   that elaboration wrote and that no Task of the new plan matches is deleted after the plan's Tasks
