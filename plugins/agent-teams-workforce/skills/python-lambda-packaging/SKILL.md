@@ -6,6 +6,8 @@ user-invocable: true
 
 # Packaging Python for AWS Lambda: decide, build, check
 
+**The AWS MCP server is the reference.** Verify every AWS fact this skill gives (an API, a property, a default, a limit, a price) with the AWS MCP server (`aws___search_documentation`, `aws___read_documentation`) before relying on it; never guess or assume anything about AWS from training data.
+
 This skill is a procedure, not background reading. When your work touches anything in the list
 below, run every step in order, and put the record of step 8 in your result. A reviewer judges the
 change against these steps.

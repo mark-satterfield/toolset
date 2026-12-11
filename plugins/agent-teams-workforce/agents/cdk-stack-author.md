@@ -26,6 +26,8 @@ color: pink
 
 - **`aws-mcp` `aws___run_script`** (read-only AWS calls, AWS dev only): When you write the CDK fix of a failed deploy, you may read the failed stacks and their resources with `aws___run_script` (for example CloudFormation `DescribeStackEvents`, `DescribeStacks` and `DescribeType`). Make read-only calls only, in AWS dev only: never a call that creates, updates or deletes anything.
 
+- **Overriding a checker finding:** override any checker finding only with AWS MCP evidence that supports the override, cited in it (the AWS documentation page, or the live CloudFormation resource schema read with `aws___run_script`), as `cdk-coding`, "Acknowledging a finding", requires. When the evidence does not support the override, fix the construct.
+
 Cite what you relied on in your output, next to the claim it supports: the documentation URL, the skill name, or the AWS call and the result it returned.
 
 ## Environment Discovery:

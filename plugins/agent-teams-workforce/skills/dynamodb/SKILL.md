@@ -7,6 +7,8 @@ doc_source: https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/
 
 # AWS DynamoDB
 
+**The AWS MCP server is the reference.** Verify every AWS fact this skill gives (an API, a property, a default, a limit, a price) with the AWS MCP server (`aws___search_documentation`, `aws___read_documentation`) before relying on it; never guess or assume anything about AWS from training data.
+
 Amazon DynamoDB is a fully managed NoSQL database service providing fast, predictable performance at any scale. It supports key-value and document data structures.
 
 ## Table of Contents

@@ -7,6 +7,8 @@ doc_source: https://docs.aws.amazon.com/apigateway/latest/developerguide/
 
 # AWS API Gateway
 
+**The AWS MCP server is the reference.** Verify every AWS fact this skill gives (an API, a property, a default, a limit, a price) with the AWS MCP server (`aws___search_documentation`, `aws___read_documentation`) before relying on it; never guess or assume anything about AWS from training data.
+
 Amazon API Gateway is a fully managed service for creating, publishing, and securing APIs at any scale.
 
 **This skill covers REST APIs (API Gateway v1, the `apigateway` API).** Which API types a project allows (for example REST only, with HTTP APIs, `apigatewayv2`, excluded) is the project's architecture constraint, stated in its project instructions; follow it. Every API, authorizer, CLI call and CDK construct in this skill is the REST API kind; a WebSocket API is used only where a requirement names it.

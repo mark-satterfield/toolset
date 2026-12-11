@@ -7,6 +7,8 @@ doc_source: https://docs.aws.amazon.com/secretsmanager/latest/userguide/
 
 # AWS Secrets Manager
 
+**The AWS MCP server is the reference.** Verify every AWS fact this skill gives (an API, a property, a default, a limit, a price) with the AWS MCP server (`aws___search_documentation`, `aws___read_documentation`) before relying on it; never guess or assume anything about AWS from training data.
+
 AWS Secrets Manager helps protect access to applications, services, and IT resources. Store, retrieve, and automatically rotate credentials, API keys, and other secrets.
 
 **You (the agent) never read a secret value**: no `get-secret-value` or `batch-get-secret-value` call through the CLI, the SDK, an MCP tool or any other means; see `aws-core:aws-secrets-manager`. **The code you write reads secrets at runtime.** In a Python Lambda on Powertools that is the Parameters utility (`parameters.get_secret`), which caches the value between invocations.

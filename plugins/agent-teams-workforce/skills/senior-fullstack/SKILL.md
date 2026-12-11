@@ -5,6 +5,8 @@ description: Fullstack development on a serverless AWS stack (Next.js web and Re
 
 # Senior Fullstack
 
+**The AWS MCP server is the reference.** Verify every AWS fact this skill gives (an API, a property, a default, a limit, a price) with the AWS MCP server (`aws___search_documentation`, `aws___read_documentation`) before relying on it; never guess or assume anything about AWS from training data.
+
 Fullstack development skill with project scaffolding and code quality analysis tools.
 
 ## The stack

@@ -7,6 +7,8 @@ doc_source: https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/
 
 # AWS CloudFormation
 
+**The AWS MCP server is the reference.** Verify every AWS fact this skill gives (an API, a property, a default, a limit, a price) with the AWS MCP server (`aws___search_documentation`, `aws___read_documentation`) before relying on it; never guess or assume anything about AWS from training data.
+
 AWS CloudFormation provisions and manages AWS resources using templates. Define infrastructure as code, version control it, and deploy consistently across environments.
 
 **Where a project writes its infrastructure as CDK** (`aws-cdk-development`, `cdk-coding`), CDK synthesizes the templates and deploys them as CloudFormation stacks, so this skill applies to reading a synthesized template, troubleshooting a failed deploy, change sets, drift, and stack status. The template examples below show what a synthesized template contains; do not hand-write them as the infrastructure of such a project. How the project divides its apps and stacks, how values cross stacks, and how resources are named are in its architecture constraints and project instructions; every name comes from the naming command (`resource-naming`).

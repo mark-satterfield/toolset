@@ -5,6 +5,8 @@ description: Data engineering skill for building scalable data pipelines, ETL/EL
 
 # Senior Data Engineer
 
+**The AWS MCP server is the reference.** Verify every AWS fact this skill gives (an API, a property, a default, a limit, a price) with the AWS MCP server (`aws___search_documentation`, `aws___read_documentation`) before relying on it; never guess or assume anything about AWS from training data.
+
 Production-grade data engineering skill for building scalable, reliable data systems.
 
 ## Table of Contents

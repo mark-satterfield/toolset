@@ -7,6 +7,8 @@ doc_source: https://docs.aws.amazon.com/step-functions/latest/dg/
 
 # AWS Step Functions
 
+**The AWS MCP server is the reference.** Verify every AWS fact this skill gives (an API, a property, a default, a limit, a price) with the AWS MCP server (`aws___search_documentation`, `aws___read_documentation`) before relying on it; never guess or assume anything about AWS from training data.
+
 AWS Step Functions is a serverless orchestration service that lets you build and run workflows using state machines. Coordinate multiple AWS services into business-critical applications.
 
 ## Table of Contents

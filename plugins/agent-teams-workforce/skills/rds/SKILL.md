@@ -7,6 +7,8 @@ doc_source: https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/
 
 # AWS RDS
 
+**The AWS MCP server is the reference.** Verify every AWS fact this skill gives (an API, a property, a default, a limit, a price) with the AWS MCP server (`aws___search_documentation`, `aws___read_documentation`) before relying on it; never guess or assume anything about AWS from training data.
+
 Amazon Relational Database Service (RDS) provides managed relational databases including MySQL, PostgreSQL, MariaDB, Oracle, SQL Server, and Aurora. RDS handles provisioning, patching, backups, and failover.
 
 **Which relational engine and access path a project uses is in its architecture constraints.** For Aurora PostgreSQL Serverless v2 reached through the RDS Data API, the `aurora-postgresql` skill is the guide (capacity, scaling to 0 ACUs, migrations, access, security), and the cluster is defined in the owning service's CDK stack, with the construct the project's shared construct library provides where it has one. The instance-class, read-replica and `create-db-instance` material below is general RDS knowledge for exploring and for systems no stack defines; never create a project database from the CLI or boto3. A provisioned instance is always-on capacity with a monthly floor that low usage does not reduce; choose it only for a stated need.

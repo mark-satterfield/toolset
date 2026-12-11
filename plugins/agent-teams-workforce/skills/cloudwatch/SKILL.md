@@ -7,6 +7,8 @@ doc_source: https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/
 
 # AWS CloudWatch
 
+**The AWS MCP server is the reference.** Verify every AWS fact this skill gives (an API, a property, a default, a limit, a price) with the AWS MCP server (`aws___search_documentation`, `aws___read_documentation`) before relying on it; never guess or assume anything about AWS from training data.
+
 Amazon CloudWatch provides monitoring and observability for AWS resources and applications. It collects metrics, logs, and events, enabling you to monitor, troubleshoot, and optimize your AWS environment.
 
 ## Table of Contents

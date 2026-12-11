@@ -5,6 +5,8 @@ description: "Observability Designer (POWERFUL)"
 
 # Observability Designer (POWERFUL)
 
+**The AWS MCP server is the reference.** Verify every AWS fact this skill gives (an API, a property, a default, a limit, a price) with the AWS MCP server (`aws___search_documentation`, `aws___read_documentation`) before relying on it; never guess or assume anything about AWS from training data.
+
 **Category:** Engineering  
 **Tier:** POWERFUL  
 **Description:** Design comprehensive observability strategies for production systems including SLI/SLO frameworks, alerting optimization, and dashboard generation.

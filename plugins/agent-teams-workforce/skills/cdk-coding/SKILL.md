@@ -14,6 +14,12 @@ confirm it and never correct it.
 These rules apply to every piece of CDK code an agent writes, changes or reviews. A reviewer judges CDK code
 against them.
 
+**The AWS MCP server is the reference.** Verify every AWS fact a construct relies on (a property, a default, a
+limit, a rule the service enforces) through the AWS MCP server before relying on it; never guess or assume anything
+about AWS from training data. Find and read the AWS documentation with `aws___search_documentation` and
+`aws___read_documentation`; read a live CloudFormation resource schema with `aws___run_script` (`DescribeType`),
+read-only and in AWS dev only.
+
 **Load the language skill too.** CDK code is also Python or TypeScript code: load `python-coding` for a Python app
 and `web-coding` for a TypeScript app, and follow both skills. This skill covers what is specific to CDK.
 
@@ -296,8 +302,12 @@ transit, and keep a record of access.
 - Acknowledge on the narrowest construct that owns the finding (the role, the bucket), never on the stack or the
   app. An acknowledgement applies to every child of the construct it is placed on, so a broad one hides future
   findings no one has reviewed.
-- Write the reason as evidence a reviewer can check: what the resource needs and why the rule does not apply. "Needed"
-  or "false positive" is not a reason.
+- Write the reason as evidence a reviewer can check: what the resource needs and why the rule does not apply, with
+  the AWS MCP evidence for it cited in the reason: the URL of the AWS documentation page or the live CloudFormation
+  resource schema, found as "The AWS MCP server is the reference" above describes. This holds for every override of
+  a checker finding: an `Acknowledgment(...)` of a cdk-nag, cfn-lint or CloudFormation-Validate finding, or any other
+  suppression. "Needed" or "false positive" is not a reason, and a reviewer rejects an override that cites no such
+  evidence.
 
 ## Deterministic synthesis
 

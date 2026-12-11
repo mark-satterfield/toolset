@@ -7,6 +7,8 @@ doc_source: https://docs.aws.amazon.com/bedrock/latest/userguide/
 
 # AWS Bedrock
 
+**The AWS MCP server is the reference.** Verify every AWS fact this skill gives (an API, a property, a default, a limit, a price) with the AWS MCP server (`aws___search_documentation`, `aws___read_documentation`) before relying on it; never guess or assume anything about AWS from training data.
+
 Amazon Bedrock provides access to foundation models (FMs) from AI companies through a unified API. Build generative AI applications with text generation, embeddings, and image generation capabilities.
 
 ## Table of Contents

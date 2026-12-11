@@ -7,6 +7,8 @@ doc_source: https://docs.aws.amazon.com/eventbridge/latest/userguide/
 
 # AWS EventBridge
 
+**The AWS MCP server is the reference.** Verify every AWS fact this skill gives (an API, a property, a default, a limit, a price) with the AWS MCP server (`aws___search_documentation`, `aws___read_documentation`) before relying on it; never guess or assume anything about AWS from training data.
+
 Amazon EventBridge is a serverless event bus that connects applications using events. Route events from AWS services, custom applications, and SaaS partners.
 
 **A project's own event standard governs its events.** Before you design, specify, review or implement anything that produces, routes or receives an event, load the project's event standard, which the project instructions name. It states which buses exist and who owns them, whether a service may call `PutEvents` itself or publishes through a central event API, which stack owns a routing rule with its targets, retry policy and DLQ, how stacks read the bus name and ARN, and whether archive and replay are used. Names come from the naming command. The CLI and boto3 examples below (custom buses, direct `put_events`) show the EventBridge API itself; use them as the project's event standard allows. EventBridge Scheduler and AWS service events (for example S3 or SES events on the default bus) are used directly.

@@ -402,6 +402,7 @@
         "agent-teams-workforce:python-lambda-packaging"
       ],
       "mcpServers": [
+        "aws-mcp",
         "gitnexus"
       ]
     },
@@ -523,6 +524,7 @@
         "agent-teams-workforce:graphrag-lookup"
       ],
       "mcpServers": [
+        "aws-mcp",
         "gitnexus"
       ]
     },
@@ -1104,6 +1106,7 @@
         "agent-teams-workforce:graphrag-lookup"
       ],
       "mcpServers": [
+        "aws-mcp",
         "awslabs-postgres-mcp-server",
         "gitnexus"
       ]
@@ -1643,6 +1646,7 @@
         "agent-teams-workforce:python-lambda-packaging"
       ],
       "mcpServers": [
+        "aws-mcp",
         "gitnexus"
       ]
     },
@@ -1823,7 +1827,9 @@
         "agent-teams-workforce:shell-coding",
         "agent-teams-workforce:python-lambda-packaging"
       ],
-      "mcpServers": []
+      "mcpServers": [
+        "aws-mcp"
+      ]
     },
     {
       "name": "glue-etl-implementer",
@@ -2105,6 +2111,7 @@
         "agent-teams-workforce:shell-coding"
       ],
       "mcpServers": [
+        "aws-mcp",
         "gitnexus"
       ]
     },
@@ -3045,6 +3052,7 @@
         "agent-teams-workforce:python-lambda-packaging"
       ],
       "mcpServers": [
+        "aws-mcp",
         "gitnexus"
       ]
     },

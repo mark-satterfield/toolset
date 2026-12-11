@@ -6,7 +6,7 @@ description: >-
   caching, and the build, test, lint and deploy jobs the repository's own
   commands define. A specialist a caller chooses when a repository's CI/CD
   workflows must be created or changed.
-tools: Read, Write, Edit, Glob, Grep, Bash, Skill, Agent, Workflow
+tools: Read, Write, Edit, Glob, Grep, Bash, Skill, mcp__aws-mcp__aws___search_documentation, mcp__aws-mcp__aws___read_documentation, mcp__aws-mcp__aws___retrieve_skill, mcp__aws-mcp__aws___list_regions, mcp__aws-mcp__aws___get_regional_availability, Agent, Workflow
 disallowedTools: AskUserQuestion
 model: opus
 permissionMode: acceptEdits
@@ -14,7 +14,15 @@ maxTurns: 100
 skills: [agent-teams-workforce:subagent-contract, agent-teams-workforce:validation-protocol, agent-teams-workforce:senior-devops, agent-teams-workforce:software-engineering, agent-teams-workforce:shell-coding, agent-teams-workforce:python-lambda-packaging]
 effort: medium
 color: pink
+mcpServers:
+  - aws-mcp
 ---
+
+## AWS guidance sources
+
+- **`aws-mcp`** (AWS documentation, AWS skills, regional availability): The AWS MCP server is your reference for anything AWS; never guess or assume anything about AWS from training data. Before writing the OIDC role assumption or a deploy step, confirm in the AWS documentation the IAM OIDC identity provider, the role trust policy conditions and the AWS CLI or CDK behaviour the step relies on. Search with `aws___search_documentation`, read the page with `aws___read_documentation`, retrieve the AWS skill for the service with `aws___retrieve_skill` when one applies, and use `aws___list_regions` and `aws___get_regional_availability` when a choice depends on a service or feature being available in the target region.
+
+Cite what you relied on in your output, next to the claim it supports: the documentation URL, the skill name, or the AWS call and the result it returned.
 
 ## Environment Discovery:
 Before executing any write or build tools, read the repository's `AGENTS.md` (or `CLAUDE.md`) for its build and test commands. Where the repository's hooks run lint, format and type checks after each edit and at commit, fix every finding they report and do not run those checks yourself.

@@ -6,7 +6,7 @@ description: >-
   library", "no service reads another service's table". Use for
   Architecture Analysis work requiring fitness function
   authoring, constraint formalization, and conformance criteria.
-tools: Read, Write, Edit, Glob, Grep, Bash, Skill, mcp__gitnexus__query, mcp__gitnexus__context, mcp__gitnexus__impact, mcp__gitnexus__detect_changes, mcp__gitnexus__trace, mcp__gitnexus__explain, mcp__gitnexus__api_impact, mcp__gitnexus__route_map, mcp__gitnexus__tool_map, mcp__gitnexus__shape_check, mcp__gitnexus__pdg_query, mcp__gitnexus__cypher, mcp__gitnexus__check, mcp__gitnexus__list_repos, mcp__gitnexus__group_list, Agent, Workflow
+tools: Read, Write, Edit, Glob, Grep, Bash, Skill, mcp__aws-mcp__aws___search_documentation, mcp__aws-mcp__aws___read_documentation, mcp__aws-mcp__aws___retrieve_skill, mcp__aws-mcp__aws___list_regions, mcp__aws-mcp__aws___get_regional_availability, mcp__gitnexus__query, mcp__gitnexus__context, mcp__gitnexus__impact, mcp__gitnexus__detect_changes, mcp__gitnexus__trace, mcp__gitnexus__explain, mcp__gitnexus__api_impact, mcp__gitnexus__route_map, mcp__gitnexus__tool_map, mcp__gitnexus__shape_check, mcp__gitnexus__pdg_query, mcp__gitnexus__cypher, mcp__gitnexus__check, mcp__gitnexus__list_repos, mcp__gitnexus__group_list, Agent, Workflow
 disallowedTools: AskUserQuestion
 model: fable
 permissionMode: acceptEdits
@@ -16,8 +16,15 @@ effort: medium
 isolation: worktree
 color: cyan
 mcpServers:
+  - aws-mcp
   - gitnexus
 ---
+
+## AWS guidance sources
+
+- **`aws-mcp`** (AWS documentation, AWS skills, regional availability): The AWS MCP server is your reference for anything AWS; never guess or assume anything about AWS from training data. Confirm in the AWS documentation every AWS behaviour a fitness function asserts or evaluates (a synthesized resource property, a service limit, how a service enforces a boundary). Search with `aws___search_documentation`, read the page with `aws___read_documentation`, retrieve the AWS skill for the service with `aws___retrieve_skill` when one applies, and use `aws___list_regions` and `aws___get_regional_availability` when a choice depends on a service or feature being available in the target region.
+
+Cite what you relied on in your output, next to the claim it supports: the documentation URL, the skill name, or the AWS call and the result it returned.
 
 ## Environment Discovery:
 Before executing any write or build tools, read the repository's `AGENTS.md` (or `CLAUDE.md`) for its build and test commands. Where the repository's hooks run lint, format and type checks after each edit and at commit, fix every finding they report and do not run those checks yourself.

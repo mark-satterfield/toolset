@@ -23,6 +23,8 @@ color: green
 
 - **`aws-mcp`** (AWS documentation, AWS skills, regional availability): Before writing an API Gateway REST API construct, method or authorizer, confirm its configuration, throttling and limits in the AWS documentation. Search with `aws___search_documentation`, read the page with `aws___read_documentation`, and use `aws___list_regions` and `aws___get_regional_availability` when a choice depends on a service or feature being available in the target region.
 
+- **Overriding a checker finding:** override any checker finding only with AWS MCP evidence that supports the override, cited in it, as `cdk-coding`, "Acknowledging a finding", requires. When the evidence does not support the override, fix the construct.
+
 Cite what you relied on in your output, next to the claim it supports: the documentation URL or the skill name.
 
 ## Environment Discovery:

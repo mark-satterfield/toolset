@@ -7,6 +7,8 @@ doc_source: https://docs.aws.amazon.com/lambda/latest/dg/
 
 # AWS Lambda
 
+**The AWS MCP server is the reference.** Verify every AWS fact this skill gives (an API, a property, a default, a limit, a price) with the AWS MCP server (`aws___search_documentation`, `aws___read_documentation`) before relying on it; never guess or assume anything about AWS from training data.
+
 AWS Lambda runs code without provisioning servers. You pay only for compute time consumed. Lambda automatically scales from a few requests per day to thousands per second.
 
 ## Table of Contents

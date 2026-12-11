@@ -107,6 +107,7 @@ agentic memory, size the answer to the ask as the table describes:
 
 **Constraints:**
 
+- The AWS MCP server is the reference for every AWS fact this skill relies on: verify it with `aws___search_documentation` and `aws___read_documentation`; never guess or assume anything about AWS from training data.
 - **Recommended:** the AWS MCP server simplifies executing the AWS API calls in this skill (create-db-cluster, create-graph, describe-db-clusters, tag-resource, etc.). If it is unavailable, use the AWS CLI or SDK directly with configured credentials — the skill works in both MCP and non-MCP contexts.
 - You MUST confirm which Neptune engine (Database vs Analytics) the user is using before engine-specific advice — query language support and algorithm availability differ.
 - You MUST verify `aws` CLI access and an appropriate client (Gremlin console, Cypher shell, or SPARQL endpoint) for query work.

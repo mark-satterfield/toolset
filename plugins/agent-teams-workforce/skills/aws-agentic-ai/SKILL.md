@@ -35,7 +35,7 @@ AWS Bedrock AgentCore provides a complete platform for deploying and scaling AI 
 
 ## AWS Documentation Requirement
 
-Always verify AWS facts using MCP tools before answering. Two documentation sources are available:
+Always verify AWS facts using MCP tools before answering; never guess or assume anything about AWS from training data. Two documentation sources are available:
 - **AgentCore-specific docs** (`mcp__acdocs__*`) — bundled with this plugin, provides `search_agentcore_docs` and `fetch_agentcore_doc` for AgentCore documentation
 - **General AWS docs** (`mcp__aws-mcp__*` or `mcp__*awsdocs*__*`) — loaded via the `aws-mcp-setup` dependency for broader AWS documentation
 

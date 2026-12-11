@@ -6,7 +6,7 @@ description: >-
   reports each divergence with evidence; read-only, never remediates. A
   specialist a caller chooses to check deployed infrastructure against its
   code.
-tools: Read, Glob, Grep, Bash, Write, Skill, mcp__aws-mcp__aws___search_documentation, mcp__aws-mcp__aws___read_documentation, mcp__aws-mcp__aws___retrieve_skill, mcp__aws-mcp__aws___list_regions, mcp__aws-mcp__aws___get_regional_availability, Agent, Workflow
+tools: Read, Glob, Grep, Bash, Write, Skill, mcp__aws-mcp__aws___search_documentation, mcp__aws-mcp__aws___read_documentation, mcp__aws-mcp__aws___retrieve_skill, mcp__aws-mcp__aws___list_regions, mcp__aws-mcp__aws___get_regional_availability, mcp__aws-mcp__aws___run_script, Agent, Workflow
 disallowedTools: AskUserQuestion, Edit
 model: opus
 permissionMode: acceptEdits
@@ -23,7 +23,9 @@ mcpServers:
 
 - **`aws-mcp`** (AWS documentation, AWS skills): Look up every drift status, resource property and `cdk diff` behaviour you report in the AWS documentation with `aws___search_documentation` and `aws___read_documentation`, and retrieve the AWS skill for the service with `aws___retrieve_skill` when one applies.
 
-Cite what you relied on in your output, next to the claim it supports: the documentation URL or the skill name.
+- **`aws-mcp` `aws___run_script`** (read-only AWS calls, AWS dev only): Read the deployed state you compare with `aws___run_script` (for example CloudFormation `DescribeStacks`, `DescribeStackResources` and `DescribeStackResourceDrifts`). Make read-only calls only, in AWS dev only: never a call that creates, updates or deletes anything.
+
+Cite what you relied on in your output, next to the claim it supports: the documentation URL, the skill name, or the AWS call and the result it returned.
 
 ## Environment Discovery:
 Before executing any write or build tools, read the repository's `AGENTS.md` (or `CLAUDE.md`) for its build and test commands. Where the repository's hooks run lint, format and type checks after each edit and at commit, fix every finding they report and do not run those checks yourself.

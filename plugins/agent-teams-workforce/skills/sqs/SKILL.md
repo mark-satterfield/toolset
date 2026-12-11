@@ -7,6 +7,8 @@ doc_source: https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDevelope
 
 # AWS SQS
 
+**The AWS MCP server is the reference.** Verify every AWS fact this skill gives (an API, a property, a default, a limit, a price) with the AWS MCP server (`aws___search_documentation`, `aws___read_documentation`) before relying on it; never guess or assume anything about AWS from training data.
+
 Amazon Simple Queue Service (SQS) is a fully managed message queuing service for decoupling and scaling microservices, distributed systems, and serverless applications.
 
 ## Table of Contents

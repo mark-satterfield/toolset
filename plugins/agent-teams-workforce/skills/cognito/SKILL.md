@@ -7,6 +7,8 @@ doc_source: https://docs.aws.amazon.com/cognito/latest/developerguide/
 
 # AWS Cognito
 
+**The AWS MCP server is the reference.** Verify every AWS fact this skill gives (an API, a property, a default, a limit, a price) with the AWS MCP server (`aws___search_documentation`, `aws___read_documentation`) before relying on it; never guess or assume anything about AWS from training data.
+
 Amazon Cognito provides authentication, authorization, and user management for web and mobile applications. Users can sign in directly or through federated identity providers.
 
 ## Table of Contents

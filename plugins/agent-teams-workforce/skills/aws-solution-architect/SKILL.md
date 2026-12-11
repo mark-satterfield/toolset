@@ -5,6 +5,8 @@ description: Design AWS architectures using serverless, event-driven patterns, e
 
 # AWS Solution Architect
 
+**The AWS MCP server is the reference.** Verify every AWS fact this skill gives (an API, a property, a default, a limit, a price) with the AWS MCP server (`aws___search_documentation`, `aws___read_documentation`) before relying on it; never guess or assume anything about AWS from training data.
+
 Design scalable, cost-effective AWS architectures, with the infrastructure written as CDK in the language the project's architecture names.
 
 ## The project's stack

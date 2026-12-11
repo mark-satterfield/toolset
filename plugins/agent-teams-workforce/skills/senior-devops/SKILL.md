@@ -5,6 +5,8 @@ description: DevOps skill for CI/CD, infrastructure automation and deployment of
 
 # Senior Devops
 
+**The AWS MCP server is the reference.** Verify every AWS fact this skill gives (an API, a property, a default, a limit, a price) with the AWS MCP server (`aws___search_documentation`, `aws___read_documentation`) before relying on it; never guess or assume anything about AWS from training data.
+
 DevOps practice for serverless services on AWS, with infrastructure as CDK in Python and CI on GitHub Actions.
 
 ## The delivery stack

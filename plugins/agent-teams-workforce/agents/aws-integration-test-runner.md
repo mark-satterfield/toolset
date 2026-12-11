@@ -5,7 +5,7 @@ description: >-
   reporting structured pass/fail, coverage, and flakiness results. Use for
   Integration Testing work requiring suite
   execution, coverage measurement, and flakiness detection.
-tools: Read, Glob, Grep, Bash, Write, Skill, mcp__gitnexus__query, mcp__gitnexus__context, mcp__gitnexus__impact, mcp__gitnexus__detect_changes, mcp__gitnexus__trace, mcp__gitnexus__explain, mcp__gitnexus__api_impact, mcp__gitnexus__route_map, mcp__gitnexus__tool_map, mcp__gitnexus__shape_check, mcp__gitnexus__pdg_query, mcp__gitnexus__cypher, mcp__gitnexus__check, mcp__gitnexus__list_repos, mcp__gitnexus__group_list, Agent, Workflow
+tools: Read, Glob, Grep, Bash, Write, Skill, mcp__aws-mcp__aws___search_documentation, mcp__aws-mcp__aws___read_documentation, mcp__aws-mcp__aws___retrieve_skill, mcp__aws-mcp__aws___list_regions, mcp__aws-mcp__aws___get_regional_availability, mcp__aws-mcp__aws___run_script, mcp__gitnexus__query, mcp__gitnexus__context, mcp__gitnexus__impact, mcp__gitnexus__detect_changes, mcp__gitnexus__trace, mcp__gitnexus__explain, mcp__gitnexus__api_impact, mcp__gitnexus__route_map, mcp__gitnexus__tool_map, mcp__gitnexus__shape_check, mcp__gitnexus__pdg_query, mcp__gitnexus__cypher, mcp__gitnexus__check, mcp__gitnexus__list_repos, mcp__gitnexus__group_list, Agent, Workflow
 disallowedTools: AskUserQuestion, Edit
 model: sonnet
 permissionMode: acceptEdits
@@ -15,8 +15,17 @@ effort: low
 isolation: worktree
 color: cyan
 mcpServers:
+  - aws-mcp
   - gitnexus
 ---
+
+## AWS guidance sources
+
+- **`aws-mcp`** (AWS documentation, AWS skills, regional availability): The AWS MCP server is your reference for anything AWS; never guess or assume anything about AWS from training data. When a test fails on AWS behaviour (an error code, a throttle, a timeout, eventual consistency), look the behaviour up in the AWS documentation before you classify the failure. Search with `aws___search_documentation`, read the page with `aws___read_documentation`, retrieve the AWS skill for the service with `aws___retrieve_skill` when one applies, and use `aws___list_regions` and `aws___get_regional_availability` when a choice depends on a service or feature being available in the target region.
+
+- **`aws-mcp` `aws___run_script`** (read-only AWS calls, AWS dev only): When a failure needs the live state of a resource under test to explain it, read it with `aws___run_script` (for example CloudWatch Logs `FilterLogEvents` or Lambda `GetFunctionConfiguration`). Make read-only calls only, in AWS dev only: never a call that creates, updates or deletes anything.
+
+Cite what you relied on in your output, next to the claim it supports: the documentation URL, the skill name, or the AWS call and the result it returned.
 
 ## Environment Discovery:
 Before executing any write or build tools, read the repository's `AGENTS.md` (or `CLAUDE.md`) for its build and test commands. Where the repository's hooks run lint, format and type checks after each edit and at commit, fix every finding they report and do not run those checks yourself.

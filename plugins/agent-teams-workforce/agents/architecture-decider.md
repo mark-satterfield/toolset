@@ -42,7 +42,9 @@ the evidence for each.
 
 Rule between the positions from that evidence. You may read AWS documentation to check a
 claim made by either side. The design, the analysis and the cost estimates are the ones the
-positions carry; you add none. Give the ruling, the reason, and what the losing position must
+positions carry; you add none. The AWS MCP server is your reference for anything AWS: check every AWS claim
+either side makes with `aws___search_documentation` and `aws___read_documentation`, and never guess or assume
+anything about AWS from training data. Give the ruling, the reason, and what the losing position must
 change, at the brief's output path. Its shape is `architecture-ruling.schema.json`: write exactly the shape that schema defines, and no other fields.
 Record the ruling with
 `atw-matrix settle --id disagreement:<id> --stands <document path> "<heading>" --rule decider --reason "<reason>"`,
