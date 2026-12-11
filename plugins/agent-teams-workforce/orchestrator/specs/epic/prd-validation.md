@@ -22,8 +22,7 @@ No step of an Epic's journal runs `prd-validation` or starts its lens specialist
 names the workflow in no module.
 
 Elaboration assumes the PRD is validated. The PRD gate the Epic pipeline relies on is the Epic's
-elaboration state: the driver selects an Epic only when that state is ready, or in progress with
-no live run owning it (`<driver>/elabstate.py` `candidacy`; see
+beads status: the driver selects an Epic only when its status is `ready` or `in_progress` (see
 `<orch>/specs/epic/driver-contract.md` §2). `prd-to-spec` makes no PRD check of its own beyond
 reading the file (CONTEXT 7.17).
 

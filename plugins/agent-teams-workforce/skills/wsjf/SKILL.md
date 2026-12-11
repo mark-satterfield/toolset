@@ -232,9 +232,9 @@ with `aboveScale: true`; report it against the decomposition.
 ### The roll-up — top-down value, bottom-up cost
 
 An Epic's estimate is made before the work is known. Its Tasks are written one by one while
-it is elaborated, so until its elaboration is finished (its elaboration state, as the
-`agent-teams-workforce:beads-contract` schema defines it) the Epic is
-sized by its judged estimate, never by the sum of the Tasks written so far. Once elaboration is
+it is elaborated, so until its elaboration is finished (its beads status is `done`, as the
+blueprint's `requirements/pipelines.md`, "Statuses, and the owner's acceptance", defines it) the
+Epic is sized by its judged estimate, never by the sum of the Tasks written so far. Once elaboration is
 done and every Task carries a size, pass those sizes as `childSizes` with the Epic's estimate
 and its range:
 the Epic's size becomes the **plain sum** of its distinct Tasks' positive sizes (a

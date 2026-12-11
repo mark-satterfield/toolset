@@ -190,12 +190,12 @@ flowchart TD
     s(["A free place to start work"]) --> read["Read beads: open beads not yet worked"]
     read --> kind{"What kind of bead?"}
     kind -->|"Bug"| bug["Not pipeline work. Left for a person to triage into an Epic, a Task or a closure"]
-    kind -->|"Epic"| eReady{"Is the Epic ready: its PRD checked for completeness and accuracy, with a WSJF score?"}
+    kind -->|"Epic"| eReady{"Is the Epic's beads status ready or in_progress?"}
     kind -->|"Task"| tReady{"Are the Tasks it depends on, by beads dependency edges, built or closed?"}
     kind -->|"Story"| sReady{"Are all of the Story's Tasks built?"}
     kind -->|"any other kind"| other["Not routed to a pipeline. Skipped with the reason logged, left for a person"]
     eReady -->|"no"| skip["Not started this time"]
-    eReady -->|"yes"| eDeps{"Are the Epics it waits for by its tracks edges elaborated?"}
+    eReady -->|"yes"| eDeps{"Is every Epic it waits for by its tracks edges done?"}
     eDeps -->|"no"| skip
     eDeps -->|"yes"| eOrder["Taken in WSJF order among the eligible Epics"]
     eOrder --> eRun(["Elaboration of the Epic - pipelines-elaboration.md"])
@@ -329,15 +329,18 @@ the code: `ops/sdlc-automation/selection.py` and `storydeploy.py`.
 
 ```mermaid
 stateDiagram-v2
-    state "Ready - its PRD checked for completeness and accuracy, with a WSJF score" as eReady
-    state "Being elaborated" as eElab
-    state "Elaborated - Stories and Tasks in beads" as eDone
+    state "open - not released to the pipeline" as eOpen
+    state "ready - its PRD checked for completeness and accuracy, with a WSJF score" as eReady
+    state "in_progress - being elaborated" as eElab
+    state "done - Stories and Tasks in beads" as eDone
     state "Every Task of every Story built and tested, deployment working" as eBuilt
     state "Tested and signed off by the owner" as eSigned
-    [*] --> eReady: the Epic is ready
-    eReady --> eElab: the driver starts its elaboration
-    eElab --> eDone: elaboration writes the Stories and Tasks; its elaboration state is done
-    eElab --> eReady: the run fails or stops - section 5
+    [*] --> eOpen
+    eOpen --> eReady: the owner sets the status ready
+    eReady --> eElab: the driver starts its elaboration and sets the status in_progress
+    eElab --> eElab: the run fails or stops and is dispatched again - section 5
+    eElab --> eDone: elaboration writes the Stories and Tasks and sets the status done
+    eDone --> eReady: the owner sets the status ready to elaborate it again
     eDone --> eBuilt: the last Story of the Epic is deployed
     eBuilt --> eSigned: the owner tests it and signs off
     eSigned --> [*]: the owner closes the Epic
@@ -348,8 +351,9 @@ built and tested when that Story's test passes, before its merge, because verifi
 stack and component and holds for every Epic that relates to it
 ([requirements/matrix.md](../requirements/matrix.md), section 3.5). The Epic closes only after
 the owner has tested it and signed off, never because its Stories or Tasks closed, because closure
-records acceptance, not counting. An open Epic is never a condition for other work: its Stories and
-Tasks are worked while it is open.
+records acceptance, not counting. An Epic's closure is never a condition for other work: its Stories
+and Tasks are worked while it is `done`. The statuses are defined once, in
+[requirements/pipelines.md](../requirements/pipelines.md), "Statuses, and the owner's acceptance".
 
 ### 4.2 A Story
 
@@ -497,7 +501,7 @@ Notes on the diagram:
   Otherwise the record's matrix entries decide: the Epic of their owner Tasks (the most entries,
   then the earliest owner Task, then the lowest id), else, of the Epics that reach one, the one a
   `drives` relationship with basis `owns` names, then the highest WSJF, then the lowest id. An Epic
-  that is closed or not yet ready to elaborate owns nothing, and neither does no Epic: the first
+  whose status is `open` or `closed` owns nothing, and neither does no Epic: the first
   waiting Task's Epic that can own the record then does. An Epic being elaborated stays the owner.
 - The driver (`correctionitems.py`) asks the plugin's `correction_items.py` which records have
   something to run when a record file changes, and otherwise every 300 s. A done Epic with such
@@ -650,16 +654,18 @@ Retry when there is a reasonable expectation that the retry will succeed. Don't 
   no handback, or one the stop ended) is reported as unfinished, its stranded claim is returned to open,
   and it is dispatched again when next picked; the plugin's step journal starts its `running` step again
   from the beginning, resuming the step's agent session, and keeps every step already done.
-- **Timing is measured on the events.** The done `elaboration_state` event carries `activeSeconds`,
-  `wallSeconds`, `dispatches`, `restarts`, `respecRestarts` and `phaseSeconds` for the Epic's current
-  cycle (`itemtiming.py`: its events since its last done or owner's mark, or a park, unpark or upstream
+- **Timing is measured on the events.** When the driver reads an Epic's beads status as `done` after a
+  successful elaboration, it writes the ledger's `elaboration_state` event, a history record of that
+  status change, with `elaborationState: "done"` and `activeSeconds`, `wallSeconds`, `dispatches`,
+  `restarts`, `respecRestarts` and `phaseSeconds` for the Epic's current cycle (`itemtiming.py`: its events since its last done or owner's mark, or a park, unpark or upstream
   defect the ledger holds). Active time is each dispatch, a resumed one included, from its start
   to its handback. The dashboard's elaboration lane shows the median active elaboration time over the
   measured Epics.
 - Runtime healing tiers have no meaning; do not emit or display them. Repository tier 1/tier 2 governance
   is a separate development policy.
-- Work that already succeeded is never redone. A `done` Epic is never dispatched for elaboration again
-  (`elabstate.candidacy` skips it, and the plugin refuses it as `epic-done`), and nothing in the pipeline
+- Work that already succeeded is never redone. A `done` Epic is not dispatched for elaboration again
+  until the owner sets its status back to `ready` (the elaboration lane selects only Epics whose status is
+  `ready` or `in_progress`, and the plugin refuses a `done` Epic as `epic-done`), and nothing in the pipeline
   sets an Epic, Story or Task journal back or re-specifies a Story. A plugin version change or a change to
   the step plan never creates a new journal for an item that has one and never sets a done step back. A
   Task's build owns its steps: its journal records only the steps that ran and the steps a result added,
@@ -738,13 +744,10 @@ Retry when there is a reasonable expectation that the retry will succeed. Don't 
   or the supervisor starts, the Task can be dispatched again when its dependencies are `built` or closed, and its step runs
   again. After a start that is one dispatch: a Task still waiting is held again.
 - Errors are caught where they happen and recorded with a structured cause, never swallowed.
-- Only the owner sets a bead's journal back or sets an Epic's elaboration state, through
-  `elabmark.py` (`--start-at`, `--set`); the command line is in `ops/sdlc-automation/AGENTS.md`. An
-  applied `--set` or `--start-at` on an Epic is recorded in the ledger (`elaboration_marked`), which
-  starts its timing cycle again. `--set done` is refused, with its blockers printed, while a step of
-  the Epic's step journal up to and including "Apply the done rule" is not done, or an open Story of
-  the Epic has no Task (`elabmark.done_blockers`). `--set in-progress` or `ready` writes only the
-  elaboration state and leaves the step journal as it is.
+- Only the owner sets a bead's step journal back, through `elabmark.py --start-at`; the command line is
+  in `ops/sdlc-automation/AGENTS.md`. An applied `--start-at` on an Epic is recorded in the ledger
+  (`elaboration_marked`), which starts its timing cycle again. Only the owner sets an Epic's status back
+  to elaborate it again, with `bd update <id> --status ready`, which leaves its step journal as it is.
 
 ## 6. Where beads and the matrix are read
 

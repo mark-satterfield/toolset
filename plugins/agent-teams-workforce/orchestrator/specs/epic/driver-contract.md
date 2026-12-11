@@ -1,7 +1,7 @@
 # Driver contract for the Epic pipeline (elaboration lane)
 
-The rules the plugin and the driver hold alike (a `done` Epic is never dispatched again, only the
-owner's `elabmark.py` sets a journal back, a failed item is backed off and dispatched again, the
+The rules the plugin and the driver hold alike (a `done` Epic is not dispatched again until the
+owner sets its status back to `ready`, only the owner's `elabmark.py --start-at` sets a journal back, a failed item is backed off and dispatched again, the
 same failure on three items pauses a lane, a Task is set `built` only when its tests pass, and no
 other check stops an item) are the blueprint's driver design, sections 4, 5 and 5.1
 ([pipelines-driver.md](../../../blueprint/design/pipelines-driver.md)). This contract states the
@@ -100,22 +100,16 @@ Bead metadata keys and their values are defined only in the bead metadata schema
 constants of the generated `<plugin>/skills/beads-contract/scripts/bead_metadata.py` (the driver
 loads it through `beadmeta.py`). This file names those constants and never restates a key's values.
 
-- Candidate: bead type `epic`, not closed, not excluded (held/settled), no unmet prerequisite
-  (`elabstate.unmet_blockers`: a `tracks` or `blocks` edge to an open Epic whose
-  `KEY_ELABORATION_STATE` is not `ELABORATION_DONE`, or to an open non-Epic), `elabstate.candidacy`
-  workable, and a WSJF score present (`index.wsjf_of`). One Epic per PRD stem per pass.
-- `elabstate.candidacy`: `ELABORATION_READY` -> workable; `ELABORATION_IN_PROGRESS` -> workable only
-  when no live execution owns it (`itemownership.reason`), and then marked `reclaimed`;
-  `ELABORATION_DONE` -> not workable; `ELABORATION_AUTHORING` with cause `CAUSE_AWAITING_HUMAN` (left by
-  an earlier driver) -> workable and marked `reclaimed`, since nothing holds an Epic for a person; `ELABORATION_AUTHORING` otherwise -> "PRD still being authored", not workable.
+- Candidate: bead type `epic`, beads status `ready` or `in_progress`, not excluded (held/settled), no
+  unmet prerequisite (`elabstate.unmet_blockers`: a `tracks` or `blocks` edge to an Epic whose status
+  is neither `done` nor `closed`, or to an open non-Epic), and a WSJF score present
+  (`index.wsjf_of`). One Epic per PRD stem per pass.
 - A PRD file must resolve for the Epic (`workitems.find_prd`), or the Epic is not selected.
-- The lifecycle metadata the driver reads is the schema's `LANE_KEYS` group. The driver writes
-  `KEY_ELABORATION_STATE`, `KEY_ELABORATION_STATE_AT`, `KEY_ELABORATION_STATE_CAUSE` and
-  `KEY_ELABORATION_STATE_OWNER` (a subset of that group) only from `elabmark.py` (owner's CLI,
-  cause `CAUSE_HUMAN`).
-  `ELABORATION_IN_PROGRESS` and `ELABORATION_DONE` are written by the orchestrator
-  (`elaboration.start` when a dispatch claims the Epic, `elaboration.finish` in the journal step
-  that marks the Epic elaborated; see `<orch>/specs/epic/prd-to-spec.md`).
+- The Epic's beads status is the one record of its elaboration; the statuses are defined in the
+  blueprint's [requirements/pipelines.md](../../../blueprint/requirements/pipelines.md), "Statuses,
+  and the owner's acceptance". The orchestrator sets `in_progress` (`elaboration.start`) and `done`
+  (`elaboration.mark_elaborated`, in the journal step that finishes the elaboration; see
+  `<orch>/specs/epic/prd-to-spec.md`). The owner sets `ready`, with `bd update <id> --status ready`.
 
 ## 3. What the driver sends
 
@@ -138,8 +132,6 @@ Where each value comes from:
 | `KEY_ARCH_PATH` | `workitems.arch_args` |
 | `KEY_DESIGN_SYSTEM` | `workitems.design_system_args` |
 | `KEY_TRD_PATH` | `workitems.trd_path_for`, only when the PRD sits in a folder named `prds` |
-| `KEY_RECLAIM` | `workitems.reclaim_args`: the Epic is `ELABORATION_IN_PROGRESS` with an owner and no live execution owns it |
-| `KEY_OWNER` | `workitems.lifecycle_owner` (the execution id) |
 | `KEY_EXECUTION_ID`, `KEY_SUPERVISOR_INVOCATION_ID` | the lane's execution identity; written to `arguments.json`, and the execution id also exported as `EXECUTION_ID_ENV` |
 | `KEY_FABLE_UNTIL` | `fablewall.resets_at()`, written by `dispatchargs.build_arguments` |
 
@@ -189,7 +181,7 @@ Readers: `attempts.py` (turns a handback into an `Outcome`), `failurecause.py`, 
 | `Refusal` | read by `refusal.code_of`: a code in `refusal.WAIT_CODES` -> wait, hold until the Epic's tracker facts change; a code in `refusal.NOTHING_TO_DO_CODES` -> skipped until the Epic's tracker facts change, not counted as a failure and with no notice |
 | required human actions | "needs a person" only when an entry names the account wall (`humanq.names_account_wall`, a `humanq.HUMAN_WALL_MARKERS` entry): the supervisor's `human_log` then writes one deduplicated `human_action` ledger event, and the item is not counted as a failure. Any other entry is ignored and the handback is handled as the failure it is. The driver holds no Epic for a person and keeps no owner inbox; the Epic flows return no required human actions (7.9). An ordinary item failure is recorded and excluded for the invocation; a fatal classification stops new dispatch |
 | `toolingRecommendations` | each `{agent, description, reason}` recorded once per Epic and agent as a `tooling_recommendation` ledger event (deduplicated against the ledger across supervisor invocations); never a human action, never the owner inbox, never failure counting (7.9) |
-| `ArtifactReport` | **only after** the lane reads `ELABORATION_DONE` from the tracker: `artifactio.file_in_vault(<working dir>, phases, prd, trd_target)` files the TRD (target from the report's filing entry for the TRD file, a literal key in `lane.py`, or `KEY_TRD_PATH`) and Spec documents in the vault; `lane._vault_metadata` then composes the writes of the vault-path keys of the bead schema's `ARTIFACT_KEYS` group (the TRD's on the Epic, each Spec document's on its Story, matched by the Story's `KEY_ARTIFACT_SPEC_PATH` file name; kinds and the spec-file aspect map are `ARTIFACT_KINDS` and `SPEC_ASPECT_KIND`) |
+| `ArtifactReport` | **only after** the lane reads the Epic's status `done` from the tracker: `artifactio.file_in_vault(<working dir>, phases, prd, trd_target)` files the TRD (target from the report's filing entry for the TRD file, a literal key in `lane.py`, or `KEY_TRD_PATH`) and Spec documents in the vault; `lane._vault_metadata` then composes the writes of the vault-path keys of the bead schema's `ARTIFACT_KEYS` group (the TRD's on the Epic, each Spec document's on its Story, matched by the Story's `KEY_ARTIFACT_SPEC_PATH` file name; kinds and the spec-file aspect map are `ARTIFACT_KINDS` and `SPEC_ASPECT_KIND`) |
 | detail paths, sessions | failure evidence; human-action detail paths |
 | beads emitted, lifecycle done | recorded on the handback event only; read by `outcomes.py` to word the ending ("Finished: N Story and Task beads written" when the lifecycle is done, else "unfinished") |
 
@@ -206,8 +198,8 @@ end reached it) is a supervisor shutdown, stage `SHUTDOWN_STAGE`; any other sess
 raised while stopping is classified `DEFECT_CLASS`.
 
 "Elaboration done" is **not** taken from the handback: after every `prd-to-spec` dispatch the lane
-re-reads `KEY_ELABORATION_STATE` from the tracker (`lane._elaboration_done`); only `ELABORATION_DONE`
-triggers the elaboration-state event and vault filing.
+re-reads the Epic's beads status from the tracker (`lane._elaboration_done`); only `done` triggers the
+`elaboration_state` ledger event and vault filing.
 
 ## 5. Ledger events and phase names the readers depend on
 
@@ -230,11 +222,13 @@ Events written around an elaboration dispatch:
   ...)`.
 - `EVENT_HANDBACK`: built by `ledgerevents.handback_event` from the handback; for a dispatch that
   raised, the handback's failure cause is `handbackcontract.wire().other_cause`.
-- `EVENT_ELABORATION_STATE` when the lane reads `ELABORATION_DONE` with cause `CAUSE_DECOMPOSED`;
+- `EVENT_ELABORATION_STATE` when the lane reads the Epic's status `done` after a successful
+  elaboration: a history record of that status change, with `elaborationState: "done"` and the timing
+  fields `activeSeconds`, `wallSeconds`, `dispatches`, `restarts`, `respecRestarts` and `phaseSeconds`;
   `EVENT_ELABORATION_WAIT` on a refusal.
 - `EVENT_REFUSAL_HOLD` / `EVENT_REFUSAL_RELEASED` / `EVENT_HOLD_READ_FAILED`: holds until the
-  Epic's tracker facts (`elabstate.lifecycle_facts`: its `LANE_KEYS` and `WSJF_KEYS` metadata, its
-  prerequisites' states, closed) change.
+  Epic's tracker facts (`elabstate.lifecycle_facts`: its status, its `WSJF_KEYS` metadata and its
+  prerequisites' statuses) change.
 - `EVENT_REPEAT_BACKOFF`, `EVENT_HUMAN_ACTION`, `EVENT_QUOTA_TRIPPED` / `EVENT_QUOTA_PROBED` / `EVENT_QUOTA_CLEARED`,
   `EVENT_EXECUTION_STOPPED`, `EVENT_ATTEMPT_REOPENED`, the run events, `EVENT_HEARTBEAT`.
 
@@ -247,9 +241,8 @@ Readers and what they need:
   handback event.
 - `observe.py` (served by `dashboard.py`): the dispatch, phase, verdict, handback,
   elaboration-state, execution, repeat, human-action, build-state, run and keeper events. For an
-  Epic it also reads, outside the ledger: the tracker export (elaboration state and cause, Story
-  and Task counts, TRD filed) to decide "Done" (it needs `ELABORATION_DONE`, a cause in
-  `DONE_CAUSES`, a TRD, a Story and a Task); and the Epic's step journal
+  Epic it also reads, outside the ledger: the tracker export (the Epic's status, Story and Task
+  counts, TRD filed), where an Epic is "Done" when its status is `done`; and the Epic's step journal
   (`observe.journal_progress`, which is `journalprogress.progress`): the outermost steps with
   their status, the steps running now, the step the next run begins at, a failed step with its
   failure text, and how many steps are done.
@@ -309,9 +302,6 @@ Readers and what they need:
   headline phrases. An elaboration handback states its cause and classification as structured
   fields, and the driver reads those (`failurecause.pause_for`, `pluginhandback.py`): CONTEXT 7.4
   says causes are never classified by matching error text.
-- `observe.py` shows an Epic "Done" only with state `ELABORATION_DONE`, a TRD, a Story and a Task. That rule
-  stays as it is: every Epic that reaches elaboration gets Stories and Tasks (CONTEXT 7.6), so no
-  "nothing to build" record exists for it to accept.
 
 ## 8. Session-runner rules every Epic flow cites
 
@@ -352,13 +342,13 @@ freshness check.
   plugin command dispatches it: `/work-bead` rules that an Epic or a Story is elaboration work
   and then reports that the driver's elaboration lane elaborates the Epic, with the step the
   Epic's journal names next.
-- **7.6 and 7.17 at the boundary.** The lane's "Elaboration done" read (`ELABORATION_DONE`)
+- **7.6 and 7.17 at the boundary.** The lane's "Elaboration done" read (the Epic's status `done`)
   now means Stories, Tasks, Task edges and Task WSJF scores all exist; the Epic's own WSJF is not
   rewritten by elaboration.
 
 - **7.12 Dashboard truth.** "Running" only from a live lease and a verified session process. An
   Epic run is the orchestrator's process for the Epic, holding the Epic's lease
-  (`KEY_ELABORATION_STATE_OWNER` and the driver's execution identity), plus at most a few agent
+  (the driver's execution identity), plus at most a few agent
   sessions at a time, each recorded by the driver only after its process group is verified
   (`orchestrated.Events`, `sessionregistry.record`). The Epic is
   shown running only while that lease is live and that process is verified; an agent step is shown

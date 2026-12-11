@@ -103,9 +103,8 @@ The verdict is computed from the bead each time and nothing of it is saved.
   beads; bugs are for humans and a later triage process).
 - 7.11 Deterministic over agentic: routing is code, no agent.
 - 7.8 Owner selection filters: not implemented here. The filters (unscored Tasks, unmet Epic
-  dependencies, the `bead_metadata.KEY_ELABORATION_STATE` key of
-  `<plugin>/skills/beads-contract/schemas/bead-metadata.schema.json`) are in
-  `<driver>/selection.py` and `elabstate.py`; the router only classifies the bead's kind.
+  dependencies, the Epic's beads status) are in `<driver>/selection.py` and `elabstate.py`; the
+  router only classifies the bead's kind.
 - 7.9 Who gets asked what: a skip is reported, never put to the owner; a Bug's reason names
   triage by a person because only a person files and triages Bugs.
 

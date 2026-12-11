@@ -63,8 +63,6 @@ Facts about Claude Code were taken from tools on 2026-10-09, not from memory:
 - Read-only checks run for this design:
   - `bd show ssbd-zzzzzz-nonexistent --json`: exit 1; the JSON error object carries only `error`,
     `hint`, `schema_version`, no error code.
-  - `bd show ssbd-mb689 ssbd-hdqid ssbd-guuuz --json`: all three carry the elaboration state
-    `bead_metadata.ELABORATION_IN_PROGRESS` (beads-contract schema).
   - `ls $SKILLSPOKE_APPS`: the application repositories fall in the app spaces
     `personal-agent`, `shared`, `marketing` and `employer`.
 
@@ -920,13 +918,13 @@ does not define it.
 ### 6.7 The top-level handler
 
 A step that raises is recorded as failed in the journal (section 2.1) and the flow reports the
-failure itself: it releases the Epic (`elaboration.release`) when it had claimed it and the Epic is
-not marked done, writes the run record, and returns a report with `ok:false`.
+failure itself: it writes the run record and returns a report with `ok:false`. The Epic's status
+stays `in_progress`, so the driver can dispatch it again.
 
 `run.py` wraps the whole flow in `try ... except BaseException` for what escapes it (`SystemExit`,
 `KeyboardInterrupt`, an exception re-raised from a worker thread, or a failure before the flow
 starts). It writes the traceback to a file beside the handback (suffix `.traceback.txt`), runs
-the cleanup the run registered (stop every live session group, then release the Epic), and writes
+the cleanup the run registered (stop every live session group), and writes
 a handback with `ok:false`, the stage of the step that was running, the cause and classification
 of section 6.8, and the traceback file as `detailPath`, then exits 0. `SIGINT` and `SIGTERM` raise
 `InterruptedError` in the main thread; the run stops its sessions and reports the stop stage
@@ -1059,17 +1057,15 @@ carries it:
   agent in its ledger as a `tooling_recommendation` event; they ask nothing of a person and never
   count as a failure.
 
-Every failure returns a `failure.cause` and a classification (section 6.8). The orchestrator releases the Epic's lifecycle
-owner (`elaboration.release`) on every exit after a successful claim unless the Epic was marked
-done (`prd-to-spec.md`, and section 6.7).
+Every failure returns a `failure.cause` and a classification (section 6.8). A failed dispatch leaves the
+Epic's status `in_progress` (`prd-to-spec.md`, and section 6.7).
 
 ## 9. What the driver does for the elaboration lane
 
 `<driver>/orchestrated.py` starts `run.py` in its own process group with the command line
 `dispatchargs.command` builds and the arguments file `dispatchargs.build_arguments` writes,
 translates its events (section 4.1), and reads the handback file. `lane.py` selects the Epic,
-builds its arguments with `workitems.elaboration_args`, and adds the lifecycle owner and the
-execution identity. The arguments name the Epic, its PRD and where things are; they say nothing
+builds its arguments with `workitems.elaboration_args`, and adds the execution identity. The arguments name the Epic, its PRD and where things are; they say nothing
 about which steps are done.
 
 **The dispatch timeout is an idle timeout.** The driver kills the orchestrator's group only when it
@@ -1300,7 +1296,7 @@ elaboration is done.
   `elaboration.score_epic_tasks`, which calls `scoring.score_tasks` for the Tasks under the Epic:
   RR-OE counts over every open Task's edges, walked only from those Tasks, and no Epic is computed
   or written. Step `elaboration.done_rule` reads the Tasks it left unscored, and step
-  `elaboration.finish` marks the Epic with `elaboration.mark_elaborated`.
+  `elaboration.finish` sets the Epic's status to `done` with `elaboration.mark_elaborated`.
 - **Long script steps report progress.** The edge write and the scoring emit a
   `phase` event as each real stage ends, so the driver's idle limit tells a hung run from a working
   one; no timer emits regardless of progress.

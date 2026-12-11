@@ -200,7 +200,7 @@ fails on the index lock or on a git command that did not answer, the failure's c
 |---|---|---|
 | Elaboration: each `architecture-maintainer` step | the arc42 and detailed documents its result and request name, set `in-review` | the step that accepts its result (`architecture.maintainer`, after `_sync`) |
 | Elaboration: promotion | the documents set `effective`, and the review log | `architecture_promotion.promote` |
-| Driver: filing after `ELABORATION_DONE` | the TRD and the Spec documents | `lane._file_artifacts`, through `artifactio.commit_in_vault` |
+| Driver: filing after the Epic's status is `done` | the TRD and the Spec documents | `lane._file_artifacts`, through `artifactio.commit_in_vault` |
 | Deploy: built-version comparison | the in-review views under `built/<element>/` | `built_version._accept_comparison` |
 | Deploy: built-version correction | the effective documents the maintainer corrected | `built_version._accept_correction` |
 | Deploy: built-version approval | the documents `arch-approve` set effective | `built_version._approve` |

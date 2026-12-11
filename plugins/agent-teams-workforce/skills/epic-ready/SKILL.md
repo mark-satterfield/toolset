@@ -1,6 +1,6 @@
 ---
 name: epic-ready
-description: Readiness gate for one EPIC — decides whether it is dispatchable to elaboration. An Epic is ready when its PRD resolves and its elaboration state (the beads-contract metadata schema's ElaborationState) is the ready or in-progress value, and nothing else. It never demands acceptance criteria and never demands a repository scope, because an Epic carries neither. Triggers on /epic-ready or "is this epic ready to elaborate", "can this PRD be dispatched".
+description: Readiness gate for one EPIC — decides whether it is dispatchable to elaboration. An Epic is ready when its PRD resolves and its beads status is ready or in_progress, and nothing else. It never demands acceptance criteria and never demands a repository scope, because an Epic carries neither. Triggers on /epic-ready or "is this epic ready to elaborate", "can this PRD be dispatched".
 ---
 
 # Epic Ready — Dispatchability Gate
@@ -24,32 +24,25 @@ So this skill demands exactly two things, and adds nothing to them.
    for, or an entry with no `prd`, is unresolved and reports `Ready: FALSE`. No label on
    the bead, no line in a PRD file and no resemblance of titles pairs an Epic with a PRD.
 
-2. **The elaboration state is `ELABORATION_READY` or `ELABORATION_IN_PROGRESS`.** The key,
-   its values and the owner-token key are defined once, in the `LANE_KEYS` group of the
-   beads-contract metadata schema, `skills/beads-contract/schemas/bead-metadata.schema.json`
-   (`KEY_ELABORATION_STATE`, whose values are `ElaborationState` or `ELABORATION_AUTHORING`;
-   `KEY_ELABORATION_STATE_OWNER`). Take the names and values from there; this file does not
-   restate them. The elaboration state is a different axis from `bd` status — an Epic stays
-   `open` right through its whole life. Ruling on each value:
-   - **`ELABORATION_AUTHORING` (absent or empty)** → the PRD is still being AUTHORED.
-     Absence is the state on purpose: a bead created by hand carries no attribute, so the
-     default is the safe one. Not ready.
-   - **`ELABORATION_READY`** → authoring is finished. Ready.
-   - **`ELABORATION_IN_PROGRESS`** → a run started and did not finish. **Ready** — an Epic
-     stays a candidate across failed runs, and nothing here consults how many there have
-     been. Live ownership is a separate question: `prd-to-spec` settles it at its start from
-     the `KEY_ELABORATION_STATE_OWNER` token.
-   - **`ELABORATION_DONE`** → the Tasks were written and they are the workable items now.
-     Not ready. Only a person puts a done Epic back.
+2. **The Epic's beads status is `ready` or `in_progress`.** The Epic statuses and what each
+   means are defined once, in the blueprint's `requirements/pipelines.md`, "Statuses, and the
+   owner's acceptance". Ruling on each:
+   - **`open`** → not released to the pipeline. Not ready.
+   - **`ready`** → Ready.
+   - **`in_progress`** → a run started and did not finish. **Ready**: an Epic stays a candidate
+     across failed runs, and nothing here consults how many there have been.
+   - **`done`** → its Stories and Tasks are the workable items now. Not ready. Only the owner
+     sets a done Epic back to `ready`.
+   - **`closed`** → the owner has accepted it. Not ready.
 
 Nothing else is consulted. Not child counts, not whether Stories or Tasks already exist,
 not the Epic's age, not its history.
 
 This gate answers a person's question. What decides whether an Epic IS elaborated is the
-pipeline's driver and `prd-to-spec`'s own claim. The driver selects an Epic only when the state
-rule above holds, the Epic is scored, its PRD resolves and every Epic it depends on is in the
-`ELABORATION_DONE` state. The claim at the start of a dispatch (`elaboration.start`) refuses an
-Epic that is not open, whose elaboration is done, or that another run owns.
+pipeline's driver and `prd-to-spec`'s own start. The driver selects an Epic only when the status
+rule above holds, the Epic is scored, its PRD resolves and every Epic it depends on is `done`. The
+start of a dispatch (`elaboration.start`) refuses an Epic that is `done` (`epic-done`), and one
+that is not an Epic or whose status is neither `ready` nor `in_progress` (`not-an-open-epic`).
 
 ## Result
 
@@ -61,7 +54,7 @@ caller supplies a response schema, the schema carries them. When it does not, re
 Ready: [TRUE / FALSE]
 Epic: [id or title]
 PRD: [path / "unresolved"]
-Elaboration state: [<the stored ElaborationState value> / authoring (absent)]
+Status: [<the Epic's beads status>]
 Reason: [one line — why, whichever way it went]
 ```
 
@@ -74,12 +67,11 @@ Reason: [one line — why, whichever way it went]
 
 ## This gate writes nothing
 
-No metadata, no comments, no labels, and nothing in the matrix. It reads and it rules. The elaboration state is written
-by `prd-to-spec` — `ELABORATION_IN_PROGRESS` at its start, `ELABORATION_DONE` when its Tasks
-are written — and by a person: `ELABORATION_READY` when a new PRD is finished,
-`ELABORATION_IN_PROGRESS` to hand back an Epic that was already started, so it resumes from
-its persisted artifacts rather than starting over; writing it from a readiness check would let
-a gate claim progress no run made.
+No status, no metadata, no comments, no labels, and nothing in the matrix. It reads and it rules.
+The Epic's status is set by `prd-to-spec` (`in_progress` at its start, `done` when its Tasks are
+written) and by the owner (`ready` when a new PRD is finished, or to elaborate a done Epic again,
+which resumes from its persisted artifacts rather than starting over); setting it from a readiness
+check would let a gate claim progress no run made.
 
 ## Recipes
 
@@ -88,13 +80,6 @@ a gate claim progress no run made.
 atw-bd show <id> --json --readonly \
   | jq -r 'if type=="array" then .[0] else (.issue // .) end
            | "type=\(.issue_type//"")\nstatus=\(.status//"")"'
-```
-
-**The Epic's elaboration state** — the `.lane` object holds the `LANE_KEYS` keys the bead
-carries; the state is its `KEY_ELABORATION_STATE` value, absent while authoring:
-```
-python3 "${CLAUDE_PLUGIN_ROOT}/skills/beads-contract/scripts/beads-contract.py" metadata get <id> \
-  | jq '.lane'
 ```
 
 **The Epic's PRD** — the path, relative to the vault root, or empty:

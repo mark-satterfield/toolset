@@ -37,7 +37,21 @@ The owner's requirements:
 - A Story is closed only by the owner, on acceptance. When it deploys successfully, the pipeline
   sets the custom beads status `deployed`; `deployed` satisfies anything that waits for that Story
   to deploy. Nothing in the pipelines closes a Story.
-- An Epic's elaboration state moves to done when its elaboration completes.
+- An Epic's beads status is the one record of its elaboration:
+  - `open`: not released to the pipeline. The pipeline does not elaborate it.
+  - `ready` (custom status, category active): ready to elaborate.
+  - `in_progress`: its elaboration is running.
+  - `done` (custom status, category done): its elaboration has completed. It is terminal for the
+    pipeline and blocks nothing: an Epic that waits for a `done` Epic is unblocked.
+  - `closed`: the owner has tested and accepted it.
+- The pipeline elaborates an Epic only when its status is `ready` or `in_progress`. Starting its
+  elaboration sets `in_progress`; completing it sets `done`. Nothing else records an Epic's
+  elaboration.
+- Once an Epic is `done`, its Stories and Tasks carry the work to `deployed` and `built`; the Epic
+  never waits for them.
+- To elaborate an Epic again, the owner sets its status back to `ready` (or `in_progress`) with
+  `bd update <id> --status ready`.
+- A correction run on a `done` Epic is allowed and leaves the Epic `done`.
 - Acceptance holds no other work: `built` and `deployed` are what the pipelines wait for, so no
   pipeline waits for the owner's close of a Task or a Story.
 

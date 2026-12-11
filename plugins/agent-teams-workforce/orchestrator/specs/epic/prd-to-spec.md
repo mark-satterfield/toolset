@@ -9,18 +9,20 @@ step.
 One dispatch is one operating-system process for one Epic. It:
 
 1. Checks its arguments: the Epic id, `beadsRepoPath` and a PRD file that can be read.
-2. Claims the Epic (`elaboration.start`). A refused claim ends the dispatch with the refusal.
+2. Starts the Epic's elaboration (`elaboration.start`): an Epic whose beads status is `ready` or
+   `in_progress` is set to `in_progress`; any other is refused (`epic-done` for a `done` Epic,
+   `not-an-open-epic` otherwise), and the refusal ends the dispatch.
 3. Opens the Epic's step journal,
    `<control>/.claude/workflow-runs/step-journals/<epic>.step-journal.json`. When the file does not
    exist it is created with every outermost step planned. An existing journal is left as it is.
 4. Runs the loop: ask the journal for the next step that is not done, run it, repeat, until no step
    is left or a step fails.
 5. Assembles the dispatch result from the journal (`flows/elaboration_result.py`).
-6. Releases the claim, unless the journal's last step marked the Epic elaborated.
-7. Writes the run record `<work>/run.json` and the handback.
+6. Writes the run record `<work>/run.json` and the handback.
 
-The claim, its release, the run record and the handback belong to the dispatch and are not journal
-steps.
+The journal's last step sets the Epic's status to `done`. A dispatch that fails or stops leaves it
+`in_progress`. Starting the Epic, the run record and the handback belong to the dispatch and are not
+journal steps.
 
 ## Where a run begins
 
