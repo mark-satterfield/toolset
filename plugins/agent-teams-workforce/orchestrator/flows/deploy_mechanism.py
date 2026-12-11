@@ -1,7 +1,7 @@
 """Read whether a Story's repository has anything to deploy to AWS, and how, without an agent session.
 
-The code the Story deploys answers it: its branch (develop while it has none), into which the deploy
-merges develop before every synth, so what develop holds counts too. A repository with a CDK app at
+The code the Story deploys answers it: ``origin/develop``, which holds every Task of the Story once
+their pull requests merged, and which the deploy checks out fresh. A repository with a CDK app at
 its root is deployed with ``cdk``; any other is deployed by its Taskfile's ``deploy`` task, which the
 ruling carries as ``task deploy``. Whether the repository publishes a package plays no part.
 
@@ -10,7 +10,8 @@ main repository folder: ``build_delivery.repository_name`` and ``build_delivery.
 through a ``deploy`` task, or when its Taskfile declares a task whose name holds ``deploy`` under
 another name. That is missing work in the repository, not a failed
 deploy: the ruling's ``reason`` states the work and the file that shows it, and the Story's deploy
-fix adds the task in the Story's worktree. Any other repository with neither has nothing to deploy.
+fix adds the task on its own branch, cut from ``develop``. Any other repository with neither has nothing
+to deploy.
 """
 
 from __future__ import annotations
@@ -50,17 +51,6 @@ def _has(tools: Tools, tree: Path, revision: str) -> bool:
         check=False,
     )
     return found.exit == 0
-
-
-def deployed_code(tools: Tools, tree: Path, story: str) -> str:
-    """Name the revision that holds the code a Story deploys.
-
-    Returns:
-        The Story's branch, or the integration branch while it has none.
-
-    """
-    branch: str = f"refs/heads/story/{story}"
-    return branch if _has(tools, tree, branch) else INTEGRATION_REF
 
 
 def _declared(tree: Path, revisions: tuple[str, ...]) -> frozenset[str]:
@@ -123,7 +113,8 @@ def _statement(repository: str, why: str) -> str:
     return (
         f"{NO_DEPLOY_TASK}: {why}. A Story of {repository} cannot deploy until the Taskfile.yml of {repository} "
         f"declares the standard `{declaredtasks.DEPLOY}` task, which must {how}. The work is that task, which the "
-        "Story's deploy fix adds in the Story's worktree; the Story's deploy runs again once its code holds it"
+        "Story's deploy fix adds on its own branch, cut from develop; the Story's deploy runs again once develop "
+        "holds it"
     )
 
 
@@ -136,15 +127,15 @@ class Code:
     declared: frozenset[str]
 
 
-def read_code(tools: Tools, tree: Path, story: str) -> Code:
-    """Read the code a Story deploys: its branch, else develop, and develop, which the deploy merges in.
+def read_code(tools: Tools, tree: Path) -> Code:
+    """Read the code a Story deploys: ``origin/develop``, after a fetch.
 
     Returns:
         What it holds.
 
     """
     tools.git(tree, ["fetch", "origin"], stage=STAGE)
-    revisions: tuple[str, ...] = tuple(dict.fromkeys((deployed_code(tools, tree, story), INTEGRATION_REF)))
+    revisions: tuple[str, ...] = (INTEGRATION_REF,)
     app: bool = any(_has(tools, tree, f"{revision}:{CDK_APP_FILE}") for revision in revisions)
     return Code(revisions, app, _declared(tree, revisions))
 
@@ -180,7 +171,7 @@ def run(context: RunContext) -> dict[str, JsonValue]:
     story: str = check_type(json_object(args["story"])["id"], str)
     tools = Tools(context.work / "evidence")
     repository: str = build_delivery.repository_name(tree, STAGE)
-    code: Code = read_code(tools, tree, story)
+    code: Code = read_code(tools, tree)
     task: bool = declaredtasks.DEPLOY in code.declared
     found: list[str] = [*(["a CDK app"] if code.app else []), *([f"a `{declaredtasks.DEPLOY}` task"] if task else [])]
     mechanism: dict[str, JsonValue] = {

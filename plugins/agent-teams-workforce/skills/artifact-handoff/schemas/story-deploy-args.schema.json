@@ -19,7 +19,6 @@
       "description": "The deploy step that failed; deployed-tests is the verify step's deployment validation tests (task test:deployment), which failed against a deploy that succeeded, or whose task the repository does not declare.",
       "type": "string",
       "enum": [
-        "integrate",
         "synth",
         "deploy",
         "verify",
@@ -294,15 +293,11 @@
         "repoPath": {
           "type": "string",
           "minLength": 1,
-          "description": "The Story's worktree (absolute path)."
+          "description": "The deploy's fresh detached checkout of origin/develop (absolute path)."
         },
         "repoName": {
           "type": "string",
           "description": "The basename of the Story's repository root."
-        },
-        "branch": {
-          "type": "string",
-          "description": "The worktree's checked-out branch."
         },
         "archPath": {
           "type": "string",
@@ -340,13 +335,15 @@
         "repoPath": {
           "type": "string",
           "minLength": 1,
-          "description": "The Story's worktree."
+          "description": "The deploy fix's own worktree, on its own branch cut from origin/develop."
         },
         "branch": {
-          "type": "string"
+          "type": "string",
+          "description": "The deploy fix's own branch, deploy-fix/<repository>-<develop head>-<n>."
         },
         "defaultBranch": {
-          "type": "string"
+          "type": "string",
+          "description": "The repository's integration branch, develop, that the fix's pull request targets."
         },
         "failure": {
           "$ref": "#/$defs/DeployFailure"

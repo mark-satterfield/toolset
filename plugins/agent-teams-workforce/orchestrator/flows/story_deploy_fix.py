@@ -1,10 +1,11 @@
-"""Diagnose deployment failures, then measure and commit the resulting Story changes, or name who must act.
+"""Diagnose deployment failures, then measure and commit the resulting fix, or name who must act.
 
-A failed ``integrate`` step leaves a merge or pick in progress in the Story's worktree: the fixer
-resolves it in place, and the commit step concludes it with the fix.
+The fixer works in the deploy fix's own worktree, on its own branch ``deploy-fix/<repository>-<develop
+head>-<n>`` cut from ``origin/develop``, which the driver opens and whose pull request into ``develop`` the
+driver opens with ``skillspoke-pr`` once the fix is committed.
 
 The fixer names how the failure is resolved (``resolution``). ``changed``: its files fix it; they are
-measured, the test command it names must pass, and they are committed. ``rerun``: the failure no
+measured, the test command it names must pass, and they are committed on the fix's branch. ``rerun``: the failure no
 longer occurs with no change; the command it ran to show that runs again here and must exit 0, and the
 driver deploys again with no agent. Where the approved specification requires what AWS refuses, the
 fixer changes the code to what AWS accepts (``changed``) and states the departure; the Story's deploy
@@ -64,8 +65,6 @@ RETRIED: Final = frozenset({VERIFY, COMMIT})
 """The steps whose failure is handed back to the fixer once within the same dispatch."""
 STALLED: Final = "fix-stalled"
 """The stage of a fix whose second attempt in a dispatch failed too, with no fewer hook findings."""
-INTEGRATE: Final = "integrate"
-"""The failed step that puts the integration branch and other Stories' deployed work into the branch."""
 DEPLOYED_TESTS: Final = "deployed-tests"
 """The failed step whose deployment validation tests (``task test:deployment``) failed after a deploy succeeded."""
 CHANGED: Final = "changed"
@@ -77,17 +76,6 @@ PIPELINE: Final = "pipeline"
 """The owner of a check the pipeline provides that rejects what AWS accepts."""
 TEST_TAIL: Final = 40
 """How many of the last lines of a failed command's output a failure carries."""
-RESOLVE: Final = (
-    "The failed step merges the integration branch, or work another Story already deployed to AWS, into this "
-    "branch, because a deployment without it would remove it. For a conflict, read both sides "
-    "(`git show :2:<path>` and `git show :3:<path>`), keep the required behaviour and every resource of both, and "
-    "leave no conflict marker; bring in no line of an unfinished Task's commits; "
-    "in the regression ledger (.agent-workforce/regression.json and its parts in .agent-workforce/regression/) "
-    "keep every requirement, mapping, run and "
-    "deployedRuns entry of both. For uv.lock, resolve pyproject.toml first and then run `uv lock` without "
-    "upgrading anything. Where hooks rejected the merge commit, fix what they found. Where git refused because of "
-    "uncommitted changes, complete them so they can be committed. Do not stage, commit, abort, reset or stash. "
-)
 TESTED: Final = (
     "The deploy succeeded; the repository's deployment validation tests (`task test:deployment`) failed against "
     "AWS dev. Read the deployed.json the output names as its evidence. Fix the code or, where the test is wrong, "
@@ -99,7 +87,7 @@ ADDRESS: Final = (
     "address every entry by its logicalId in resourceFailuresAddressed, with the change that removes its "
     "reason. earlierFixes lists what earlier fixes of this deploy did; none of them made it succeed, so find "
     "why and do not make the same change again. A tooling file (AGENTS.md, CLAUDE.md, .claude/, .code-checks/) "
-    "never reaches the deployed branch, so changing one is no fix. "
+    "never reaches develop through a deploy fix, so changing one is no fix. "
 )
 RESOLUTIONS: Final = (
     "Report resolution. changed: the files you changed fix it, and your testCommand passes. rerun: the failure "
@@ -131,7 +119,7 @@ class FixFindingsError(StepError):
 
 
 def _author(run: StepRun) -> Completion:
-    """Plan a genuine deployment diagnosis session on the Story's own branch.
+    """Plan a genuine deployment diagnosis session in the deploy fix's own worktree.
 
     Returns:
         Its validated author session as a journal child.
@@ -147,12 +135,11 @@ def _author(run: StepRun) -> Completion:
     )
     step: JsonValue = json_object(args["failure"])["step"]
     request = (
-        f"Fix the deployment failure Story {run.context.bead}'s deploy met in {args['repoPath']}: the Story's "
-        "worktree, or the worktree of a repository whose stacks the Story's stacks read, on a fix branch cut from "
-        "its develop. "
+        f"Fix the deployment failure Story {run.context.bead}'s deploy met in {args['repoPath']}: the deploy "
+        "fix's own worktree, of the Story's repository or of a repository whose stacks the Story's stacks read, "
+        "on its own branch cut from that repository's develop. "
         f"Use only that absolute worktree; branch {args.get('branch', '')}. "
-        "Diagnose the supplied output and correct the source. Do not deploy or publish. "
-        f"{RESOLVE if step == INTEGRATE else ''}"
+        "Diagnose the supplied output and correct the source. Do not deploy, publish, push or open a pull request. "
         f"{TESTED if step == DEPLOYED_TESTS else ''}"
         f"{ADDRESS}{RESOLUTIONS}"
         "Report cause, resolution, changedFiles, resourceFailuresAddressed, testCommand and evidence; the host "
@@ -167,7 +154,7 @@ def _author(run: StepRun) -> Completion:
 
 
 def _workspace(run: StepRun, tree: Path) -> Workspace:
-    """Read the Story worktree's branch and its repository's integration branch.
+    """Read the deploy fix worktree's branch and its repository's integration branch.
 
     Returns:
         The workspace; an argument that names a branch counts first.
@@ -298,7 +285,7 @@ def _changed(run: StepRun, tree: Path, shared: tuple[JsonValue, ...]) -> Complet
             VERIFY,
             OTHER_CAUSE,
             (
-                "the fix changes only tooling files, which no Story commit carries; fix the deploy itself",
+                "the fix changes only tooling files, which the fix's commit never carries; fix the deploy itself",
                 *map(str, changed),
             ),
         )

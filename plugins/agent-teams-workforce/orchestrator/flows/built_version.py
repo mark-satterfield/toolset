@@ -336,7 +336,8 @@ def _compare(run: StepRun) -> Completion:
     ]
     scopes: list[StoryScope] = run.tools.portfolio_read("built:scope", _story_scopes, requests)
     request = (
-        f"Compare deployed Story {run.context.bead} in {run.context.args['repoPath']} with effective "
+        f"Compare deployed Story {run.context.bead} in {run.context.args['repoPath']}, the checkout of develop "
+        f"that was deployed, with effective "
         f"architecture {_root(run)}/arc42. Record differences only in {_root(run)}/built; "
         "do not edit effective architecture or section 2. Use the exact scope and headings below.\n"
         + json.dumps(
@@ -483,7 +484,7 @@ def _review(run: StepRun) -> Completion:
     """Launch independent review of every measured effective architecture write.
 
     After a correction that changed nothing since the one before it, the latest review's findings
-    are carried to the pull request and the approval follows, with no review session.
+    are carried in the Story's built-version record and the approval follows, with no review session.
 
     Returns:
         Its reviewer session and deterministic review adjudication; or the carried findings and the approval steps.
@@ -539,7 +540,7 @@ def _corrections(run: StepRun) -> int:
 
 
 def _carry(run: StepRun, findings: list[dict[str, JsonValue]], retained: list[str]) -> Path:
-    """Write the record of the findings and built views the Story carries to its pull request.
+    """Write the record of the findings and built views the Story carries past its deploy.
 
     Returns:
         The record's path in the Story's built-version artifact folder.
@@ -757,4 +758,4 @@ def _headline(bead: str, results: dict[str, JsonValue]) -> str:
     carried = check_type(results.get(CARRIED_FINDINGS) or [], list[JsonValue])
     if not carried:
         return headline
-    return f"{headline}; {len(carried)} review findings carried to the pull request in {results.get(CARRIED_FILE)}"
+    return f"{headline}; {len(carried)} review findings carried in {results.get(CARRIED_FILE)}"

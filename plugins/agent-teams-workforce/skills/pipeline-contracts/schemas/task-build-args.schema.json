@@ -249,7 +249,7 @@
         "prCommand": {
           "type": "string",
           "minLength": 1,
-          "description": "The project's command that opens a pull request from the worktree it runs in; present when bead.releasesPackage is, whose release it opens."
+          "description": "The project's command that opens a pull request from the worktree it runs in: the Task's own pull request into develop, from the Task worktree, and for a Task whose bead.releasesPackage is set also its release's."
         }
       }
     }

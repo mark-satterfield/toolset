@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Final, Literal, NotRequired, TypedDict
 
 SCHEMA_PATH: Final[Path] = Path(__file__).resolve().parents[1] / "schemas" / "story-deploy-args.schema.json"
-SCHEMA_SHA256: Final = "3f62602dbc0b230d4e12d9372b8238f41f33ae14ffbbb7a00d54893f5342fcd9"
+SCHEMA_SHA256: Final = "facf3bb711afa46aad53f7f7f0930e2c802077e084ec4b2f937d707827b262a1"
 
 type Composite = Literal["task-to-deploy", "story-deploy", "built-version", "story-deploy-fix", "deploy-mechanism"]
 COMPOSITE_TASK_TO_DEPLOY: Final[Composite] = "task-to-deploy"
@@ -25,13 +25,12 @@ _COMPOSITES_ORDER: Final[tuple[Composite, ...]] = (
 )
 COMPOSITES: Final[frozenset[Composite]] = frozenset(_COMPOSITES_ORDER)
 
-type FailureStep = Literal["integrate", "synth", "deploy", "verify", "deployed-tests"]
-STEP_INTEGRATE: Final[FailureStep] = "integrate"
+type FailureStep = Literal["synth", "deploy", "verify", "deployed-tests"]
 STEP_SYNTH: Final[FailureStep] = "synth"
 STEP_DEPLOY: Final[FailureStep] = "deploy"
 STEP_VERIFY: Final[FailureStep] = "verify"
 STEP_DEPLOYED_TESTS: Final[FailureStep] = "deployed-tests"
-_FAILURE_STEPS_ORDER: Final[tuple[FailureStep, ...]] = ("integrate", "synth", "deploy", "verify", "deployed-tests")
+_FAILURE_STEPS_ORDER: Final[tuple[FailureStep, ...]] = ("synth", "deploy", "verify", "deployed-tests")
 FAILURE_STEPS: Final[frozenset[FailureStep]] = frozenset(_FAILURE_STEPS_ORDER)
 
 type VerifiedStackStatus = Literal["CREATE_COMPLETE", "UPDATE_COMPLETE"]
@@ -48,9 +47,9 @@ KEY_TASKS: Final = "tasks"
 KEY_BEAD_ID: Final = "beadId"
 KEY_JOURNAL: Final = "journal"
 KEY_REPO_NAME: Final = "repoName"
-KEY_BRANCH: Final = "branch"
 KEY_ARCH_PATH: Final = "archPath"
 KEY_DEPSCORE: Final = "depscore"
+KEY_BRANCH: Final = "branch"
 KEY_DEFAULT_BRANCH: Final = "defaultBranch"
 KEY_FAILURE: Final = "failure"
 ARG_KEYS: Final[tuple[str, ...]] = (
@@ -62,9 +61,9 @@ ARG_KEYS: Final[tuple[str, ...]] = (
     "beadId",
     "journal",
     "repoName",
-    "branch",
     "archPath",
     "depscore",
+    "branch",
     "defaultBranch",
     "failure",
 )
@@ -111,7 +110,6 @@ BUILT_VERSION_ARGS_KEYS: Final[tuple[str, ...]] = (
     "story",
     "repoPath",
     "repoName",
-    "branch",
     "archPath",
     "depscore",
 )
@@ -218,7 +216,6 @@ class BuiltVersionArgs(TypedDict):
     story: StoryRef
     repoPath: str
     repoName: NotRequired[str]
-    branch: NotRequired[str]
     archPath: str
     depscore: DepscoreRef
 
