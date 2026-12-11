@@ -6,8 +6,11 @@ tree holds. The owner record (``atw-owner.json`` in the worktree's git directory
 that own it; only this module writes it. When another Task owns uncommitted product changes, they
 are parked: saved exactly as a commit under ``refs/atw/parked/<owners>``, read back, and only then
 taken out of the tree. When a parked Task comes back, its changes are put back uncommitted and
-their ref is removed only after they apply. Tooling changes the checkpoint preserves stay where
-they are, and a path whose ownership the checkpoint refuses is never parked: it raises.
+their ref is removed only after they apply. Where they conflict with the commits made since, the
+applied record (``atw-unparked.json``) says they were put back, and the resolution stands; a parked
+change the resolution did not keep is kept under ``refs/atw/set-aside/<task>/`` before the parked
+ref goes. Tooling changes the checkpoint preserves stay where they are, and a path whose ownership
+the checkpoint refuses is never parked: it raises.
 """
 
 from __future__ import annotations
@@ -34,6 +37,8 @@ if TYPE_CHECKING:
 STAGE: Final = "build:worktree"
 LOCK_FILE: Final = "atw-worktree.lock"
 OWNER_FILE: Final = "atw-owner.json"
+APPLIED_FILE: Final = "atw-unparked.json"
+"""Names the parked commit a conflicted put-back applied, so its resolution is never applied over again."""
 PARKED: Final = "refs/atw/parked/"
 SET_ASIDE: Final = "refs/atw/set-aside/"
 """Keeps work a build took out of its worktree and does not put back: a resolution it cannot use, or a refactor."""
@@ -358,6 +363,7 @@ def unpark(tools: Tools, tree: Path, task: str) -> list[str]:
     )
     conflicts: list[str] = unmerged(tools, tree)
     if conflicts:
+        write_json(git_directory(tools, tree) / APPLIED_FILE, {"commit": commit})
         return conflicts
     if applied.exit:
         raise StepError(STAGE, OTHER_CAUSE, (f"{ref} could not be put back: {applied.stderr.strip()[-2000:]}",))
@@ -365,8 +371,22 @@ def unpark(tools: Tools, tree: Path, task: str) -> list[str]:
     return []
 
 
+def _applied(tools: Tools, tree: Path, ref: str) -> bool:
+    """Tell whether a conflicted put-back of a parked ref's commit already happened in the tree.
+
+    Returns:
+        True when the applied record names the commit the ref holds.
+
+    """
+    record: Path = git_directory(tools, tree) / APPLIED_FILE
+    if not record.is_file():
+        return False
+    stored: object = json.loads(record.read_text(encoding="utf-8"))
+    return check_type(stored, dict[str, str]).get("commit") == _existing(tools, tree, ref)
+
+
 def finish_unpark(tools: Tools, tree: Path, ref: str) -> None:
-    """Leave restored work uncommitted and unstaged, then remove its ref."""
+    """Leave restored work uncommitted and unstaged, then remove its ref and the applied record."""
     commit: str = _existing(tools, tree, ref)
     listed: str = tools.git(
         tree,
@@ -377,6 +397,7 @@ def finish_unpark(tools: Tools, tree: Path, ref: str) -> None:
     if paths:
         tools.git(tree, ["reset", "--quiet", "HEAD", "--", *paths], stage=STAGE)
     tools.git(tree, ["update-ref", "-d", ref, commit], stage=STAGE)
+    (git_directory(tools, tree) / APPLIED_FILE).unlink(missing_ok=True)
 
 
 def enter(tools: Tools, workspace: Workspace, task: str) -> list[str]:
@@ -418,13 +439,10 @@ def parked_paths(tools: Tools, tree: Path, ref: str) -> set[str]:
 
 
 def _resume_unpark(tools: Tools, tree: Path, task: str) -> list[str]:
-    """Finish putting a Task's parked work back after a run stopped on the way.
+    """Finish putting a Task's parked work back after a run stopped on the way or a conflict was resolved.
 
     Returns:
         The paths still in conflict; empty when nothing was left to do or it is done.
-
-    Raises:
-        StepError: Only part of the parked work is in the tree; the ref is kept and nothing is changed.
 
     """
     ref: str | None = parked_ref(tools, tree, task)
@@ -434,10 +452,57 @@ def _resume_unpark(tools: Tools, tree: Path, task: str) -> list[str]:
     if conflicts:
         return conflicts
     present: set[str] = set(product_paths(tools, tree))
-    if not present:
+    if not present and not _applied(tools, tree, ref):
         return unpark(tools, tree, task)
-    literal: list[str] = [f":(literal){path}" for path in sorted(parked_paths(tools, tree, ref) - present)]
-    if literal and tools.git(tree, ["diff", "--name-only", "HEAD", ref, "--", *literal], stage=STAGE).stdout.strip():
-        raise StepError(STAGE, OTHER_CAUSE, (f"{tree} holds only part of the work parked under {ref}",))
+    _complete(tools, tree, task, ref, present)
     finish_unpark(tools, tree, ref)
     return []
+
+
+def _complete(tools: Tools, tree: Path, task: str, ref: str, present: set[str]) -> None:
+    """Bring every parked change the tree lacks back into it, or keep it where a resolution replaced it.
+
+    A parked path the tree holds as HEAD does, where HEAD differs from the parked commit, is one of
+    two cases. Where the commits made since parking left the path as the parked commit's parent has
+    it, putting the work back changed it cleanly, so the change is missing: it is put back from the
+    ref. Where those commits changed it too, putting the work back conflicted there and its
+    resolution kept the committed side: the resolution stands, and the parked commit is kept under
+    ``refs/atw/set-aside/<task>/`` so no change of it is lost when its parked ref goes.
+
+    Args:
+        tools: The command boundary.
+        tree: The worktree, whose lock the caller holds, with no unmerged path.
+        task: The Task whose work is parked.
+        ref: Its parked ref.
+        present: The uncommitted product paths of the tree.
+
+    """
+    missing: list[str] = [f":(literal){path}" for path in sorted(parked_paths(tools, tree, ref) - present)]
+    if not missing:
+        return
+    differing: list[str] = _names(tools, tree, "HEAD", ref, missing)
+    if not differing:
+        return
+    literal: list[str] = [f":(literal){path}" for path in differing]
+    moved: set[str] = set(_names(tools, tree, f"{ref}^", "HEAD", literal))
+    untouched: list[str] = [f":(literal){path}" for path in differing if path not in moved]
+    if untouched:
+        tools.git(tree, ["restore", f"--source={ref}", "--staged", "--worktree", "--", *untouched], stage=STAGE)
+    if moved:
+        commit: str = _existing(tools, tree, ref)
+        tools.git(tree, ["update-ref", f"{SET_ASIDE}{task}/{uuid.uuid4().hex}", commit, ""], stage=STAGE)
+
+
+def _names(tools: Tools, tree: Path, before: str, after: str, pathspecs: Sequence[str]) -> list[str]:
+    """List the given paths that differ between two commits.
+
+    Returns:
+        The paths.
+
+    """
+    listed: str = tools.git(
+        tree,
+        ["diff", "--name-only", "-z", "--no-renames", before, after, "--", *pathspecs],
+        stage=STAGE,
+    ).stdout
+    return sorted({path for path in listed.split("\0") if path})

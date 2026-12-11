@@ -703,6 +703,14 @@ deploy fix and the built-version comparison all take its lock (`build_tree.Workt
   than, and among, the paths it was last handed, up to `build_rounds()` sessions in a dispatch; a set that
   does not shrink holds the Task until its worktree changes. The comparison is by line, so it cannot
   find unfinished work that was rewritten, or lines shorter than twelve characters.
+- **The Task's own parked work** (`build_tree.py`). Another Task's uncommitted work in the worktree is
+  parked under `refs/atw/parked/<task>` and put back, uncommitted, when that Task uses the worktree
+  again. Where it conflicts with the commits made since, the conflict is resolved like any other, and the
+  record `atw-unparked.json` in the worktree's git directory says the work was put back, so it is never
+  applied over its resolution again. The parked ref goes only when the worktree holds all of the parked
+  work: a parked change the tree lacks on a path the commits since left alone is put back from the ref,
+  and one whose resolution kept the committed side stands as resolved, with the parked commit kept under
+  `refs/atw/set-aside/<task>/`. Putting parked work back never fails, holds or stops the Task.
 - **Hooks.** When the hooks reject a merge or pick, the operation stays in progress, and the fixer's edits
   are part of its commit. Hooks that could not run are repaired and the commit is tried again, as for a
   checkpoint.
