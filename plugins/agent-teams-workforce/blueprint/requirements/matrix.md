@@ -232,7 +232,9 @@ that dependency model.
 The build records only what it completed, not every item it reached or used. Reusing an
 already verified shared component does not reverify it or erase its mark. Two Stories that
 contribute changes to the same item do not verify that item after only the first completes.
-Completion without a pull request follows the same verification rule as completion with one.
+A Task lands through its own pull request, a Story checks out `develop` and deploys it with no
+pull request, and a deploy fix lands through its own pull request; the verification rule is the
+same whichever of them completed the item's work.
 
 A known change to an item's required implementation clears its verified mark; a change to
 its architecture clears approval when architect reapproval is needed. Merely adding an Epic
@@ -456,8 +458,10 @@ so nothing is seeded as verified.
   Items with unfinished contributing work remain unverified. A feature is verified only
   when all its recorded architecture realizers exist and are verified; missing realization
   evidence means unknown completion. Reused prerequisites are not marked by another
-  feature's build. Completion without a pull request follows the same rule. Known changes
-  to the item's required implementation clear its mark independently of approval.
+  feature's build. A Task lands through its own pull request, a Story checks out `develop`
+  and deploys it with no pull request, and a deploy fix lands through its own pull request;
+  the same rule applies whichever of them completed the item's work. Known changes to the
+  item's required implementation clear its mark independently of approval.
 - **R26.** The pipeline uses everything in the matrix, verified or not. Verified never
   decides whether an entry or a relationship is read, linked to, designed against or built
   on, and it never blocks a step. The mark changes only what the pipeline assumes: an entry
