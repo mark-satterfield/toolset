@@ -3,7 +3,7 @@
 Each stage finds what it already wrote, by its hash or in the tracker, so a stopped apply goes on
 and repeats nothing. No closed bead, accepted review or finished step is changed. A re-split
 (``correction_loops``) writes its moved text with the other texts, and its dependencies with the
-others in one write that refuses a cycle.
+others in one write that refuses a cycle; a dependency that would close a cycle is re-split first.
 """
 
 from __future__ import annotations
@@ -84,6 +84,8 @@ if TYPE_CHECKING:
 
 APPLIED: Final = "applied"
 """The folder, beside a correction's journal, of each attempt's backups and writes."""
+RESPLIT_SUFFIX: Final = "-resplit"
+"""The suffix of the folder, beside an attempt's own, of the backups and writes of its re-split's texts."""
 HASHES: Final = "hashes.json"
 LOCK: Final = ".apply.lock"
 LOCK_CALLS: Final = 4
@@ -102,12 +104,14 @@ class Texts:
         contents: What each place says after the correction.
         places: The places.
         design: The design documents.
+        resplit: Whether they are a re-split's texts, kept apart from the attempt's own.
 
     """
 
     contents: dict[str, str] = field(default_factory=dict)
     places: dict[str, Place] = field(default_factory=dict)
     design: list[str] = field(default_factory=list)
+    resplit: bool = False
 
 
 @dataclass(frozen=True)
@@ -134,6 +138,11 @@ def _attempt(run: StepRun) -> Attempt:
 
 def _folder(run: StepRun) -> Path:
     return run.journal_path.parent / APPLIED / _attempt(run)["startedAt"].replace(":", "")
+
+
+def _resplit_folder(run: StepRun) -> Path:
+    folder: Path = _folder(run)
+    return folder.with_name(f"{folder.name}{RESPLIT_SUFFIX}")
 
 
 def _tasks_folder(run: StepRun) -> Path:
@@ -181,8 +190,8 @@ def _split(run: StepRun) -> Split | None:
     return Split(held, read_resplit(Path(resplit)))
 
 
-def _texts(run: StepRun, split: Split | None, *, corrects: bool) -> Texts:
-    """Read a correction's settled texts; a new Story's documents are written with its other files.
+def _texts(run: StepRun, split: Split | None, *, corrects: bool) -> tuple[Texts, Texts]:
+    """Read a correction's settled texts and its re-split's; a new Story's documents are written with its other files.
 
     Args:
         run: The apply step.
@@ -191,7 +200,9 @@ def _texts(run: StepRun, split: Split | None, *, corrects: bool) -> Texts:
             consumers writes no design or specification text, only its own re-split's.
 
     Returns:
-        The design's, the specification's and a re-split's texts together; any can be absent.
+        The design's and the specification's texts together, and the re-split's texts; any can be
+        absent. The re-split's are written apart, since an apply that wrote the settled texts plans
+        the re-split and the apply after it.
 
     Raises:
         StepError: Two parts change the same place.
@@ -199,13 +210,25 @@ def _texts(run: StepRun, split: Split | None, *, corrects: bool) -> Texts:
     """
     found: Texts = _settled(run) if corrects else Texts()
     if split is None:
-        return found
+        return found, Texts()
     contents, moved = resplit_texts(split.resplit, split.loops)
     if set(moved) & set(found.places):
         raise StepError(APPLY, OTHER_CAUSE, tuple(sorted(set(moved) & set(found.places))))
-    found.contents.update(contents)
-    found.places.update(moved)
-    return found
+    return found, Texts(contents=contents, places=moved, resplit=True)
+
+
+def _together(settled: Texts, moved: Texts) -> Texts:
+    """Join the settled texts and the re-split's.
+
+    Returns:
+        Every place either changes.
+
+    """
+    return Texts(
+        contents={**settled.contents, **moved.contents},
+        places={**settled.places, **moved.places},
+        design=list(settled.design),
+    )
 
 
 def _settled(run: StepRun) -> Texts:
@@ -255,7 +278,7 @@ def _write_texts(run: StepRun, record: Correction, texts: Texts, added: list[Ele
         StepError: A copy may not be written, or is not as its correction expects.
 
     """
-    folder: Path = _folder(run)
+    folder: Path = _resplit_folder(run) if texts.resplit else _folder(run)
     writes: list[Write] | None = read_writes(folder)
     if writes is None or not (folder / HASHES).is_file():
         facts: Facts = read_facts(run.tools, APPLY)
@@ -403,8 +426,10 @@ def _story_hashes(facts: Facts, writes: list[Write]) -> list[tuple[str, str, str
 
 def _refresh_hashes(run: StepRun, facts: Facts, writes: list[Write]) -> None:
     """Refresh the content hash of each changed bead, and the file hashes of open Stories, that were current."""
-    path: Path = _folder(run) / HASHES
-    current: list[list[str]] = check_type(strict_json(path)["current"], list[list[str]]) if path.is_file() else []
+    paths: list[Path] = [folder / HASHES for folder in (_folder(run), _resplit_folder(run))]
+    current: list[list[str]] = [
+        row for path in paths if path.is_file() for row in check_type(strict_json(path)["current"], list[list[str]])
+    ]
     owners: Owners = Owners(facts)
     wanted: list[tuple[str, str, str]] = [
         *((bead, key, content_hash(facts.records[bead])) for bead, key in current if live_bead(owners, bead)),
@@ -460,7 +485,7 @@ def _changed_files(applied: Path) -> list[ChangedFile]:
     return list(found.values())
 
 
-def _result(  # ruff: ignore[too-many-arguments, too-many-positional-arguments] - The parts the result is stated from.
+def _result(  # ruff: ignore[too-many-parameters, too-many-positional-parameters] - The parts the result is stated from.
     run: StepRun,
     record: Correction,
     work: Work,
@@ -570,13 +595,15 @@ def _finish(run: StepRun, work: Work, result: Result, after: Facts) -> None:
 def _apply(run: StepRun) -> Completion:
     """Write each stage, read it back and finish the record. The caller holds the correction lock.
 
-    An attempt that serves only later consumers writes their dependencies and nothing else. When
-    one of those would close a cycle, it first plans the re-split of the loop's work and an apply
-    of that re-split, as ``correction.resolve`` does for an attempt that corrects the record.
+    An attempt that serves only later consumers writes their dependencies and nothing else. When a
+    consumer's dependency on the producers would close a cycle, whether the producers were found or
+    written by this attempt, it first plans the re-split of the loop's work and an apply of that
+    re-split, as ``correction.resolve`` does for producers it finds; what this apply already wrote
+    is found again by that apply and not repeated.
 
     Returns:
-        The attempt; with the loop's re-split and its apply planned when a later consumer's
-        dependency would close a cycle.
+        The attempt; with the loop's re-split and its apply planned when a consumer's dependency
+        would close a cycle.
 
     """
     record: Correction = corrections.read(record_file(run))
@@ -586,29 +613,31 @@ def _apply(run: StepRun) -> Completion:
     copies: Copies = Copies(run.tools, control_repository())
     corrects: bool = _attempt(run)["action"] == "correct"
     split: Split | None = _split(run)
-    texts: Texts = _texts(run, split, corrects=corrects)
+    settled, moved = _texts(run, split, corrects=corrects)
     added: list[Element] = _added(run) if corrects else []
     if corrects and plan["plan"] in WORK_PLANS:
         hold(run, _tasks_folder(run), copies)
     before: Facts = read_facts(run.tools, APPLY)
     _check_producers(before, plan["producers"])
-    writes: list[Write] = _write_texts(run, record, texts, added, copies) if texts.places else []
-    _write_matrix(run, added, texts.design, before.architecture)
+    writes: list[Write] = [
+        *(_write_texts(run, record, settled, added, copies) if settled.places else []),
+        *(_write_texts(run, record, moved, [], copies) if moved.places else []),
+    ]
+    _write_matrix(run, added, settled.design, before.architecture)
     work: Work = _write_work(run, record, plan, copies)
     now: Facts = read_facts(run.tools, APPLY)
     missing: dict[str, list[str]] = _missing(now, _attempt(run)["consumers"], work.producers)
-    if not corrects and split is None and find_loops(now.graph, _attempt(run)["consumers"], work.producers):
+    if split is None and find_loops(now.graph, _attempt(run)["consumers"], work.producers):
         planned: Completion = edge_plan(run, now, {**plan, "producers": work.producers})
         return Completion(artifacts=(attempt_artifact(run), *planned.artifacts), add=planned.add)
     _write_edges(run, missing, split, now)
     _refresh_hashes(run, now, writes)
     _commit(run, writes, before.architecture)
-    done: Completion = Completion(artifacts=(attempt_artifact(run),))
     after: Facts = read_facts(run.tools, APPLY)
     _read_back(run, after, work, added)
     record_replaced(run, record)
-    _finish(run, work, _result(run, record, work, texts, after, split), after)
-    return done
+    _finish(run, work, _result(run, record, work, _together(settled, moved), after, split), after)
+    return Completion(artifacts=(attempt_artifact(run),))
 
 
 def apply(run: StepRun) -> Completion:

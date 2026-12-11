@@ -5,6 +5,8 @@ The driver runs this file as a command:
 - ``correction_items.py select <runs>`` reads the driver's tracker records, a JSON array, from
   standard input. It prints ``{"rows": [...], "problems": {...}}``: one row for each record with
   something to run, oldest first, and why each record that could not be read or judged was left out.
+  A record whose repository the ``polyrepo`` configuration puts out of scope is no row: it holds no
+  slot, and it stays on disk unchanged.
   It removes each defunct record: every Task it waits for is gone from the tracker, and no Epic can
   own it. Such a record is neither a row nor a problem.
 - ``correction_items.py release <runs>`` allows each failed record one more attempt and prints
@@ -41,6 +43,7 @@ from orchestrator.core.correction_owner import Owners, started_epic
 from orchestrator.core.io import JsonValue, json_object
 from orchestrator.core.tools import Tools
 from orchestrator.flows.correction_state import facts_of, left_inputs
+from orchestrator.flows.repository_creation import out_of_scope
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -92,18 +95,27 @@ def _owner(owners: Owners, record: corrections.Correction, started: str | None) 
     return owners.owner(record) if held is None or held.closed else held.id
 
 
-def _row(owners: Owners, runs: Path, record: corrections.Correction) -> Row | None:
+def _row(owners: Owners, runs: Path, record: corrections.Correction, excluded: frozenset[str]) -> Row | None:
     """Describe a record for the driver.
 
+    Args:
+        owners: The tracker's owners.
+        runs: The runs folder.
+        record: The record.
+        excluded: The repositories out of scope.
+
     Returns:
-        Its row; None when it has nothing to run.
+        Its row; None when it has nothing to run or its repository is out of scope.
 
     """
+    need: dict[str, JsonValue] = json_object(record["need"])
+    repository: JsonValue = json_object(record["key"]).get("repository") or need.get("repository")
+    if repository in excluded:
+        return None
     facts: corrections.Facts = owners.facts
     if corrections.action(record, facts) is None:
         return None
     started: str | None = started_epic(runs, record["id"])
-    need: dict[str, JsonValue] = json_object(record["need"])
     tasks: list[str] = [row["task"] for row in record["waiting"]]
     epics: set[str] = {found.id for task in tasks if (found := facts.graph.epic_of(task)) is not None}
     return {
@@ -117,9 +129,9 @@ def _row(owners: Owners, runs: Path, record: corrections.Correction) -> Row | No
     }
 
 
-def _judged(owners: Owners, runs: Path, record: corrections.Correction) -> Row | str | None:
+def _judged(owners: Owners, runs: Path, record: corrections.Correction, excluded: frozenset[str]) -> Row | str | None:
     try:
-        return _row(owners, runs, record)
+        return _row(owners, runs, record, excluded)
     except RECORD_ERRORS as error:
         return f"{type(error).__name__}: {error}"
 
@@ -159,7 +171,7 @@ def select(runs: Path, records: Sequence[dict[str, JsonValue]], tools: Tools) ->
 
     Returns:
         A row for each, oldest first, and the problem of each record that gave none. A removed
-        record has neither.
+        record, and a record of a repository out of scope, has neither.
 
     """
     loaded: corrections.Loaded = corrections.load(runs)
@@ -170,8 +182,9 @@ def select(runs: Path, records: Sequence[dict[str, JsonValue]], tools: Tools) ->
         str(corrections.path_of(runs, record)): record for record in loaded.records
     }
     removed: dict[str, bool | str] = {path: _removed(owners, runs, record) for path, record in held.items()}
+    excluded: frozenset[str] = out_of_scope()
     judged: dict[str, Row | str | None] = {
-        path: _judged(owners, runs, record) for path, record in held.items() if removed[path] is False
+        path: _judged(owners, runs, record, excluded) for path, record in held.items() if removed[path] is False
     }
     problems: dict[str, str] = {str(path): error for path, error in loaded.unreadable.items()}
     problems.update({path: found for path, found in removed.items() if isinstance(found, str)})

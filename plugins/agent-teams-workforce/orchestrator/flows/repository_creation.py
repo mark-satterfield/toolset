@@ -61,6 +61,9 @@ POLYREPO_CONFIG_ENV: Final = "POLYREPO_CONFIG"
 POLYREPO_CONFIG: Final = Path(".polyrepo") / "config.yaml"
 GITHUB_OWNER: Final = "github_owner"
 """The ``polyrepo`` tool's configuration file, the variable that names it, and its key of the GitHub organisation."""
+EXCLUDE: Final = "exclude"
+EXCLUDE_NAMES: Final = "names"
+"""The configuration's keys of the repositories out of scope."""
 
 
 class Made(NamedTuple):
@@ -188,6 +191,25 @@ def _polyrepo_config() -> Path:
     return found
 
 
+def _settings() -> dict[str, object]:
+    """Read the ``polyrepo`` tool's configuration.
+
+    Returns:
+        Its top-level mapping; empty when it holds none.
+
+    Raises:
+        SessionSetupError: The configuration is not YAML.
+
+    """
+    config: Path = _polyrepo_config()
+    try:
+        settings: object = yaml.safe_load(config.read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        message: str = f"{config} is not YAML: {exc}"
+        raise SessionSetupError(message) from exc
+    return check_type(settings, dict[str, object]) if isinstance(settings, dict) else {}
+
+
 def github_organisation() -> str:
     """Read the GitHub organisation repositories are created in, as the ``polyrepo`` tool's configuration states it.
 
@@ -198,18 +220,26 @@ def github_organisation() -> str:
         SessionSetupError: The configuration is not YAML, or states no ``github_owner``.
 
     """
-    config: Path = _polyrepo_config()
-    message: str
-    try:
-        settings: object = yaml.safe_load(config.read_text(encoding="utf-8"))
-    except yaml.YAMLError as exc:
-        message = f"{config} is not YAML: {exc}"
-        raise SessionSetupError(message) from exc
-    owner: object = settings.get(GITHUB_OWNER) if isinstance(settings, dict) else None
+    owner: object = _settings().get(GITHUB_OWNER)
     if not isinstance(owner, str) or not owner.strip():
-        message = f"{config} states no {GITHUB_OWNER}: the GitHub organisation repositories are created in"
+        message: str = (
+            f"{_polyrepo_config()} states no {GITHUB_OWNER}: the GitHub organisation repositories are created in"
+        )
         raise SessionSetupError(message)
     return owner.strip()
+
+
+def out_of_scope() -> frozenset[str]:
+    """Name the repositories the ``polyrepo`` tool's configuration puts out of scope (``exclude.names``).
+
+    Returns:
+        Their names; no pipeline work is done in them. :class:`SessionSetupError` propagates when
+        the configuration is not YAML.
+
+    """
+    exclude: object = _settings().get(EXCLUDE)
+    names: object = exclude.get(EXCLUDE_NAMES) if isinstance(exclude, dict) else None
+    return frozenset(name for name in names if isinstance(name, str)) if isinstance(names, list) else frozenset()
 
 
 def _preflight(tools: Tools, owner: str) -> None:

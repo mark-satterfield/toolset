@@ -248,7 +248,10 @@ highest WSJF among the open Epics it blocks, directly or through other Epics (ea
 blockers, `elabstate.unmet_blockers`; a dependency cycle is walked once). The decision names the
 Epic it ranks for (`blocks`). A Story deploy of shared infrastructure (a repository other
 repositories' stacks depend on) ranks before all of this. A correction ranks as the
-highest-ranked of its owner Epic and the open Epics of its waiting Tasks (`stands_for`).
+highest-ranked of its owner Epic and the open Epics of its waiting Tasks (`stands_for`). Because a
+done Epic usually ranks above the Epics still waiting for elaboration, corrections hold at most half
+of the elaboration lane's slots (at least one) while an Epic's elaboration is selectable; with
+none selectable they take any free slot (`selection.shared_elaboration`).
 
 Before an item is dispatched its waits are checked by script, at no token cost: a Task is
 selected only when every Task it depends on is `built` or closed, no hold of it stands
@@ -482,7 +485,10 @@ Notes on the diagram:
   other bead, evidence or later waiting Task is one. Every attempt stays in the record, so a restart
   forgets none. An interrupted attempt is the same attempt when it goes on. A failed record runs
   again only on inputs no attempt worked from or left behind, or once after a supervisor start. A
-  Task that starts waiting after a result exists gets only its dependency.
+  Task that starts waiting after a result exists gets only its dependency. A dependency on the
+  record's producers that would close a dependency cycle, whether the producers were found or
+  written by the attempt, is resolved by re-splitting the loop's work before the dependency is
+  written (`correction_loops.py`, planned by `correction.apply`), so the cycle never fails the attempt.
 - `orchestrator/core/correction_owner.py` chooses the Epic that owns a record. A missing dependency
   belongs to its consumer's Epic, and a missing release Task to the first producing Task's. A
   repository to finish, and a matrix problem of an Epic's architecture (an `architecture` record),
@@ -496,8 +502,10 @@ Notes on the diagram:
 - The driver (`correctionitems.py`) asks the plugin's `correction_items.py` which records have
   something to run when a record file changes, and otherwise every 300 s. A done Epic with such
   records is one ordinary item of the elaboration lane. It ranks as the highest-ranked of that Epic
-  and the waiting Tasks' Epics. Records of an Epic that is ready or being elaborated wait for that
-  elaboration. A correction stopped for spending without progress fails the attempt that was
+  and the waiting Tasks' Epics, and corrections share the lane's slots with Epics' elaboration
+  (section 2.1). Records of an Epic that is ready or being elaborated wait for that
+  elaboration. A record whose repository the `polyrepo` configuration's `exclude.names` puts out of
+  scope is no row: it holds no slot and its file stays as it is. A correction stopped for spending without progress fails the attempt that was
   running and holds nothing else. Every supervisor start releases each failed record once.
 - A record whose every waiting Task is gone from the tracker (not found in the whole listing the
   driver read, closed beads included; a failed `bd` read gives no listing and judges nothing), and
