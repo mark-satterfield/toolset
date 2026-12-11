@@ -204,7 +204,8 @@ never refuses the merge for it.
 After the synth, the driver checks every synthesized template before anything is deployed
 (`code_checks/template_check.py`, run by `storydeploy.synth`): the rule and group descriptions of
 EC2 security groups (under 256 characters, from the character set EC2 accepts) and the Error-level
-findings of `cfn-lint`, at the version the script pins. A finding fails the synth step with the
+findings of the latest `cfn-lint` release, refreshed on every run so a cached older copy never
+runs. A finding fails the synth step with the
 finding's exact words, which go to the fix of section 4; a check that cannot be found or cannot run
 stops the step as a defect of the pipeline, never as a passed check: the Story's handback states the
 handback contract's lane-wide cause, and the driver stops the deploy lane until the supervisor
@@ -497,6 +498,10 @@ Notes on the diagram:
   the flow refuses a fix that leaves one of them unaddressed, and a fix that changes only tooling
   files, which no Story commit carries. A fix that repeats an earlier one is no fix: the fixer starts
   from what `earlierFixes` already tried.
+- Before the fixer changes code for a checker finding (`cfn-lint`, the template check, cdk-nag), it
+  confirms the finding against the current AWS documentation or the resource type's schema; when AWS
+  accepts what the checker rejects, it changes no code and reports `outside`, owned by the
+  repository that holds the check.
 - A Story whose repository other repositories depend on (shared infrastructure: the matrix's
   dependency family reaches one of its stacks from another repository's stack, `atw-matrix deps
   --on`) ranks before every other deploy. When its deploy stops, the stop is a priority failure: the
