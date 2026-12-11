@@ -48,15 +48,14 @@
         "build:audit-reviewed": {"description": "Resolve the independent audit findings", "purpose": "Correct implementation, test and documentation findings in scope within the correction allowance; carry the rest and never stop on a finding. Every finding of review=reuseReview is a note: divergence from the matrix's guess is corrected in the matrix by build:matrix-follow, so that review adds nothing", "runBy": "task-to-deploy", "reads": [], "records": [{"name": "carriedFindings", "kind": "value", "holds": "The review findings carried instead of corrected: those owned by the contract or the tooling, and those still open when their correction allowance is spent, each with its review, owner, severity, detail and reason"}], "adds": [{"kinds": ["build:prerequisites-diagnosed"], "when": "the review is cdsReview and has a blocking contract finding that names no exact wrong text, and no diagnosis saw that report on the Task's current inputs: it is diagnosed first, also when the suite passes. When its diagnosis says work is missing that could not be recorded, the Task is held here until an input changes, with no failure"}, {"kinds": ["build:correct-findings", "build:cds-audit"], "when": "findings require correction and again names build:cds-audit; a clean review adds nothing"}], "params": ["review", "again"]},
         "build:docs-specialist": {"description": "Update stale documentation with {agent}", "purpose": "Keep the changed contracts documented by the selected specialist; with review, resolve that review's findings owned by documentation", "runBy": "task-to-deploy", "params": ["agent"], "optionalParams": ["review"], "reads": ["worktree", "documentationSelection"], "records": [{"name": "documentationWork", "kind": "file", "holds": "The accepted documentation work report under build-implementation.schema.json"}], "adds": []},
         "build:workspace": {
-          "description": "Establish the Task's own worktree and branch, and prepare its environment",
-          "purpose": "Every step that reads or changes the Task's code works in the Task's own tree on task/<task id>, cut from origin/develop, which already holds every Task it depends on; a resumed build reuses it. The repository's Taskfile install task, when it declares one, runs in the tree before any step runs its tests or hooks, and its failure fails the step with the command's output",
+          "description": "Establish the Task's own worktree and branch",
+          "purpose": "Every step that reads or changes the Task's code works in the Task's own tree on task/<task id>, cut from origin/develop, which already holds every Task it depends on; a resumed build reuses it.",
           "runBy": "task-to-deploy",
           "reads": [],
           "records": [
             {"name": "worktree", "kind": "directory", "holds": "the Task's own worktree, <repository>/.worktrees/<task id>-<repository>"},
             {"name": "branch", "kind": "value", "holds": "the branch checked out in the worktree, task/<task id>, a string"},
-            {"name": "defaultBranch", "kind": "value", "holds": "the repository's default branch, a string or null"},
-            {"name": "environment", "kind": "value", "holds": "the result of the repository's install task in the worktree (command, exitCode, tail, failing, summary and evidence), or null when its Taskfile declares none"}
+            {"name": "defaultBranch", "kind": "value", "holds": "the repository's default branch, a string or null"}
           ],
           "adds": [
             {"kinds": ["build:design-source"], "when": "the Task records cdsDesignSource as bundle or cds"},
