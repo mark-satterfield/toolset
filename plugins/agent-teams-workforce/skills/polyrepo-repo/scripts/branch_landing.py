@@ -334,7 +334,7 @@ def _remove_worktree(git: GitRun, repo: Path, folder: Path) -> str | None:
 def temporary_worktree(git: GitRun, repo: Path, name: str, checkout: tuple[str, ...]) -> Generator[Lease]:
     """Check out a worktree in a new folder of the system's temporary folder, and remove it afterwards.
 
-    The folder is never inside the repository, so Story worktrees and `sweep-branches` never see it.
+    The folder is never inside the repository, so Task worktrees and `sweep-branches` never see it.
     A registration a crashed run left behind is pruned first. The checkout runs no git hook.
 
     Args:
