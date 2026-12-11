@@ -1,9 +1,9 @@
 """Elaborate one ready Epic: one dispatch is one pass of the loop over the Epic's step journal.
 
-A dispatch claims the Epic, creates the Epic's journal when its file does not exist, with every
-outermost step planned, and runs the journal's steps from the first that is not done until none is
-left or one fails. Nothing but the journal decides where it begins. The claim and its release are
-the dispatch's own lifecycle and not journal steps. The dispatch result is assembled from the
+A dispatch sets the Epic's status to in_progress, creates the Epic's journal when its file does not
+exist, with every outermost step planned, and runs the journal's steps from the first that is not done
+until none is left or one fails. Nothing but the journal decides where it begins. Setting the status
+is the dispatch's own lifecycle and not a journal step. The dispatch result is assembled from the
 journal's artifacts, so it is the same whichever dispatch ran a step.
 """
 
@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "artifac
 import elaboration
 import elaborationcontracts
 from driver_surface_types import ARCH_PATH_ENV, CONTROL_REPO_ENV, PRD_DIR_ENV
-from elaborationcontracts import Refused, Released, Started
+from elaborationcontracts import Refused, Started
 from matrix_contract import LOCK_DIRECTORY, MatrixError
 from matrixstore import Matrix, matrix_path, update_matrix
 from matrixsync import EpicBead, program_output, read_epics, sync_documents, sync_epics, vault_root
@@ -36,8 +36,6 @@ from orchestrator.core.driver_contracts import DispatchArguments, dispatch_argum
 from orchestrator.core.events import EventWriter
 from orchestrator.core.handback_contract import (
     EVENT_KEY,
-    FATAL_CLASSES,
-    INTERRUPTED_CLASS,
     NOTE_EVENT,
     OTHER_CAUSE,
     VERDICT_EVENT,
@@ -130,11 +128,8 @@ type JsonObject = dict[str, JsonValue]
 
 
 class _Lifecycle(TypedDict):
-    owner: str
     done: bool
-    claimAttempted: bool
     start: NotRequired[Started | Refused]
-    release: NotRequired[Released | JsonObject]
 
 
 fills(ARCHITECTURE, OPEN_RUN)
@@ -394,11 +389,7 @@ class _Elaboration:
 
     def __post_init__(self) -> None:
         self.dispatch = dispatch_arguments()
-        self.state = {
-            "owner": str(self.context.args.get(self.dispatch.KEY_OWNER) or self.context.run_id),
-            "done": False,
-            "claimAttempted": False,
-        }
+        self.state = {"done": False}
         self.result = json_object({
             "ok": False,
             "stage": "input",
@@ -409,50 +400,6 @@ class _Elaboration:
             "lifecycleDone": False,
             "artifacts": {"dir": str(self.context.work), "epicId": self.context.bead, "phases": {}, "filing": {}},
         })
-
-    def _release(self) -> None:
-        if not self.state["claimAttempted"] or self.state["done"] or "release" in self.state:
-            return
-        try:
-            self.state["release"] = lifecycle(
-                self.context,
-                self.tools,
-                "release",
-                elaboration.release,
-                owner=self.state["owner"],
-            )
-        except Exception as exc:
-            LOGGER.exception("Elaboration operation failed")
-            release: dict[str, JsonValue] = failed("release", exc, agent_started=_started(self.context))
-            self.state["release"] = release
-            cleanup_failure: dict[str, JsonValue] = json_object(release["failure"])
-            prior: dict[str, JsonValue] = json_object(self.result.get("failure") or {})
-            prior_class: JsonValue = prior.get("classification")
-            cleanup_class: JsonValue = cleanup_failure.get("classification")
-            prior_stands: bool = isinstance(prior_class, str) and (
-                prior_class in FATAL_CLASSES or prior_class == INTERRUPTED_CLASS
-            )
-            cleanup_fatal: bool = isinstance(cleanup_class, str) and cleanup_class in FATAL_CLASSES
-            if prior_stands and not cleanup_fatal:
-                prior["originalFailure"] = {
-                    "priorEvidence": prior.get("originalFailure"),
-                    "releaseFailure": cleanup_failure,
-                }
-                self.result.update(ok=False, failure=prior)
-            elif not self.result.get("ok"):
-                cleanup_failure["originalFailure"] = json_object({
-                    "stage": self.result.get("stage"),
-                    "headline": self.result.get("headline"),
-                    "failure": prior,
-                })
-                self.result.update(
-                    ok=False,
-                    stage=release["stage"],
-                    headline=release["headline"],
-                    failure=cleanup_failure,
-                )
-            else:
-                self.result.update(release)
 
     def _journal(self) -> JournalRunner:
         """Open the Epic's journal: created with its outermost steps when its file does not exist.
@@ -484,28 +431,22 @@ class _Elaboration:
         self.state["done"] = reported["lifecycleDone"] is True
         self.result.update({**reported, **failure})
 
-    def _claim_and_elaborate(self) -> None:
+    def _start_and_elaborate(self) -> None:
         self.context.stage = LIFECYCLE_STAGE
-        self.state["claimAttempted"] = True
         start: elaborationcontracts.Started | elaborationcontracts.Refused = lifecycle(
             self.context,
             self.tools,
             "start",
             elaboration.start,
-            owner=self.state["owner"],
-            reclaim=bool(self.context.args.get(self.dispatch.KEY_RECLAIM)),
         )
         self.state["start"] = start
         if not start["ok"]:
-            self.state["claimAttempted"] = False
             self.result.update(
                 stage=LIFECYCLE_STAGE,
                 refusal=json_object(start["refusal"]),
                 headline="Epic lifecycle refused elaboration",
             )
             return
-        self.state["owner"] = start["owner"]
-        self.context.args[self.dispatch.KEY_OWNER] = start["owner"]
         self._elaborate()
 
     @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
@@ -521,14 +462,11 @@ class _Elaboration:
         """
         if not (isinstance(notes, list)):
             raise TypeError(_ARGUMENT_ERROR)
-        self.context.cleanup.insert(0, self._release)
         try:
-            self._claim_and_elaborate()
+            self._start_and_elaborate()
         except Exception as exc:
             LOGGER.exception("Elaboration operation failed")
             self.result.update(failed(self.context.stage, exc, agent_started=_started(self.context)))
-        finally:
-            self._release()
         self.result.setdefault(
             "headline",
             "Architecture, Specs, Stories and scored Tasks are ready"
@@ -558,7 +496,7 @@ def elaborate(context: RunContext, runner: AgentRunner, tools: Tools, notes: lis
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
 def run(context: RunContext) -> JsonObject:
-    """Own the Epic's claim for one dispatch and run the Epic's journal from where it stands.
+    """Start the Epic's elaboration for one dispatch and run the Epic's journal from where it stands.
 
     Returns:
         The detailed internal report, projected to the wire contract by run.py.

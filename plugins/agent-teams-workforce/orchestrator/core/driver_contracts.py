@@ -94,8 +94,6 @@ class DispatchArguments:
     HANDBACK_FILE: str
     KEY_PRD: str
     KEY_EPIC: str
-    KEY_OWNER: str
-    KEY_RECLAIM: str
     KEY_BEADS_REPO_PATH: str
     KEY_ARCH_PATH: str
     KEY_TRD_PATH: str
@@ -318,8 +316,6 @@ def dispatch_arguments() -> DispatchArguments:
         HANDBACK_FILE=_text(module, "HANDBACK_FILE"),
         KEY_PRD=_text(module, "KEY_PRD"),
         KEY_EPIC=_text(module, "KEY_EPIC"),
-        KEY_OWNER=_text(module, "KEY_OWNER"),
-        KEY_RECLAIM=_text(module, "KEY_RECLAIM"),
         KEY_BEADS_REPO_PATH=_text(module, "KEY_BEADS_REPO_PATH"),
         KEY_ARCH_PATH=_text(module, "KEY_ARCH_PATH"),
         KEY_TRD_PATH=_text(module, "KEY_TRD_PATH"),

@@ -956,7 +956,7 @@ def read_epics(control: Path | None = None, bead: str | None = None) -> list[Epi
     Args:
         control: The control repository, whose beads database holds the Epics; None reads the
             one the driver's environment names.
-        bead: The one Epic to read, whatever its status; None reads every Epic that is not closed.
+        bead: The one Epic to read, whatever its status; None reads every Epic whose status is not closed.
 
     Returns:
         The Epics, each with its title and the PRD file stems its ``prd:`` labels name, in id
@@ -983,7 +983,7 @@ def read_epics(control: Path | None = None, bead: str | None = None) -> list[Epi
             (
                 EpicBead(bead=epic.id, title=epic.title, prd_stems=stems.get(epic.id, ()))
                 for epic in graph.of_kind(EPIC_TYPE)
-                if not epic.closed
+                if epic.status != beadgraph.CLOSED
             ),
             key=lambda epic: epic.bead,
         )

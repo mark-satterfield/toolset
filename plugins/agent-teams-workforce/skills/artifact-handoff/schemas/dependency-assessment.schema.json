@@ -69,12 +69,12 @@
           "description": "The Epic assessed.",
           "type": "object",
           "additionalProperties": false,
-          "required": ["id", "title", "fingerprint", "elaborationState", "prdPath"],
+          "required": ["id", "title", "fingerprint", "status", "prdPath"],
           "properties": {
             "id": {"description": "The Epic's beads id.", "type": "string"},
             "title": {"type": "string"},
             "fingerprint": {"description": "The Epic's judging fingerprint.", "type": "string"},
-            "elaborationState": {"description": "The Epic's elaboration state, or null.", "type": ["string", "null"]},
+            "status": {"description": "The Epic's beads status.", "type": "string"},
             "prdPath": {"description": "The Epic's PRD file, absolute, as the matrix names it; null when the matrix names none.", "type": ["string", "null"]}
           }
         },

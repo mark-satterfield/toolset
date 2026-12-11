@@ -93,16 +93,6 @@ def _written_story(story: dict[str, JsonValue], tasks: JsonValue) -> dict[str, J
     return {**story, "id": written} if isinstance(written, str) and written else story
 
 
-def _owner(run: StepRun) -> str:
-    """Read the owner of this dispatch's claim on the Epic.
-
-    Returns:
-        The owner the dispatch recorded in its arguments when it claimed the Epic.
-
-    """
-    return check_type(run.context.args[dispatch_arguments().KEY_OWNER], str)
-
-
 @script_step(SCORE)
 def score(run: StepRun) -> Completion:
     """Score the Epic's Tasks.
@@ -121,7 +111,6 @@ def score(run: StepRun) -> Completion:
         run.tools,
         FINISH_PHASE,
         elaboration.score_epic_tasks,
-        owner=_owner(run),
         progress=progress,
     )
     unscored: list[JsonValue] = [json_object(row) for row in scores["unscored"]]
@@ -182,15 +171,15 @@ def apply_done_rule(run: StepRun) -> Completion:
 
 @script_step(MARK_DONE)
 def mark_done(run: StepRun) -> Completion:
-    """Mark the Epic elaborated.
+    """Set the Epic's status to done.
 
     The score step scored the Tasks and the done rule checked them, so nothing is scored again
-    here. An Epic another run owns fails the step.
+    here.
 
     Returns:
         The record that the Epic's lifecycle is done.
 
     """
     enter_phase(run.context, run.agents.emit, FINISH_PHASE, MARK_DONE)
-    lifecycle(run.context, run.tools, FINISH_PHASE, elaboration.mark_elaborated, owner=_owner(run))
+    lifecycle(run.context, run.tools, FINISH_PHASE, elaboration.mark_elaborated)
     return Completion(artifacts=(value_artifact(LIFECYCLE_DONE, True),))

@@ -16,7 +16,7 @@ type JsonValue = str | int | float | bool | list[JsonValue] | dict[str, JsonValu
 type JsonObject = dict[str, JsonValue]
 
 #: SHA-256 of the schema text this module was generated from.
-SCHEMA_SHA256: Final[str] = "23740a759f76cb21962b177ac1919f400969cd580802cd5b2f8cfd505d363f2b"
+SCHEMA_SHA256: Final[str] = "d102ae0f676f8dcacaf5b20991cc6f28d91b89978ae8214103cfc93c2c9f8891"
 
 #: The literal a producer writes for an undecided -or-unknown contract value; read as None.
 UNKNOWN: Final[str] = "unknown"
@@ -76,41 +76,6 @@ CDS_AUDIT_VERDICTS: Final[tuple[CdsAuditVerdict, ...]] = (
     CDS_AUDIT_ERRORED,
 )
 
-type ElaborationState = Literal["ready", "in_progress", "done"]
-ELABORATION_READY: Final[ElaborationState] = "ready"
-ELABORATION_IN_PROGRESS: Final[ElaborationState] = "in_progress"
-ELABORATION_DONE: Final[ElaborationState] = "done"
-ELABORATION_STATES: Final[tuple[ElaborationState, ...]] = (
-    ELABORATION_READY,
-    ELABORATION_IN_PROGRESS,
-    ELABORATION_DONE,
-)
-ELABORATION_AUTHORING: Final[str] = ""
-
-type ElaborationCause = Literal[
-    "elaboration-started",
-    "decomposed-into-tasks",
-    "human-ruling",
-    "awaiting-human-action",
-    "architecture-changed",
-]
-CAUSE_STARTED: Final[ElaborationCause] = "elaboration-started"
-CAUSE_DECOMPOSED: Final[ElaborationCause] = "decomposed-into-tasks"
-CAUSE_HUMAN: Final[ElaborationCause] = "human-ruling"
-CAUSE_AWAITING_HUMAN: Final[ElaborationCause] = "awaiting-human-action"
-CAUSE_ARCHITECTURE_CHANGED: Final[ElaborationCause] = "architecture-changed"
-ELABORATION_CAUSES: Final[tuple[ElaborationCause, ...]] = (
-    CAUSE_STARTED,
-    CAUSE_DECOMPOSED,
-    CAUSE_HUMAN,
-    CAUSE_AWAITING_HUMAN,
-    CAUSE_ARCHITECTURE_CHANGED,
-)
-DONE_CAUSES: Final[frozenset[ElaborationCause]] = frozenset({
-    CAUSE_DECOMPOSED,
-    CAUSE_HUMAN,
-})
-
 # Metadata keys.
 #: REQUIRED on a Task: the one absolute repository path elaboration ruled; the build lane builds there.
 KEY_REPO_PATH: Final[str] = "repoPath"
@@ -168,12 +133,6 @@ KEY_CDS_AUDIT_SCRIPT_VERSION: Final[str] = "cds_audit_script_version"
 KEY_CDS_AUDIT_DESIGN_SOURCE: Final[str] = "cds_audit_design_source"
 #: The bundle path the audit used.
 KEY_CDS_AUDIT_BUNDLE: Final[str] = "cds_audit_bundle"
-#: An Epic's elaboration state; empty while it is being authored.
-KEY_ELABORATION_STATE: Final[str] = "elaboration_state"
-KEY_ELABORATION_STATE_AT: Final[str] = "elaboration_state_at"
-KEY_ELABORATION_STATE_CAUSE: Final[str] = "elaboration_state_cause"
-#: The owner token that set the state.
-KEY_ELABORATION_STATE_OWNER: Final[str] = "elaboration_state_owner"
 #: The identity a re-elaboration matches on, written once at the create: story:<slug> on a Story, the task key on
 #: a Task.
 KEY_ELAB_KEY: Final[str] = "elab_key"
@@ -436,10 +395,6 @@ CDS_AUDIT_KEYS: Final[tuple[str, ...]] = (
 )
 #: Keys the elaboration lane writes.
 LANE_KEYS: Final[tuple[str, ...]] = (
-    KEY_ELABORATION_STATE,
-    KEY_ELABORATION_STATE_AT,
-    KEY_ELABORATION_STATE_CAUSE,
-    KEY_ELABORATION_STATE_OWNER,
     KEY_ELAB_KEY,
     KEY_ELAB_FOLLOWS,
     KEY_BUILDS_ENTRIES,
@@ -540,10 +495,6 @@ class BeadMetadata(TypedDict, total=False):
     cds_audit_script_version: str
     cds_audit_design_source: str
     cds_audit_bundle: str
-    elaboration_state: str
-    elaboration_state_at: str
-    elaboration_state_cause: str
-    elaboration_state_owner: str
     elab_key: str
     elab_follows: str
     builds_entries: str

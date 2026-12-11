@@ -39,8 +39,6 @@ import scoringcontracts
 import wsjf as rubric
 import wsjf_types  # ruff: ignore[typing-only-third-party-import] - typeguard @typechecked resolves this at runtime.
 from bead_metadata import (
-    ELABORATION_DONE,
-    KEY_ELABORATION_STATE,
     KEY_WSJF_CALCULATED_AT,
     KEY_WSJF_CONFIDENCE,
     KEY_WSJF_CONTENT_HASH,
@@ -52,7 +50,7 @@ from bead_metadata import (
     KEY_WSJF_TC,
     KEY_WSJF_UBV,
 )
-from beadgraph import Bead, Graph, Writer, fingerprints
+from beadgraph import EPIC_DONE, Bead, Graph, Writer, fingerprints
 from contracts import JsonObject, JsonValue
 from scoringcontracts import (
     Applied,
@@ -166,7 +164,7 @@ def _write(bead: Bead, pairs: dict[str, str], writer: Writer) -> bool:
 
 
 def _open(graph: Graph, kind: str) -> list[Bead]:
-    """Every open bead of one kind, in id order.
+    """Every bead of one kind still scored, in id order: not finished, or an Epic that is done.
 
     Args:
         graph: The tracker graph.
@@ -176,7 +174,7 @@ def _open(graph: Graph, kind: str) -> list[Bead]:
         The beads.
 
     """
-    return [b for b in graph.of_kind(kind) if not b.closed]
+    return [b for b in graph.of_kind(kind) if not b.closed or b.status == EPIC_DONE]
 
 
 def _tasks_of(graph: Graph, epic: Bead) -> list[Bead]:
@@ -208,8 +206,7 @@ def _sized_from_tasks(graph: Graph, epic: Bead) -> bool:
         True when the Epic has Tasks and its elaboration is done.
 
     """
-    done: bool = epic.metadata.get(KEY_ELABORATION_STATE) == ELABORATION_DONE
-    return done and bool(_tasks_of(graph, epic))
+    return epic.status == EPIC_DONE and bool(_tasks_of(graph, epic))
 
 
 # ------------------------------------------------------------------------------------

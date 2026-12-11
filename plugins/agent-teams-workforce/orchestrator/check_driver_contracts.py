@@ -3,8 +3,8 @@
 The type check runs strict mypy over the real driver producers against the plugin's Protocols, and over
 the driver's Protocols against the plugin modules it loads by path. The value check reads the driver's
 modules without importing them and compares every value they share with the plugin (finding kinds, the
-deploy steps the driver runs, the elaboration steps its done rule names, the plugin files it loads, the
-bead metadata names and handback line fields it reads) with the plugin's definitions.
+deploy steps the driver runs, the plugin files it loads, the bead metadata names and handback line fields
+it reads) with the plugin's definitions.
 """
 
 from __future__ import annotations
@@ -272,38 +272,6 @@ def check_task_projection(plugin_root: Path) -> list[str]:
     return problems
 
 
-def _texts_of(path: Path) -> frozenset[str]:
-    """Collect every string literal of a plugin module.
-
-    Returns:
-        The module's string literals.
-
-    """
-    tree: ast.Module = ast.parse(path.read_text(encoding="utf-8"))
-    return frozenset(
-        node.value for node in ast.walk(tree) if isinstance(node, ast.Constant) and isinstance(node.value, str)
-    )
-
-
-def _check_done_rule(drivers: Path, plugin_root: Path) -> list[str]:
-    """Check that every elaboration step the driver's done rule names is a step the plugin plans.
-
-    Returns:
-        One problem per step description the plugin's elaboration flow does not spell.
-
-    """
-    flows: Path = plugin_root / "orchestrator" / "flows"
-    planned: frozenset[str] = _texts_of(flows / "prd_to_spec.py") | _texts_of(flows / "elaboration_files.py")
-    steps: str | tuple[str, ...] | None = module_constants(drivers / "elabmark.py").get("DONE_RULE_STEPS")
-    named: tuple[str, ...] = steps if isinstance(steps, tuple) else ()
-    problems: list[str] = [
-        f"elabmark.DONE_RULE_STEPS names {step!r}, a step the elaboration plan lacks"
-        for step in named
-        if step not in planned
-    ]
-    return problems if named else ["elabmark.DONE_RULE_STEPS is missing or not a collection of step descriptions"]
-
-
 def _check_plugin_paths(drivers: Path, plugin_root: Path) -> list[str]:
     """Check that every plugin file a driver module names by its path parts exists in the plugin.
 
@@ -394,7 +362,6 @@ def check_shared_values(drivers: Path, plugin_root: Path) -> list[str]:
     return [
         *_check_findings(drivers),
         *_check_deploy_steps(drivers, plugin_root),
-        *_check_done_rule(drivers, plugin_root),
         *_check_plugin_paths(drivers, plugin_root),
         *_check_bead_metadata(drivers, plugin_root),
         *_check_handback_line(drivers, plugin_root),

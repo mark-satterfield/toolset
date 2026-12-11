@@ -1,6 +1,6 @@
 """Run the correction records an Epic owns, each from its own journal.
 
-The Epic, its elaboration state and its journal are never read or changed here. A record's failure
+The Epic, its beads status and its journal are never read or changed here. A record's failure
 is that record's alone, and the next record still runs. Only a stop, and the account limit, which
 every record would meet, end the dispatch.
 """

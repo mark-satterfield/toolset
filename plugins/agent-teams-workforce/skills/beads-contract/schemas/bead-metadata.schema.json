@@ -269,83 +269,6 @@
         ]
       }
     },
-    "ElaborationState": {
-      "type": "string",
-      "enum": [
-        "ready",
-        "in_progress",
-        "done"
-      ],
-      "x-python": {
-        "literal": "ElaborationState",
-        "tuple": "ELABORATION_STATES",
-        "constants": [
-          [
-            "ELABORATION_READY",
-            "ready"
-          ],
-          [
-            "ELABORATION_IN_PROGRESS",
-            "in_progress"
-          ],
-          [
-            "ELABORATION_DONE",
-            "done"
-          ]
-        ],
-        "extra": [
-          [
-            "ELABORATION_AUTHORING",
-            ""
-          ]
-        ]
-      }
-    },
-    "ElaborationCause": {
-      "type": "string",
-      "enum": [
-        "elaboration-started",
-        "decomposed-into-tasks",
-        "human-ruling",
-        "awaiting-human-action",
-        "architecture-changed"
-      ],
-      "x-python": {
-        "literal": "ElaborationCause",
-        "tuple": "ELABORATION_CAUSES",
-        "constants": [
-          [
-            "CAUSE_STARTED",
-            "elaboration-started"
-          ],
-          [
-            "CAUSE_DECOMPOSED",
-            "decomposed-into-tasks"
-          ],
-          [
-            "CAUSE_HUMAN",
-            "human-ruling"
-          ],
-          [
-            "CAUSE_AWAITING_HUMAN",
-            "awaiting-human-action"
-          ],
-          [
-            "CAUSE_ARCHITECTURE_CHANGED",
-            "architecture-changed"
-          ]
-        ],
-        "subsets": [
-          [
-            "DONE_CAUSES",
-            [
-              "decomposed-into-tasks",
-              "human-ruling"
-            ]
-          ]
-        ]
-      }
-    },
     "IsoTime": {
       "type": "string",
       "description": "An ISO-8601 timestamp."
@@ -649,39 +572,6 @@
         "CDS_AUDIT_KEYS"
       ],
       "description": "The bundle path the audit used."
-    },
-    "elaboration_state": {
-      "anyOf": [
-        {
-          "const": ""
-        },
-        {
-          "$ref": "#/$defs/ElaborationState"
-        }
-      ],
-      "x-groups": [
-        "LANE_KEYS"
-      ],
-      "description": "An Epic's elaboration state; empty while it is being authored."
-    },
-    "elaboration_state_at": {
-      "$ref": "#/$defs/IsoTime",
-      "x-groups": [
-        "LANE_KEYS"
-      ]
-    },
-    "elaboration_state_cause": {
-      "$ref": "#/$defs/ElaborationCause",
-      "x-groups": [
-        "LANE_KEYS"
-      ]
-    },
-    "elaboration_state_owner": {
-      "type": "string",
-      "x-groups": [
-        "LANE_KEYS"
-      ],
-      "description": "The owner token that set the state."
     },
     "elab_key": {
       "type": "string",

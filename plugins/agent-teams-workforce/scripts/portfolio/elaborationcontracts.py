@@ -14,8 +14,6 @@ __all__: list[str] = [
     "Refusal",
     "Refused",
     "RefusedSummary",
-    "ReleaseSummary",
-    "Released",
     "StartSummary",
     "Started",
 ]
@@ -53,7 +51,6 @@ class StartSummary(TypedDict):
 
     ok: Literal[True]
     epic: str
-    previousState: str | None
 
 
 class Started(TypedDict):
@@ -62,30 +59,6 @@ class Started(TypedDict):
     ok: Literal[True]
     refusal: None
     epic: EpicValue
-    owner: str
-    previousState: str | None
-    warnings: list[str]
     dryRun: bool
     planned: list[PlannedWrite]
     summary: StartSummary
-
-
-class ReleaseSummary(TypedDict):
-    """Describe the release summary wire record."""
-
-    ok: bool
-    epic: str
-    released: bool
-
-
-class Released(TypedDict):
-    """Describe the released wire record."""
-
-    ok: bool
-    epic: str
-    released: bool
-    owner: str | None
-    state: str | None
-    dryRun: bool
-    planned: list[PlannedWrite]
-    summary: ReleaseSummary

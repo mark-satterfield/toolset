@@ -175,7 +175,7 @@ COUNTED: Final[dict[str, tuple[str, ...]]] = {
 ECHOED: Final[tuple[str, ...]] = ("source", "warnings", "planned", "command", "dryRun")
 #: Per command, the only top-level keys its view carries, when a workflow reads few of many.
 WHITELIST: Final[dict[str, tuple[str, ...]]] = {
-    "elaboration-start": ("ok", "refusal", "owner", "previousState"),
+    "elaboration-start": ("ok", "refusal"),
 }
 
 

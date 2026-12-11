@@ -14,8 +14,7 @@
     judge-input          the items one level judges, and its judging sessions
     record               write judged values with their fingerprints
     score                recompute every WSJF and write what changed
-    elaboration-start    mark one Epic `in_progress` when it may be elaborated
-    elaboration-release  clear a run's owner token from an Epic
+    elaboration-start    set one Epic's status to `in_progress` when it may be elaborated
     arch-approve         set `lifecycle_state: effective` on the architecture files an
                          integration changed or created that its conformance review covered;
                          a file the review does not name stays as it is; then brings the
@@ -107,7 +106,6 @@ from archstate import states as arch_states
 from assesscontext import assess_context, prd_paths, task_context
 from bead_metadata import (
     KEY_ELAB_KEY,
-    KEY_ELABORATION_STATE,
     KEY_SEQ_ASSESSED_AT,
     KEY_SEQ_CONTENT_HASH,
 )
@@ -135,7 +133,7 @@ from edgeset import (
     validate,
     withdraw_edge,
 )
-from elaboration import LifecycleError, release, start
+from elaboration import start
 from hierarchy import HierarchyError, SpanFiles, SpanStories, StoryFiles, repo_slugs
 from jsonschema import ValidationError
 from matrixstore import Matrix, matrix_path, read_matrix, update_matrix
@@ -269,7 +267,7 @@ def snapshot(
     include_closed: bool,
     epics: list[str] | None,
 ) -> JsonObject:
-    """Every bead of the wanted kinds with its lineage, dependencies and elaboration state.
+    """Every bead of the wanted kinds with its status, lineage and dependencies.
 
     Args:
         graph: The tracker graph.
@@ -316,7 +314,6 @@ def snapshot(
             "epic": epic_id(bead),
             "blockers": list(bead.depends_on),
             "ownedBlockers": list(bead.owned_blockers),
-            "elaborationState": bead.metadata.get(KEY_ELABORATION_STATE),
             "description": bead.description or None,
         }
 
@@ -535,7 +532,7 @@ def _dry_run_flag(parser: argparse.ArgumentParser) -> None:
 class _Subcommands(Protocol):
     """The exact subcommand registration behavior used by this CLI."""
 
-    # ruff: ignore[builtin-argument-shadowing] - argparse exposes this exact keyword.
+    # ruff: ignore[builtin-parameter-shadowing] - argparse exposes this exact keyword.
     def add_parser(self, name: str, *, help: str, parents: list[argparse.ArgumentParser]) -> argparse.ArgumentParser:
         """Create a parser for one command."""
         ...
@@ -747,20 +744,10 @@ def _configure_command_13(sub: _Subcommands, common: argparse.ArgumentParser) ->
     """Register one command family and its arguments."""
     est: argparse.ArgumentParser = sub.add_parser(
         "elaboration-start",
-        help="whether one Epic may be elaborated now; when it may, mark it in progress",
+        help="whether one Epic may be elaborated now; when it may, set its status to in_progress",
         parents=[common],
     )
     est.add_argument("--epic", required=True, help="the Epic to elaborate")
-    est.add_argument(
-        "--owner",
-        default=None,
-        help="the run's owner token; absent, a fresh one",
-    )
-    est.add_argument(
-        "--reclaim",
-        action="store_true",
-        help="the run owning an in-progress Epic is established as not live",
-    )
     _dry_run_flag(est)
 
 
@@ -908,22 +895,6 @@ def _configure_command_22(sub: _Subcommands, common: argparse.ArgumentParser) ->
             help="the span, comma-separated, in its ruled order",
         )
     _dry_run_flag(wae)
-
-
-def _configure_command_28(sub: _Subcommands, common: argparse.ArgumentParser) -> None:
-    """Register one command family and its arguments."""
-    erl: argparse.ArgumentParser = sub.add_parser(
-        "elaboration-release",
-        help="clear a run's owner token from an Epic it did not finish",
-        parents=[common],
-    )
-    erl.add_argument("--epic", required=True, help="the Epic the run started")
-    erl.add_argument(
-        "--owner",
-        required=True,
-        help="the owner token the start returned",
-    )
-    _dry_run_flag(erl)
 
 
 def _configure_command_29(sub: _Subcommands, common: argparse.ArgumentParser) -> None:
@@ -1150,7 +1121,6 @@ _COMMAND_CONFIGURATORS: tuple[Callable[[_Subcommands, argparse.ArgumentParser], 
     _configure_command_15,
     _configure_command_16,
     _configure_command_22,
-    _configure_command_28,
     _configure_command_29,
     _configure_command_30,
     _configure_command_31,
@@ -1265,8 +1235,6 @@ class _CommandOptions:
     only: str | None
     epics_dir: Path | None
     tasks_dir: Path | None
-    owner: str | None
-    reclaim: bool
     slug: str | None
     repo: str | None
     project_root: Path | None
@@ -1436,16 +1404,6 @@ def _command_options(namespace: argparse.Namespace) -> _CommandOptions:
         tasks_dir=check_type(
             getattr(namespace, "tasks_dir", None),
             Path | None,
-            collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS,
-        ),
-        owner=check_type(
-            getattr(namespace, "owner", None),
-            str | None,
-            collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS,
-        ),
-        reclaim=check_type(
-            getattr(namespace, "reclaim", False),
-            bool,
             collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS,
         ),
         slug=check_type(
@@ -2192,32 +2150,8 @@ def _dispatch_elaboration_start(context: _GraphCommand) -> JsonObject:
     graph = context.graph
     return json_object({
         **head,
-        **start(
-            graph,
-            writer,
-            _required_text(args.epic),
-            owner=args.owner,
-            reclaim=args.reclaim,
-        ),
+        **start(graph, writer, _required_text(args.epic)),
     })
-
-
-def _dispatch_elaboration_release(context: _GraphCommand) -> JsonObject:
-    """Execute the elaboration-release command selected by the CLI.
-
-    Returns:
-        The selected command result.
-
-    """
-    args: _CommandOptions
-    head: JsonObject
-    writer: Writer
-    graph: Graph
-    args = context.args
-    head = context.head
-    writer = context.writer
-    graph = context.graph
-    return json_object({**head, **release(graph, writer, _required_text(args.epic), owner=_required_text(args.owner))})
 
 
 _EARLY_COMMANDS: dict[str, Callable[[_CommandOptions, JsonObject], JsonObject]] = {
@@ -2254,7 +2188,6 @@ _GRAPH_COMMANDS: dict[str, Callable[[_GraphCommand], JsonObject]] = {
     "withdraw-edge": _dispatch_withdraw_edge,
     "record": _dispatch_record,
     "elaboration-start": _dispatch_elaboration_start,
-    "elaboration-release": _dispatch_elaboration_release,
 }
 
 
@@ -2360,7 +2293,6 @@ def main(argv: list[str] | None = None) -> int:
     except (
         SequencingError,
         ScoringError,
-        LifecycleError,
         GraphError,
         HierarchyError,
         SpecUiError,

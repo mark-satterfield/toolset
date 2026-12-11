@@ -26,7 +26,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "artifact-handoff" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "beads-contract" / "scripts"))
 import beadgraph
-from bead_metadata import KEY_ELABORATION_STATE
 from beadgraph import Graph
 from edgeset import (
     EdgeWithdrawal,
@@ -85,7 +84,7 @@ class AssessedEpic(TypedDict):
     id: str
     title: str
     fingerprint: str
-    elaborationState: str | None
+    status: str
     prdPath: str | None
     """The PRD file in the vault, absolute; None when the matrix names none for the Epic."""
 
@@ -302,7 +301,7 @@ def assess_context(graph: Graph, matrix: Matrix, epic: str, vault: Path) -> Epic
         vault: The vault root every recorded PRD path is relative to.
 
     Returns:
-        `epic` (`{id, title, fingerprint, elaborationState, prdPath}`), `related` (each other
+        `epic` (`{id, title, fingerprint, status, prdPath}`), `related` (each other
         Epic that reaches what this one reaches, with its PRD file and what is shared),
         `similar` (for an Epic no feature serves, the requirements and features of other Epics
         that share its words), `standing` (every edge between the Epic and another open Epic,
@@ -335,7 +334,7 @@ def assess_context(graph: Graph, matrix: Matrix, epic: str, vault: Path) -> Epic
             "id": bead.id,
             "title": bead.title,
             "fingerprint": prints.get(bead.id, ""),
-            "elaborationState": bead.metadata.get(KEY_ELABORATION_STATE),
+            "status": bead.status,
             "prdPath": _prd_file(matrix.find(epic_id(epic)), vault),
         },
         "related": related,

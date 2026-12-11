@@ -247,7 +247,6 @@ class Refusal(TypedDict):
 
     code: str
     reason: str
-    owner: NotRequired[str]
 
 
 class DeployMechanism(TypedDict):
@@ -1306,7 +1305,7 @@ def fable_wall_event(resets_at: float | None, window: str | None) -> FableWallEv
     return event
 
 
-def step_event(  # ruff: ignore[too-many-arguments] - The fields of one step event.
+def step_event(  # ruff: ignore[too-many-parameters] - The fields of one step event.
     step_id: str,
     description: str,
     container: str,

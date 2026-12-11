@@ -14,7 +14,8 @@ from typing import TYPE_CHECKING, Final
 
 # isort: split
 import buildowner
-from bead_metadata import ELABORATION_STATES, KEY_ELABORATION_STATE, KEY_WSJF
+from bead_metadata import KEY_WSJF
+from beadgraph import EPIC_DONE, EPIC_ELABORABLE
 from matrix_contract import KIND_EPIC, REL_DESCRIBED_BY, REL_DRIVES, EntryId
 from matrixquery import ATTR_PRD, ATTR_PRD_PATH
 from matrixshared import BASIS_OWNS
@@ -169,16 +170,14 @@ class Owners:
         return None if found is None else found.id
 
     def _usable(self, epic: str | None) -> bool:
-        """Tell whether an Epic can own a record: it is open, and it is or will be elaborated.
+        """Tell whether an Epic can own a record: it is ready to elaborate, in elaboration or done.
 
         Returns:
             True when it can.
 
         """
         found: beadgraph.Bead | None = self.facts.graph.beads.get(epic or "")
-        if found is None or found.closed:
-            return False
-        return found.metadata.get(KEY_ELABORATION_STATE) in ELABORATION_STATES
+        return found is not None and found.status in EPIC_ELABORABLE | {EPIC_DONE}
 
     def _wsjf(self, epic: str) -> float:
         found: beadgraph.Bead | None = self.facts.graph.beads.get(epic)

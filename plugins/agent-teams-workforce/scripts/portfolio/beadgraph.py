@@ -88,9 +88,17 @@ def edge_type(kind: str) -> str:
 
 #: The status only the owner sets, on acceptance; `bd` counts only it as a met blocker.
 CLOSED: Final = "closed"
-#: Statuses that mean the bead's work is finished: closed, a Task's ``built`` and a Story's ``deployed``,
-#: which the pipeline sets in place of closing. An edge onto one of these is inert.
-FINISHED: Final[frozenset[str]] = frozenset({CLOSED, "built", "deployed"})
+#: An Epic's status when it is released to the pipeline and ready to elaborate.
+EPIC_READY: Final = "ready"
+#: An Epic's status while its elaboration runs.
+EPIC_IN_PROGRESS: Final = "in_progress"
+#: An Epic's status once its elaboration has completed.
+EPIC_DONE: Final = "done"
+#: The Epic statuses the pipeline elaborates.
+EPIC_ELABORABLE: Final[frozenset[str]] = frozenset({EPIC_READY, EPIC_IN_PROGRESS})
+#: Statuses that mean the bead's work is finished, as blueprint/requirements/pipelines.md "Statuses, and the
+#: owner's acceptance" defines them. An edge onto one of these is inert.
+FINISHED: Final[frozenset[str]] = frozenset({CLOSED, "built", "deployed", EPIC_DONE})
 
 
 #: The cause of a failure the beads server or its connection made, not the command.
@@ -154,7 +162,7 @@ class Bead:
 
     @property
     def closed(self) -> bool:
-        """Whether the bead's work is finished: it is closed, built or deployed (``FINISHED``)."""
+        """Whether the bead's work is finished: it is closed, built, deployed or done (``FINISHED``)."""
         return self.status in FINISHED
 
     @property
@@ -1036,6 +1044,21 @@ class Writer:
             self.planned.append({"op": "metadata", "id": bead_id, "set": dict(pairs)})
             return
         write_metadata(bead_id, pairs, self.repo)
+
+    def status(self, bead_id: str, status: str) -> None:
+        """Set one bead's beads status, or record it in a dry run.
+
+        Args:
+            bead_id: The bead to write.
+            status: The status it takes.
+
+        Raises:
+            TypeError: An argument violates the declared input contract.
+
+        """
+        if not (isinstance(bead_id, str)) or not (isinstance(status, str)):
+            raise TypeError(_ARGUMENT_ERROR)
+        self.bd(["update", bead_id, "--status", status])
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
