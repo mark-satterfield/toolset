@@ -49,9 +49,8 @@ The owner's requirements:
   elaboration.
 - Once an Epic is `done`, its Stories and Tasks carry the work to `deployed` and `built`; the Epic
   never waits for them.
-- To elaborate an Epic again, the owner sets its status back to `ready` (or `in_progress`) with
-  `bd update <id> --status ready`.
-- A correction run on a `done` Epic is allowed and leaves the Epic `done`.
+- Only the owner elaborates an Epic again, rarely, by setting its status back to `ready` with
+  `bd update <id> --status ready` ("Elaboration is one-way").
 - Acceptance holds no other work: `built` and `deployed` are what the pipelines wait for, so no
   pipeline waits for the owner's close of a Task or a Story.
 
@@ -228,11 +227,20 @@ The owner, 2026-11-19:
 
 - "An Epic should never correct another Epic. Assume the prior Epic's tasks were already built and deployed, and any changes would need to be made in the current Epic's tasks."
 
-This binds the elaboration of an Epic, which plans every change it needs in its own Tasks. The
-correction of a problem a build recorded is not one Epic correcting another: the next requirement
-governs it.
+This binds the elaboration of an Epic, which plans every change it needs in its own Tasks.
 
-#### Three lanes, and the correction of what a build finds missing or wrong
+#### Elaboration is one-way
+
+The owner, 2026-12-11:
+
+- "Elaboration is a one-way street. Once it is 'done', I would like it to stay 'done'. Rarely should we re-open the Epic for additional elaboration."
+- "Elaboration should not be the bottleneck of anything."
+
+An Epic whose elaboration is `done` stays `done`. No pipeline reopens an Epic, elaborates it again
+or runs anything under it; only the owner reopens one ("Statuses, and the owner's acceptance").
+Nothing a build or a deploy finds goes back to the elaboration lane.
+
+#### Three lanes, and a build that fixes what it finds
 
 The owner, 2026-11-30:
 
@@ -242,18 +250,35 @@ The owner, 2026-11-30:
 
 A Task is "done" or "finished" here when it is `built` ("Statuses, and the owner's acceptance").
 
-The plan the owner approved on 2026-11-30, stated here and not quoted:
+The owner, 2026-12-11:
 
-- The build lane records missing work or wrong specification text and changes neither. The
-  elaboration lane finds the Epic that owns the work and adds only what is missing there, as a
-  small addition (the design, the specification, the Tasks, a Story only when one is needed, and
-  the Task dependencies), or corrects only the wrong text and its copies.
-- The addition belongs to the Epic that owns the work, whichever Epic's Task found the problem.
-  An Epic being elaborated never makes it. The owning Epic stays done and is not elaborated
-  again; no Story is specified again, no journal is restarted, and finished Tasks are untouched.
-- Only the Tasks that need the work wait for it, and each goes on from the same step.
-- Each problem gets one attempt for each set of relevant inputs. A failed one is a finding.
-- A correction never edits the owner's requirements documents or arc42 section 2.
+- "If we didn't have pipelines and elaboration was a human doing work, and a human dev team was the build, a stale library in the build wouldn't go all the way back upstream to re-create specs and task instructions. The build team would see the error and fix it. That's what we are trying to emulate."
+- "The spec and tasks creation are to HELP the build agents work faster by pre-deciding a lot of things. However, that doesn't mean the build agents can't figure some things out on their own. We also should enter build with a stance of trust. Trust that the elaboration lane did its job correctly. If the build agents need to deviate from the architecture for some reason, then we don't go back to elaboration, the build pipeline can use architecture agents to update the architecture with the new information. These pipelines are a tool. We don't need to make them more difficult to work with."
+
+- The build enters with trust in the specs and Tasks ("The build trusts upstream").
+- The build fixes whatever stops its Task from building inside the Task's repository, in the
+  Task's own worktree, and goes on: a library version that is stale or changed, a call that no
+  longer matches a library's interface, a missing import or configuration, work missing from the
+  repository, specification text that cannot be built as written, and a dependency on another
+  Task's output that the Task can satisfy itself.
+- A Task that needs work of another Task in another repository waits for that Task to be built,
+  as one build waits for another. Nothing it finds is recorded for the elaboration lane.
+- When the build or the deploy must deviate from the architecture, it builds what works, and the
+  pipeline's architecture agents record what was built in the architecture (for example
+  `built-architecture-comparer` and `architecture-maintainer`). It never goes back to elaboration.
+- The build never edits the owner's requirements documents or arc42 section 2.
+
+#### Dependencies move to their latest released versions
+
+The owner, 2026-12-11:
+
+- "By default, these library versions shouldn't be pinned anyway, we should always be updating our dependencies to the latest updated versions. And elaboration should NOT be getting down to that level of instruction."
+
+- Dependencies are not pinned by default. The build moves every dependency of the Task's
+  repository to its latest released version. For a project's own libraries, the latest released
+  version is the latest one published to the project's package registry.
+- Elaboration writes no version pins and no instruction at the level of a library's version into
+  a specification or a Task.
 
 #### The TRD is written, then updated, during architecture
 
