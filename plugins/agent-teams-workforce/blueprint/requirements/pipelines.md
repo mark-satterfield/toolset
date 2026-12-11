@@ -7,8 +7,8 @@ There are three pipelines. Each works one kind of bead and hands its result to t
 | Pipeline | Runs once per | Takes in | Produces |
 |---|---|---|---|
 | Elaboration | Epic | A ready Epic and its PRD | The architecture and design the PRD needs, the TRD, a Spec and a Story for each repository the Epic's work reaches, and the Tasks under each Story, scored and ordered |
-| Build | Task | A Task with its build contract, on its Story's branch | The Task's code and tests committed to the Story's branch, with the repository's whole test suite passing; the Task's status set to `built` |
-| Deploy | Story | A Story whose Tasks are all built | One checked PR merged into develop; the repository deployed to AWS when it has anything to deploy there, with its deployment validation tests passing; matrix verification records; the Story's status set to `deployed`. It publishes no package |
+| Build | Task | A Task with its build contract, on its own branch cut from develop | The Task's code and tests committed on the Task's branch with the repository's whole test suite passing, its pull request opened with skillspoke-pr and merged into develop; the Task's status set to `built` |
+| Deploy | Story | A Story whose Tasks are all built (their pull requests merged) | The repository's one stack deployed to AWS dev from a fresh checkout of develop when it has anything to deploy there, with its deployment validation tests passing; matrix verification records; the Story's status set to `deployed`. It opens no pull request and publishes no package |
 
 Every unit of work the pipelines do is an Epic, a Story or a Task, and reaches a pipeline
 as one of those.

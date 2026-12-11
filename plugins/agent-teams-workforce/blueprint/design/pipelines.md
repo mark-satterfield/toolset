@@ -41,8 +41,8 @@ Each document has its own legend. The common notation:
 | [pipelines-driver.md](pipelines-driver.md) | `keeper.py`, which the owner runs, the `supervisor.py` it runs, and how beads reach each pipeline |
 | [pipelines-elaboration.md](pipelines-elaboration.md) | Elaboration of one Epic: architecture at every level, the TRD, the specs, task decomposition |
 | [pipelines-architecture-states.md](pipelines-architecture-states.md) | arc42 `effective` / `in-review`, matrix approved / verified, versions across Epics |
-| [pipelines-build.md](pipelines-build.md) | The build of one Task: test first, implement, refactor, integration, quality gates |
-| [pipelines-deploy.md](pipelines-deploy.md) | The deploy of one Story, the fix of a failed deploy, the pull request, and verification |
+| [pipelines-build.md](pipelines-build.md) | The build of one Task: test first, implement, refactor, quality gates, the Task's pull request |
+| [pipelines-deploy.md](pipelines-deploy.md) | The deploy of one Story from develop, the fix of a failed deploy and its pull request, and verification |
 
 ## The pipelines end to end
 
@@ -72,11 +72,11 @@ flowchart TD
     elab -->|"approved architecture and design, TRD, Specs, Stories and Tasks"| fork1(("fork: each Task"))
     fork0 -->|"build lane"| build
     fork1 --> build["Build, once per Task - pipelines-build.md"]
-    build -->|"code and tests on the Story's branch, whole suite passing, the Task set built"| join1(("join: every Task of the Story built"))
+    build -->|"code and tests on the Task's own branch, whole suite passing, merged into develop through the Task's pull request, then the Task set built"| join1(("join: every Task of the Story built"))
     join1 --> deploy["Deploy, once per Story - pipelines-deploy.md"]
     fork0 -->|"deploy lane"| deploy
     deploy -->|"deployed to AWS dev and tested, CI checks and CDK deployment test passing"| ver["What the Story built and tested set verified in the matrix"]
-    ver --> merged(["The Story's pull request merged, a separate step after the test; the Story set deployed"])
+    ver --> deployed(["The Story set deployed after the verified deploy of develop"])
 ```
 
 Notes on the diagram:
@@ -90,7 +90,7 @@ Notes on the diagram:
   ([requirements/pipelines.md](../requirements/pipelines.md), "Statuses, and the owner's
   acceptance").
 - Verified is set per Story when its test passes, on what it built and tested; it waits for no
-  other Story and for no merge, because verified belongs to each stack and component, not to an
+  other Story, because verified belongs to each stack and component, not to an
   Epic ([requirements/matrix.md](../requirements/matrix.md), section 3.5).
 - An agent whose definition grants `Agent` or `Workflow` may start subagents and workflows when
   its work needs them, choosing the plugin's own agents from the `find-specialists` catalog
@@ -138,7 +138,8 @@ matrix) between things to every step of every pipeline doesn't need to research 
 rediscover what pertains the task that step is performing." The vault's `docs/sdlc/sdlc.md`: PRD,
 TRD and Spec files live in the vault; the owner: detailed architecture lives under the vault's
 `docs/tech/architecture/` outside `arc42/`; Stories live only in beads. `git-conventions.md`: tier 1 work
-in a worktree, one pull request through `skillspoke-pr`, merged automatically.
+in a worktree, one pull request per Task, per deploy fix and per release, each through
+`skillspoke-pr`, merged automatically.
 
 ```mermaid
 flowchart LR
@@ -166,15 +167,15 @@ flowchart LR
     BU -->|"reads the full architecture and design of the component"| A42
     BU -->|"reads the detailed design of the component"| DA
     BU -->|"reads the ids the Task states"| MX
-    BU -->|"commits on the Story's branch in its worktree"| G
+    BU -->|"commits on the Task's branch in the Task's worktree, pushes it, opens the Task's pull request"| G
     DE -->|"deploys and tests"| AWS
-    DE -->|"pushes, one pull request, auto-merge"| G
+    DE -->|"deploys a fresh checkout of develop"| G
     DE -->|"sets verified on what the Story built once its test passes"| MX
     DE -->|"Story state"| BD
 ```
 
-A deterministic step sets verified on what a Story built and tested when the Story's test passes,
-before and apart from its merge ([pipelines-architecture-states.md](pipelines-architecture-states.md),
+A deterministic step sets verified on what a Story built and tested when the Story's deploy of
+`develop` and its test pass ([pipelines-architecture-states.md](pipelines-architecture-states.md),
 section 3).
 
 ### Every vault write is committed and pushed by the step that wrote it
@@ -209,6 +210,6 @@ The `filing-clerk` agent commits and pushes what it files itself.
 
 `polyrepo beads-setup` creates databases with `bd bootstrap`, which does not install Git hooks. Immediately before its existing `bd doctor --fix --yes` call, `_beads_converge` sets `doctor.suppress.git-hooks`, `doctor.suppress.pending-migrations` and `doctor.suppress.hooks-path` to `true` with `bd config set` and requires each command to succeed. Doctor filters the three hook warnings before automatic repairs. Other doctor repairs, quality hooks, GitNexus hooks and `refs/dolt/data` synchronization keep their existing paths. Fleet database setup never uses `bd init`; upstream supports `--skip-hooks` for that command.
 
-A repository whose `core.hooksPath` is relative (for example `.beads/hooks`, which is ignored and so absent from a linked worktree) would run no commit hook in a Story worktree. `gitutils.py provision` therefore gives every worktree it creates or reuses the primary tree's hook folder: when the two resolve differently it sets `extensions.worktreeConfig` on the repository and the absolute primary hook folder as the worktree's own `core.hooksPath`, so every build commit runs the repository's own hooks.
+A repository whose `core.hooksPath` is relative (for example `.beads/hooks`, which is ignored and so absent from a linked worktree) would run no commit hook in a Task worktree. `gitutils.py provision` therefore gives every worktree it creates or reuses the primary tree's hook folder: when the two resolve differently it sets `extensions.worktreeConfig` on the repository and the absolute primary hook folder as the worktree's own `core.hooksPath`, so every build commit runs the repository's own hooks.
 
 Before automatic doctor repairs, nonfixing `bd doctor --json` must return a valid, nonempty checks list. Exit 1 with unrelated findings still permits their repairs. Any remaining non-ok Git Hooks, Pending Migrations or Hooks Path check stops repair, including unsuppressible broken-marker errors. In Beads v1.3.4 Pending Migrations covers only Git hook migration.

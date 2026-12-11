@@ -2,8 +2,10 @@
 
 Parent: [The pipelines: overview](pipelines.md)
 
-The build takes a Task under a Story and produces code and tests committed in the Story's
-worktree, with its complete repository suite passing. SkillSpoke Tier-1 Stories branch from develop; workspace provisioning refreshes origin/HEAD and rejects another integration base before creating a worktree. A Task whose repository's creation is unfinished makes the creation attempt itself (`repository_creation`) before its worktree exists; a failed attempt records a `repository-creation-failed` finding and holds the Task with no worktree. The Python orchestrator owns ordering,
+The build takes a Task under a Story and produces code and tests committed in the Task's own
+worktree on the Task's own branch, with its complete repository suite passing, and lands them in
+`develop` through the Task's own pull request. Each Task's branch `task/<task id>` is cut from
+`origin/develop`; workspace provisioning refreshes origin/HEAD and rejects another integration base before creating a worktree. A Task whose repository's creation is unfinished makes the creation attempt itself (`repository_creation`) before its worktree exists; a failed attempt records a `repository-creation-failed` finding and holds the Task with no worktree. The Python orchestrator owns ordering,
 subprocesses, artifacts, correction bounds and journal transitions. Headless agent sessions do
 reasoning, code, test and documentation work. No model session relays a command or parses its
 exit status.
@@ -61,8 +63,10 @@ Task's own tests, its whole unit suite, its deterministic checks and the coverag
 build's verification. `step_journal.record_artifact`, through which every artifact is recorded, refuses a
 file that does not exist.
 
-`build_workspace.py` calls the existing git utilities directly to create or reuse the Story's
-worktree and independently confirm its repository and branch. Every command pins its working
+`build_workspace.py` calls the existing git utilities directly to create the Task's worktree
+`<repository>/.worktrees/<task id>-<repository>` on the branch `task/<task id>`, cut from
+`origin/develop`, or reuse it when the Task resumes, and independently confirm its repository and
+branch. Every command pins its working
 directory. A Task cannot commit on the default branch or detached HEAD.
 
 `build_sessions.py` plans actual reasoning agents as journal children. Their shared schemas,
@@ -94,7 +98,7 @@ ordinary helper steps keep their own contracts.
 
 ```mermaid
 flowchart TD
-    start([Task under its Story]) --> workspace[Create or reuse and verify Story worktree]
+    start([Task under its Story]) --> workspace[Create Task worktree from develop, or reuse it on resume, and verify]
     workspace --> delivery[Add the delivery entry points the repository's type requires and lacks]
     delivery --> policy[Write and validate the Task's execution policy]
     policy --> setup[Run the repository's install task and record whole-suite baseline]
@@ -116,9 +120,11 @@ flowchart TD
     audits --> docs[Update documentation made stale by the change]
     docs --> finalreview[Independent review of resulting code and test diff]
     finalreview --> final[Whole suite and deterministic checks verified]
-    final --> commit[Commit through normal hooks on Story branch]
+    final --> commit[Commit through normal hooks on the Task branch]
     commit --> follow[Correct the matrix from the committed code]
-    follow --> done([Task built; driver sets its status to built])
+    follow --> pr[Open the Task's pull request with skillspoke-pr]
+    pr --> mergewait[Wait for the merge into develop; remove the Task worktree; set built]
+    mergewait --> done([Task built; driver sets its status to built])
 ```
 
 ## Delivery entry points
@@ -411,8 +417,8 @@ one-way"), and it writes no dependency, Task, score, design or specification.
 - A producer in another repository that is not `built` holds the Task until it is
   (`build_waits.wait_for`): a build-to-build wait that hands back `stopped-until-changed` with
   `holdInputs` naming those Tasks, no failure and no build slot, while the step stays planned. The
-  Task keeps its bead, journal, branch and work. Once the producer is `built`, the same step brings in
-  its finished work, plans the upgrade to a released package, and continues at the step that failed.
+  Task keeps its bead, journal, branch and work. Once the producer is `built`, the same step plans the
+  upgrade to a released package and continues at the step that failed.
 
 A passing suite does not prove that a Task has what it needs, so missing work that is reported is
 diagnosed the same way before the build goes on (`build_reported.py`). A report is a prerequisite
@@ -421,7 +427,7 @@ the latest ones), or a blocking contract finding, in a code, CDS or final review
 wrong text. `build:green-check`, `build:code-reviewed`,
 `build:audit-reviewed` and `build:final-review-checked` take the reports. The refactoring's is taken by
 a second `build:refactor-check` step, after the suite is judged and any restoration is done. When
-the Task lacks work it depends on, that work is brought in first. The refactoring's report is then
+the Task lacks work another repository provides, it waits for that work first. The refactoring's report is then
 taken again, because the refactoring does not run again. After the implementers' or a review's
 report, the implementers or the review that reported it run again.
 
@@ -540,7 +546,7 @@ Shared-capability review considers the capabilities named by the Task's matrix I
 (`matrix_elements`). The matrix is a best guess the build corrects from the code, so every
 finding of this review is a note: divergence is never a build failure, starts no correction round
 and gives implementers no work. `build_reuse.py` first runs `check-reuse` in process against the changed
-source files of the Story worktree (suffixes in `matrixreuse.SOURCE_SUFFIXES`, outside the
+source files of the Task worktree (suffixes in `matrixreuse.SOURCE_SUFFIXES`, outside the
 pipeline's `.agent-workforce` folder, so test reports and logs are never read): a line that does what a capability provides, a relied-on
 capability nothing references and an id the matrix does not hold are notes it settles. A duplicate
 is a note too: the owner's architecture constraints (arc42 section 2) hold no general rule that
@@ -556,7 +562,7 @@ improvement findings receive bounded implementation and re-review.
 After the commit, `build:matrix-follow` (`build_follow.py`, `matrixfollow.follow_code`) fetches the
 repository's `origin` and makes the matrix follow the committed code under the matrix's lock, for
 features wholly in the worktree's repository only. It drops a relied `provides` item whose use
-signals occur nowhere (not in the worktree, the integration branch or any Story branch) from the
+signals occur nowhere (not in the Task worktree, `develop` or any open `task/*` branch) from the
 architecture-side `supportedBy` (unlinking it when none is left) when no other Task still builds
 the feature (open, or closed in another Story not closed yet). It adds an item the code (not the
 comments or docstrings) of the Task's changed product files uses through a code-shaped signal,
@@ -636,12 +642,13 @@ the code, never by changing a check. Any other git failure of the commit, remain
 product changes, or modified preserved tooling after the hook is a recorded work failure. A failed command's
 message states the error its JSON output reports, else its own error output, first and its evidence file last. Hooks are never bypassed.
 
-Story checkpoints commit explicit product paths only. Instruction files, `.claude/`, and canonical
+Task checkpoints commit explicit product paths only. Instruction files, `.claude/`, and canonical
 code-check configuration are Tier 2, including checker-owned sections of mixed configuration
 files. Unrelated tooling changes remain byte-for-byte unchanged in the worktree and index and
 are named as preserved, undelivered tooling in checkpoint evidence. A mixed configuration change
 that requires both owning flows stops with an actionable pipeline ownership error: deliver its
-tooling through a separate main worktree and integrate it before the product checkpoint.
+tooling through a separate main worktree; once it has reached `develop`, cut a new Task worktree for the
+product change.
 Preserved tooling dirt is not a failed product checkpoint or evidence of tooling delivery.
 Test reports under `.agent-workforce/reports/` are transient run output, never product: a
 checkpoint leaves them uncommitted.
@@ -654,55 +661,69 @@ when its Tasks are built, as described in [deploy](pipelines-deploy.md).
 
 ## Finished work from other Tasks
 
-`build:integrate` (`build_integrate.py`, `build_integration.py`) brings the finished Tasks of the
-repository that a Task depends on, directly or through others, into its worktree. No Story has to close,
-merge or deploy first. A worktree is used by one process at a time: a build, the deploy integration, the
-deploy fix and the built-version comparison all take its lock (`build_tree.WorktreeLock`).
+A dependent Task is selected only when every Task it depends on is `built`. `built` means that Task's
+pull request has merged into `develop`. The dependent Task's branch is cut from `develop`, which
+therefore already holds its producers. Nothing is brought into a Task worktree.
 
-- **The commit.** A producer's commit is the one its ref `refs/atw/tasks/<task>` keeps, else the one its
-  journal records, else the newest commit on its Story's branch that names the Task. With none, the
-  integration branch is merged and a `prerequisite-carried` finding is recorded once.
-- **When.** Before the first baseline, where a wait ends, and at every safe point (`build_integrate.before`):
-  a failing suite before it is judged, a failure before it is diagnosed, the final suite, and
-  `build:commit`. After each of them the suite, and any review of the changed tree, runs again. A
-  dependency added to a started Task takes effect at its next safe point, and no Task commits without the
-  work of every Task it depends on.
-- **Waiting.** Nothing is brought in while a Task it depends on is open, or while a producer's work shares
-  a commit with an open Task's work (a commit names every owner in `Atw-Task` trailers). The Task hands
-  back `stopped-until-changed`, with hold inputs that name those Tasks (`build_waits.py`), no failure and
-  no build slot, and the driver holds it while none of them changes.
-- **Only finished work.** A commit is merged when everything it brings is finished Tasks' work. Otherwise
-  only the finished commits are picked. A finished merge commit that holds more than git's own merge of its
-  parents is picked whole, so the resolution its Task tested arrives with it. The result is read back.
-- **Conflicts a rule decides** (`conflict_rules.py`). The regression ledger is merged by entry and field
-  against the version both sides came from (`regression.py merge-ledger`), so a pick never takes in an
-  unfinished Task's entries. A version-line conflict keeps the higher numeric version; only a release sets
-  the version that is published. A `uv.lock` is ours, locked again with exactly the versions that only the
-  other side moved or added.
-- **Any other conflict** goes to one `code-refactoring-specialist` session
-  (`build-integration.schema.json`). Before its resolution of a pick is committed, every line it adds is
-  compared with the lines of the unfinished commits the pick leaves out. A resolution that holds one is
-  corrected once. When it still does, or the specialist names the unfinished Task the change cannot work
-  without, the attempt is kept under `refs/atw/set-aside/`, the worktree is free again, and the Task
-  waits for that Task (`build_waits.wait_for`). The build writes no dependency. A conflict the session left
-  unresolved goes back to the specialist with only the paths still unresolved, while those paths are fewer
-  than, and among, the paths it was last handed, up to `build_rounds()` sessions in a dispatch; a set that
-  does not shrink holds the Task until its worktree changes. The comparison is by line, so it cannot
-  find unfinished work that was rewritten, or lines shorter than twelve characters.
-- **The Task's own parked work** (`build_tree.py`). Another Task's uncommitted work in the worktree is
-  parked under `refs/atw/parked/<task>` and put back, uncommitted, when that Task uses the worktree
-  again. Where it conflicts with the commits made since, the conflict is resolved like any other, and the
-  record `atw-unparked.json` in the worktree's git directory says the work was put back, so it is never
-  applied over its resolution again. The parked ref goes only when the worktree holds all of the parked
-  work: a parked change the tree lacks on a path the commits since left alone is put back from the ref,
-  and one whose resolution kept the committed side stands as resolved, with the parked commit kept under
-  `refs/atw/set-aside/<task>/`. Putting parked work back never fails, holds or stops the Task.
-- **Hooks.** When the hooks reject a merge or pick, the operation stays in progress, and the fixer's edits
-  are part of its commit. Hooks that could not run are repaired and the commit is tried again, as for a
-  checkpoint.
+A failed refactoring is taken out by restoring the Green snapshot (`gitutils.py` `snapshot` and
+`restore`); no ref is kept.
 
-A failed refactoring is taken out the same way: its uncommitted product changes are kept under
-`refs/atw/set-aside/`, and a commit another Task of the Story made in the meantime stays.
+## The Task's pull request
+
+After `build:commit` and `build:matrix-follow`, the build lands the Task in `develop` through the
+Task's own pull request (`orchestrator/flows/build_pull_request.py`). The SkillSpoke repository's
+`.claude/rules/git-conventions.md`, "Tier 1: the product flow", is the one home of how any pull
+request is opened with `skillspoke-pr`, shepherded and merged by GitHub auto-merge, and of the rule
+that no agent merges; the merge gate is the project's Testing Standard ("Test gates", "Merge into
+`develop`").
+
+1. **`build:pull-request`.** When `task/<task id>` has no commit ahead of `origin/develop`, the step
+   records the outcome `nothing-to-merge` and opens no pull request. Otherwise GitHub is asked for a
+   pull request with head `task/<task id>` first, so none is opened twice. With none, the project's
+   command (`prCommand`, `skillspoke-pr`) runs in the Task worktree with base `develop` and the title
+   `feat(build): <task id> <title>`: it pushes the branch, opens the pull request with GitHub
+   auto-merge on and starts the shepherd. A pull request opened with auto-merge not armed (exit 3) or
+   with no shepherd started (exit 4) is recorded as a `tooling-finding` (`build_carried.record_tooling`),
+   because nothing moves it on; a release pull request is recorded the same way (`build_release.py`).
+2. **`build:merge-wait`.** While the pull request is open the Task hands back
+   `waiting-for-pull-request` with `prUrl`, no failure, and holds no build slot; the driver resumes it
+   later. When GitHub reports it merged, the step reads the pull request's merge commit, confirms it is
+   on `origin/develop`'s first-parent history (`release_proof.first_parents`) and records it as the
+   step's `mergeCommit` artifact, which the Task's handback also returns. The fleet squash-merges, so
+   the Task's own commits never become ancestors of `develop`: the recorded merge commit is the one
+   proof that the Task landed, and nothing checks the ancestry of the Task's commits or looks for its
+   trailer. The outcome `nothing-to-merge` is recorded the same way. The step then removes the Task
+   worktree and its local and remote branch (`gitutils.py cleanup-merged-pr --worktree <tree>`); a
+   worktree `ops/shepherd-prs.sh --cleanup` already removed is skipped. The driver sets the Task
+   `built` only with that record.
+
+The shepherd works the pull request until it qualifies for merging: it reads the checks, conflicts,
+review threads and change requests, commits and pushes fixes on the Task's branch with every quality
+gate passing and never bypassed, replies to and resolves threads, and the repository's checks run
+again on each push. A conflict between the pull requests of Tasks that run at the same time is the
+shepherd's to fix. GitHub auto-merge merges once the checks pass and the threads are resolved; no
+agent merges and the owner is never asked to merge. When the shepherd cannot fix what is left, or
+something other than the pull request blocks it, the pull request and the Task stay open and the
+cause is reported to the owner, because merge is automatic and never forced.
+
+```mermaid
+stateDiagram-v2
+    state "pull request open, shepherd working" as shepherding
+    state "merged into develop" as merged
+    state "open - cause reported to the owner" as stuck
+    state "Task built" as built
+
+    [*] --> shepherding : build:pull-request opens it with skillspoke-pr
+    [*] --> built : no commit ahead of develop / nothing-to-merge recorded
+    shepherding --> shepherding : the shepherd pushes a fix / checks re-run
+    shepherding --> shepherding : closed unmerged the first time / a new build:pull-request opens it again
+    shepherding --> merged : checks pass and threads resolve / GitHub auto-merge
+    shepherding --> stuck : the shepherd cannot fix what is left, or closed unmerged a second time / the build stops with the pull request's state
+    merged --> built : merge commit on develop recorded, Task worktree and branches removed / the driver sets built
+```
+
+A release Task runs these two steps before its release steps, so its release starts after its own
+merge.
 
 ## Releasing a package
 
@@ -712,10 +733,9 @@ whose steps are all done without a recorded `packageRelease` gets the same steps
 never a deployment, and nothing here waits for a Story.
 
 1. **A branch of its own.** `build:release-branch` opens `release/<task>` from the integration branch in
-   its own worktree, and every later step and session uses that worktree. `build:release-integrate` brings
-   in the release Task's commit and its finished producers' commits with the rules of `build:integrate`,
-   and nothing unfinished. While that work shares a commit with an open Task's, the release Task waits
-   for that Task.
+   its own worktree, and every later step and session uses that worktree. The release branch carries
+   only the version commit, because the Task's code and its producers' code are already on the
+   integration branch.
 2. **The version.** One session applies the project's version rules. The script reads the registry and
    the remote's tags again. It accepts a version only when it is above every version the registry holds,
    keeps a pending version the rules keep, has no tag yet, and the session changed only the version and
@@ -759,10 +779,10 @@ made before this rule is proved the same way, and its proof is kept in
 `release_proof.recorded` reads either one, and a
 release Task that is `built` or closed without one has released nothing.
 
-A consumer Task builds with the proved version of each release it depends on directly. `build:integrate`
-plans `build:package-upgrade` when a `uv.lock` resolves such a package to an earlier version, or takes it
-from anywhere but a package index. Every safe point checks again ("Finished work from other Tasks"); the
-last one is `build:commit`. The upgrade session is handed the packages still behind, recorded as
+A consumer Task builds with the proved version of each release it depends on directly. The build plans
+`build:package-upgrade` when a `uv.lock` resolves such a package to an earlier version, or takes it from
+anywhere but a package index. It checks before the Task's first baseline, where a wait ends, and at
+`build:commit`, the last check. The upgrade session is handed the packages still behind, recorded as
 `packagesBehind`; a further session runs while that list shrinks, up to `build_rounds()` sessions in a
 dispatch. A list that does not shrink holds the Task, naming each package's release Task, because the
 package index then does not serve the proved version.

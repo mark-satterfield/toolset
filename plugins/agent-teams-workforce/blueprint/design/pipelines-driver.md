@@ -108,14 +108,14 @@ sequenceDiagram
                     HS-->>EL: Stories and Tasks written to beads, or the cause it stopped
                 and build lane - up to --build-concurrency Tasks
                     S->>BL: starts the lane thread
-                    BL->>BD: select_build - unblocked scored Tasks, one Task per Story worktree
+                    BL->>BD: select_build - unblocked scored Tasks with no per-Story limit, each built in its own worktree
                     BL->>HS: one dispatch per Task, for its build composite
-                    HS-->>BL: Task built and tested, or the cause it stopped
+                    HS-->>BL: Task built and tested and its pull request merged, waiting for its pull request, or the cause it stopped
                 and deploy lane - up to --deploy-concurrency Stories
                     S->>DL: starts the lane thread
                     DL->>BD: select_deploy - Stories whose Tasks are built, one per repository
                     DL->>HS: the Story's deploy through storydeploy, its agent steps in headless sessions
-                    HS-->>DL: deployed, verified and merged, or the cause it stopped
+                    HS-->>DL: develop deployed and verified, or the cause it stopped
                     DL-)BD: the Story's status set to deployed
                 and control watcher
                     O-)S: a control request - hold or release a lane, restart, stop an execution
@@ -178,7 +178,7 @@ accuracy, and it has a WSJF score. Nothing before an Epic is ready is drawn in t
 (PRD) becoming ready. Once it is ready, it will have already performed checks of the PRD for
 completeness and accuracy, it will also have a WSJF score."
 [requirements/pipelines.md](../requirements/pipelines.md): "A Task with its build contract, on its
-Story's branch", "A Story whose Tasks are all built", and "Bugs": "A Bug bead is a report that
+own branch cut from develop", "A Story whose Tasks are all built (their pull requests merged)", and "Bugs": "A Bug bead is a report that
 something is wrong. It is not pipeline work" and "A person triages a Bug into an Epic, a Task, or
 a closure." The owner: "keeper is what knows to deploy a story." and "Ever agent needs to have a
 reason to be used." `docs/sdlc/sdlc.md`: "User stories in the SkillSpoke SDLC are recorded ONLY as
@@ -268,20 +268,20 @@ with out building anything." and "I need a working pipeline ... and dosn't take 
 through a single Epic". `docs/sdlc/sdlc.md`: one Spec and one Story per repository, all beneath
 the single Epic. The code: `ops/sdlc-automation/supervisor.py` (one lane per pipeline, each with
 `--elaboration-concurrency`, `--build-concurrency` or `--deploy-concurrency`, 0 turning it off),
-`lane.py` and `storyscope.py` (Stories of one repository build at the same time; one Task at a time uses a Story's worktree).
+`lane.py` and `storyscope.py` (Tasks build at the same time, each in its own worktree on its own branch).
 
 ```mermaid
 flowchart TD
     s(["The owner runs keeper.py, which runs supervisor.py"]) --> fork1(("fork"))
     fork1 --> el["Elaboration - once per ready Epic. Started by the elaboration lane of supervisor.py"]
-    fork1 --> bu["Build - once per Task, on its Story's branch. Started by the build lane of supervisor.py"]
+    fork1 --> bu["Build - once per Task, on its own branch cut from develop. Started by the build lane of supervisor.py"]
     fork1 --> de["Deploy - once per Story whose Tasks are all built. Started by the deploy lane of supervisor.py"]
     el --> elN["Epics at once: up to --elaboration-concurrency, set by the owner, 0 turns the lane off"]
-    bu --> buN["Tasks at once: up to --build-concurrency, Tasks chosen by their own dependencies, one Task at a time per Story worktree"]
+    bu --> buN["Tasks at once: up to --build-concurrency, Tasks chosen by their own dependencies, each in its own worktree"]
     de --> deN["Stories at once: up to --deploy-concurrency, one deploy of a repository at a time"]
     elN --> elOut["Stories and Tasks in beads. Needs no build: 20 Epics can be elaborated with nothing built"]
-    buN --> buOut["Task built and tested on its Story's branch"]
-    deN --> deOut["Story deployed to AWS dev and verified, one merged pull request, the Story set deployed"]
+    buN --> buOut["Task built and tested on its own branch, its pull request merged into develop"]
+    deN --> deOut["Story deployed to AWS dev from a fresh checkout of develop and verified, the Story set deployed"]
     elOut --> join1(("join: the run ends"))
     buOut --> join1
     deOut --> join1
@@ -294,10 +294,10 @@ Notes on the diagram:
   elaboration with out building anything."
 - The owner's time goal covers one Epic: a working pipeline that "dosn't take 2 hours to run
   through a single Epic".
-- Runs on different repositories go in parallel, runs on the same repository (and the same Story
-  branch) run one at a time, and the number in flight is a setting the owner can change, not a
-  constant, because parallel work on different files is safe and fast and one writer per branch
-  avoids conflicts.
+- Builds go in parallel, each Task on its own branch in its own worktree, deploys of the same
+  repository run one at a time, and the number in flight is a setting the owner can change, not a
+  constant, because parallel work on separate branches is safe and fast, a conflict between Tasks'
+  pull requests is the shepherd's to fix, and one stack has one deployer.
 
 ## 4. An Epic, a Story and a Task, across the pipelines
 
@@ -343,7 +343,7 @@ stateDiagram-v2
 ```
 
 The matrix's verified flag is not an Epic state: a deterministic step sets it on what each Story
-built and tested when that Story's test passes, before its merge, because verified belongs to each
+built and tested when that Story's test passes, because verified belongs to each
 stack and component and holds for every Epic that relates to it
 ([requirements/matrix.md](../requirements/matrix.md), section 3.5). The Epic closes only after
 the owner has tested it and signed off, never because its Stories or Tasks closed, because closure
@@ -359,20 +359,21 @@ stateDiagram-v2
     state "Its Tasks being built" as sBuild
     state "Every Task built" as sReady
     state "Being deployed by the deploy lane" as sDeploy
-    state "Deployed - status deployed: deployed to AWS dev and verified, one merged pull request" as sDone
+    state "Deployed - status deployed: develop deployed to AWS dev and verified" as sDone
     state "Closed by the owner on acceptance" as sClosed
     [*] --> sOpen: elaboration writes the Spec and the Story together
     sOpen --> sBuild: the first of its Tasks is started
     sBuild --> sReady: its last Task is set built
     sReady --> sDeploy: the deploy lane of supervisor.py, run by keeper.py, deploys the Story
     sDeploy --> sReady: the deploy fails or stops - section 5
-    sDeploy --> sDone: the deploy is verified and its pull request merged; the deploy lane sets the status deployed
+    sDeploy --> sDone: the deploy of develop is verified; the deploy lane sets the status deployed
     sDone --> sClosed: the owner accepts the Story
     sClosed --> [*]
 ```
 
-The deploy lane sets a Story `deployed` when its pull request has merged and its deploy is verified
-working, because both are proof. `deployed` satisfies anything that waits for the Story to deploy.
+The deploy lane sets a Story `deployed` when every Task's pull request has merged into `develop` and
+the deploy of a fresh checkout of `develop` is verified working, because both are proof. A Story has
+no worktree, no branch and no pull request. `deployed` satisfies anything that waits for the Story to deploy.
 Only the owner closes a Story, on acceptance, and never because its Tasks are closed.
 
 ### 4.3 A Task
@@ -382,18 +383,24 @@ stateDiagram-v2
     state "Open, created under its Story with its build contract" as tOpen
     state "Ready" as tReady
     state "Being built" as tBuild
-    state "Built - status built, all tests passing" as tBuilt
+    state "Waiting for its pull request to merge into develop" as tMerge
+    state "Built - status built, all tests passing, merged into develop" as tBuilt
     state "Closed by the owner on acceptance" as tClosed
     [*] --> tOpen: elaboration writes the Task
     tOpen --> tReady: each Task it depends on is built or closed
     tReady --> tBuild: the driver starts its build
     tBuild --> tReady: the run fails or stops - section 5
-    tBuild --> tBuilt: it completes, including passing all tests, and the driver sets it built
+    tBuild --> tMerge: it completes, including passing all tests, and opens its pull request / waiting-for-pull-request
+    tMerge --> tBuild: the driver resumes it
+    tBuild --> tBuilt: its pull request merged into develop, or it had nothing to merge, and the driver sets it built
     tBuilt --> tClosed: the owner accepts the Task after user acceptance testing
     tClosed --> [*]
 ```
 
-`built` unblocks the Tasks that depend on the Task and counts toward its Story's deploy. A release
+`built` means the Task's pull request has merged into `develop`. It unblocks the Tasks that depend
+on the Task, whose branches are then cut from a `develop` that holds it, and counts toward its Story's
+deploy. While the Task's pull request is open its build hands back `waiting-for-pull-request`; the
+driver frees the build slot and resumes the Task later, the way it resumes a release Task. A release
 Task is set `built` only with the proof of its publication ([build](pipelines-build.md),
 "Releasing a package"). Nothing in the pipelines closes a Task, and nothing refuses the owner's
 close of one.
@@ -598,7 +605,7 @@ Retry when there is a reasonable expectation that the retry will succeed. Don't 
   validation, a command exit, an error line), else the output's last lines in full; never a placeholder. The
   dashboard shows the cause, wrapped, with the complete output beside it.
 - **Failure records clear themselves.** An item's open failure records, and its failed workflow
-  attempts on the dashboard, clear when the item next succeeds, when it is held with no failure or waits on its release pull request, when it
+  attempts on the dashboard, clear when the item next succeeds, when it is held with no failure or waits on its pull request, when it
   is re-queued at supervisor start, or when a later dispatch of it supersedes the failed attempt; the
   dashboard lists only the open attempts and counts the cleared ones.
 - **Every start re-queues every held item.** A stop followed by a start, whoever starts the supervisor
@@ -639,22 +646,14 @@ Retry when there is a reasonable expectation that the retry will succeed. Don't 
   is unchanged (the plugin's `orchestrator/core/input_fingerprint.py`). A step re-runs only when an input
   changed or it failed in its own work.
 - **Stories are independent.** A Story has no dependencies and nothing waits for one. Tasks are chosen by
-  their own dependencies, their Epic and their rank (`selection.select_build`), and Stories of one
-  repository build at the same time, each in its own worktree. One Task at a time uses a Story's worktree:
-  a fill takes one Task per Story, a Story that a live execution owns (or owns a Task of) offers none
-  (`storyscope.busy_stories`), and the plugin holds the worktree's lock for the whole dispatch. The deploy
-  fix and the built-version comparison hold the same lock; a lock another process holds is a transient failure. A producer
-  holds a Task until the producer Task is `built` or closed, and a producer whose output must be deployed
-  never does: its tests run at the Story's deployment. A `built` or closed producer's commit in the same
-  repository is brought into the dependent
-  Task's worktree by the plugin's `build:integrate`, which brings in finished Tasks' work only and parks
-  another Task's uncommitted work instead of committing it. Where a producer's commit also holds an open
-  Task's work, the dependent Task waits for that Task too (`stopped-until-changed`), whatever the state
-  of any Story. A dependency added to a started Task takes effect at its next safe point, the commit at the
-  latest. Where finished work proves to need an open Task's work and no dependency says so, the build
-  waits for that Task and writes no dependency.
+  their own dependencies, their Epic and their rank (`selection.select_build`), with no per-Story limit,
+  and each builds in its own worktree on its own branch, so Tasks of one Story and of one repository build
+  at the same time. A producer holds a Task until the producer Task is `built` or closed, and a producer
+  whose output must be deployed never does: its tests run at the Story's deployment. `built` means the
+  producer's pull request has merged into `develop`, so the dependent Task's branch, cut from `develop`,
+  already holds the producer's work, and nothing is brought into its worktree.
 - **A waiting Story is never printed `ok`.** The deploy lane prints a Story handed back waiting (for its
-  repository's deploy lock, SSM parameters, exports, a producer's fix or its pull request) as
+  repository's deploy lock, SSM parameters, exports, a producer's fix or its deploy fix's pull request) as
   `WAITING (held until ...; not counted as a failure)`, and one stopped until its inputs change as
   `STOPPED (held until ...; not counted as a failure)`, the way the build lane prints a held item
   (`storydeploy.WAIT_MARKS`, `lane._held_mark`).
@@ -673,18 +672,15 @@ Retry when there is a reasonable expectation that the retry will succeed. Don't 
     and when the same hooks still cannot run in that dispatch the item fails and is backed off. An
     uncommitted change to a tracked `.pre-commit-config.yaml` makes pre-commit refuse every commit and is
     tooling no fixer may change, so it holds the Task at once, with no fixer.
-  - *An unresolved merge conflict, or a package still behind its proved version*, after its one session
-    (`prerequisite-carried`).
+  - *A package still behind its proved version*, after its one session (`prerequisite-carried`).
   - *A release* whose version must be reported instead of chosen, whose checks still fail after one
     correction, or whose publication proved nothing twice on the same inputs (`release-held`).
 
   A Task that waits for other Tasks, or whose suite fails for a cause it cannot change,
   also hands back `holdInputs`. That hold ends only when one of these changes: the Task's content; its
   blockers, or whether one is `built` or closed; whether another Task it waits for is `built` or closed; a specification file; or the
-  Task's own work in the worktree, which is its uncommitted changes, parked or not, and the branch's commits
-  of the Task and its `built` or closed producers; and, for a Task waiting for SSM parameters, their state ([build](pipelines-build.md)).
-  An unrelated bead, a priority or claim change and another Task's edits or commits
-  there do not end it. The handback's `fingerprint` of the first four
+  Task's own work in its worktree, which is its uncommitted changes and its branch's commits; and, for a Task waiting for SSM parameters, their state ([build](pipelines-build.md)).
+  An unrelated bead and a priority or claim change do not end it. The handback's `fingerprint` of the first four
   was read before the build decided to hold, so a change made since then ends the hold.
 
   A Task whose repository's creation is unfinished makes the creation attempt itself before its worktree
@@ -694,7 +690,7 @@ Retry when there is a reasonable expectation that the retry will succeed. Don't 
 
   The build lane keeps each hold in `state/build-stopped/` (`buildstop.py`) and does not select the Task
   while nothing it names changed. One call of the plugin's `build_hold.py` reads every hold with
-  `holdInputs`, without taking a worktree's lock; a hold that cannot be read stands. Once something changes,
+  `holdInputs`; a hold that cannot be read stands. Once something changes,
   or the supervisor starts, the Task can be dispatched again when its dependencies are `built` or closed, and its step runs
   again. After a start that is one dispatch: a Task still waiting is held again.
 - Errors are caught where they happen and recorded with a structured cause, never swallowed.
@@ -748,15 +744,14 @@ sequenceDiagram
     S->>BU: a Task
     BU->>BD: the Task and its build contract
     BU->>MX: the ids the Task states
-    BU-->>S: the Task built and all tests passing
+    BU-->>S: the Task built, all tests passing, its pull request merged into develop
     S-)BD: the Task's status set to built
     S->>BD: Stories whose Tasks are all built
     S->>DE: a Story
     DE->>BD: the Story and its Tasks
     DE->>MX: the stacks and resources its Tasks state
-    DE-->>S: deploy verified working, CI checks passing
+    DE-->>S: the deploy of develop verified working
     V-)MX: what the Story built and tested set verified
-    DE-->>S: pull request merged, a separate step after the test
     S-)BD: the Story's status set to deployed
     Note over BD,MX: no Story, no Task and nothing about what is deployed is written to the matrix
 ```

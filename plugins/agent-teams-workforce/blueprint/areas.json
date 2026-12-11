@@ -37,7 +37,9 @@
         "workflows/infra-intent.js",
         "workflows/adversarial.js",
         "workflows/documentation.js",
-        "workflows/gate-enforce.js"
+        "workflows/gate-enforce.js",
+        "orchestrator/flows/build_pull_request.py",
+        "orchestrator/flows/gitrefs.py"
       ],
       "documents": ["blueprint/requirements/pipelines.md", "blueprint/design/pipelines-build.md"]
     },
@@ -46,7 +48,6 @@
       "paths": [
         "workflows/deploy.js",
         "orchestrator/flows/deploy_mechanism.py",
-        "orchestrator/flows/deploy_integration.py",
         "orchestrator/flows/story_deploy_fix.py",
         "orchestrator/flows/built_version.py",
         "orchestrator/flows/deploy_support.py",
