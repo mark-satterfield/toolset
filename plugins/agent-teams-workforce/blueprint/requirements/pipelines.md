@@ -236,8 +236,7 @@ The owner, 2026-12-11:
 - "Elaboration is a one-way street. Once it is 'done', I would like it to stay 'done'. Rarely should we re-open the Epic for additional elaboration."
 - "Elaboration should not be the bottleneck of anything."
 
-An Epic whose elaboration is `done` stays `done`. No pipeline reopens an Epic, elaborates it again
-or runs anything under it; only the owner reopens one ("Statuses, and the owner's acceptance").
+After an Epic is `done`, no elaboration runs for it again unless the owner sets its beads status back to `ready` or `in_progress`; its Stories and Tasks continue in the build and deploy lanes. No pipeline reopens an Epic ("Statuses, and the owner's acceptance").
 Nothing a build or a deploy finds goes back to the elaboration lane.
 
 #### Three lanes, and a build that fixes what it finds

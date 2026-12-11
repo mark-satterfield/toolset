@@ -404,7 +404,7 @@ one-way"), and it writes no dependency, Task, score, design or specification.
 
 - A producer in the Task's own repository, a consumed output no Task builds, and a wrong
   specification text are this Task's own work. The failure goes to the implementers with the
-  diagnosis as feedback (below): they build the missing work in the Task's worktree, build what works
+  diagnosis as feedback: they build the missing work in the Task's worktree, build what works
   where a text is wrong, and report each deviation from the specification or the architecture in
   their result. The Story's deploy records what was built in the architecture through its
   built-architecture steps ([pipelines-deploy](pipelines-deploy.md)).
@@ -413,7 +413,6 @@ one-way"), and it writes no dependency, Task, score, design or specification.
   `holdInputs` naming those Tasks, no failure and no build slot, while the step stays planned. The
   Task keeps its bead, journal, branch and work. Once the producer is `built`, the same step brings in
   its finished work, plans the upgrade to a released package, and continues at the step that failed.
-- The `repository` and `environment` routes are below.
 
 A passing suite does not prove that a Task has what it needs, so missing work that is reported is
 diagnosed the same way before the build goes on (`build_reported.py`). A report is a prerequisite
@@ -435,7 +434,7 @@ final suite: the final suite runs first, then the commit. Once the Task is being
 is taken once (`reportTaken`), except one that holds the Task. Where nothing is reported, no
 session, review or suite is added.
 
-A wait for a producer in another repository holds the Task as above. Afterwards the implementers
+A wait for a producer in another repository holds the Task through `build_waits.wait_for`. Afterwards the implementers
 continue, or the suite and the review that reported it run again; the suite, the code review and the
 final review follow a refactoring's report, and those and then the final suite follow a report the
 final suite takes. After a report the release checks take, they run again. A diagnosis says that
@@ -503,7 +502,7 @@ Structured `buildPrerequisites.producers` from decomposition is stored as the ca
 `build_prerequisites` metadata object, the evidence of the dependencies elaboration writes for the
 Task. The dependencies alone decide when the Task can be selected. Older Tasks without that field
 are not retroactively assigned guessed dependencies; a diagnosis that finds a producer in another
-repository waits for it as above, and the Task builds work its own repository lacks itself.
+repository waits for it through `build_waits.wait_for`, and the Task builds work its own repository lacks itself.
 
 Build artifact readers expose recorded facts from completed steps and running structural
 ancestors only, through one accepted view per journal revision and step

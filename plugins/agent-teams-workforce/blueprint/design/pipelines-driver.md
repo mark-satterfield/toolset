@@ -473,8 +473,7 @@ Notes on the diagram:
   (`AGENTS.md`).
 - A value known only at deploy time, such as the region or environment, is not a failure: it is
   handled at deploy time (the owner).
-- Elaboration is one-way: once an Epic is `done`, nothing in the pipelines runs under it or sets
-  it back; only the owner does, rarely, with `bd update <id> --status ready`
+- After an Epic is `done`, no elaboration runs for it again unless the owner sets its beads status back to `ready` or `in_progress`; its Stories and Tasks continue in the build and deploy lanes. No pipeline sets an Epic back
   ([requirements/pipelines.md](../requirements/pipelines.md), "Elaboration is one-way"). A problem a
   build or a deploy finds is fixed in that lane: the build fixes it in the Task's worktree, the deploy
   fix in the Story's or a producer's worktree, and what no repository's code can fix is a finding

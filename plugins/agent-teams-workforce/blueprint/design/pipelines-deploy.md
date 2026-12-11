@@ -248,7 +248,7 @@ another stack owns, a retaining removal policy) goes to the producer's fix, as f
 A parameter no repository's stack publishes in the matrix, and one whose producer deployed from its
 develop and verified while AWS dev still lacks it (`storydeploy._producer_problems`), go to the producer's
 fix: the fixer adds what publishes the parameter in the producer repository's worktree, shipped as a
-producer fix above, and the Story's built-architecture steps record the change (section 5). When no
+producer fix, and the Story's built-architecture steps record the change (section 5). When no
 repository's code can publish it, the Story stops with a `deploy-stopped` finding naming the parameter.
 A producer that waits, is locked or is due is no problem: the Story waits for the parameter as before.
 
