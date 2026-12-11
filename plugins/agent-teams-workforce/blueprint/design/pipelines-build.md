@@ -50,7 +50,11 @@ two kinds of test: unit tests, which test only the repository's code and mock ev
 and deployment validation tests, with no mocks, which the Story deploy runs after each deployment and
 the build never runs. No test of the build needs a deployed resource, another repository or a running
 environment; system integration, functional and regression tests live in the project's system test
-repository and are written by its own Tasks. The build reads no PRD: the Task, its acceptance
+repository and are written by its own Tasks. A Task of the system test repository (type `tests`)
+is built the same way with its own writers (`aws-integration-test-writer`,
+`playwright-e2e-web-test-writer`, `mobile-e2e-test-writer`): its `test` task loads and collects the
+system tests and runs none, the build never runs them against an environment, and it has no
+coverage gate. The build reads no PRD: the Task, its acceptance
 criteria and specification, the TRD, the Story document and the architecture are its contract. The
 Task's own tests, its whole unit suite, its deterministic checks and the coverage gate are the
 build's verification. `step_journal.record_artifact`, through which every artifact is recorded, refuses a

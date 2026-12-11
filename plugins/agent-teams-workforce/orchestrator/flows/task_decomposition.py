@@ -138,10 +138,10 @@ TASK_GAPS_SCHEMA: Final = "task-gaps.schema.json"
 """The contract of the gaps file the plan step hands the decomposer's correction."""
 UNCITED_STAGE: Final = "uncited-items"
 CORRECTIONS: Final = 2
+"""How many corrections of a plan's gaps run before a gap that remains fails the repository's Tasks."""
 UNBUILT_STATUSES: Final[frozenset[str]] = frozenset({"open", "in_progress", "blocked", "deferred"})
 """The bead statuses of a Task whose build is not complete; any other status (closed, or the status
 a completed build sets) means it is built."""
-"""How many corrections of a plan's gaps run before a gap that remains fails the repository's Tasks."""
 ACCEPTED_LIMIT: Final = 64
 """How many accepted checks of a Tasks file or a correction one process remembers, the oldest dropped first."""
 _ACCEPTED: OrderedDict[str, None] = OrderedDict()
@@ -232,16 +232,19 @@ def story_task_context(
     }
 
 
-def remediation(graph: beadgraph.Graph, repository: str) -> dict[str, JsonValue]:
+def remediation(graph: beadgraph.Graph, repository: str, story: str) -> dict[str, JsonValue]:
     """Tell whether a repository's legacy code needs remediating, from the Tasks that remediate it.
 
     A repository is remediated by the Task that carries its name under ``remediates_repository``,
     once that Task's build is complete. The Task's bead is the record: it exists once, so the
-    repository gets one remediation Task, the first time a Story touches it.
+    repository gets one remediation Task, the first time a Story touches it. The Story's own Tasks
+    are not counted, so decomposing the Story again keeps its own remediation Task rather than
+    waiting on it.
 
     Args:
         graph: The tracker, every status included.
         repository: The repository's name.
+        story: The Story whose Tasks are decomposed.
 
     Returns:
         The task context's ``remediation``: needed when no Task carries the repository's name, and
@@ -251,7 +254,7 @@ def remediation(graph: beadgraph.Graph, repository: str) -> dict[str, JsonValue]
     marked: list[beadgraph.Bead] = [
         bead
         for bead in graph.beads.values()
-        if bead.metadata.get(KEY_REMEDIATES_REPOSITORY, "").casefold() == repository.casefold()
+        if bead.parent != story and bead.metadata.get(KEY_REMEDIATES_REPOSITORY, "").casefold() == repository.casefold()
     ]
     pending: list[JsonValue] = [bead.id for bead in marked if bead.status in UNBUILT_STATUSES]
     return {
@@ -261,7 +264,7 @@ def remediation(graph: beadgraph.Graph, repository: str) -> dict[str, JsonValue]
     }
 
 
-def _write_context(run: StepRun, held: Repository, existing: list[JsonValue]) -> Path:
+def _write_context(run: StepRun, held: Repository, story_id: str, existing: list[JsonValue]) -> Path:
     """Write the task context file of one repository's Story, from one read of beads and the matrix.
 
     The system test repository's Story (handed the tests span, ``system_tests``) holds no legacy
@@ -288,7 +291,7 @@ def _write_context(run: StepRun, held: Repository, existing: list[JsonValue]) ->
     if not run.inputs.has(ARTIFACT_TESTS_SPAN):
         # shortcut: two Epics elaborating the same repository at once can each add a remediation Task;
         # upgrade by taking the ownership lock (build_ownership.owned_write) around this read and the Task write.
-        stated["remediation"] = remediation(graph, Path(held.path).name)
+        stated["remediation"] = remediation(graph, Path(held.path).name, story_id)
     return write_contract(task_context_path(run.context.work, held.slug), stated, TASK_CONTEXT_SCHEMA)
 
 
@@ -329,7 +332,7 @@ def context(run: StepRun) -> Completion:
         for bead in (beadgraph.bead_of(record) for record in records)
         if beadwrite.task_started(bead) or not str(bead.metadata.get(KEY_ELAB_KEY, "")).startswith("task:")
     ]
-    facts: Path = _write_context(run, held, existing)
+    facts: Path = _write_context(run, held, story, existing)
     name: str = Path(held.path).name
     upstream: list[str] = list(run.step.get("inputs", []))
     decompose: StepPlan = {

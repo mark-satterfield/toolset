@@ -79,6 +79,7 @@ from orchestrator.flows.build_state import (
     CONTRACTS,
     DEPLOYMENT_TEST_WRITER,
     PLUGIN,
+    SYSTEM_TEST_WRITERS,
     TEST_LEAD,
     TEST_SELECTION,
     UNIT_TEST_WRITER,
@@ -163,6 +164,15 @@ WRITER_CHOICE: Final = (
     "for the deployment validation tests the Task's specification or the Story's design defines."
 )
 """The test writers a build's test selection may name."""
+SYSTEM_BUILD_TESTS: Final = (
+    "This Task's repository is the system test repository. Its build writes the system integration and functional "
+    "tests its Story's contracts and criteria documents define, each naming the item it checks, and checks only that "
+    "every test loads and is collected: the repository's `test` task collects them and runs none. The build never "
+    "runs them against an environment; they run after the Stories the Task names under runsAfterStories are deployed "
+    "and pass their deployment validation."
+)
+SYSTEM_WRITER_CHOICE: Final = f"Choose only among {', '.join(sorted(SYSTEM_TEST_WRITERS))}."
+"""The test writers a system test repository's build may name."""
 COVERAGE_CORRECTION: Final = "coverage"
 """The ``correction`` of a test plan whose writers bring the repository's unit-test coverage to the required level."""
 COVERAGE_EVIDENCE: Final = "coverageEvidence"
@@ -664,6 +674,30 @@ def _baseline_command(run: StepRun, command: str) -> Completion:
     return Completion(artifacts=(*planned.artifacts, *recorded, decision.artifact()), add=planned.add)
 
 
+def _system_tests(run: StepRun) -> bool:
+    """Tell whether the Task's repository is the system test repository.
+
+    Returns:
+        True when the repository's type (the suffix of its name) is the system test repository's.
+
+    """
+    name: str = build_delivery.repository_name(_workspace(run).tree, str(run.step["script"]))
+    return build_delivery.kind_of(name) == build_delivery.SYSTEM_TESTS
+
+
+def _test_rule(run: StepRun) -> tuple[frozenset[str], str, str]:
+    """Name the test writers a build of this Task may plan, the rule its tests follow and the lead's choice.
+
+    Returns:
+        The system test writers, their rule and choice in the system test repository; otherwise the
+        unit and deployment validation test writers, their rule and choice.
+
+    """
+    if _system_tests(run):
+        return SYSTEM_TEST_WRITERS, SYSTEM_BUILD_TESTS, SYSTEM_WRITER_CHOICE
+    return BUILD_TEST_WRITERS, BUILD_TESTS, WRITER_CHOICE
+
+
 def _select_tests(run: StepRun, action: str, followup: NewStep) -> Completion:
     """Have the test design lead route the required behavior to test specialists.
 
@@ -675,7 +709,7 @@ def _select_tests(run: StepRun, action: str, followup: NewStep) -> Completion:
         run,
         TEST_LEAD,
         OutputContract(CONTRACTS / "build-selection.schema.json", TEST_SELECTION),
-        f"{action}. {build_policy.instruction(run)} {BUILD_TESTS} {WRITER_CHOICE} Follow the Task's recorded "
+        f"{action}. {build_policy.instruction(run)} {' '.join(_test_rule(run)[1:])} Follow the Task's recorded "
         "testStrategy and any accepted testStrategy decision; an infrastructure change takes CDK assertion and "
         "synthesis checks, not invented application unit tests; an empty selection is valid when existing tests "
         "already cover the required behavior. Name strategyConflicts only for a concern accepted strategy "
@@ -741,7 +775,8 @@ def _plan_tests(run: StepRun) -> Completion:
             ),
         )
     selected: list[str] = check_type(_document(run, TEST_SELECTION)["agents"], list[str])
-    agents: list[str] = [agent for agent in selected if step_journal.agent_name(agent) in BUILD_TEST_WRITERS]
+    writers: frozenset[str] = _test_rule(run)[0]
+    agents: list[str] = [agent for agent in selected if step_journal.agent_name(agent) in writers]
     if not agents and run.params().get("required") is True:
         return _carry_unowned_tests(run)
     correction: JsonValue = run.params().get(CORRECTION_PARAM)
@@ -849,7 +884,7 @@ def _tests_request(run: StepRun) -> str:
     return (
         "Review and improve the happy, negative, edge and boundary coverage of the components this Task changes "
         "(the executionPolicy's affectedComponents and their files) against the full contract; leave the tests of "
-        f"every other component as they are. {TESTS_STANDARD} {build_policy.instruction(run)}"
+        f"every other component as they are. {_test_rule(run)[1]} {TESTS_STANDARD} {build_policy.instruction(run)}"
     )
 
 

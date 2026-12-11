@@ -45,6 +45,13 @@ BUILD_TEST_WRITERS: Final = frozenset({
 """The test writers a build plans: those of unit tests that mock everything outside the repository, and the
 deployment validation test writer. Every other writer's tests need deployed resources, other repositories or a
 running environment."""
+SYSTEM_TEST_WRITERS: Final = frozenset({
+    "aws-integration-test-writer",
+    "playwright-e2e-web-test-writer",
+    "mobile-e2e-test-writer",
+})
+"""The test writers a build of a Task in the system test repository plans: the writers of its system integration
+and functional tests, which the build loads and collects and never runs."""
 
 
 def plugin_version() -> str | None:

@@ -278,7 +278,8 @@ def _planned(run: StepRun, stage: str, apps: list[Path], environment: str) -> li
     Returns:
         The lint check when the repository declares it, the hooks check, one dry run per delivery
         entry point the repository's type requires, for each CDK app its synth check and its
-        template check, then at the final suite the coverage gate when the repository declares it.
+        template check, then at the final suite the coverage gate when the repository's type requires
+        the ``coverage`` entry point (every type but the system test repository's).
 
     Raises:
         StepError: The repository has CDK apps to synthesize and ``ATW_DEPLOY_ENV`` is unset (cause
@@ -289,10 +290,9 @@ def _planned(run: StepRun, stage: str, apps: list[Path], environment: str) -> li
     lint: str | None = declared_task(tree, LINT_TASK)
     planned: list[Check] = [Check(LINT_CHECK, lint, tree)] if lint is not None else []
     planned.extend(_hooks(run, tree))
-    planned.extend(
-        Check(f"{build_delivery.CHECK_PREFIX}{task}", f"task --dry {task}", tree)
-        for task in build_delivery.required(build_delivery.repository_name(tree, str(run.step["script"])), tree)
-    )
+    name: str = build_delivery.repository_name(tree, str(run.step["script"]))
+    needed: tuple[str, ...] = build_delivery.required(name, tree)
+    planned.extend(Check(f"{build_delivery.CHECK_PREFIX}{task}", f"task --dry {task}", tree) for task in needed)
     if apps and not environment:
         detail: str = (
             f"{DEPLOY_ENV_ENV} is unset, so the CDK synth check cannot name the environment it targets "
@@ -305,7 +305,8 @@ def _planned(run: StepRun, stage: str, apps: list[Path], environment: str) -> li
         for index, app in enumerate(apps)
         for check in _assembly_checks(tree, app, environment, scratch / str(index))
     )
-    coverage: str | None = declared_task(tree, build_coverage.COVERAGE_TASK) if stage == build_coverage.STAGE else None
+    gated: bool = stage == build_coverage.STAGE and build_delivery.COVERAGE in needed
+    coverage: str | None = declared_task(tree, build_coverage.COVERAGE_TASK) if gated else None
     planned.extend([Check(build_coverage.COVERAGE_CHECK, coverage, tree)] if coverage is not None else [])
     return planned
 

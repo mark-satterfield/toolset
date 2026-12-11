@@ -56,6 +56,8 @@ LIBRARY_AUTHOR: Final = "python-library-implementer"
 COVERAGE_AUTHOR: Final = "tdd-unit-test-generator"
 DEPLOYMENT_TESTS_AUTHOR: Final = "smoke-test-author"
 LEAD: Final = "implementation-lead"
+SYSTEM_TESTS: Final = "tests"
+"""The type of the system test repository, whose ``test`` only collects its tests and runs none."""
 TEST: Final = declaredtasks.TEST
 DEPLOY: Final = declaredtasks.DEPLOY
 PUBLISH: Final = declaredtasks.PUBLISH
@@ -70,6 +72,7 @@ ENTRY_POINTS: Final[dict[str, tuple[str, ...]]] = {
     "extension": (TEST, COVERAGE),
     "assets": (),
     "docs": (),
+    SYSTEM_TESTS: (TEST,),
 }
 """The Taskfile tasks each repository type delivers through; a library with a root ``cdk.json`` also deploys,
 and runs its deployment validation tests."""
@@ -318,7 +321,11 @@ def _guidance(name: str, kind: str, tasks: list[str]) -> str:
     """
     paired: str = name.removesuffix("-web") + "-infra"
     how: dict[str, str] = {
-        TEST: "`test` runs the whole unit suite",
+        TEST: (
+            "`test` loads and collects every system test and runs none, so the build checks them without an environment"
+            if kind == SYSTEM_TESTS
+            else "`test` runs the whole unit suite"
+        ),
         COVERAGE: "`coverage` runs the whole unit suite with coverage",
         DEPLOYMENT_TESTS: "`test:deployment` runs the deployment validation tests",
         PUBLISH: "`publish` builds the package and publishes it to AWS CodeArtifact",
@@ -330,7 +337,7 @@ def _guidance(name: str, kind: str, tasks: list[str]) -> str:
             else "`deploy` deploys the repository's stacks through its CDK app"
         ),
     }
-    return "; ".join(f"{how[task]} (it {PURPOSE[task]})" for task in tasks)
+    return "; ".join(how[task] if kind == SYSTEM_TESTS else f"{how[task]} (it {PURPOSE[task]})" for task in tasks)
 
 
 HANDLERS: Final = {STAGE: entry_points, PLAN: plan, WORK: work}
