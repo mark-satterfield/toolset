@@ -44,6 +44,7 @@ from step_journal_contract import (
     Journal,
     Pipeline,
     Step,
+    StepId,
     StepJournalError,
 )
 
@@ -192,6 +193,9 @@ def _journal_defects(path: Path, codes: Mapping[Pipeline, step_journal.StepCode]
         path: The journal file.
         codes: The code of the steps of each pipeline such a journal can name.
 
+    A step its pipeline no longer has, with the steps below it, is left out of the code rules,
+    as the run takes it out (``pipeline_steps.retired_steps``).
+
     Returns:
         Each defect: the format, schema and journal rules first; when those pass, the rules that
         need the plugin's code.
@@ -207,6 +211,9 @@ def _journal_defects(path: Path, codes: Mapping[Pipeline, step_journal.StepCode]
     code: step_journal.StepCode | None = codes.get(journal["pipeline"])
     if code is None:
         return [f"a journal in this folder cannot be of the {journal['pipeline']} pipeline"]
+    retired: list[StepId] = pipeline_steps.retired_steps(journal)
+    if retired:
+        step_journal.remove_steps(journal, retired, step_journal.timestamp())
     return step_journal.code_problems(journal, code)
 
 
