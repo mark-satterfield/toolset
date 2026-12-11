@@ -46,6 +46,10 @@ repository with a CDK app fails with ``LANE_WIDE_CAUSE``: the build never guesse
 every such Task of the lane meets the same unset variable, so the driver stops the lane instead of
 retrying it Task by Task. A malformed
 ``.code-checks/checks.json`` is a ``tooling-finding`` (``build_carried.record_tooling``) as well as the step's failure.
+
+When the Task commits a tree on which the template check passed, ``build:commit`` records the commit and
+the synth environment (:func:`template_pass`, value ``templateCheckPassed``), so the Story deploy skips
+its own template check on that same commit and environment.
 """
 
 from __future__ import annotations
@@ -97,6 +101,8 @@ SYNTH_CHECK: Final = "cdk-synth"
 TEMPLATE_CHECK: Final = "template-check"
 """The repository's check of a synthesized assembly for what AWS refuses only at deploy."""
 TEMPLATE_SCRIPT: Final = Path(".code-checks") / "template_check.py"
+TEMPLATE_PASSED: Final = "templateCheckPassed"
+"""The value ``build:commit`` records when the template check passed on the committed tree: commit and environment."""
 ASSEMBLY_KINDS: Final = frozenset({SYNTH_CHECK, TEMPLATE_CHECK})
 """The checks of a CDK app's synthesized assembly, whose failures the CDK implementer corrects."""
 FINDINGS_FILE: Final = "findings.json"
@@ -519,6 +525,45 @@ def run_checks(run: StepRun, stage: str) -> Checks:
         absent: tuple[str, ...] = build_delivery.missing(tree, needed, str(run.step["script"]))
         failure["missingEntryPoints"] = list(absent)
     return Checks(identity, passed, lint_declared, failure, _notes(name, tree, stage, planned))
+
+
+def _template_identity(prior: JsonValue) -> dict[str, JsonValue] | None:
+    """Read the identity of recorded checks that ran the template check.
+
+    Returns:
+        The checks' identity when they include the template check, otherwise None.
+
+    """
+    if not isinstance(prior, dict):
+        return None
+    identity: JsonValue = prior.get("identity")
+    commands: JsonValue = prior.get("commands")
+    if not isinstance(identity, dict) or not isinstance(commands, list):
+        return None
+    ran: bool = any(isinstance(command, str) and str(TEMPLATE_SCRIPT) in command for command in commands)
+    return identity if ran else None
+
+
+def template_pass(run: StepRun, commit: str) -> tuple[ValueArtifact, ...]:
+    """Record the commit the template check passed on, with the synth environment it ran for.
+
+    Args:
+        run: The step that committed the Task.
+        commit: The commit it made.
+
+    Returns:
+        ``templateCheckPassed`` (``commit``, ``environment``) when the latest passing checks ran the
+        template check on exactly the committed tree, otherwise nothing.
+
+    """
+    identity: dict[str, JsonValue] | None = _template_identity(latest(run, CHECKS))
+    if identity is None:
+        return ()
+    tree: Path = workspace_of(run).tree
+    committed: str = run.tools.git(tree, ["rev-parse", f"{commit}^{{tree}}"], stage=CHECKPOINT_STAGE).stdout.strip()
+    if identity.get("tree") != committed:
+        return ()
+    return (value_artifact(TEMPLATE_PASSED, {"commit": commit, "environment": identity.get("environment")}),)
 
 
 def run_lint(run: StepRun, stage: str) -> dict[str, JsonValue] | None:

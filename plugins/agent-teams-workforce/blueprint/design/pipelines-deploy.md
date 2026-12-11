@@ -213,7 +213,10 @@ handback contract's lane-wide cause, and the driver stops the deploy lane until 
 restarts, because every Story meets the same check. A step journal that cannot be read or refuses a
 change, and a driver contract that cannot be loaded or drifted, stop the deploy lane the same way
 (`storydeploy.LANE_WIDE_ERRORS`). The same check runs in the build wherever the
-repository's `cdk_nag_synth` check synthesizes an app.
+repository's `cdk_nag_synth` check synthesizes an app. When a Task's `build:commit` recorded that the
+template check passed on the Story branch's head commit for the deploy's environment
+(`templateCheckPassed`, `build_checks.template_pass`), and the worktree holds no uncommitted change,
+the synth skips the check and records one event saying why.
 
 A producer deploy, which the SSM check makes of another repository's develop, would remove what that
 repository's open Stories have in AWS dev. Its throwaway worktree first takes in develop as it is now,

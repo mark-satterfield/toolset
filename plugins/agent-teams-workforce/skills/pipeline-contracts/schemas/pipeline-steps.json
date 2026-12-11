@@ -494,6 +494,7 @@
           "reads": ["worktree", "branch", "defaultBranch", "suiteCommand", "finalRun"],
           "records": [
             {"name": "commit", "kind": "value", "holds": "the head of the Story's branch after the commit, a string"},
+            {"name": "templateCheckPassed", "kind": "value", "holds": "When the latest passing deterministic checks ran the template check on exactly the committed tree: commit (the commit) and environment (the synth environment, ATW_DEPLOY_ENV); the Story deploy skips its own template check on that head commit and environment"},
             {"name": "executionSummary", "kind": "value", "holds": "Model sessions by agent, correction steps by kind and every recorded stage decision of the Task"},
             {"name": "commitHookRejection", "kind": "value", "holds": "When the repository's commit hooks rejected the step's commit: hooks (the failing hook ids), output (their trimmed output) and evidence (the command evidence file); autoFixed (whether every failed hook only modified the files it checked, which the step commits again at once)"},
             {"name": "hookRepair", "kind": "value", "holds": "When a hook, or pre-commit itself, could not run: digest (of the hooks and their output), hooks, output, evidence and commands (each repair command's result)"}

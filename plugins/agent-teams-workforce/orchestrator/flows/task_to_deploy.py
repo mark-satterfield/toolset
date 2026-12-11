@@ -2323,6 +2323,7 @@ def _commit(run: StepRun) -> Completion:
     return Completion(
         artifacts=(
             value_artifact("commit", commit),
+            *build_checks.template_pass(run, commit),
             value_artifact("executionSummary", build_policy.summary(run)),
             *packages.artifacts,
         ),
