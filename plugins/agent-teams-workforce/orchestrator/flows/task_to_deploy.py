@@ -2380,6 +2380,7 @@ def _registry() -> Registry:
         "build:final-review-checked": _final_review_checked,
         "build:commit": _commit,
         build_hooks.FIX_STAGE: build_hooks.fix,
+        **build_lint_fix.HANDLERS,
         **build_hook_spec.HANDLERS,
         build_follow.STAGE: build_follow.follow,
         **build_integrate.HANDLERS,
