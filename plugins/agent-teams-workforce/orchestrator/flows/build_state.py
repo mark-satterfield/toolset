@@ -146,7 +146,7 @@ def artifact_document(run: StepRun, name: str) -> dict[str, JsonValue]:
 
 
 def workspace_of(run: StepRun) -> Workspace:
-    """Read the verified Story workspace from accepted journal artifacts.
+    """Read the verified Task workspace from accepted journal artifacts.
 
     Returns:
         Its worktree, actual branch and repository default branch.

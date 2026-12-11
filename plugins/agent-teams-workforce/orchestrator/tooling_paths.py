@@ -1,4 +1,4 @@
-"""Print how the build checkpoint treats each changed path of a Story worktree.
+"""Print how the build checkpoint treats each changed path of a Task worktree.
 
 The public, stable command for the build's tooling-path rule
 (``orchestrator.flows.build_workspace.classify_tooling_paths``), for a caller outside the plugin

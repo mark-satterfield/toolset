@@ -38,7 +38,7 @@ FACTS_NAME: Final = "build facts"
 REQUIREMENT_NAMES: Final = ("criteria", "spec", "data model", "TRD", "story document", "tasks")
 """The accepted artifacts that state the Task's requirements and acceptance criteria."""
 WORKSPACE_NAMES: Final = ("worktree", "branch", "defaultBranch")
-"""The accepted artifacts that name the Story workspace."""
+"""The accepted artifacts that name the Task workspace."""
 FINDING_NAMES: Final = ("findings", "testIssues")
 """The accepted review and test-defect artifacts a later role resolves."""
 APPROVED_NAME: Final = "approved"

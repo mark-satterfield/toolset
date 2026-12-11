@@ -37,7 +37,7 @@ from orchestrator.core.io import json_object, safe_key
 from orchestrator.core.journal_registry import Registry
 from orchestrator.core.journal_steps import Completion, StepRun, value_artifact
 from orchestrator.core.models import RunContext, StepError
-from orchestrator.flows import build_findings, build_hooks, build_integration, deploy_integration
+from orchestrator.flows import build_findings, build_hooks
 from orchestrator.flows.build_sessions import OutputContract, attach, latest, reasoned
 from orchestrator.flows.build_suite import SuiteResult, run_suite
 from orchestrator.flows.build_workspace import (
@@ -49,14 +49,13 @@ from orchestrator.flows.build_workspace import (
     classify_tooling_paths,
     git_operation,
 )
-from orchestrator.flows.deploy_support import PLUGIN, SCHEMAS, arguments, execute, handback, recorded, use_worktree
+from orchestrator.flows.deploy_support import PLUGIN, SCHEMAS, arguments, execute, handback, recorded
 
 if TYPE_CHECKING:
     from step_journal_contract import Journal
 
     from orchestrator.core.io import JsonValue
     from orchestrator.core.journal_run import JournalRunner
-    from orchestrator.flows.build_tree import WorktreeLock
 
 AUTHOR: Final = "deploy:fix-author"
 VERIFY: Final = "deploy:fix-verify"
@@ -260,22 +259,10 @@ def _changed(run: StepRun, tree: Path, shared: tuple[JsonValue, ...]) -> Complet
         The actual changed paths, the test command and its passing verdict.
 
     Raises:
-        StepError: The fixer changed no file, left a conflict unresolved, brought unfinished work in, left a
-            failed resource unaddressed, or its tests failed.
+        StepError: The fixer changed no file, left a failed resource unaddressed, or its tests failed.
 
     """
     msg: str = "no-change"
-    unresolved: list[str] = build_integration.unresolved(run.tools, tree)
-    if unresolved:
-        raise StepError(msg, OTHER_CAUSE, ("the conflict is still unresolved in", *unresolved))
-    if build_integration.picking(run.tools, tree) is not None:
-        base: str = _workspace(run, tree).default_branch
-        found: list[str] = [
-            f"{line.path}: {line.text} ({', '.join(line.tasks) or 'names no Task'})"
-            for line in deploy_integration.unfinished_lines(run.tools, tree, base)
-        ]
-        if found:
-            raise StepError(VERIFY, OTHER_CAUSE, ("the resolution brings in unfinished work; take it out", *found))
     status = run.tools.git(tree, ["status", "--porcelain=v1", "-z", "--untracked-files=all"], stage=VERIFY)
     changed: list[JsonValue] = list(_changed_paths(status.stdout))
     if not changed:
@@ -327,14 +314,12 @@ def _unaddressed(run: StepRun) -> list[str]:
 
 
 def _committed(run: StepRun, tree: Path) -> str:
-    """Conclude an operation in progress with the fix, or commit the fix, through the repository's hooks.
+    """Commit the fix through the repository's hooks.
 
     Returns:
         The commit id.
 
     """
-    if build_integration.in_progress(run.tools, tree):
-        build_integration.resolve(run.tools, tree)
     cause = check_type(latest(run, "fixCause") or "deployment failure", str)
     return checkpoint(run.tools, _workspace(run, tree), f"fix the deploy of Story {run.context.bead}: {cause[:160]}")
 
@@ -480,7 +465,6 @@ def run(context: RunContext) -> dict[str, JsonValue]:
 
     """
     args = arguments(context, "StoryDeployFixArgs")
-    lock: WorktreeLock = use_worktree(context, args)
     _attempt_again(args)
     registry = Registry()
     registry.script_step(AUTHOR)(_author)
@@ -488,7 +472,6 @@ def run(context: RunContext) -> dict[str, JsonValue]:
     registry.script_step(COMMIT)(_commit)
     attach(registry, PLUGIN)
     runner = _executed(context, args, registry)
-    lock.release()
     results = recorded(
         runner,
         ("fixResolution", "fixCause", "fixChangedFiles", "fixTestsPassed", "fixCommit", "fixOwner"),

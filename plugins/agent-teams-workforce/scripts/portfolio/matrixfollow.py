@@ -8,9 +8,9 @@ removal is worse than a stale guess, so whatever cannot be judged safely is reco
 
 - A relationship ``supportedBy F→C`` whose relied ``provides`` items of the shared capability C
   carry use signals that occur nowhere loses those items; it is unlinked when no item is left.
-  "Nowhere" means: not in the Story worktree's tracked source, and not in the committed source of
-  the repository's integration branch (``origin/HEAD``) or of any of its Story branches, local or
-  on the remote (the caller fetches first). It is written only when F is wholly in the worktree's
+  "Nowhere" means: not in the Task worktree's tracked source, and not in the committed source of
+  the repository's integration branch (``origin/HEAD``) or of another open Task's branch on the
+  remote (``origin/task/*``; the caller fetches first). It is written only when F is wholly in the worktree's
   repository (every entry realizing F is held by one of that repository's stacks; an event by its
   publishers' stacks) and no other Task still builds F there: an open Task, or a closed Task of
   another Story that is not closed yet, whose code may not have reached the integration branch.
@@ -80,10 +80,9 @@ ATTR_REPOSITORY: Final = "repository"
 REMOTE: Final = "origin"
 OTHER_CODE_REFS: Final[tuple[str, ...]] = (
     f"refs/remotes/{REMOTE}/HEAD",
-    "refs/heads/story/",
-    f"refs/remotes/{REMOTE}/story/",
+    f"refs/remotes/{REMOTE}/task/",
 )
-"""The committed code of the repository outside the Story worktree: its integration branch and every Story branch."""
+"""The committed code of the repository outside the Task worktree: its integration branch and open Task branches."""
 GIT_GREP_NO_MATCH: Final = 1
 PYTHON_SUFFIXES: Final[frozenset[str]] = frozenset({".py", ".pyi"})
 COMMENT_LINE_STARTS: Final[tuple[str, ...]] = ("#", "//", "/*", "*", "<!--", "--")
@@ -94,7 +93,7 @@ STATEMENT_START: Final[frozenset[int]] = frozenset({tokenize.NEWLINE, tokenize.I
 STATEMENT_END: Final[frozenset[int]] = frozenset({tokenize.NEWLINE, tokenize.ENDMARKER})
 REASON_ELSEWHERE: Final = "realized outside this repository's stacks, so code elsewhere may still use it"
 REASON_BUILDING: Final = "other Tasks still build it, open or in a Story not closed yet: "
-REASON_OTHER_CODE: Final = "its use signals occur in this repository's committed code outside the Story worktree: "
+REASON_OTHER_CODE: Final = "its use signals occur in this repository's committed code outside the Task worktree: "
 REASON_NAMED: Final = "named only by the Task's matrix_elements: the bead, not a matrix relationship, holds the guess"
 REASON_NO_FEATURE: Final = "no single feature the Task builds is wholly in this repository: "
 REASON_OTHER_PATH: Final = "already reached from another feature or capability, so the use cannot be placed: "
@@ -151,7 +150,7 @@ class FollowScope:
     entry_ids: tuple[EntryId, ...]
     """The ids the Task's ``matrix_elements`` state."""
     worktree: Path
-    """The Story worktree; its ``origin`` was fetched just before, so its remote branches are current."""
+    """The Task worktree; its ``origin`` was fetched just before, so its remote branches are current."""
     files: tuple[str, ...]
     """The files the Task's own commits changed, relative to the worktree."""
     tasks: tuple[TaskBead, ...]
@@ -191,14 +190,16 @@ def _repository(worktree: Path) -> str:
 
 
 def _other_refs(worktree: Path) -> tuple[str, ...]:
-    """List the branches whose committed code is outside the worktree: the integration branch and every Story branch.
+    """List the branches whose code is outside the worktree: the integration branch and other Tasks' branches.
 
     Returns:
-        Each such ref's full name.
+        Each such ref's full name; the remote copy of the worktree's own branch is left out.
 
     """
+    branch: str = program_output("git", ["rev-parse", "--abbrev-ref", "HEAD"], worktree).strip()
+    own: str = f"refs/remotes/{REMOTE}/{branch}"
     printed: str = program_output("git", ["for-each-ref", "--format=%(refname)", *OTHER_CODE_REFS], worktree)
-    return tuple(line.strip() for line in printed.splitlines() if line.strip())
+    return tuple(ref for line in printed.splitlines() if (ref := line.strip()) and ref != own)
 
 
 def _place(matrix: Matrix, known: Sequence[EntryId], worktree: Path) -> _Place:

@@ -8,8 +8,6 @@ from itertools import count
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, NoReturn
 
-from gitutils import is_doc
-
 # step_journal installs the canonical generated contract's import path.
 from step_journal_contract import BEAD_TYPE_TASK, PIPELINE_BUILD, BeadId, Journal, Step, StepPlan, ValueArtifact
 from typeguard import check_type
@@ -43,18 +41,17 @@ from orchestrator.flows import (
     build_held,
     build_hook_spec,
     build_hooks,
-    build_integrate,
-    build_integration,
     build_lint_fix,
     build_packages,
     build_policy,
     build_prerequisite_round,
     build_prerequisites,
+    build_pull_request,
     build_release,
     build_reported,
     build_repository_setup,
-    build_tree,
     build_waits,
+    gitrefs,
     release_proof,
     release_publish,
 )
@@ -197,14 +194,18 @@ SUITE_JUDGMENT: Final = (
 )
 
 
-def _again(run: StepRun) -> NewStep:
-    """Plan this step again, with its parameters, after the integration a safe point needs.
+def _upgraded_first(run: StepRun, *then: NewStep) -> Completion | None:
+    """Plan the package upgrade, then the given steps, when a lock file is behind a proved release the Task needs.
 
     Returns:
-        The step.
+        The proved releases with the upgrade and the steps after it, or None when no lock file is behind.
 
     """
-    return _new(run.step["script"], "Continue with the work this Task depends on", dict(run.params()))
+    planned: Completion = build_packages.planned(run)
+    if not planned.add:
+        return None
+    upgrade: tuple[NewStep, ...] = tuple(step for group in planned.add for step in group.steps)
+    return Completion(artifacts=planned.artifacts, add=(StepGroup((*upgrade, *then)),))
 
 
 def _suite(run: StepRun, name: str, *, fresh: bool = False) -> dict[str, JsonValue]:
@@ -512,7 +513,7 @@ def _judgment_instruction(suite: dict[str, JsonValue]) -> str:
 
 
 def _workspace_step(run: StepRun) -> Completion:
-    """Establish and independently verify the existing Story workspace.
+    """Cut or reuse the Task's own worktree and branch from develop, and verify them independently.
 
     Returns:
         The actual tree and branch artifacts.
@@ -522,9 +523,8 @@ def _workspace_step(run: StepRun) -> Completion:
     """
     bead: dict[str, JsonValue] = _object(run, "bead")
     repository: Path = Path(check_type(bead["repoPath"], str))
-    story: str = check_type(json_object(bead["story"])["id"], str)
-    build_held.hold_for_repository(run, repository, story)
-    workspace: Workspace = provision(run.tools, repository, story)
+    build_held.hold_for_repository(run, repository, str(run.bead))
+    workspace: Workspace = provision(run.tools, repository, str(run.bead))
     additions: list[NewStep] = []
     if bead.get("cdsDesignSource") in {"bundle", "cds"}:
         additions.append(_new("build:design-source", "Carry the Task's recorded UI design source"))
@@ -549,9 +549,10 @@ def _baseline(run: StepRun) -> Completion:
 
     """
     if latest(run, "baseline") is None:
-        integration: Completion | None = build_integrate.before(run, _again(run))
-        if integration is not None:
-            return integration
+        again: NewStep = _new(run.step["script"], "Measure the baseline with the proved packages", dict(run.params()))
+        upgraded: Completion | None = _upgraded_first(run, again)
+        if upgraded is not None:
+            return upgraded
     setup: Completion | None = _install(run)
     if setup is not None:
         return setup
@@ -635,16 +636,13 @@ def _kept_baseline(run: StepRun) -> dict[str, JsonValue] | None:
 
 
 def _measured_baseline(run: StepRun, command: str) -> dict[str, JsonValue]:
-    """Measure the suite before the Task's change, or reuse the Story's previous passing final suite on this tree.
+    """Measure the suite before the Task's change.
 
     Returns:
         The baseline suite result with its evidence key.
 
     """
     key: dict[str, JsonValue] = build_policy.evidence_key(run, command)
-    prior: dict[str, JsonValue] | None = build_policy.prior_story_suite(run, key)
-    if prior is not None:
-        return prior
     evidence: Path = run.context.work / "build" / str(run.step["id"]) / "baseline.json"
     measured: dict[str, JsonValue] = _ran(run, command, evidence, "build:baseline")
     return {**measured, "evidenceKey": key}
@@ -975,9 +973,6 @@ def _red_check(run: StepRun) -> Completion:
     )
     if suite["exitCode"] == 0:
         return Completion(artifacts=recorded)
-    integration: Completion | None = build_integrate.before(run, _again(run))
-    if integration is not None:
-        return Completion(artifacts=(value_artifact("testPrint", fingerprint),), add=integration.add)
     routed: Completion | None = _check_routed(run, suite, "build:red-check", "redRun") if checks is not None else None
     if routed is not None:
         return Completion(artifacts=(*recorded, *routed.artifacts), add=routed.add)
@@ -1705,9 +1700,6 @@ def _green_check(run: StepRun) -> Completion:
     )
     if suite["exitCode"] == 0:
         return Completion(artifacts=artifacts)
-    integration: Completion | None = build_integrate.before(run, _again(run))
-    if integration is not None:
-        return Completion(artifacts=(value_artifact("testPrint", fingerprint),), add=integration.add)
     routed: Completion | None = (
         _check_routed(run, suite, "build:green-check", "greenRun") if checks is not None else None
     )
@@ -1913,9 +1905,7 @@ def _prerequisites_suite(run: StepRun) -> Completion:
     previous: JsonValue = latest(run, "testPrint")
     if again == "build:green-reviewed" and isinstance(previous, dict) and previous.get("files") != fingerprint["files"]:
         return _rule_changed_tests(run, previous, fingerprint)
-    held: Completion | None = build_held.before_suite(run, again)
-    if held is not None:
-        return held
+    build_held.before_suite(run, again)
     suite: dict[str, JsonValue] = _suite(run, "prerequisites", fresh=True)
     build_held.hold_if_unchanged(run, again, suite, latest_suite(run))
     return Completion(
@@ -2071,11 +2061,7 @@ def _refactor_check(run: StepRun) -> Completion:
 
 
 def _restore(run: StepRun) -> Completion:
-    """Take the failed refactoring out of the worktree, then verify Green again.
-
-    Everything else was committed before the refactoring, so its changes are the uncommitted
-    product work. They are kept under a ref, its documentation edits stay, and a commit another
-    Task of the Story made since stays as it is.
+    """Put the Task worktree back at its Green snapshot, keeping the refactoring's documentation edits, then verify.
 
     Returns:
         The restoration evidence.
@@ -2083,10 +2069,20 @@ def _restore(run: StepRun) -> Completion:
     A restored suite that fails is judged and handed to the specialist that owns the failure
     (:func:`_judged`); the build goes on to the final suite after that correction.
 
+    Raises:
+        StepError: A path other than documentation still differs from the snapshot.
+
     """
-    reason: str = "its suite failed after this refactoring"
-    ref: str = build_tree.set_aside(run.tools, _workspace(run).tree, str(run.bead), reason, is_doc)
-    restored: dict[str, JsonValue] = {"restored": True, "ref": ref}
+    stage: str = run.step["script"]
+    snapshot: str = check_type(latest(run, "refactorSnapshot"), str)
+    restored: dict[str, JsonValue] = git_operation(
+        run.tools,
+        stage,
+        ["restore", "--tree", str(_workspace(run).tree), "--to", snapshot],
+    )
+    if restored.get("restored") is not True:
+        reason: str = f"the Green snapshot {snapshot} could not be restored: {restored.get('remaining')}"
+        raise StepError(stage, OTHER_CAUSE, (reason,))
     suite, checks = _verified(run, _suite(run, "restored"), "refactor-restore")
     if suite["exitCode"] != 0:
         judged: Completion = _judged(run, suite, "restoreFailure", (), "build:green-check")
@@ -2139,9 +2135,6 @@ def _final_suite(run: StepRun) -> Completion:
         again (:func:`_judged`).
 
     """
-    integration: Completion | None = build_integrate.before(run, _again(run))
-    if integration is not None:
-        return integration
     missing: Completion | None = build_prerequisites.reported(run, build_reported.FINAL_SUITE)
     if missing is not None:
         return missing
@@ -2172,7 +2165,6 @@ def _final_suite(run: StepRun) -> Completion:
             (_new("build:final-suite", "Run the suite a final time after the correction"),),
             "build:final-suite",
         )
-    build_policy.record_story_suite(run, suite)
     return Completion(artifacts=(*_suite_artifacts("finalRun", suite, "final-suite"), *_checked(checks)))
 
 
@@ -2197,7 +2189,6 @@ def _final_suite_unreviewed(run: StepRun) -> Completion | None:
     reason: str | None = build_gate.passed(run, suite, "final-review", checks)
     if reason is None:
         return None
-    build_policy.record_story_suite(run, suite)
     return Completion(
         artifacts=(
             *_suite_artifacts("finalRun", suite, "final-suite"),
@@ -2268,35 +2259,32 @@ def _final_review_checked(run: StepRun) -> Completion:
 
 
 def _message(run: StepRun, subject: str) -> str:
-    """Write a checkpoint's message, naming every owner when the worktree holds the inseparable work of several Tasks.
+    """Write a checkpoint's message.
 
     Returns:
-        The subject alone, or with one ``Atw-Task`` trailer per owner.
+        The subject with the Task's ``Atw-Task`` trailer.
 
     """
-    holders: tuple[str, ...] = build_tree.owners(run.tools, _workspace(run).tree)
-    if set(holders) <= {str(run.bead)}:
-        return subject
-    return "\n".join((subject, "", *(f"{build_tree.TASK_TRAILER}: {task}" for task in holders)))
+    return f"{subject}\n\n{gitrefs.TASK_TRAILER}: {run.bead}"
 
 
 def _commit(run: StepRun) -> Completion:
     """Use normal repository hooks when committing the completed Task, then correct the matrix from its code.
 
     Returns:
-        The actual resulting HEAD, the step that makes the matrix follow the committed code and, for
-        a release Task, the first step of its release; or the final suite and the commit again,
-        after the integration of a Task that still needs work it depends on, or when a session
-        reported missing work since the final suite.
+        The actual resulting HEAD, the step that makes the matrix follow the committed code and the
+        step that opens the Task's pull request; or the final suite and the commit again, after the
+        package upgrade a lock file behind a proved release needs, or when a session reported
+        missing work since the final suite.
 
     """
     again: tuple[NewStep, ...] = (
         _new(build_reported.FINAL_SUITE, "Test the Task as it will be committed"),
         _new("build:commit", "Commit the Task its final suite passed"),
     )
-    integration: Completion | None = build_integrate.before(run, *again)
-    if integration is not None:
-        return integration
+    upgraded: Completion | None = _upgraded_first(run, *again)
+    if upgraded is not None:
+        return upgraded
     if build_reported.reported_since_final_suite(run):
         return Completion(add=(StepGroup(again),))
     packages: Completion = build_packages.planned(run)
@@ -2308,9 +2296,6 @@ def _commit(run: StepRun) -> Completion:
         build_hooks.configuration_held(run, blocked)
     except HookFailureError as failure:
         return build_hooks.correction(run, failure)
-    tree: Path = _workspace(run).tree
-    build_integration.keep(run.tools, tree, str(run.bead), commit)
-    build_tree.record_owners(run.tools, tree, [])
     return Completion(
         artifacts=(
             value_artifact("commit", commit),
@@ -2321,7 +2306,7 @@ def _commit(run: StepRun) -> Completion:
         add=(
             StepGroup((
                 _new(build_follow.STAGE, "Record in the matrix what the Task's code uses"),
-                *([build_release.first_step()] if build_release.package_of(run.context) else []),
+                build_pull_request.first_step(),
             )),
         ),
     )
@@ -2373,7 +2358,7 @@ def _registry() -> Registry:
         **build_lint_fix.HANDLERS,
         **build_hook_spec.HANDLERS,
         build_follow.STAGE: build_follow.follow,
-        **build_integrate.HANDLERS,
+        **build_pull_request.HANDLERS,
         **build_packages.HANDLERS,
         **build_release.HANDLERS,
         **release_publish.HANDLERS,
@@ -2391,8 +2376,8 @@ def run(context: RunContext) -> dict[str, JsonValue]:
     The journal records only the steps that ran and the steps a result added. A step not done
     whose kind the build no longer has is taken out first (``pipeline_steps.retired_steps``).
     The next step is the journal's first step not done; when none is left, the build's next
-    up-front step is added (``pipeline_steps.plan_next``), and after the last one a release
-    Task's release.
+    up-front step is added (``pipeline_steps.plan_next``), and after the last one the Task's pull
+    request, and once it has merged a release Task's release.
 
     Args:
         context: The driver's validated dispatch context.
@@ -2416,19 +2401,15 @@ def run(context: RunContext) -> dict[str, JsonValue]:
         step_journal.update_journal(path, _drop_retired)
     runner: JournalRunner = JournalRunner(path, agents, tools, _registry())
     require_handled(step_journal.read_journal(path), runner.registry)
-    lock: build_tree.WorktreeLock = build_tree.WorktreeLock()
     while True:
         journal = step_journal.read_journal(path)
-        next_step: Step | None = step_journal.next_step(journal)
         held: dict[str, JsonValue] | None = _waiting(context, path, journal, tools)
         if held is not None:
             return held
-        if next_step is not None and not lock.held:
-            _use_worktree(tools, path, next_step, lock)
         ran: dict[str, JsonValue] | bool = _run_next(runner, context, path)
         if isinstance(ran, dict):
             return ran
-        if not ran and not _planned_next(path) and not _release_planned(context, path):
+        if not ran and not _planned_next(path) and not _landing_planned(context, path):
             break
     return _built(context, path)
 
@@ -2458,23 +2439,31 @@ def _waiting(
     journal: Journal,
     tools: Tools,
 ) -> dict[str, JsonValue] | None:
-    """Give the build slot back while the journal's next step waits.
+    """Give the build slot back while the journal's next step waits for a pull request.
 
     Returns:
-        The handback of a wait for a release pull request; None when the next step can run.
+        The handback of a wait for the Task's or its release's pull request; None when the next step can run.
 
     """
-    return build_release.waiting(context, path, journal, tools)
+    task: dict[str, JsonValue] | None = build_pull_request.waiting(context, path, journal, tools)
+    return task if task is not None else build_release.waiting(context, path, journal, tools)
 
 
 def _built(context: RunContext, path: Path) -> dict[str, JsonValue]:
-    """Assemble the handback of a Task whose every step is done.
+    """Assemble the handback of a Task whose every step is done and whose pull request has merged.
 
     Returns:
-        The success; a release Task's carries the proof of its release.
+        The success with the Task's ``mergeCommit`` or ``mergeOutcome``; a release Task's carries the
+        proof of its release.
+
+    Raises:
+        StepError: The journal records no landing of the Task in the integration branch.
 
     """
     journal = step_journal.read_journal(path)
+    if not build_pull_request.landed(journal):
+        reason: str = f"{context.bead} has no merged pull request recorded by {build_pull_request.MERGE_WAIT_STAGE}"
+        raise StepError(build_pull_request.MERGE_WAIT_STAGE, OTHER_CAUSE, (reason,))
     release: PackageRelease | None = release_proof.recorded(path.parent, context.bead)
     artifacts: dict[str, JsonValue] = {
         artifact["name"]: artifact["value"] if artifact["kind"] == "value" else artifact["path"]
@@ -2485,7 +2474,7 @@ def _built(context: RunContext, path: Path) -> dict[str, JsonValue]:
     carried: list[JsonValue] = build_carried.collected(
         [step for step in step_journal.steps_in_order(journal) if step["status"] == "done"],
     )
-    headline: str = f"{context.bead} built with its whole suite passing"
+    headline: str = f"{context.bead} built with its whole suite passing and merged into develop"
     if release is not None:
         headline += f"; {release['distribution']} {release['version']} is published and holds its code"
     if carried:
@@ -2501,83 +2490,35 @@ def _built(context: RunContext, path: Path) -> dict[str, JsonValue]:
         "worktree": artifacts.get("worktree"),
         "branch": artifacts.get("branch"),
         "commit": artifacts.get("commit"),
+        build_pull_request.MERGE_COMMIT: artifacts.get(build_pull_request.MERGE_COMMIT),
+        build_pull_request.OUTCOME: artifacts.get(build_pull_request.OUTCOME),
         "suite": artifacts.get("finalRun"),
         **({} if release is None else {"packageRelease": json_object(release)}),
     }
 
 
-def _release_planned(context: RunContext, path: Path) -> bool:
-    """Plan the release of a release Task whose steps are all done without one.
+def _landing_planned(context: RunContext, path: Path) -> bool:
+    """Plan what lands a Task whose steps are all done: its pull request, then a release Task's release.
 
-    Its build was committed before it was named the release Task, or before releases were part of the build.
+    Its build may have been committed before it was named the release Task.
 
     Returns:
-        True when the release was planned; False when the Task releases nothing or its release is proved.
+        True when a step was planned; False when the Task has merged and releases nothing or its release is proved.
 
     """
-    if not build_release.package_of(context) or release_proof.recorded(path.parent, context.bead) is not None:
+    key: str | None = None
+    if not build_pull_request.landed(step_journal.read_journal(path)):
+        key = build_pull_request.STAGE
+    elif build_release.package_of(context) and release_proof.recorded(path.parent, context.bead) is None:
+        key = build_release.BRANCH_STAGE
+    if key is None:
         return False
-    plan: StepPlan = pipeline_steps.step_plan(PIPELINE_BUILD, build_release.BRANCH_STAGE)
+    plan: StepPlan = pipeline_steps.step_plan(PIPELINE_BUILD, key)
     step_journal.update_journal(
         path,
         lambda held: step_journal.add_steps(held, [plan], step_journal.timestamp()),
     )
     return True
-
-
-def _use_worktree(tools: Tools, path: Path, next_step: Step, lock: build_tree.WorktreeLock) -> None:
-    """Take the Story worktree for this dispatch, and plan ``build:integrate`` first when its work must be settled.
-
-    Nothing happens before the journal records a worktree, and nothing once the Task is released: a
-    release uses a worktree of its own. ``StepError`` propagates when another process uses the
-    worktree; its cause is transient, so it is never the Task's failure.
-
-    Args:
-        tools: The command boundary.
-        path: The Task's journal.
-        next_step: The journal's next step.
-        lock: This dispatch's hold on its worktree, taken here.
-
-    """
-    journal: Journal = step_journal.read_journal(path)
-    recorded: list[str] = [
-        artifact["path"]
-        for step in step_journal.steps_in_order(journal)
-        if step["status"] == "done"
-        for artifact in step["artifacts"]
-        if artifact["kind"] == "directory" and artifact["name"] == "worktree"
-    ]
-    if not recorded or _releasing(journal, next_step):
-        return
-    tree: Path = Path(recorded[-1])
-    lock.take(tools, tree)
-    planned: bool = next_step.get("script") in build_integrate.HANDLERS
-    if not build_integrate.needed(tools, tree, str(journal["bead"])) or planned:
-        return
-    plan = pipeline_steps.step_plan(
-        PIPELINE_BUILD,
-        build_integrate.STAGE,
-        None,
-        purpose="Settle the worktree's uncommitted work before this Task's next step uses it",
-    )
-
-    step_journal.update_journal(
-        path,
-        lambda held: step_journal.add_steps_before(held, [plan], step_journal.timestamp(), next_step["id"]),
-    )
-
-
-def _releasing(journal: Journal, next_step: Step) -> bool:
-    """Tell whether a journal's next step belongs to the release that follows its commit.
-
-    Returns:
-        True from the first release step on.
-
-    """
-    return next_step.get("script") == build_release.BRANCH_STAGE or any(
-        step.get("script") == build_release.BRANCH_STAGE and step["status"] == "done"
-        for step in step_journal.steps_in_order(journal)
-    )
 
 
 def _run_next(runner: JournalRunner, context: RunContext, path: Path) -> dict[str, JsonValue] | bool:

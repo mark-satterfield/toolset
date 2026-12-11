@@ -7,9 +7,7 @@ tracker records (``beads``) of the Task, its blockers and the Tasks its inputs n
 read, and that hold's other two values are null.
 
 ``inputs`` is ``held_inputs.held_state``, which the plugin also puts in the handback. ``work`` is
-what the Task itself has in the Story's worktree (:func:`work`). Another Task of the Story can use
-that worktree while this one is held, and nothing it does there is this Task's work. Nothing here
-takes the worktree's lock, so a dispatch never finds the worktree in use because of a read.
+what the Task has in its own worktree (:func:`work`).
 """
 
 from __future__ import annotations
@@ -32,21 +30,16 @@ import beadgraph
 from typeguard import CollectionCheckStrategy, TypeCheckError, check_type
 
 from orchestrator.core import held_inputs
-from orchestrator.core.handback_contract import CONTENTION_CAUSE, HoldInputs
+from orchestrator.core.handback_contract import HoldInputs
 from orchestrator.core.io import JsonValue
 from orchestrator.core.models import StepError
 from orchestrator.core.tools import Tools
-from orchestrator.flows import build_integration, build_tree
 from orchestrator.flows.build_workspace import classify_tooling_paths
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
-
     from orchestrator.flows.build_workspace import ToolingPaths
 
 STAGE: Final = "build:hold"
-READS: Final = 3
-"""How often a tree is read while another Task's dispatch parks this Task's work."""
 WORKERS: Final = 8
 NO_WORKTREE: Final = "no worktree"
 
@@ -74,92 +67,40 @@ class State(TypedDict):
     error: str
 
 
-def _changes(tools: Tools, tree: Path, before: str, after: str) -> str:
-    return tools.git(tree, ["diff-tree", "-r", "-z", before, after], stage=STAGE).stdout
-
-
-def _owned(tools: Tools, tree: Path) -> list[str]:
-    """Read the uncommitted work in a worktree in the form :func:`build_tree.park` would save it.
+def _uncommitted(tools: Tools, tree: Path) -> list[str]:
+    """Read the Task's uncommitted product work in its own worktree.
 
     Returns:
-        The product changes, and each path whose owner the checkpoint refuses to assign.
+        Each uncommitted product path with the SHA-256 of its content (empty when it is deleted),
+        then each path whose owner the checkpoint refuses to assign.
 
     """
     changed: ToolingPaths = classify_tooling_paths(tools, tree)
-    if not changed.product:
-        return ["", *changed.refused]
-    saved: str = build_tree.saved_tree(tools, tree, changed.product)
-    return [_changes(tools, tree, "HEAD", saved), *changed.refused]
+    contents: list[str] = [
+        f"{path} {hashlib.sha256((tree / path).read_bytes()).hexdigest() if (tree / path).is_file() else ''}"
+        for path in changed.product
+    ]
+    return [*contents, *changed.refused]
 
 
-def _uncommitted(tools: Tools, tree: Path, task: str) -> list[str]:
-    """Read a Task's uncommitted work, the same whether it is parked or in the tree.
-
-    Parked work is saved under its ref before it leaves the tree, and only then does another Task
-    own the tree. So a read of the tree counts only when neither has happened by its end.
-
-    Returns:
-        Its changes.
-
-    Raises:
-        StepError: Every read was overtaken by another dispatch.
-
-    """
-    for _ in range(READS):
-        ref: str | None = build_tree.parked_ref(tools, tree, task)
-        if ref is not None:
-            return [_changes(tools, tree, f"{ref}^", ref)]
-        if task not in build_tree.owners(tools, tree):
-            return [""]
-        found: list[str] = _owned(tools, tree)
-        if build_tree.parked_ref(tools, tree, task) is None and task in build_tree.owners(tools, tree):
-            return found
-    raise StepError(STAGE, CONTENTION_CAUSE, (f"another dispatch is settling the uncommitted work in {tree}",))
-
-
-def _commits(tools: Tools, tree: Path, tasks: Sequence[str]) -> list[str]:
-    """List the commits of the worktree's branch that are the work of one of the given Tasks.
-
-    Returns:
-        Their ids, newest first.
-
-    """
-    named: list[str] = [f"--grep={task}" for task in tasks]
-    listed: str = tools.git(
-        tree,
-        ["log", "HEAD", "--fixed-strings", *named, f"--format={build_integration.RECORD}"],
-        stage=STAGE,
-    ).stdout
-    rows: list[list[str]] = [row.strip("\n").split("\x1f") for row in listed.split("\x1e") if row.strip()]
-    return [row[0] for row in rows if set(build_integration.attributed(row[3])) & set(tasks)]
-
-
-def work(tools: Tools, held: Held, graph: beadgraph.Graph) -> str:
-    """Fingerprint a held Task's own work in its Story's worktree.
+def work(tools: Tools, held: Held) -> str:
+    """Fingerprint a held Task's own work in its own worktree.
 
     Args:
         tools: The command boundary.
         held: The hold.
-        graph: The tracker, with the Task, its blockers and the Tasks its inputs name.
 
     Returns:
-        The SHA-256 of its uncommitted work, parked or not, the branch's commits of the Task and of
-        its closed producers, and the refs the hold names. Another Task's commits and uncommitted
-        work, an open producer's included, are not in it.
+        The SHA-256 of its uncommitted product work, its branch's head and the refs the hold names.
 
     """
     tree: Path = Path(held["tree"])
     if not tree.is_dir():
         return NO_WORKTREE
-    task: str = held["inputs"]["task"]
-    blockers: tuple[str, ...] = graph.beads[task].blockers if task in graph.beads else ()
-    producers: list[str] = [
-        name for name in (*blockers, *held["inputs"]["tasks"]) if name in graph.beads and graph.beads[name].closed
-    ]
     refs: list[str] = ["for-each-ref", "--format=%(refname) %(objectname)", *held["refs"]]
     found: list[object] = [
-        _uncommitted(tools, tree, task),
-        _commits(tools, tree, sorted({task, *producers})),
+        _uncommitted(tools, tree),
+        tools.git(tree, ["rev-parse", "HEAD"], stage=STAGE).stdout.strip(),
         tools.git(tree, refs, stage=STAGE).stdout if held["refs"] else "",
     ]
     return hashlib.sha256(json.dumps(found).encode()).hexdigest()
@@ -182,7 +123,7 @@ def state(tools: Tools, held: Held) -> State:
         graph: beadgraph.Graph = beadgraph.Graph(beads=beads, source="the driver", records=held["beads"])
         return {
             "inputs": held_inputs.held_state(graph, inputs["task"], inputs["tasks"], inputs["files"]),
-            "work": work(tools, held, graph),
+            "work": work(tools, held),
             "error": "",
         }
     except (StepError, beadgraph.GraphError, OSError, KeyError, ValueError, TypeError, TypeCheckError) as error:

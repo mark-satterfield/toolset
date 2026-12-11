@@ -436,23 +436,6 @@
       ]
     },
     {
-      "output": "build conflict resolution",
-      "agents": [
-        "code-refactoring-specialist"
-      ],
-      "schema": "skills/pipeline-contracts/schemas/build-integration.schema.json",
-      "named": "schema",
-      "pointer": "brief",
-      "code": "orchestrator/flows/build_sessions.py",
-      "anchors": [
-        "params[\"schema\"]",
-        "validate=schema"
-      ],
-      "launches": [
-        "_launch"
-      ]
-    },
-    {
       "output": "build selection",
       "agents": [
         "implementation-lead",

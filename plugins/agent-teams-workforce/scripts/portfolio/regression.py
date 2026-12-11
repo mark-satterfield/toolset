@@ -71,9 +71,9 @@ PHASES: Final[frozenset[str]] = frozenset({BUILD_PHASE, DEPLOYED_PHASE})
 DEPLOYED_RUNS: Final = "deployedRuns"
 """The ledger's obligations for after the deploy: each deployed run and the tests of it that bind the Story."""
 WORKTREES_FOLDER: Final = ".worktrees"
-"""The folder of a repository's main clone that holds its Story worktrees, one folder each."""
+"""The folder of a repository's main clone that holds its worktrees, one folder each."""
 WORKTREE_DEPTH: Final[int] = 2
-"""The path parts ``.worktrees/<name>`` that lead from the main clone to the top of one of its Story worktrees."""
+"""The path parts ``.worktrees/<name>`` that lead from the main clone to the top of one of its worktrees."""
 SOURCE_FILES: Final = "sourceFiles"
 """The member of a plan and of the ledger that lists every source file read to establish the scope."""
 
@@ -268,7 +268,7 @@ def _inside(source: Path, root: Path) -> Path | None:
 
 
 def _in_worktree(inside_main: Path) -> bool:
-    """Tell whether a path relative to the main clone lies inside one of its Story worktrees.
+    """Tell whether a path relative to the main clone lies inside one of its worktrees.
 
     Returns:
         True for ``.worktrees/<name>/<file>``.
@@ -284,7 +284,7 @@ class Repository:
     tree: Path
     """The top level of the working tree the run works in."""
     main: Path
-    """The top level of the repository's main clone, whose ``.worktrees/<name>/`` folders hold its Story worktrees."""
+    """The top level of the repository's main clone, whose ``.worktrees/<name>/`` folders hold its worktrees."""
 
     def key(self, value: str) -> str:
         """Name a requirement source the same way from every tree of the repository.

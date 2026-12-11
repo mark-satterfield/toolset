@@ -29,7 +29,6 @@ from orchestrator.core.journal_steps import Completion, StepRun, value_artifact
 from orchestrator.core.tool_locks import control_repo
 from orchestrator.flows import (
     build_held,
-    build_integrate,
     build_packages,
     build_prerequisite_round,
     build_reported,
@@ -49,7 +48,6 @@ if TYPE_CHECKING:
 
     from finding_contract import FindingKind
 
-    from orchestrator.core.journal_steps import NewStep
 
 OWNED_ROUTES: Final = frozenset({"prerequisites", "repository"})
 """The routes that can leave a failure this Task can change, once nothing it waits for is left."""
@@ -147,21 +145,11 @@ def diagnose(run: StepRun, again: str, observation: dict[str, JsonValue] | None 
         observation: Actual setup failure evidence when no suite review exists yet.
 
     Returns:
-        A genuine mapper session with fresh tracker and repository facts; or, when the Task lacks
-        finished work it depends on, its integration and a fresh verification, which for a
-        refactoring's report is the step that takes the report, since no later step makes it
-        again; or, for a failure
-        on inputs already diagnosed, the failure handed to the implementers once when the
-        diagnosis left them something to change, else the held suite.
+        A genuine mapper session with fresh tracker and repository facts; or, for a failure on
+        inputs already diagnosed, the failure handed to the implementers once when the diagnosis
+        left them something to change, else the held suite.
 
     """
-    integration: Completion | None = build_integrate.before(run)
-    if integration is not None:
-        steps: tuple[NewStep, ...] = tuple(step for group in integration.add for step in group.steps)
-        if again == build_reported.REFACTOR:
-            taken: tuple[NewStep, ...] = (*steps, build_reported.take_again(again))
-            return Completion(add=(build_prerequisite_round.round_group(run, taken, again),))
-        return build_prerequisite_round.continuation(run, again, *steps)
     review: dict[str, JsonValue] = observation if observation is not None else _failure_observation(run, again)
     fingerprint: str
     tree: dict[str, JsonValue]

@@ -3,10 +3,9 @@
 A Task whose ``releases_package`` names a package publishes it after its code is committed, and the
 Task closes only on proof (``release_proof``). Its steps:
 
-- ``build:release-branch`` and ``build:release-integrate``: a worktree of its own on
-  ``release/<task>``, cut from the integration branch, with the release Task's work and its finished
-  producers' work and nothing unfinished. The Story's worktree and branch are never used, so
-  nothing a sibling Task does is touched.
+- ``build:release-branch``: a worktree of its own on ``release/<task>``, cut from the integration
+  branch, which already holds the release Task's code and its producers' code: each merged through
+  its own pull request before the release starts. The release branch carries only the version commit.
 - ``build:release-version`` and ``build:release-version-checked``: one session applies the
   project's version rules; the script checks its result against the live registry and commits it.
 - ``build:release-checks``: the package's test suite and the deterministic checks on that tree,
@@ -25,7 +24,7 @@ import json
 import re
 import tomllib
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, NoReturn
+from typing import TYPE_CHECKING, Final, NamedTuple, NoReturn
 
 import declaredtasks
 from typeguard import check_type
@@ -45,11 +44,9 @@ from orchestrator.flows import (
     build_carried,
     build_checks,
     build_hooks,
-    build_integrate,
-    build_integration,
     build_prerequisites,
     build_reported,
-    build_tree,
+    gitrefs,
     release_proof,
 )
 from orchestrator.flows.build_sessions import OutputContract, latest, reasoned
@@ -80,7 +77,6 @@ if TYPE_CHECKING:
     from orchestrator.core.tools import CommandResult, Tools
 
 BRANCH_STAGE: Final = "build:release-branch"
-INTEGRATE_STAGE: Final = "build:release-integrate"
 VERSION_STAGE: Final = "build:release-version"
 VERSION_CHECKED_STAGE: Final = "build:release-version-checked"
 CHECKS_STAGE: Final = build_reported.RELEASE_CHECKS
@@ -105,6 +101,8 @@ CLOSED: Final = "releasePullRequestClosed"
 MERGE: Final = "releaseMerge"
 
 TREE_PREFIX: Final = "release"
+RELEASE_PREFIX: Final = "release/"
+"""Names a release branch: ``release/<task>``, or ``release/<task>-<round>`` for a further round."""
 VERSIONER: Final = "python-library-implementer"
 LOCK: Final = "uv.lock"
 INSTALL_TASK: Final = "install"
@@ -216,7 +214,7 @@ def _provision(run: StepRun, number: int) -> Workspace:
     repository: Path = repository_of(run)
     stage: str = run.step["script"]
     name: str = str(run.bead) if number == 1 else f"{run.bead}-{number}"
-    branch: str = f"{build_integration.RELEASE_PREFIX}{name}"
+    branch: str = f"{RELEASE_PREFIX}{name}"
     run.tools.git(repository, ["fetch", "origin"], stage=stage)
     planned: dict[str, JsonValue] = git_operation(
         run.tools,
@@ -243,52 +241,19 @@ def branch(run: StepRun) -> Completion:
         run: The ``build:release-branch`` step; its ``round`` names the branch.
 
     Returns:
-        The release worktree and the step that fills its branch.
+        The release worktree, its head before the version is set, and the version step.
 
     """
     number: int = check_type(run.params().get("round", 1), int)
     workspace: Workspace = _provision(run, number)
+    basis: str = run.tools.git(workspace.tree, ["rev-parse", "HEAD"], stage=BRANCH_STAGE).stdout.strip()
     return Completion(
         artifacts=(
             value_artifact("worktree", str(workspace.tree)),
             value_artifact("branch", workspace.branch),
             value_artifact("defaultBranch", workspace.default_branch),
             value_artifact(ROUND, number),
-        ),
-        add=(StepGroup((new_step(INTEGRATE_STAGE, "Put the finished work this release holds on its branch"),)),),
-    )
-
-
-def integrate(run: StepRun) -> Completion:
-    """Put the release Task's finished work on its release branch, and nothing unfinished.
-
-    Args:
-        run: The ``build:release-integrate`` step.
-
-    Returns:
-        What each Task's work brought in and the version step, or a conflict and the work that
-        resolves it. The Task waits while its work shares a commit with an open Task's.
-
-    """
-    workspace: Workspace = workspace_of(run)
-    tree: Path = workspace.tree
-    pending: list[str] = build_tree.unmerged(run.tools, tree)
-    if pending:
-        return build_integrate.conflict(run, "an operation already in progress", pending)
-    try:
-        corrected: Completion | None = build_integrate.conclude(run, workspace)
-        if corrected is not None:
-            return corrected
-        rows: list[JsonValue] = build_integrate.bring_in(run, workspace, released=True)
-    except build_integration.IntegrationConflictError as stopped:
-        return build_integrate.conflict(run, str(stopped), list(stopped.paths))
-    except HookFailureError as failure:
-        return build_hooks.correction(run, failure)
-    basis: str = run.tools.git(tree, ["rev-parse", "HEAD"], stage=INTEGRATE_STAGE).stdout.strip()
-    return Completion(
-        artifacts=(
             value_artifact(BASIS, basis),
-            value_artifact(build_integrate.INTEGRATED, rows),
         ),
         add=(StepGroup((new_step(VERSION_STAGE, "Choose the version this release publishes"),)),),
     )
@@ -377,7 +342,7 @@ def _edit_problem(run: StepRun, distribution: str, chosen: str) -> str | None:
         stage=VERSION_CHECKED_STAGE,
     ).stdout
     changed: set[str] = {path for path in committed.split("\0") if path} | set(
-        build_tree.product_paths(run.tools, tree),
+        gitrefs.product_paths(run.tools, tree),
     )
     other: list[str] = sorted(changed - {release_proof.PYPROJECT, LOCK})
     if other:
@@ -426,7 +391,7 @@ def _number_problem(run: StepRun, chosen: str, pending: str, held: dict[str, str
 
 
 def _message(run: StepRun, subject: str) -> str:
-    return f"{subject}\n\n{build_tree.TASK_TRAILER}: {run.bead}"
+    return f"{subject}\n\n{gitrefs.TASK_TRAILER}: {run.bead}"
 
 
 def version_checked(run: StepRun) -> Completion:
@@ -623,7 +588,7 @@ def _pulls(run: StepRun, head: str) -> list[dict[str, JsonValue]]:
 
     """
     base: str = check_type(latest(run, "defaultBranch"), str)
-    return _github(
+    return github(
         run.tools,
         repository_of(run),
         run.step["script"],
@@ -631,7 +596,7 @@ def _pulls(run: StepRun, head: str) -> list[dict[str, JsonValue]]:
     )
 
 
-def _github(tools: Tools, cwd: Path, stage: str, arguments: list[str]) -> list[dict[str, JsonValue]]:
+def github(tools: Tools, cwd: Path, stage: str, arguments: list[str]) -> list[dict[str, JsonValue]]:
     """Read pull requests from GitHub.
 
     Returns:
@@ -791,9 +756,15 @@ def _opened(run: StepRun, workspace: Workspace, head: str) -> str:
     return standing
 
 
-def _viewed(tools: Tools, cwd: Path, url: str) -> dict[str, JsonValue]:
+def viewed(tools: Tools, cwd: Path, url: str, stage: str = MERGE_WAIT_STAGE) -> dict[str, JsonValue]:
+    """Read one pull request's state, base, merge commit and number from GitHub.
+
+    Returns:
+        The fields GitHub reports.
+
+    """
     fields: str = "state,baseRefName,mergeCommit,number"
-    return _github(tools, cwd, MERGE_WAIT_STAGE, ["view", url, "--json", fields])[0]
+    return github(tools, cwd, stage, ["view", url, "--json", fields])[0]
 
 
 def merge_wait(run: StepRun) -> Completion:
@@ -813,7 +784,7 @@ def merge_wait(run: StepRun) -> Completion:
     """
     url: str = check_type(json_object(latest(run, PULL_REQUEST))["url"], str)
     repository: Path = repository_of(run)
-    pull: dict[str, JsonValue] = _viewed(run.tools, repository, url)
+    pull: dict[str, JsonValue] = viewed(run.tools, repository, url)
     base: str = check_type(latest(run, "defaultBranch"), str)
     if pull["state"] != MERGED:
         again: NewStep = new_step(PULL_REQUEST_STEP, "Open the closed release pull request again")
@@ -829,7 +800,7 @@ def merge_wait(run: StepRun) -> Completion:
         ["fetch", "--quiet", "origin", f"refs/pull/{pull['number']}/head"],
         stage=MERGE_WAIT_STAGE,
     )
-    whole: bool = build_tree.is_ancestor(
+    whole: bool = gitrefs.is_ancestor(
         run.tools,
         repository,
         check_type(latest(run, HEAD), str),
@@ -854,25 +825,61 @@ def waiting(context: RunContext, path: Path, journal: Journal, tools: Tools) -> 
         The ``waiting-for-pull-request`` handback, with no failure, or None when the build goes on.
 
     """
+    return open_wait(context, path, journal, tools, OpenWait(MERGE_WAIT_STAGE, PULL_REQUEST, "release pull request"))
+
+
+class OpenWait(NamedTuple):
+    """Which merge wait of the build an open pull request holds, and what the headline calls it."""
+
+    stage: str
+    """The merge-wait step that waits for it."""
+    artifact: str
+    """The value artifact that records ``{ url }`` of the pull request."""
+    what: str
+    """How the headline names the pull request."""
+
+
+def open_wait(
+    context: RunContext,
+    path: Path,
+    journal: Journal,
+    tools: Tools,
+    wait: OpenWait,
+) -> dict[str, JsonValue] | None:
+    """Give the build slot back while the journal's next step waits for a pull request GitHub reports open.
+
+    Args:
+        context: The dispatch context.
+        path: The Task's journal file.
+        journal: The journal.
+        tools: The command boundary.
+        wait: The merge-wait step and the artifact that records the pull request.
+
+    Returns:
+        The ``waiting-for-pull-request`` handback, with no failure, or None when the build goes on.
+
+    """
     following = step_journal.next_step(journal)
-    if following is None or following.get("script") != MERGE_WAIT_STAGE:
+    if following is None or following.get("script") != wait.stage:
         return None
     held: list[JsonValue] = [
         artifact["value"]
         for done in step_journal.steps_in_order(journal)
         if done["status"] == "done"
         for artifact in done["artifacts"]
-        if artifact["kind"] == "value" and artifact["name"] == PULL_REQUEST
+        if artifact["kind"] == "value" and artifact["name"] == wait.artifact
     ]
-    url: str = check_type(json_object(held[-1])["url"], str)
+    url: JsonValue = json_object(held[-1]).get("url") if held else None
+    if not isinstance(url, str):
+        return None
     repository: Path = Path(check_type(json_object(context.args["bead"])["repoPath"], str))
-    if _viewed(tools, repository, url)["state"] != OPEN:
+    if viewed(tools, repository, url, wait.stage)["state"] != OPEN:
         return None
     return {
         "ok": False,
         "stage": PULL_REQUEST_STAGE,
         "beadId": context.bead,
-        "headline": f"{context.bead} waits for its release pull request {url} to merge",
+        "headline": f"{context.bead} waits for its {wait.what} {url} to merge",
         "detailPath": str(path),
         "sessions": json_object({"sessions": context.sessions})["sessions"],
         "lifecycleDone": False,
@@ -882,7 +889,6 @@ def waiting(context: RunContext, path: Path, journal: Journal, tools: Tools) -> 
 
 HANDLERS: Final = {
     BRANCH_STAGE: branch,
-    INTEGRATE_STAGE: integrate,
     VERSION_STAGE: version,
     VERSION_CHECKED_STAGE: version_checked,
     CHECKS_STAGE: checks,

@@ -24,7 +24,7 @@ from orchestrator.core.handback_contract import NETWORK_CAUSE, OTHER_CAUSE, Pack
 from orchestrator.core.io import JsonValue, json_object, write_json
 from orchestrator.core.journal_steps import Completion, StepGroup, StepRun, value_artifact
 from orchestrator.core.models import StepError
-from orchestrator.flows import build_hooks, build_integration, build_release, release_proof
+from orchestrator.flows import build_hooks, build_release, release_proof
 from orchestrator.flows.build_sessions import latest
 from orchestrator.flows.build_workspace import git_operation
 
@@ -301,7 +301,7 @@ def _cleaned(run: StepRun, commit: str, number: int) -> tuple[ValueArtifact, ...
     name: str = str(run.bead) if number == 1 else f"{run.bead}-{number}"
     release: Path = repository / WORKTREES / f"{build_release.TREE_PREFIX}-{name}-{repository.name}"
     if release.is_dir():
-        left.extend(_release_removed(run, repository, release, f"{build_integration.RELEASE_PREFIX}{name}"))
+        left.extend(_release_removed(run, repository, release, f"{build_release.RELEASE_PREFIX}{name}"))
     return (value_artifact(CLEANUP, left),) if left else ()
 
 

@@ -1,8 +1,8 @@
 """The build corrects the matrix from the code: ``build:matrix-follow``.
 
 The matrix is a best guess. Once a Task's code is committed (``build:commit`` adds this step), the
-step fetches the repository's ``origin``, so its integration branch and Story branches are current,
-and hands the Task's ids, its Story worktree and the files its own commits changed to
+step fetches the repository's ``origin``, so its integration branch and the open Task branches are
+current, and hands the Task's ids, its Task worktree and the files its own commits changed to
 :func:`matrixfollow.follow_code` under the matrix's lock, so the ``supportedBy`` relationships of
 the features the Task builds match what the code uses. It records what it changed and what it left
 as the ``matrixFollow`` value. Divergence is never a failure here; only a matrix write or read that

@@ -8,7 +8,7 @@ owner's architecture constraints (arc42 section 2) hold no general rule that cod
 components, and the duplicate signals are the matrix's own guess.
 
 ``build:reuse-audit`` runs ``check-reuse`` (:func:`matrixreuse.check_reuse`) in process against the
-matrix ids the Task states (its ``matrix_elements``) and the Story worktree, and records the review
+matrix ids the Task states (its ``matrix_elements``) and the Task worktree, and records the review
 itself, always; it starts no agent. A line that does itself what a shared capability provides, a
 relied-on capability nothing references, stated ids the matrix does not hold, and each new
 definition whose name reads like a provided behaviour (a candidate match) are notes in the review.

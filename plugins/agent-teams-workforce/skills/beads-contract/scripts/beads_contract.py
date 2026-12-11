@@ -1677,7 +1677,7 @@ def cmd_contract(args: CommandOptions, reader: Reader) -> JsonObject:
     )
     if story is None:
         missing.append(
-            "story (a Task is built on its Story's branch and deploys with its Story)",
+            "story (a Task is built on its own branch and its Story deploys develop)",
         )
     return {
         "id": args.id,
@@ -1910,7 +1910,7 @@ def cmd_cds_audit(args: CommandOptions, reader: Reader) -> JsonObject:
 class _CommandParsers(Protocol):
     """The parser-construction behavior used by the CLI builder."""
 
-    # ruff: ignore[builtin-argument-shadowing] - The protocol preserves argparse's actual help keyword.
+    # ruff: ignore[builtin-parameter-shadowing] - The protocol preserves argparse's actual help keyword.
     def add_parser(self, name: str, *, help: str) -> argparse.ArgumentParser:
         """Create one named command parser."""
         ...

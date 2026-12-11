@@ -560,8 +560,7 @@ def _upfront(journal: Journal) -> list[Step]:
 
     Such a step carries a kind of the pipeline's up-front plan and no step records planning it.
     A step a result added (``step_journal.planned_by``) is never one, even when it carries an
-    up-front kind; a ``build:integrate`` the run put first to settle the worktree before the
-    plan's own ran does that step's work, and is one.
+    up-front kind.
 
     Returns:
         Those steps, in order.

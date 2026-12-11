@@ -24,7 +24,6 @@ from orchestrator.core.step_findings import record_for_run
 from orchestrator.core.tool_locks import control_repo
 from orchestrator.flows import (
     build_hooks,
-    build_integrate,
     build_prerequisite_round,
     build_reported,
     build_waits,
@@ -97,32 +96,24 @@ def _held_suite(run: StepRun, again: str, params: dict[str, JsonValue]) -> Compl
     return Completion(add=(build_prerequisite_round.round_group(run, (held,), again),))
 
 
-def before_suite(run: StepRun, again: str) -> Completion | None:
-    """Prepare a held suite run: bring in work that arrived, or hold a failure this dispatch already measured.
+def before_suite(run: StepRun, again: str) -> None:
+    """Hold a held suite run whose failure this dispatch already measured, while its inputs are unchanged.
+
+    ``TaskHeldError`` propagates from :func:`hold_if_same_inputs`; otherwise the suite runs now.
 
     Args:
         run: The ``build:prerequisites-suite`` step.
         again: The phase it resumes.
 
-    Returns:
-        The integration and this step again; None when the suite runs now.
-
     """
     if HELD_PARAM not in run.params():
-        return None
-    integration: Completion | None = build_integrate.before(
-        run,
-        new_step(build_prerequisite_round.SUITE, "Run the suite with that work", dict(run.params())),
-    )
-    if integration is not None:
-        return integration
+        return
     measured: bool = any(
         in_dispatch(run, step) and any(artifact["name"] in SUITES for artifact in step["artifacts"])
         for step in accepted_steps(run)
     )
     if measured:
         hold_if_same_inputs(run, again, run.params()[HELD_PARAM], SUITE_HELD)
-    return None
 
 
 def hold_if_unchanged(run: StepRun, again: str, suite: dict[str, JsonValue], previous: dict[str, JsonValue]) -> None:
@@ -175,7 +166,7 @@ def hold_if_same_inputs(run: StepRun, again: str, held: JsonValue, reason: str) 
     )
 
 
-def hold_for_repository(run: StepRun, repository: Path, story: str) -> None:
+def hold_for_repository(run: StepRun, repository: Path, task: str) -> None:
     """Finish the creation of the Task's repository before its worktree exists, or hold the Task.
 
     A repository whose creation is unfinished gets one attempt here (``repository_creation``). A
@@ -184,7 +175,7 @@ def hold_for_repository(run: StepRun, repository: Path, story: str) -> None:
     Args:
         run: The ``build:workspace`` step.
         repository: The Task's repository.
-        story: Its Story, whose worktree the hold names; it does not exist yet.
+        task: The Task, whose worktree the hold names; it does not exist yet.
 
     Raises:
         TaskHeldError: The creation is still unfinished.
@@ -195,7 +186,7 @@ def hold_for_repository(run: StepRun, repository: Path, story: str) -> None:
         return
     matrix: Matrix = run.tools.portfolio_read(stage, read_matrix, matrix_path(None, os.environ))
     graph: beadgraph.Graph = run.tools.portfolio_read(stage, beadgraph.load, control_repo(), with_description=True)
-    tree: Path = Path(gitutils.planned_path(str(repository), build_workspace.tree_name(repository, story), None))
+    tree: Path = Path(gitutils.planned_path(str(repository), build_workspace.tree_name(repository, task), None))
     inputs: HoldInputs = build_waits.hold_inputs(graph, str(run.bead), tree)
     creation: repository_creation.Creation | None = repository_creation.attempt_for(run, matrix, repository.name)
     if creation is None or creation.error is None:

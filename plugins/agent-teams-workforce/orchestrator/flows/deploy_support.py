@@ -19,7 +19,6 @@ from orchestrator.core.journal_run import JournalRunner
 from orchestrator.core.journal_steps import NewStep
 from orchestrator.core.models import RunContext, StepError
 from orchestrator.core.tools import Tools
-from orchestrator.flows.build_tree import WorktreeLock
 
 if TYPE_CHECKING:
     from orchestrator.core.journal_registry import Registry
@@ -117,22 +116,6 @@ def execute(context: RunContext, args: dict[str, JsonValue], kind: str, registry
     runner = JournalRunner(path, AgentRunner(context), Tools(context.work / "evidence"), registry)
     runner.run_within(identifier)
     return runner
-
-
-def use_worktree(context: RunContext, args: dict[str, JsonValue]) -> WorktreeLock:
-    """Take the Story worktree a leaf works in, until its process ends.
-
-    ``StepError`` propagates when another process uses the worktree; its cause is transient.
-
-    Args:
-        context: The dispatch context.
-        args: The leaf's arguments, which name the worktree.
-
-    Returns:
-        The lock; the caller keeps it for as long as it uses the worktree.
-
-    """
-    return WorktreeLock().take(Tools(context.work / "evidence"), Path(check_type(args["repoPath"], str)))
 
 
 def recorded(runner: JournalRunner, names: tuple[str, ...]) -> dict[str, JsonValue]:

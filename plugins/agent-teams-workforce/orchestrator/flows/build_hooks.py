@@ -178,7 +178,7 @@ def configuration_held(run: StepRun, blocked: HookConfigurationError) -> NoRetur
     path: Path = run.context.work / "build" / str(run.step["id"]) / "hook-configuration.diff"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(diff, encoding="utf-8")
-    problem: str = f"an uncommitted change prevents every product commit of this Story branch ({path})"
+    problem: str = f"an uncommitted change prevents every product commit of this Task branch ({path})"
     build_carried.record_tooling(run, HOOK_CONFIGURATION, problem, (str(path),))
     held(run, blocked, f"{run.bead} is stopped until its worktree changes: {blocked.reason}")
 
@@ -382,7 +382,7 @@ def run_repair(run: StepRun, *, hooks: bool, tree: Path | None = None) -> list[J
     Args:
         run: The step that repairs.
         hooks: Whether the hooks' own environments are installed too.
-        tree: The worktree to repair; the Task's workspace when None. A Story's deploy fix names the Story's worktree.
+        tree: The worktree to repair; the Task's workspace when None. A Story's deploy fix names its own worktree.
 
     Returns:
         Each command's suite-shaped result.

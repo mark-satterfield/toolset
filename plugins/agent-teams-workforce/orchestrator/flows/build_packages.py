@@ -3,10 +3,9 @@
 A Task that depends on a closed release Task builds against a version that is proved to hold the
 released code (``release_proof``), and dependencies are never held back: the upgrade moves every
 dependency to its latest release, the project's own libraries to their latest Published version.
-``build:integrate`` records the proved versions as ``packagesAvailable`` and plans
-``build:package-upgrade`` when a lock file resolves an earlier version, so the upgrade comes before
-the Task's first baseline, where a wait ends and at every safe point (``build_integrate.before``).
-The last one is ``build:commit``: a Task never commits a lock file that resolves such a package
+:func:`planned` records the proved versions as ``packagesAvailable`` and plans
+``build:package-upgrade`` when a lock file resolves an earlier version, before the Task's first
+baseline and again at ``build:commit``: a Task never commits a lock file that resolves such a package
 below its proved version or from anywhere but a package index, which serves published versions only.
 """
 

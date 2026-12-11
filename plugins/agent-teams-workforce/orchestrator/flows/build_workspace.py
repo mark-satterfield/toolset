@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 GITUTILS: Final = Path(__file__).resolve().parents[2] / "scripts" / "portfolio" / "gitutils.py"
-WORKTREE_PREFIX: Final = "story"
+WORKTREE_PREFIX: Final = "task"
 PATH_COMPONENT: Final = re.compile(r"[^A-Za-z0-9._-]+")
 GIT_OPERATION_SECONDS: Final = 120.0
 GIT_OPERATION_MARGIN_SECONDS: Final = 20.0
@@ -99,15 +99,15 @@ class HookUnrunnableError(HookFailureError):
 
 
 class HookConfigurationError(StepError):
-    """The Story worktree's uncommitted hook configuration makes pre-commit refuse every product commit."""
+    """The Task worktree's uncommitted hook configuration makes pre-commit refuse every product commit."""
 
     def __init__(self, tree: Path) -> None:
         """Name the uncommitted file, why no commit can be made beside it and where its change belongs."""
         self.reason: str = (
             f"{HOOK_CONFIGURATION} in {tree} has an uncommitted change. It is tooling, which the checkpoint "
             "preserves and never commits, and pre-commit refuses to run any hook while it differs from HEAD, so "
-            "no product commit can be made. Deliver the change through main, integrate it into develop and bring "
-            "develop into this Story branch, or reverse the edit in this worktree"
+            "no product commit can be made. Deliver the change through main into develop and build the Task again "
+            "in a new Task worktree cut from develop, or reverse the edit in this worktree"
         )
         super().__init__(CHECKPOINT_STAGE, OTHER_CAUSE, (self.reason,))
 
@@ -174,7 +174,7 @@ def hook_failure(error: StepError) -> HookFailureError | None:
 
 @dataclass(frozen=True, slots=True)
 class Workspace:
-    """The independently verified Story worktree and its actual branch."""
+    """The independently verified worktree and its actual branch."""
 
     tree: Path
     branch: str
@@ -220,41 +220,41 @@ def git_operation(tools: Tools, stage: str, arguments: list[str]) -> dict[str, J
     return document
 
 
-def tree_name(repository: Path, story_id: str) -> str:
-    """Name a Story's worktree folder in a repository.
+def tree_name(repository: Path, task_id: str) -> str:
+    """Name a Task's worktree folder in a repository.
 
     Args:
         repository: The repository.
-        story_id: The Story.
+        task_id: The Task.
 
     Returns:
         The folder's name.
 
     """
-    return PATH_COMPONENT.sub("-", f"{story_id}-{repository.name}")
+    return PATH_COMPONENT.sub("-", f"{task_id}-{repository.name}")
 
 
-def provision(tools: Tools, repository: Path, story_id: str) -> Workspace:
-    """Create or reuse the Story's own worktree and independently verify its git identity.
+def provision(tools: Tools, repository: Path, task_id: str) -> Workspace:
+    """Create, or reuse on resume, the Task's own worktree cut from develop, and verify its git identity.
 
     Args:
         tools: The dispatch's command boundary.
-        repository: The canonical repository path named by the Story.
-        story_id: The parent Story's bead id.
+        repository: The canonical repository path named by the Task.
+        task_id: The Task's bead id.
 
     Returns:
-        A verified workspace on the Story's branch.
+        A verified workspace on the Task's branch ``task/<task id>``.
 
     Raises:
         TypeError: Inputs or utility fields have invalid types.
         StepError: A git operation fails.
 
     """
-    if not isinstance(repository, Path) or not isinstance(story_id, str):
-        message: str = "workspace provision requires a repository Path and Story id"
+    if not isinstance(repository, Path) or not isinstance(task_id, str):
+        message: str = "workspace provision requires a repository Path and Task id"
         raise TypeError(message)
-    if not repository.is_absolute() or not repository.is_dir() or not story_id.startswith("ssbd-"):
-        message = "workspace provision requires an absolute repository and parent Story id"
+    if not repository.is_absolute() or not repository.is_dir() or not task_id.startswith("ssbd-"):
+        message = "workspace provision requires an absolute repository and a Task id"
         msg = "build:workspace"
         raise StepError(msg, OTHER_CAUSE, (message,))
     tools.git(repository, ["fetch", "origin"], stage="build:workspace")
@@ -265,18 +265,18 @@ def provision(tools: Tools, repository: Path, story_id: str) -> Workspace:
         stage="build:workspace",
     )
     if integration.stdout.strip() != "origin/develop":
-        message = "Story work requires the migrated develop integration branch"
+        message = "Task work requires the migrated develop integration branch"
         stage: str = "build:workspace"
         raise StepError(stage, OTHER_CAUSE, (message,))
-    name: str = tree_name(repository, story_id)
-    branch: str = f"{WORKTREE_PREFIX}/{story_id}"
+    name: str = tree_name(repository, task_id)
+    branch: str = f"{WORKTREE_PREFIX}/{task_id}"
     planned: dict[str, JsonValue] = git_operation(
         tools,
         "build:workspace",
         ["provision", "--repo", str(repository), "--branch", branch, "--name", name],
     )
     if planned.get("ok") is not True:
-        message = f"Story worktree provision failed: {planned.get('blocked', [])}"
+        message = f"Task worktree provision failed: {planned.get('blocked', [])}"
         msg = "build:workspace"
         raise StepError(msg, OTHER_CAUSE, (message,))
     tree: Path = Path(check_type(planned["worktree"], str))
@@ -288,7 +288,7 @@ def provision(tools: Tools, repository: Path, story_id: str) -> Workspace:
     actual_branch: str = check_type(facts["branch"], str)
     default: str = check_type(facts["defaultBranch"], str)
     if facts.get("sameRepository") is not True or actual_branch != branch or actual_branch == default:
-        message = f"Story worktree identity mismatch: {facts}"
+        message = f"Task worktree identity mismatch: {facts}"
         msg = "build:workspace"
         raise StepError(msg, OTHER_CAUSE, (message,))
     return Workspace(tree, actual_branch, default)
@@ -349,7 +349,7 @@ def _status_entries(tools: Tools, tree: Path) -> list[str]:
     entries: list[str] = [entry for entry in raw.split("\0") if entry]
     conflicts: set[str] = {"DD", "AU", "UD", "UA", "DU", "AA", "UU"}
     if any(entry[:2] in conflicts for entry in entries):
-        problem: str = "Resolve the Story worktree's merge conflicts before checkpointing"
+        problem: str = "Resolve the Task worktree's merge conflicts before checkpointing"
         raise ValueError(problem)
     return entries
 
@@ -522,7 +522,7 @@ def _product_path(tools: Tools, tree: Path, path: str, ownership: ToolingOwnersh
     if product_changed:
         problem = (
             f"Mixed product and tooling edits in {path}; preserve this work and deliver the tooling "
-            "through a separate main worktree, then integrate it into the Story before checkpointing"
+            "through a separate main worktree, then bring it into develop before checkpointing"
         )
         raise OwnershipRefusedError(problem)
     return False
@@ -530,10 +530,10 @@ def _product_path(tools: Tools, tree: Path, path: str, ownership: ToolingOwnersh
 
 @dataclass(frozen=True, slots=True)
 class ToolingPaths:
-    """How the build checkpoint treats each changed path of a Story worktree."""
+    """How the build checkpoint treats each changed path of a worktree."""
 
     product: tuple[str, ...]
-    """The paths the checkpoint commits on the Story branch."""
+    """The paths the checkpoint commits on the worktree's branch."""
     preserved: tuple[str, ...]
     """The tier 2 tooling paths and transient test reports it leaves uncommitted, for delivery through ``main``."""
     refused: tuple[str, ...]
@@ -556,7 +556,7 @@ def _verdict(tools: Tools, tree: Path, path: str, ownership: ToolingOwnership) -
 
 
 def classify_tooling_paths(tools: Tools, tree: Path, paths: Sequence[str] | None = None) -> ToolingPaths:
-    """Classify the changed paths of a Story worktree by the rule the build checkpoint commits by.
+    """Classify the changed paths of a worktree by the rule the build checkpoint commits by.
 
     This is the plugin's one public statement of which changes a build commits and which tooling it
     leaves uncommitted (``AGENTS.md``, ``CLAUDE.md``, ``.claude/``, ``.agents/``, ``.beads/``,
@@ -568,7 +568,7 @@ def classify_tooling_paths(tools: Tools, tree: Path, paths: Sequence[str] | None
 
     Args:
         tools: The command boundary git runs through.
-        tree: The Story worktree.
+        tree: The worktree.
         paths: Its changed paths, relative to the worktree; None reads them from ``git status``.
 
     Returns:
@@ -636,7 +636,7 @@ def hook_commit(tools: Tools, tree: Path, arguments: list[str]) -> None:
 
     Args:
         tools: The dispatch's command boundary.
-        tree: The Story worktree.
+        tree: The worktree.
         arguments: The git arguments, starting with ``commit``.
 
     Raises:
@@ -659,7 +659,7 @@ def _commit_product(tools: Tools, tree: Path, message: str, product: Sequence[st
 
     Args:
         tools: The dispatch's command boundary.
-        tree: The Story worktree.
+        tree: The worktree.
         message: Task-specific commit message.
         product: The product paths to commit.
         staged: The pathspecs this commit staged; when the hooks reject the commit, the fixes they
@@ -683,7 +683,7 @@ def checkpoint(tools: Tools, workspace: Workspace, message: str) -> str:
 
     Args:
         tools: The dispatch's command boundary.
-        workspace: Verified Story worktree.
+        workspace: Verified worktree.
         message: Task-specific commit message.
 
     Returns:
@@ -702,7 +702,7 @@ def checkpoint(tools: Tools, workspace: Workspace, message: str) -> str:
         raise TypeError(problem)
     facts: dict[str, JsonValue] = git_operation(tools, "build:commit", ["facts", "--path", str(workspace.tree)])
     if facts.get("branch") != workspace.branch or workspace.branch in {workspace.default_branch, "HEAD"}:
-        problem = "checkpoint worktree is no longer on its Story branch"
+        problem = "checkpoint worktree is no longer on its branch"
         msg = "build:commit"
         raise StepError(msg, OTHER_CAUSE, (problem,))
     if facts.get("dirty") is not True:
@@ -729,7 +729,7 @@ def checkpoint(tools: Tools, workspace: Workspace, message: str) -> str:
     remaining: tuple[str, ...] = _changed_paths(tools, workspace.tree)
     unchanged: bool = _preserved_state(tools, workspace.tree, preserved) == fingerprint
     if after.get("branch") != workspace.branch or remaining != preserved or not unchanged:
-        problem = "checkpoint changed preserved tooling or left product changes on the Story worktree"
+        problem = "checkpoint changed preserved tooling or left product changes in the worktree"
         msg = "build:commit"
         raise StepError(msg, OTHER_CAUSE, (problem,))
     head: str = check_type(after["head"], str)

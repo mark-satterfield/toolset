@@ -34,15 +34,12 @@ from orchestrator.flows.deploy_support import (
     execute,
     handback,
     recorded,
-    use_worktree,
 )
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from matrix_contract import EntryId
-
-    from orchestrator.flows.build_tree import WorktreeLock
 
 MATRIX_QUERIES: Final = "matrixQueries"
 """The value artifact counting the stack scopes that the step's one in-process matrix read served."""
@@ -717,12 +714,10 @@ def run(context: RunContext) -> dict[str, JsonValue]:
     for key, handler in handlers.items():
         registry.script_step(key)(handler)
     attach(registry, PLUGIN)
-    worktree: WorktreeLock = use_worktree(context, args)
     lock = tool_locks.control_repo() / BUILT_VERSION_LOCK
     wait = tool_locks.seconds(LOCK_WAIT_ENV, LOCK_WAIT_SECONDS)
     with tool_locks.file_lock(lock, wait, f"built-version {context.bead}"):
         runner = execute(context, args, "deploy:built-version", registry)
-    worktree.release()
     results = recorded(
         runner,
         (
