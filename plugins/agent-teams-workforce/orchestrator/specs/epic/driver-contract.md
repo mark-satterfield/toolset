@@ -100,7 +100,8 @@ Bead metadata keys and their values are defined only in the bead metadata schema
 constants of the generated `<plugin>/skills/beads-contract/scripts/bead_metadata.py` (the driver
 loads it through `beadmeta.py`). This file names those constants and never restates a key's values.
 
-- Candidate: bead type `epic`, beads status `ready` or `in_progress`, not excluded (held/settled), no
+- Candidate: bead type `epic`, beads status `ready`, or `in_progress` with no live execution owning
+  it (`itemownership.reason`), not excluded (held/settled), no
   unmet prerequisite (`elabstate.unmet_blockers`: a `tracks` or `blocks` edge to an Epic whose status
   is neither `done` nor `closed`, or to an open non-Epic), and a WSJF score present
   (`index.wsjf_of`). One Epic per PRD stem per pass.
@@ -109,7 +110,9 @@ loads it through `beadmeta.py`). This file names those constants and never resta
   blueprint's [requirements/pipelines.md](../../../blueprint/requirements/pipelines.md), "Statuses,
   and the owner's acceptance". The orchestrator sets `in_progress` (`elaboration.start`) and `done`
   (`elaboration.mark_elaborated`, in the journal step that finishes the elaboration; see
-  `<orch>/specs/epic/prd-to-spec.md`). The owner sets `ready`, with `bd update <id> --status ready`.
+  `<orch>/specs/epic/prd-to-spec.md`). `bd` refuses a done-category status while the Epic has open
+  children, so the `done` write is `bd update <id> --status done --force`, which sets no closed time
+  and changes no child. The owner sets `ready`, with `bd update <id> --status ready`.
 
 ## 3. What the driver sends
 

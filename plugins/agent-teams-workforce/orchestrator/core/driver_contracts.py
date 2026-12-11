@@ -5,7 +5,6 @@ from __future__ import annotations
 import functools
 import importlib
 import os
-import re
 import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -114,7 +113,6 @@ class DispatchArguments:
     DS_PACKAGES_DIR: str
     DS_MOCKS_DIR: str
     DS_SHELLS_DIR: str
-    OWNER_TOKEN: re.Pattern[str]
     parse_arguments: Callable[[object, str], Mapping[str, object]]
     command: Callable[[str, Path, str, str, Path], list[str]]
 
@@ -336,7 +334,6 @@ def dispatch_arguments() -> DispatchArguments:
         DS_PACKAGES_DIR=_text(module, "DS_PACKAGES_DIR"),
         DS_MOCKS_DIR=_text(module, "DS_MOCKS_DIR"),
         DS_SHELLS_DIR=_text(module, "DS_SHELLS_DIR"),
-        OWNER_TOKEN=check_type(_attribute(module, "OWNER_TOKEN"), re.Pattern[str]),
         parse_arguments=check_type(
             _attribute(module, "parse_arguments"),
             Callable[[object, str], Mapping[str, object]],

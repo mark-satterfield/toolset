@@ -1048,6 +1048,9 @@ class Writer:
     def status(self, bead_id: str, status: str) -> None:
         """Set one bead's beads status, or record it in a dry run.
 
+        `bd` refuses a status of the done category while the bead has open children, so an Epic's
+        `done` is forced: it sets no closed time and changes no child.
+
         Args:
             bead_id: The bead to write.
             status: The status it takes.
@@ -1058,7 +1061,7 @@ class Writer:
         """
         if not (isinstance(bead_id, str)) or not (isinstance(status, str)):
             raise TypeError(_ARGUMENT_ERROR)
-        self.bd(["update", bead_id, "--status", status])
+        self.bd(["update", bead_id, "--status", status, *(["--force"] if status == EPIC_DONE else [])])
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)

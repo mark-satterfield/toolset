@@ -745,9 +745,8 @@ Retry when there is a reasonable expectation that the retry will succeed. Don't 
   again. After a start that is one dispatch: a Task still waiting is held again.
 - Errors are caught where they happen and recorded with a structured cause, never swallowed.
 - Only the owner sets a bead's step journal back, through `elabmark.py --start-at`; the command line is
-  in `ops/sdlc-automation/AGENTS.md`. An applied `--start-at` on an Epic is recorded in the ledger
-  (`elaboration_marked`), which starts its timing cycle again. Only the owner sets an Epic's status back
-  to elaborate it again, with `bd update <id> --status ready`, which leaves its step journal as it is.
+  in `ops/sdlc-automation/AGENTS.md`. Only the owner sets an Epic's status back to elaborate it again,
+  with `bd update <id> --status ready`, which leaves its step journal as it is.
 
 ## 6. Where beads and the matrix are read
 
