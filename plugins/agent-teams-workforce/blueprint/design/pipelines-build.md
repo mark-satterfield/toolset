@@ -3,7 +3,7 @@
 Parent: [The pipelines: overview](pipelines.md)
 
 The build takes a Task under a Story and produces code and tests committed in the Story's
-worktree, with its complete repository suite passing. SkillSpoke Tier-1 Stories branch from develop; workspace provisioning refreshes origin/HEAD and rejects another integration base before creating a worktree. A build never creates a repository: while the creation of the Task's repository is unfinished, the Task is held with no worktree until the repository's correction record is done. The Python orchestrator owns ordering,
+worktree, with its complete repository suite passing. SkillSpoke Tier-1 Stories branch from develop; workspace provisioning refreshes origin/HEAD and rejects another integration base before creating a worktree. A Task whose repository's creation is unfinished makes the creation attempt itself (`repository_creation`) before its worktree exists; a failed attempt records a `repository-creation-failed` finding and holds the Task with no worktree. The Python orchestrator owns ordering,
 subprocesses, artifacts, correction bounds and journal transitions. Headless agent sessions do
 reasoning, code, test and documentation work. No model session relays a command or parses its
 exit status.
@@ -210,15 +210,15 @@ repository with no root CDK app, those the dry run of its `deploy` task names li
 AWS dev lacks that another repository's stack publishes (the matrix), while every producer of it is
 being deployed now or waits for its own producers, means the Task waits for the producer: `build_waits.parameters_held` hands it back
 `stopped-until-changed` with `holdInputs` whose `parameters` name the parameters, their producers and
-their state (`storydeploy.parameter_wait_state`), no failure and no correction record. The driver
+their state (`storydeploy.parameter_wait_state`), and no failure. The driver
 (`buildstop.py`) reads that state at most every 300 s and ends the hold when it changes: AWS dev holds
 one of the parameters, or where a producer stands changes (its deploy ends, its own wait ends, its
 develop branch on GitHub moves, or a Story of it deploys); every supervisor start also releases it.
 Every other missing parameter is left to the Story deploy's SSM check, because waiting for it here would
 never end: only that check deploys a due producer (never deployed as a producer, or its develop or
 deployed commits changed since); it fixes, in the deploy lane, a producer whose deploy from the same
-inputs failed; it records the correction of a producer that deployed and verified yet left the parameter
-missing, and of a parameter no other repository publishes; and it
+inputs failed, and a producer that deployed and verified yet left the parameter missing, or a parameter no
+other repository publishes, the same way; and it
 names a producer the pipeline cannot deploy (no checkout, no CDK app) in the Story's wait. An SSM
 check that cannot read AWS dev, the matrix or a producer's develop fails the step.
 
@@ -229,16 +229,15 @@ the step's findings file, and its result names that file (`findings`) and whethe
 run (`unrunnable`: an exit status other than 0 or 1, a traceback, a missing file or command, with no finding
 carrying a rule). The checks run on every passing suite of `build:green-check`, of `build:red-check`
 once implementers have worked on the Task, of the restored suite and of the final suite. When the
-implementers or the refactoring reported in `specConflicts` (their `codeWork` or `refactorWork` since
-the Task last waited for a specification correction) a finding the failing check's output names, those
-conflicts are gathered as `implementationConflicts` and `build:hook-spec` records the specification
-text for the elaboration lane; the Task waits at `build:correction-ready` before any commit and resumes
-at its green judgment. Every implementer and the refactoring are asked for `specConflicts`
+implementers or the refactoring reported in `specConflicts` (their latest `codeWork` or `refactorWork`)
+a finding the failing check's output names, those conflicts are gathered as `implementationConflicts`
+and `build:hook-spec` hands them to the implementation lead's selection as this Task's own work: the
+implementers make the code pass the check and report each deviation from the specification, and the
+build resumes at its green judgment. Every implementer and the refactoring are asked for `specConflicts`
 (`build_hooks.CONFLICTS_REQUEST`). A failing `lint` or `hooks` check (`build_checks.LINT_KINDS`) needs no
 judgment: `build_lint_fix.route` records `checkFindings` and corrects it in rounds. A checker that could not run gets
 one repair of the worktree's environment per failure in any dispatch (`checkRepair`), and the same failure
-after that repair records a `tooling-finding` and holds the Task. Otherwise the first failure since the
-Task last waited for a specification correction plans `build:lint-fix`, which hands the findings file,
+after that repair records a `tooling-finding` and holds the Task. Otherwise the first failure plans `build:lint-fix`, which hands the findings file,
 every finding and the `specConflicts` and `behaviorChanges` it must report to `lint-finding-fixer`, then
 the check again. A later failure plans `build:hook-spec` when the fixer reported `specConflicts`; another
 round (after an implementation-lead selection when it reported `behaviorChanges`) while each round leaves
@@ -247,7 +246,7 @@ fewer distinct findings than the round before (the line number left out), within
 failing synth or template check whose checker ran (exit status 1, `build_checks.ASSEMBLY_KINDS`) needs no
 judgment either: it is the Task's own work even when the failing code predates the Task, so it goes
 straight to the implementation lead's selection of the CDK implementer (`_assembly_routed` in
-`task_to_deploy.py`), never upstream, never the environment and never a correction record; one whose
+`task_to_deploy.py`), never upstream and never the environment; one whose
 checker could not run goes to the suite judge, which routes a failure of the app's own code to
 implementation. Any other failing check stands in for the suite as the failing result: it goes to
 the suite judge and, routed to implementation, to the implementation lead, which selects the
@@ -317,7 +316,7 @@ only while it shrinks the failures: a green run of this dispatch that, after a t
 implementation round, fails on the same failing tests or findings as the previous green run of the
 dispatch, or more, whatever the round changed in the tree, and a test repair round after which the
 red suite fails on as many tests or more, record a `rounds-without-progress` finding that names them and
-hold the Task at `build:prerequisites-suite` (`build_correction_wait.stop`): each later dispatch runs the
+hold the Task at `build:prerequisites-suite`: each later dispatch runs the
 suite again, and an agent judges it only when its failures or the Task's inputs changed. A runner that
 names no failing test is compared by its whole evidence identity. When a step's correction rounds, or
 this dispatch's diagnoses, are spent, the step fails with the message `correction rounds spent;
@@ -394,37 +393,27 @@ An upstream or environment judgment appends one targeted `task-dependency-mapper
 current tracker, repository and readiness evidence. The result names, each by itself and on any
 route, every real producer Task with its parent Story and whether its output must be built or its
 package published, every consumed output no Task builds (`missing`), and every exact specification
-text that is wrong (`wrongSpecs`). A wrong text's file is a specification or design document, or the
-Epic's Tasks file (`tasks-<slug>.json`) when the text is a Task's; the output check refuses any other
-file, and the correction of a Tasks file's text changes the bead fields that quote it
-(`correction_copies.py`). A real producer is named even when depending on it would close a
-cycle; the elaboration lane decides that case: the Tasks' split of work is wrong, so it splits
-their work again until the dependency is acyclic (pipelines-elaboration section 9).
+text that is wrong (`wrongSpecs`). An entry the tracker, the matrix or the files contradict is
+refused alone, as a `prerequisite-carried` or `contract-finding` finding, and the others stand.
 
-The build only records. `build:prerequisites-diagnosed` writes each problem as a correction record
-(`build_corrections.py`, one file in `.claude/workflow-runs/corrections/`) with the Task that needs
-it. It writes no dependency, Task, score, design or specification: only the elaboration lane does,
-as a small addition to the owning Epic, which stays done. An entry the tracker, the matrix or the
-files contradict is refused alone, as a `prerequisite-carried` or `contract-finding` finding, and
-the others stand. A `missing-work` diagnosis that names no exact work or text is made once more.
+The build trusts what elaboration wrote and fixes what stops its Task itself
+([requirements](../requirements/pipelines.md), "Three lanes, and a build that fixes what it finds").
+It records nothing for the elaboration lane, which never reopens a `done` Epic ("Elaboration is
+one-way"), and it writes no dependency, Task, score, design or specification.
+`build:prerequisites-diagnosed` applies the diagnosis:
 
-While a record is not settled for the Task, or a Task it needs is open, the Task stands at
-`build:correction-ready` (`build_correction_wait.py`), which starts no agent. The dispatch hands
-back `stopped-until-changed` with no failure and gives its slot back, and the step stays planned.
-When a correction finds that the design does not need a missing output, the gate also waits for the
-`wrong-spec` records that replace it. A record that has left the Task waiting longer than
-`ATW_CORRECTION_STALL_HOURS` (default 24) gets one `correction-stalled` finding for the Task that
-names the record and its lane state (its status, its attempts and the last one's outcome); it
-dispatches nothing.
-The Task keeps its bead, journal, branch and work. Once what it waits for is there, the same step
-brings in the finished work, plans the upgrade to a released package, and continues at the step
-that failed. Text the elaboration lane corrected is recorded as `correctedText`, so the next
-judgment sends a test that holds the old text to its author. Work the elaboration lane moved out of
-or into this Task to open a dependency cycle is recorded as `movedWork`, so the next judgment sends
-a test of work moved out to its author as well, since the Task it moved to builds and tests it, and
-treats work moved in as this Task's own. Wrong text the suite does not depend
-on holds nothing. A record whose owning Epic is ready or in progress waits for that Epic's
-elaboration, which may write the missing work itself.
+- A producer in the Task's own repository, a consumed output no Task builds, and a wrong
+  specification text are this Task's own work. The failure goes to the implementers with the
+  diagnosis as feedback (below): they build the missing work in the Task's worktree, build what works
+  where a text is wrong, and report each deviation from the specification or the architecture in
+  their result. The Story's deploy records what was built in the architecture through its
+  built-architecture steps ([pipelines-deploy](pipelines-deploy.md)).
+- A producer in another repository that is not `built` holds the Task until it is
+  (`build_waits.wait_for`): a build-to-build wait that hands back `stopped-until-changed` with
+  `holdInputs` naming those Tasks, no failure and no build slot, while the step stays planned. The
+  Task keeps its bead, journal, branch and work. Once the producer is `built`, the same step brings in
+  its finished work, plans the upgrade to a released package, and continues at the step that failed.
+- The `repository` and `environment` routes are below.
 
 A passing suite does not prove that a Task has what it needs, so missing work that is reported is
 diagnosed the same way before the build goes on (`build_reported.py`). A report is a prerequisite
@@ -446,21 +435,21 @@ final suite: the final suite runs first, then the commit. Once the Task is being
 is taken once (`reportTaken`), except one that holds the Task. Where nothing is reported, no
 session, review or suite is added.
 
-What the diagnosis records holds the Task at `build:correction-ready`. Afterwards the implementers
+A wait for a producer in another repository holds the Task as above. Afterwards the implementers
 continue, or the suite and the review that reported it run again; the suite, the code review and the
 final review follow a refactoring's report, and those and then the final suite follow a report the
 final suite takes. After a report the release checks take, they run again. A diagnosis says that
 nothing is missing with route `prerequisites` and no producers. It goes once to the implementers who reported; after the report of
 the refactoring or another session the build goes on, and a review's finding is carried. One that
-says work is missing but leaves nothing to wait for is a finding and holds the Task until an input changes. A report is
+says work is missing or a text is wrong goes to the implementers as this Task's own work. A report is
 diagnosed once for the Task's inputs and what it names (the repositories, or the review's
 findings), not for each work tree. While the Task's inputs stay the same, what one session had
 diagnosed is not diagnosed again when another session reports it.
 
 The suite runs again after a diagnosis only when something the failing tests depend on changed: the
-repository's declarations or specification text corrected, a prerequisite Task finished, or the
+repository's declarations corrected, a prerequisite Task built, or the
 diagnosed environment cause observed cleared. When a diagnosis leaves nothing to wait for and
-something this Task can change (a `prerequisites` or `repository` route), the failure goes once to
+something this Task can change (a `prerequisites`, `missing-work` or `repository` route), the failure goes once to
 the implementers with the diagnosis as feedback, recorded as `prerequisiteHandoff`: the implementers
 already selected, or the implementation lead's selection; in Red, before any implementer is
 selected, the build continues to its own selection. When it leaves nothing this Task can change,
@@ -472,8 +461,7 @@ without it.
 `build:prerequisites-diagnosed` records each applied diagnosis's inputs fingerprint as
 `prerequisiteFingerprint`: the hash of the phase, what fails (the sorted failing test ids, or the
 failing check's finding keys; the work tree for a failing baseline install or a runner that names no
-failing test), the Task's content, blockers and specification files, and the settled records it
-waited for, never the judgment's wording. An implementer's edit that leaves the same tests failing
+failing test), the Task's content, blockers and specification files, never the judgment's wording. An implementer's edit that leaves the same tests failing
 is the same failure. Each dispatch makes at most `build_rounds()` diagnoses. A failure
 on inputs already diagnosed, in any dispatch, is not diagnosed again, and an unrelated bead change
 is no new input. A new round is placed directly after the round that started it, under the nearest
@@ -514,9 +502,8 @@ journal steps.
 Structured `buildPrerequisites.producers` from decomposition is stored as the canonical
 `build_prerequisites` metadata object, the evidence of the dependencies elaboration writes for the
 Task. The dependencies alone decide when the Task can be selected. Older Tasks without that field
-are not retroactively assigned guessed dependencies; a diagnosis of the Task that needs one records
-it, and the elaboration lane writes it, splitting the Tasks' work again first when it would close a
-cycle.
+are not retroactively assigned guessed dependencies; a diagnosis that finds a producer in another
+repository waits for it as above, and the Task builds work its own repository lacks itself.
 
 Build artifact readers expose recorded facts from completed steps and running structural
 ancestors only, through one accepted view per journal revision and step
@@ -542,11 +529,13 @@ acceptance criteria, and fresh execution evidence remains required.
 
 ## Prerequisites and shared capabilities
 
-A missing prerequisite service, library or infrastructure is built by a Task of its own, in its
-owning repository. The build of the Task that needs it records it as "The build only records"
-above describes, and waits with no slot. It takes a behaviour a shared capability provides from
-that capability rather than writing it locally. A consumer pin or lockfile is never changed ahead
-of publication.
+A prerequisite service, library or infrastructure another repository owns is built by a Task of
+that repository, and the Task that needs it waits for that Task with no slot ("Tests and existing
+behavior"); work its own repository lacks it builds itself. It takes a behaviour a shared capability
+provides from that capability rather than writing it locally. The build moves every dependency to its
+latest released version (for the project's own libraries, the latest Published version) and never
+points a lockfile at an unpublished version ([requirements](../requirements/pipelines.md),
+"Dependencies move to their latest released versions").
 
 Shared-capability review considers the capabilities named by the Task's matrix IDs
 (`matrix_elements`). The matrix is a best guess the build corrects from the code, so every
@@ -595,7 +584,7 @@ step records `commitHookRejection` (the failing hook ids, their trimmed output, 
 
 - Every failed hook only reported that it modified files: the step commits again at once, with the hooks'
   edits staged and no fixer, once per step and dispatch.
-- No round yet since the Task last waited for a correction of its specification: `build:hook-fix` writes
+- No round yet: `build:hook-fix` writes
   every finding (`build_findings`, none trimmed) to `hook-findings.json` beside the step's evidence and hands
   that file and every finding to `lint-finding-fixer` (smallest change that satisfies the rule and keeps the
   tested behavior and the approved specification's public contract; structural changes allowed; no rule
@@ -605,11 +594,10 @@ step records `commitHookRejection` (the failing hook ids, their trimmed output, 
   specification document, its exact text and why no code that meets that text passes the rule, with the
   change to the text that would let it): `build:hook-spec` (`build_hook_spec.py`, which takes the work
   artifact, the rejection or findings artifact and the step to resume as parameters, so the lint fix uses it
-  too) turns each conflict whose finding the checks still report into a `wrong-spec` correction record in
-  `.claude/workflow-runs/corrections/`, whose authority is a plain-text copy of the checks' full output and
-  whose reason asks the elaboration lane to correct the text so that the code it requires passes the
-  checks. The Task waits at `build:correction-ready` with `holdInputs`, like every correction wait, and
-  resumes at `build:green-reviewed`.
+  too) hands each conflict whose finding the checks still report to the implementation lead's selection
+  as this Task's own work, with a plain-text copy of the checks' full output: the implementers make the
+  code pass the checks and report each deviation from the specification, and the build resumes at
+  `build:green-reviewed`.
 - `build_rounds()` rounds are spent, or the last round left no fewer distinct findings than the round
   before it (the line number left out): nothing is committed, the step records a `commit-hook-rejected`
   finding listing every remaining finding, and the Task hands back `stopped-until-changed`, no failure,
@@ -696,9 +684,8 @@ deploy fix and the built-version comparison all take its lock (`build_tree.Workt
   (`build-integration.schema.json`). Before its resolution of a pick is committed, every line it adds is
   compared with the lines of the unfinished commits the pick leaves out. A resolution that holds one is
   corrected once. When it still does, or the specialist names the unfinished Task the change cannot work
-  without, a missing dependency is recorded for the elaboration lane (`core/corrections.py`, one file in
-  `.claude/workflow-runs/corrections/`). The attempt is kept under `refs/atw/set-aside/`, the worktree is
-  free again, and the Task waits for that Task. The build writes no dependency. A conflict the session left
+  without, the attempt is kept under `refs/atw/set-aside/`, the worktree is free again, and the Task
+  waits for that Task (`build_waits.wait_for`). The build writes no dependency. A conflict the session left
   unresolved goes back to the specialist with only the paths still unresolved, while those paths are fewer
   than, and among, the paths it was last handed, up to `build_rounds()` sessions in a dispatch; a set that
   does not shrink holds the Task until its worktree changes. The comparison is by line, so it cannot

@@ -191,10 +191,7 @@ process can hold is removed once and the command runs again: the one a command o
 left when it outlived its timeout and was killed, and one older than the longest a git command may
 run. A git command may run `ATW_GIT_TIMEOUT` seconds (default 120), a commit, with its hooks,
 `ATW_GIT_COMMIT_TIMEOUT` (default 600). Another session's uncommitted edits elsewhere in the vault stay out
-of the commit. A commit or push that still fails fails the step; when the correction lane's commit
-fails on the index lock or on a git command that did not answer, the failure's cause is
-`contention`, which clears with time and costs the correction record no attempt
-(`correction_apply._commit`). The writers:
+of the commit. A commit or push that still fails fails the step. The writers:
 
 | Step | What it writes | Where the commit is made |
 |---|---|---|
