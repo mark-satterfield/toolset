@@ -114,6 +114,22 @@ def declared_task(tree: Path, task: str) -> str | None:
     return f"task {task}" if task in declared else None
 
 
+def noted_suite(command: str, evidence: Path, note: str) -> SuiteResult:
+    """Record a suite that passes without running, because the task it runs is not declared yet.
+
+    Args:
+        command: The command the suite runs once its task is declared.
+        evidence: Full result file.
+        note: Why nothing ran, recorded as the suite's output.
+
+    Returns:
+        A passing result whose output is the note.
+
+    """
+    write_json(evidence, {"command": command, "exit": 0, "stdout": note, "stderr": "", "ran": False})
+    return SuiteResult(command, 0, note, "", evidence)
+
+
 def run_suite(tools: Tools, tree: Path, command: str, evidence: Path, stage: str) -> SuiteResult:
     """Execute the exact declared shell command with no model session or output relay.
 

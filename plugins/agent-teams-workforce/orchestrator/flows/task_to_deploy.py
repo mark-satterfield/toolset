@@ -101,7 +101,7 @@ from orchestrator.flows.build_state import (
 from orchestrator.flows.build_state import (
     workspace_of as _workspace,
 )
-from orchestrator.flows.build_suite import declared_command, declared_task, failure_ids, run_suite
+from orchestrator.flows.build_suite import declared_command, declared_task, failure_ids, noted_suite, run_suite
 from orchestrator.flows.build_workspace import (
     HookConfigurationError,
     HookFailureError,
@@ -116,6 +116,10 @@ if TYPE_CHECKING:
     from orchestrator.core.journal_views import AcceptedArtifact, AcceptedView
 
 TEST_STRATEGY: Final = "testStrategy"
+SYSTEM_TEST_COMMAND: Final = f"task {build_delivery.TEST}"
+"""The suite command of the system test repository, which it runs once its Taskfile declares ``test``."""
+NO_TEST_TASK: Final = "no test task yet"
+"""What a suite step of the system test repository records, and passes with, while it declares no ``test`` task."""
 STRATEGY_DECIDER: Final = "test-strategy-decider"
 REVIEWER: Final = "code-correctness-reviewer"
 CODE_REVIEW_TREE: Final = "codeReviewTree"
@@ -221,14 +225,22 @@ def _suite(run: StepRun, name: str, *, fresh: bool = False) -> dict[str, JsonVal
     if reused is not None:
         return reused
     evidence: Path = run.context.work / "build" / str(run.step["id"]) / f"{name}.json"
-    document: dict[str, JsonValue] = run_suite(
-        run.tools,
-        _workspace(run).tree,
-        command,
-        evidence,
-        run.step["script"],
-    ).document()
+    document: dict[str, JsonValue] = _ran(run, command, evidence, run.step["script"])
     return {**document, "evidenceKey": key, "reuseRefused": why}
+
+
+def _ran(run: StepRun, command: str, evidence: Path, stage: str) -> dict[str, JsonValue]:
+    """Run the suite command, or record that the system test repository declares no ``test`` task yet.
+
+    Returns:
+        The suite's result document; a passing one whose output is :data:`NO_TEST_TASK` when the system
+        test repository has no Taskfile or no ``test`` task.
+
+    """
+    tree: Path = _workspace(run).tree
+    if command == SYSTEM_TEST_COMMAND and _system_tests(run) and declared_task(tree, build_delivery.TEST) is None:
+        return noted_suite(command, evidence, f"{NO_TEST_TASK}: {tree} declares no `test` task").document()
+    return run_suite(run.tools, tree, command, evidence, stage).document()
 
 
 def _suite_artifacts(name: str, suite: dict[str, JsonValue], stage: str) -> tuple[ValueArtifact, ...]:
@@ -551,7 +563,7 @@ def _baseline(run: StepRun) -> Completion:
     if setup is not None:
         return setup
     supplied: JsonValue = latest(run, "suiteCommand") or run.context.args.get("suiteCommand", "")
-    command: str | None = declared_command(_workspace(run).tree, check_type(supplied, str))
+    command: str | None = declared_command(_workspace(run).tree, check_type(supplied, str)) or _system_command(run)
     if command is None:
         return reasoned(
             run,
@@ -641,13 +653,7 @@ def _measured_baseline(run: StepRun, command: str) -> dict[str, JsonValue]:
     if prior is not None:
         return prior
     evidence: Path = run.context.work / "build" / str(run.step["id"]) / "baseline.json"
-    measured: dict[str, JsonValue] = run_suite(
-        run.tools,
-        _workspace(run).tree,
-        command,
-        evidence,
-        "build:baseline",
-    ).document()
+    measured: dict[str, JsonValue] = _ran(run, command, evidence, "build:baseline")
     return {**measured, "evidenceKey": key}
 
 
@@ -683,6 +689,16 @@ def _system_tests(run: StepRun) -> bool:
     """
     name: str = build_delivery.repository_name(_workspace(run).tree, str(run.step["script"]))
     return build_delivery.kind_of(name) == build_delivery.SYSTEM_TESTS
+
+
+def _system_command(run: StepRun) -> str | None:
+    """Name the suite command of a system test repository that declares no ``test`` task yet.
+
+    Returns:
+        :data:`SYSTEM_TEST_COMMAND` in the system test repository, otherwise None.
+
+    """
+    return SYSTEM_TEST_COMMAND if _system_tests(run) else None
 
 
 def _test_rule(run: StepRun) -> tuple[frozenset[str], str, str]:

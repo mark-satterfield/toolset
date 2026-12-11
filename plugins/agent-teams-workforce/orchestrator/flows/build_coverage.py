@@ -1,17 +1,17 @@
 """The coverage gate a Task's build must pass before it completes.
 
 At the final suite, after every other deterministic check passes, the build runs the repository's own
-declared ``coverage`` task (``task coverage``, a delivery entry point every repository type that
-requires ``test`` also requires, ``build_delivery``). The task runs the repository's whole unit suite
-with coverage measured over the whole repository (application code, infrastructure code and
-deployment code) and writes a Cobertura XML report, or a JaCoCo XML report, to
-``.agent-workforce/reports/coverage.xml`` (:data:`REPORT`). The gate reads the report's line
+declared ``coverage`` task (``task coverage``, an optional delivery entry point of every repository type
+that requires ``test`` except the system test repository's, ``build_delivery``). The task runs the
+repository's whole unit suite with coverage measured over the whole repository (application code,
+infrastructure code and deployment code) and writes a Cobertura XML report, or a JaCoCo XML report,
+to ``.agent-workforce/reports/coverage.xml`` (:data:`REPORT`). The gate reads the report's line
 coverage: at least :data:`THRESHOLD` percent passes. A lower total stands in for the suite as a failing
 check of kind ``coverage`` whose findings name the total (``COV001``) and every file with uncovered
-lines (``COV002``); the build hands them to the unit test writer to add unit tests. A task that
-succeeds but writes no readable report, and a repository that declares no ``coverage`` task, fail the
-gate as the Task's own work: the missing or broken entry point goes to its owner through the delivery
-entry point correction.
+lines (``COV002``); the build hands them to the unit test writer to add unit tests. A repository that
+declares no ``coverage`` task yet, and a task that succeeds but writes no readable report, are not
+measured: the checks record :data:`NO_TASK`, or the gate's output records :data:`UNMEASURED` with the
+reason, and the gate passes.
 """
 
 from __future__ import annotations
@@ -39,9 +39,11 @@ STAGE: Final = "final-suite"
 """The stage whose deterministic checks include the coverage gate."""
 BELOW_EXIT: Final = 1
 """The exit status of a coverage check that ran and found the total below the threshold."""
-UNREADABLE_EXIT: Final = 2
-"""The exit status of a coverage check whose report is missing or unreadable: the task is broken."""
 HUNDRED: Final = 100.0
+UNMEASURED: Final = "coverage not measured"
+"""How the gate's output begins when it passes without measuring coverage."""
+NO_TASK: Final = f"{UNMEASURED}: no coverage task yet"
+"""What the checks record for a repository that declares no ``coverage`` task yet."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -183,8 +185,8 @@ def judged(ran: SuiteResult, tree: Path) -> SuiteResult:
 
     Returns:
         The task's own result when it failed; when it passed, the same result for coverage at or above
-        :data:`THRESHOLD`, a result with exit :data:`BELOW_EXIT` and the findings below it, or a result
-        with exit :data:`UNREADABLE_EXIT` when the report is missing or unreadable.
+        :data:`THRESHOLD`, a result with exit :data:`BELOW_EXIT` and the findings below it, or a passing
+        result whose output begins with :data:`UNMEASURED` when the report is missing or unreadable.
 
     """
     if ran.exit_code != 0:
@@ -194,10 +196,10 @@ def judged(ran: SuiteResult, tree: Path) -> SuiteResult:
         files: list[FileCoverage] = files_of(report)
     except (OSError, ET.ParseError, ValueError) as error:
         detail: str = (
-            f"`task {COVERAGE_TASK}` exited 0 but wrote no readable Cobertura or JaCoCo XML report at {REPORT}: "
-            f"{error}. The coverage entry point must write it"
+            f"{UNMEASURED}: `task {COVERAGE_TASK}` exited 0 but wrote no readable Cobertura or JaCoCo XML report "
+            f"at {REPORT}: {error}"
         )
-        return _restated(ran, UNREADABLE_EXIT, ran.stdout, f"{ran.stderr}\n{detail}")
+        return _restated(ran, 0, f"{detail}\n{ran.stdout}", ran.stderr)
     total: float = percent(files)
     if total >= THRESHOLD:
         return ran

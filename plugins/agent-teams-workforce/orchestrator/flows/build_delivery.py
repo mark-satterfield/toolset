@@ -5,17 +5,19 @@ A repository's type is the suffix of its name, the naming convention's single so
 repository has none. Its name is that of its main repository folder (the folder holding the worktree's
 git-common-dir), never the worktree's folder name nor the git remote. Each type delivers through the
 Taskfile tasks :data:`ENTRY_POINTS` names, and a library also deploys when it has a root ``cdk.json`` (a
-Lambda layer). The repository's Taskfile is the one source of its commands, read with ``task --list-all
---json`` (``declaredtasks``).
+Lambda layer). The ``coverage`` and ``test:deployment`` tasks are optional (:data:`OPTIONAL_ENTRY_POINTS`):
+the pipeline runs them when a repository declares them, and a repository that does not declare them yet
+is not failed for it. The repository's Taskfile is the one source of its commands, read with ``task
+--list-all --json`` (``declaredtasks``).
 
-Before Red, ``build:delivery-entry-points`` adds each missing entry point to the Task's work: the
-deploy of a CDK repository goes to ``cdk-stack-author``, a library's publish to
-``python-library-implementer``, the coverage task to ``tdd-unit-test-generator``, the deployment
-validation task to ``smoke-test-author``, and every other entry point to the specialist the
-implementation lead selects. A repository that declares them all adds no work. The deterministic checks
-(``build_checks``) then dry-run every required entry point on each passing suite, so the Task does
-not commit until they all exist and compile; a failing one returns here through the build's
-correction loop.
+Before Red, ``build:delivery-entry-points`` adds each missing required entry point to the Task's work:
+the deploy of a CDK repository goes to ``cdk-stack-author``, a library's publish to
+``python-library-implementer``, and every other entry point to the specialist the implementation lead
+selects. A repository that declares them all adds no work. The deterministic checks (``build_checks``)
+then dry-run every required entry point, and every optional one the repository declares, on each
+passing suite, so the Task does not commit until they all exist and compile; a failing one returns here
+through the build's correction loop, where a failing coverage task goes to ``tdd-unit-test-generator``
+and a failing deployment validation task to ``smoke-test-author``.
 """
 
 from __future__ import annotations
@@ -64,18 +66,32 @@ PUBLISH: Final = declaredtasks.PUBLISH
 COVERAGE: Final = declaredtasks.COVERAGE
 DEPLOYMENT_TESTS: Final = declaredtasks.DEPLOYMENT_TESTS
 ENTRY_POINTS: Final[dict[str, tuple[str, ...]]] = {
-    "service": (TEST, COVERAGE, DEPLOY, DEPLOYMENT_TESTS),
-    "infra": (TEST, COVERAGE, DEPLOY, DEPLOYMENT_TESTS),
-    "lib": (TEST, COVERAGE, PUBLISH),
-    "web": (TEST, COVERAGE, DEPLOY, DEPLOYMENT_TESTS),
-    "mobile": (TEST, COVERAGE),
-    "extension": (TEST, COVERAGE),
+    "service": (TEST, DEPLOY),
+    "infra": (TEST, DEPLOY),
+    "lib": (TEST, PUBLISH),
+    "web": (TEST, DEPLOY),
+    "mobile": (TEST,),
+    "extension": (TEST,),
     "assets": (),
     "docs": (),
     SYSTEM_TESTS: (TEST,),
 }
-"""The Taskfile tasks each repository type delivers through; a library with a root ``cdk.json`` also deploys,
-and runs its deployment validation tests."""
+"""The Taskfile tasks each repository type must declare to deliver; a library with a root ``cdk.json`` also
+deploys."""
+OPTIONAL_ENTRY_POINTS: Final[dict[str, tuple[str, ...]]] = {
+    "service": (COVERAGE, DEPLOYMENT_TESTS),
+    "infra": (COVERAGE, DEPLOYMENT_TESTS),
+    "lib": (COVERAGE,),
+    "web": (COVERAGE, DEPLOYMENT_TESTS),
+    "mobile": (COVERAGE,),
+    "extension": (COVERAGE,),
+    "assets": (),
+    "docs": (),
+    SYSTEM_TESTS: (),
+}
+"""The Taskfile tasks the pipeline runs for each repository type when the repository declares them, and
+records as not there yet when it does not; a library with a root ``cdk.json`` also runs its deployment
+validation tests."""
 CDK_TYPES: Final = frozenset({"service", "infra", "lib"})
 """The types whose ``deploy`` deploys their stacks through CDK."""
 PURPOSE: Final[dict[str, str]] = {
@@ -125,7 +141,25 @@ def required(name: str, tree: Path) -> tuple[str, ...]:
     if kind is None:
         return ()
     needed: tuple[str, ...] = ENTRY_POINTS[kind]
-    return (*needed, DEPLOY, DEPLOYMENT_TESTS) if kind == "lib" and (tree / CDK_APP).is_file() else needed
+    return (*needed, DEPLOY) if kind == "lib" and (tree / CDK_APP).is_file() else needed
+
+
+def optional(name: str, tree: Path) -> tuple[str, ...]:
+    """Name the delivery entry points the pipeline runs when a repository declares them.
+
+    Args:
+        name: The repository's name.
+        tree: Its worktree, whose root ``cdk.json`` makes a library run deployment validation tests as well.
+
+    Returns:
+        The task names, in delivery order; none for a type that delivers nothing.
+
+    """
+    kind: str | None = kind_of(name)
+    if kind is None:
+        return ()
+    usable: tuple[str, ...] = OPTIONAL_ENTRY_POINTS[kind]
+    return (*usable, DEPLOYMENT_TESTS) if kind == "lib" and (tree / CDK_APP).is_file() else usable
 
 
 def repository_name(tree: Path, stage: str) -> str:

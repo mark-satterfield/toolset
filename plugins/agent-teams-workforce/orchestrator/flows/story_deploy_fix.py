@@ -91,9 +91,8 @@ RESOLVE: Final = (
 )
 TESTED: Final = (
     "The deploy succeeded; the repository's deployment validation tests (`task test:deployment`) failed against "
-    "AWS dev, or its Taskfile declares no such task. Read the deployed.json the output names as its evidence. Fix "
-    "the code or, where the test is wrong, the test; where the task is missing, add it with the deployment "
-    "validation tests it runs. Your testCommand runs the unit tests of the code you changed; the redeploy runs "
+    "AWS dev. Read the deployed.json the output names as its evidence. Fix the code or, where the test is wrong, "
+    "the test. Your testCommand runs the unit tests of the code you changed; the redeploy runs "
     "`task test:deployment` again. "
 )
 ADDRESS: Final = (

@@ -25,9 +25,11 @@ DEPLOY: Final = "deploy"
 PUBLISH: Final = "publish"
 """The task that publishes a repository's package; declaring it is what makes the repository publish one."""
 COVERAGE: Final = "coverage"
-"""The task that runs a repository's whole unit suite with coverage and writes its coverage report."""
+"""The task that runs a repository's whole unit suite with coverage and writes its coverage report; optional:
+the build measures coverage only when a repository declares it."""
 DEPLOYMENT_TESTS: Final = "test:deployment"
-"""The task that runs a repository's deployment validation tests against a deployment of it."""
+"""The task that runs a repository's deployment validation tests against a deployment of it; optional: the
+deploy runs them only when a repository declares it."""
 TASKFILES: Final = (
     "Taskfile.yml",
     "taskfile.yml",

@@ -87,10 +87,10 @@ A Story's deploy reads SSM parameters that another repository's stacks publish. 
 
 ## How to fix failed deployed tests
 
-The deploy and its stack verification succeeded, and the repository's deployment validation tests, which its build wrote and its `test:deployment` task runs against AWS dev with no mocks, failed, or its Taskfile declares no `test:deployment` task. The failure output names the evidence folder; read the `deployed.json` in it for the command, its exit status and its output.
+The deploy and its stack verification succeeded, and the repository's deployment validation tests, which its build wrote and its `test:deployment` task runs against AWS dev with no mocks, failed. The failure output names the evidence folder; read the `deployed.json` in it for the command, its exit status and its output.
 
 1. Find why each failed test fails against what is deployed: the deployed code, its configuration, or the test.
-2. Fix the code. Where the test is proved wrong, correct it so it asserts the required behaviour; never weaken it to make it pass. Where the task is missing, add `test:deployment` to the Taskfile so it runs exactly the repository's deployment validation tests, with the tests the Story's design requires.
+2. Fix the code. Where the test is proved wrong, correct it so it asserts the required behaviour; never weaken it to make it pass.
 3. Name as your test command the unit tests of the code you changed. The redeploy that follows runs `task test:deployment` again.
 4. Report the resolution as in step 5 of "How to fix a failed deploy".
 

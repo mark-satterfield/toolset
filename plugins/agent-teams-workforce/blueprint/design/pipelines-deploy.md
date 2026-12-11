@@ -162,7 +162,7 @@ Notes on the diagram:
 - The deploy checks nothing the build already did, because the owner wants trust: "I need more
   fault-tolerance for the pipeline, and need more trust." The repository's deployment validation
   tests run here, after the stacks are verified: the tests its build wrote, with no mocks, run by its
-  `test:deployment` task in the Story's own worktree.
+  `test:deployment` task in the Story's own worktree, when its Taskfile declares that task.
 - The deploy adds no Story and no Task to the matrix. The owner: "The matrix does not include
   stories and tasks (it isn't a build tracker), and it doesn't care about what has actually been
   deployed."
@@ -340,9 +340,11 @@ Notes on the diagram:
   worktree with the deploy's AWS profile (`storydeploy.deployed_tests`): the tests check that each
   resource exists and is configured as designed, its security configuration and access controls, that
   its endpoints are reachable, and its critical paths through non-destructive smoke tests. The build
-  writes them (`smoke-test-author`) and the `test:deployment` task, a delivery entry point of every
-  deployable repository, and never runs them. A failing test, or a Taskfile that declares no
-  `test:deployment` task, goes to the fixer with its evidence (section 4).
+  writes them (`smoke-test-author`) and the `test:deployment` task, an optional delivery entry point of
+  every deployable repository, and never runs them. A failing test goes to the fixer with its evidence
+  (section 4). A repository with no Taskfile, or whose Taskfile declares no `test:deployment` task yet,
+  has no deployment validation tests yet: the verify step records that in `deployed.json` and its
+  output, and passes.
 - The names of stacks, resources and parameters come from the task and the spec, and the
   parameter names another stack writes come from the matrix. The deploy creates no name.
 - A repository with no root `cdk.json` is deployed by `task deploy`, under the same lock, included work, refs and deployed tests. The synth step runs `task install` and
@@ -476,8 +478,7 @@ Notes on the diagram:
   the hooks' findings shrank, in which case the fix fails and the next dispatch starts it again.
 - Failed deployment validation tests go to the fixer with their evidence (`deployed.json` in the
   evidence folder the failure names: the command, its exit status and its output); the fixer fixes the
-  code, a test proved wrong, or adds a missing `test:deployment` task, and the redeploy runs
-  `task test:deployment` again.
+  code or a test proved wrong, and the redeploy runs `task test:deployment` again.
 - Stack recovery that refuses a blocking resource hands it on with no agent: a literal name another
   stack owns, or an orphan that blocks again after it was cleared once (a retaining removal policy),
   is the Story's repository's design, recorded as a `missing-work` correction for that repository,
@@ -843,7 +844,7 @@ knows to deploy a story."; `ops/sdlc-automation/keeper.py`, `supervisor.py`, `se
 | Reads whether the repository has anything to deploy to AWS, and records the correction of a `no-deploy-task` | `orchestrator/flows/deploy_mechanism.py` | Whether the Story's branch or develop holds a CDK app, whether their Taskfiles declare `deploy` (`task --list-all --json`), and whether the repository's type deploys through one (`build_delivery`) |
 | Takes in what other Stories deployed | `orchestrator/flows/deploy_integration.py` | A deployment removes what its branch lacks |
 | Runs `cdk deploy`, or `task deploy` when there is no root `cdk.json` | A script | Running a named command needs no reasoning |
-| Decides that the deployment works | A script: every stack complete and `task test:deployment` passing | Deploy success alone does not show the code runs |
+| Decides that the deployment works | A script: every stack complete and `task test:deployment`, when declared, passing | Deploy success alone does not show the code runs |
 | Fixes a failed deploy | `deploy-failure-fixer` | Its subject: diagnosing a failed integration, synth, deploy, verification or deployment validation test and resolving it: a fix in the worktree with its tests, a rerun shown to succeed, or a correction for whoever must act |
 | Records a correction the deploy cannot make | `orchestrator/flows/deploy_corrections.py`, called by the fix and the mechanism step and run by the driver's workspace, SSM and stack recovery steps | A correction record is the elaboration lane's input, and the Story waits on it |
 | Records what was built where it differs | For example `built-architecture-comparer` | Its subject: "Compare the code one Story built with the approved architecture for its elements and record each difference" |

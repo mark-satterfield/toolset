@@ -54,7 +54,8 @@ repository and are written by its own Tasks. A Task of the system test repositor
 is built the same way with its own writers (`aws-integration-test-writer`,
 `playwright-e2e-web-test-writer`, `mobile-e2e-test-writer`): its `test` task loads and collects the
 system tests and runs none, the build never runs them against an environment, and it has no
-coverage gate. The build reads no PRD: the Task, its acceptance
+coverage gate. While it has no Taskfile or no `test` task yet, each of its suite steps records
+`no test task yet` and passes. The build reads no PRD: the Task, its acceptance
 criteria and specification, the TRD, the Story document and the architecture are its contract. The
 Task's own tests, its whole unit suite, its deterministic checks and the coverage gate are the
 build's verification. `step_journal.record_artifact`, through which every artifact is recorded, refuses a
@@ -131,30 +132,32 @@ nor the git remote:
 
 | Type | Entry points |
 | --- | --- |
-| `-service`, `-infra` | `test`, `coverage`, `deploy` (its stacks through CDK), `test:deployment` |
-| `-lib` | `test`, `coverage`, `publish` (to AWS CodeArtifact), and `deploy` with `test:deployment` when it has a root `cdk.json` (a Lambda layer) |
-| `-web` | `test`, `coverage`, `deploy` (install, build, `aws s3 sync` into the bucket and `aws cloudfront create-invalidation` on the distribution its paired `-infra` repository publishes to SSM; no CDK of its own), `test:deployment` |
-| `-mobile`, `-extension` | `test`, `coverage` (they ship to app and browser stores, never to AWS) |
+| `-service`, `-infra` | `test`, `deploy` (its stacks through CDK); optional `coverage`, `test:deployment` |
+| `-lib` | `test`, `publish` (to AWS CodeArtifact), and `deploy` when it has a root `cdk.json` (a Lambda layer); optional `coverage`, and `test:deployment` with a root `cdk.json` |
+| `-web` | `test`, `deploy` (install, build, `aws s3 sync` into the bucket and `aws cloudfront create-invalidation` on the distribution its paired `-infra` repository publishes to SSM; no CDK of its own); optional `coverage`, `test:deployment` |
+| `-mobile`, `-extension` | `test`; optional `coverage` (they ship to app and browser stores, never to AWS) |
 
 `test` runs the whole unit suite. `coverage` runs the whole unit suite with line coverage measured
 over the whole repository (application code, infrastructure code and deployment code) and writes a
 Cobertura XML report (a JaCoCo XML report for Kotlin) to `.agent-workforce/reports/coverage.xml`.
 `test:deployment` runs exactly the repository's deployment validation tests against the deployment
-that `ENV` and the AWS profile name; `test` and `coverage` never collect them.
+that `ENV` and the AWS profile name; `test` and `coverage` never collect them. The optional entry
+points are run when the repository declares them; a repository that does not declare one yet is
+recorded as not having it yet and is never failed for it.
 | `-assets`, `-docs`, the control repository | none |
 
 `build:delivery-entry-points` runs after the workspace, before the execution policy and Red. It
 reads the declared tasks with `task --list-all --json` (`scripts/portfolio/declaredtasks.py`, the one
-Taskfile reader) and records `deliveryEntryPoints`. Each missing entry point becomes the Task's own
-work: a CDK `deploy` of a service, infra or library repository goes to `cdk-stack-author`, a
-library's `publish` to `python-library-implementer`, `coverage` to `tdd-unit-test-generator`,
-`test:deployment` to `smoke-test-author`, and every other one (a web `deploy`, a missing `test`) to
-the specialists the implementation lead selects. Each `build:delivery-entry-points-work`
+Taskfile reader) and records `deliveryEntryPoints`. Each missing required entry point becomes the
+Task's own work: a CDK `deploy` of a service, infra or library repository goes to `cdk-stack-author`,
+a library's `publish` to `python-library-implementer`, and every other one (a web `deploy`, a missing
+`test`) to the specialists the implementation lead selects; a declared `coverage` task whose dry run
+fails goes to `tdd-unit-test-generator`, and a declared `test:deployment` to `smoke-test-author`. Each `build:delivery-entry-points-work`
 session is told the exact tasks to add and why, adds them to the repository itself (a template is
 never changed), and never runs them for real. A repository that declares them all adds no work.
 
-The deterministic checks then dry-run every required entry point on each passing suite, so the Task
-does not commit until each exists and compiles. A failing dry run stands in for the suite as any
+The deterministic checks then dry-run every required entry point, and every optional one the
+repository declares, on each passing suite, so the Task does not commit until each exists and compiles. A failing dry run stands in for the suite as any
 failing check does; routed to implementation, it plans `build:delivery-entry-points` again for that
 entry point (repaired even when the Taskfile declares it), then the suite and checks run again,
 within the build correction allowance. It is never a hold and never a carried finding.
@@ -185,8 +188,8 @@ template: EC2 security group descriptions and `cfn-lint` errors, `code_checks/te
 commit hooks on the Task's changed product paths (`pre-commit run --files <paths>`, check kind `hooks`,
 planned when the repository has a `.pre-commit-config.yaml` unchanged against `HEAD` and the Task has
 product paths that exist; a run whose failed hooks only changed the files they checked runs once more), a
-`task --dry <entry point>` of every delivery entry point the repository's type requires ("Delivery
-entry points" below), and, for every Task whatever its type or labels, a real
+`task --dry <entry point>` of every delivery entry point the repository's type requires and every
+optional one it declares ("Delivery entry points" below), and, for every Task whatever its type or labels, a real
 `cdk synth --profile $ATW_DEPLOY_ENV --context env=$ATW_DEPLOY_ENV --quiet --output <scratch>` of
 every CDK app the repository declares (the environment's name is also the AWS profile, so the
 check never depends on an inherited `AWS_PROFILE`) (`.code-checks/checks.json` `cdk_apps`, else `cdk.json`),
@@ -258,15 +261,17 @@ are carried. Checks that passed on a content tree, with its SSM check, are recor
 tree, the environment, the delivery entry points and whether the coverage gate ran are unchanged.
 
 At the final suite only, after every other check passes, the coverage gate runs the repository's own
-`task coverage` and reads its report (`orchestrator/flows/build_coverage.py`). At least 80% line
+`task coverage`, when the repository declares it, and reads its report (`orchestrator/flows/build_coverage.py`). At least 80% line
 coverage of the whole repository passes. A lower total is a failing check of kind `coverage` whose
 findings name the total (`COV001`) and each file with uncovered lines (`COV002`); it goes with no
 judgment to `tdd-unit-test-generator` (`build:red-write` with `correction` `coverage` and the gate's
 findings as `coverageEvidence`), which adds unit tests and never excludes code or lowers the
 threshold, and then the final suite runs again, within the build correction allowance. A repository
-that declares no `coverage` task fails its delivery dry run; a `coverage` task that fails or writes
-no readable report goes to the suite judge, which routes it to implementation, and the build adds or
-repairs the entry point through `build:delivery-entry-points`.
+that declares no `coverage` task yet is not measured: the checks record `coverage not measured: no
+coverage task yet` in `deterministicChecks` `notes` and pass. A `coverage` task that writes no
+readable report is not measured either: the gate's output records `coverage not measured` with the
+reason, and the gate passes. A `coverage` task that fails goes to the suite judge, which routes it to
+implementation, and the build repairs the entry point through `build:delivery-entry-points`.
 
 `acceptance-criteria-coverage-assessor` judges only a failing suite. The test writers
 review the tests of the components the Task changes (the policy's `affectedComponents`), not the

@@ -6,8 +6,8 @@ build runs the repository's declared lint task
 (``task lint``: its lint, format and type checks, cdk-nag included), the repository's commit hooks on
 the Task's changed product paths (``pre-commit run --files <paths>``, kind ``hooks``: every rule the
 commit enforces, so no finding first appears at commit), a dry run (``task --dry``) of every delivery
-entry point the repository's type requires (``build_delivery``: a missing or broken one is the Task's
-own work) and, for every Task whatever its type or labels, a real
+entry point the repository's type requires and of every optional one it declares (``build_delivery``: a
+missing or broken one is the Task's own work) and, for every Task whatever its type or labels, a real
 ``cdk synth --profile $ATW_DEPLOY_ENV --context env=$ATW_DEPLOY_ENV`` of every CDK app the repository
 declares (:func:`cdk_apps`), each followed by the repository's template check
 (``.code-checks/template_check.py`` on the synthesized assembly, kind ``template-check``: EC2 security
@@ -16,8 +16,9 @@ profile the CDK CLI resolves the app's account and region from. Any change can a
 synthesizes, and a defect already on the integration branch that the Task did not write fails the
 deploy all the same, so a failing synth or template check is the Task's own work: the build routes it
 to the CDK implementer, never to a correction record. At the final suite only, the coverage gate
-(``build_coverage``: ``task coverage`` and its report, at least 80% of the whole repository) runs last;
-coverage below it goes to the unit test writer.
+(``build_coverage``: ``task coverage`` and its report, at least 80% of the whole repository) runs last
+when the repository declares a ``coverage`` task; coverage below it goes to the unit test writer. A
+repository that declares none yet is not measured: the checks record that as a note and pass.
 
 When every check passes, the build runs the Story deploy's SSM check (:func:`parameter_wait`, the
 driver's ``storydeploy.build_parameter_wait``; a release's checks skip it, because a release deploys
@@ -131,6 +132,7 @@ class Checks:
     commands: tuple[str, ...]
     lint_declared: bool
     failure: dict[str, JsonValue] | None
+    notes: tuple[str, ...] = ()
 
     def artifacts(self) -> tuple[ValueArtifact, ...]:
         """Record the checks that passed, so a later step on the same identity reuses them.
@@ -145,6 +147,7 @@ class Checks:
             "identity": self.identity,
             "commands": list(self.commands),
             "lintDeclared": self.lint_declared,
+            "notes": list(self.notes),
         }
         return (value_artifact(CHECKS, record),)
 
@@ -272,14 +275,50 @@ def _assemblies(run: StepRun, stage: str) -> Path:
     return run.context.work / "build" / str(run.step["id"]) / f"{stage}-cdk-out"
 
 
+def _delivery(name: str, tree: Path) -> list[Check]:
+    """Plan the dry run of each delivery entry point the repository must, or optionally does, declare.
+
+    Returns:
+        One dry run per entry point the repository's type requires, then one per optional entry point
+        its Taskfile declares.
+
+    """
+    declared: list[str] = [task for task in build_delivery.optional(name, tree) if declared_task(tree, task)]
+    entries: tuple[str, ...] = (*build_delivery.required(name, tree), *declared)
+    return [Check(f"{build_delivery.CHECK_PREFIX}{task}", f"task --dry {task}", tree) for task in entries]
+
+
+def _measured(name: str, tree: Path, stage: str) -> bool:
+    """Tell whether this stage measures the repository's coverage when it declares a ``coverage`` task.
+
+    Returns:
+        True at the final suite for every repository type that may declare one (every type but the
+        system test repository's and those that deliver nothing).
+
+    """
+    return stage == build_coverage.STAGE and build_delivery.COVERAGE in build_delivery.optional(name, tree)
+
+
+def _notes(name: str, tree: Path, stage: str, planned: list[Check]) -> tuple[str, ...]:
+    """State what the checks did not measure because the repository does not declare its task yet.
+
+    Returns:
+        :data:`build_coverage.NO_TASK` when this stage measures coverage and no coverage gate was
+        planned, otherwise nothing.
+
+    """
+    gate: bool = any(check.kind == build_coverage.COVERAGE_CHECK for check in planned)
+    return (build_coverage.NO_TASK,) if _measured(name, tree, stage) and not gate else ()
+
+
 def _planned(run: StepRun, stage: str, apps: list[Path], environment: str) -> list[Check]:
     """Plan the deterministic checks of the current worktree.
 
     Returns:
         The lint check when the repository declares it, the hooks check, one dry run per delivery
-        entry point the repository's type requires, for each CDK app its synth check and its
-        template check, then at the final suite the coverage gate when the repository's type requires
-        the ``coverage`` entry point (every type but the system test repository's).
+        entry point the repository's type requires and per optional one it declares, for each CDK
+        app its synth check and its template check, then at the final suite the coverage gate when
+        the repository's type may measure coverage and its Taskfile declares ``coverage``.
 
     Raises:
         StepError: The repository has CDK apps to synthesize and ``ATW_DEPLOY_ENV`` is unset (cause
@@ -291,8 +330,7 @@ def _planned(run: StepRun, stage: str, apps: list[Path], environment: str) -> li
     planned: list[Check] = [Check(LINT_CHECK, lint, tree)] if lint is not None else []
     planned.extend(_hooks(run, tree))
     name: str = build_delivery.repository_name(tree, str(run.step["script"]))
-    needed: tuple[str, ...] = build_delivery.required(name, tree)
-    planned.extend(Check(f"{build_delivery.CHECK_PREFIX}{task}", f"task --dry {task}", tree) for task in needed)
+    planned.extend(_delivery(name, tree))
     if apps and not environment:
         detail: str = (
             f"{DEPLOY_ENV_ENV} is unset, so the CDK synth check cannot name the environment it targets "
@@ -305,8 +343,7 @@ def _planned(run: StepRun, stage: str, apps: list[Path], environment: str) -> li
         for index, app in enumerate(apps)
         for check in _assembly_checks(tree, app, environment, scratch / str(index))
     )
-    gated: bool = stage == build_coverage.STAGE and build_delivery.COVERAGE in needed
-    coverage: str | None = declared_task(tree, build_coverage.COVERAGE_TASK) if gated else None
+    coverage: str | None = declared_task(tree, build_coverage.COVERAGE_TASK) if _measured(name, tree, stage) else None
     planned.extend([Check(build_coverage.COVERAGE_CHECK, coverage, tree)] if coverage is not None else [])
     return planned
 
@@ -423,6 +460,20 @@ def parameter_wait(run: StepRun, stage: str, apps: list[Path]) -> None:
     build_waits.parameters_held(run, wait["headline"], held)
 
 
+def _reused(prior: JsonValue, identity: dict[str, JsonValue]) -> Checks | None:
+    """Reuse the checks that passed on the same identity.
+
+    Returns:
+        The recorded checks when ``prior`` ran for ``identity``, otherwise None.
+
+    """
+    if not isinstance(prior, dict) or prior.get("identity") != identity:
+        return None
+    commands: list[str] = check_type(prior["commands"], list[str])
+    notes: list[str] = check_type(prior.get("notes", []), list[str])
+    return Checks(identity, tuple(commands), prior.get("lintDeclared") is True, None, tuple(notes))
+
+
 def run_checks(run: StepRun, stage: str) -> Checks:
     """Run the deterministic checks on the current content tree, or reuse the ones that passed on it.
 
@@ -447,10 +498,9 @@ def run_checks(run: StepRun, stage: str) -> Checks:
         "delivery": list(needed),
         "coverage": stage == build_coverage.STAGE,
     }
-    prior: JsonValue = latest(run, CHECKS)
-    if isinstance(prior, dict) and prior.get("identity") == identity:
-        commands: list[str] = check_type(prior["commands"], list[str])
-        return Checks(identity, tuple(commands), prior.get("lintDeclared") is True, None)
+    reused: Checks | None = _reused(latest(run, CHECKS), identity)
+    if reused is not None:
+        return reused
     apps: list[Path] = cdk_apps(run, tree)
     planned: list[Check] = _planned(run, stage, apps, environment)
     outcomes = ((check, _executed(run, stage, index, check)) for index, check in enumerate(planned))
@@ -463,12 +513,12 @@ def run_checks(run: StepRun, stage: str) -> Checks:
     if failed is None:
         if stage != RELEASE_STAGE:
             parameter_wait(run, stage, apps)
-        return Checks(identity, passed, lint_declared, None)
+        return Checks(identity, passed, lint_declared, None, _notes(name, tree, stage, planned))
     failure: dict[str, JsonValue] = _failure(run, stage, failed, identity["tree"])
     if failed[0].kind.startswith(build_delivery.CHECK_PREFIX):
         absent: tuple[str, ...] = build_delivery.missing(tree, needed, str(run.step["script"]))
         failure["missingEntryPoints"] = list(absent)
-    return Checks(identity, passed, lint_declared, failure)
+    return Checks(identity, passed, lint_declared, failure, _notes(name, tree, stage, planned))
 
 
 def run_lint(run: StepRun, stage: str) -> dict[str, JsonValue] | None:
