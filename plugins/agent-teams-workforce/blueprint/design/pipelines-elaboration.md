@@ -142,7 +142,8 @@ Notes on the diagram:
   Dependencies established ahead of time order shared work independently of approval and
   verification. Neither mark holds an Epic back; missing ordering is corrected in dependencies.
 - An Epic never corrects another Epic (the owner, 2026-11-19, `blueprint/requirements/pipelines.md`).
-  This is about an Epic's elaboration; a correction a build recorded is not part of one (section 9).
+  Elaboration is one-way: a `done` Epic stays `done`, and what a build or a deploy finds later is
+  fixed in that lane ([requirements](../requirements/pipelines.md), "Elaboration is one-way").
   When this Epic changes an architecture entry, contract, stack or shared component that other
   Epics' work rests on, that work is treated as built and deployed, and every change it needs is
   planned, stated in the TRD and decomposed as Tasks of this Epic's own Stories, in the
@@ -264,12 +265,12 @@ Notes on the diagram:
   on a copy of the matrix with its change file applied) and finishes with a result that passes
   them. The Epic never fails for it: what is left after the bound is no longer
   a problem of the check, and a spec leaves out what the architecture does not state. A journal whose architecture was promoted before the checklist existed is not held to it.
-- Once the architecture check's 3 corrections are spent, each problem of the matrix file left
-  becomes an `architecture` correction record for the Epic (section 9), and any other problem left
+- Once the architecture check's 3 corrections are spent, each problem of the matrix file left is
+  recorded as a `matrix-problem` finding for the Epic and the check goes on, and any other problem left
   (a reach verdict, a criterion answer, the review log) stops the Epic's architecture with the
   result and each problem named, because no later step corrects the result. A matrix problem that
-  names none of the Epic's entries is never its problem: it becomes one `architecture` record for
-  the Epic that owns it, whichever Epic's check finds it.
+  names none of the Epic's entries is never its problem: it is a `matrix-problem` finding and holds
+  this Epic back in nothing.
 - How the architect reaches a specialist is drawn in section 3: it names the agent and its
   request in a round of its requests, and the script starts the agent. The architect starts no
   agent, and each of its steps is a fresh session (`orchestrator/DESIGN.md`, section 11.1): one
@@ -520,11 +521,10 @@ Sources for the two steps not quoted above: "Does the design still fit there?" f
 "The architecture process is designed to clean up the matrix is it works". "span names it
 and creates it": the deterministic `span` step of `orchestrator/flows/repo_scoping.py` names
 each missing repository with the naming command and creates it with the steward's `polyrepo`
-tool; no agent session creates it. Each repository's creation is one correction record with one
-attempt for each set of inputs and one more at each supervisor start
-(`orchestrator/flows/repository_creation.py`). A failed creation is a finding, and the span goes on
-with the folder it left. The repository's first specification step, and the record's own
-correction, make the next attempt the record allows, with no step set back.
+tool; no agent session creates it. The creation (`orchestrator/flows/repository_creation.py`) keeps
+no record: a failed creation is a `repository-creation-failed` finding, and the span goes on with the
+folder it left. While the creation is unfinished, the repository's first specification step and the
+first build of a Task in it each make the attempt again, with no step set back.
 
 ## 6. The spec, the Stories and the Tasks
 
@@ -652,8 +652,7 @@ Notes on the diagram:
   no system test repository is present, which is a `span-problem` finding of the Epic.
   `orchestrator/add_system_tests_step.py` adds the step to the journal of an Epic written before it
   that has not finished its Tasks.
-- An elaboration writes one Spec and one Story per repository. Work a correction adds later goes in
-  the Epic's open Story for the repository, or in a Spec and a Story of its own (section 9).
+- An elaboration writes one Spec and one Story per repository.
 - One Spec and one Story per repository, and Tasks under each Story, are stated by
   [requirements/pipelines.md](../requirements/pipelines.md) and the vault's `docs/sdlc/sdlc.md`.
   The matrix records no Story and no Task (the owner: "The matrix does not include stories and
@@ -750,7 +749,13 @@ Decisions in this diagram, each for one reason:
   larger Task fills an implementer's context, which the owner names as the cause of poor results.
 - Build dependencies come from the matrix's links, so no scan is needed (plan item 1.13), and are
   recorded as beads dependency edges, because beads carries build order and the matrix holds no
-  Task.
+  Task. An edge whose write would close a dependency cycle is left out and recorded as a
+  `dependency-cycle` finding naming the cycle; the consumer Task's build satisfies what it needs
+  itself ([build](pipelines-build.md)).
+- Elaboration writes no dependency version, pin or library-version instruction into a spec or a
+  Task; the build moves every dependency to its latest released version
+  ([requirements](../requirements/pipelines.md), "Dependencies move to their latest released
+  versions").
 - Task context includes dependency links from the entries being built and their containing
   stacks. The decomposer discovers real external producer Tasks in those upstream stacks as
   well as same-stack overlapping work, records justified prerequisites in `blockedByExternal`,
@@ -793,114 +798,3 @@ Decisions in this diagram, each for one reason:
   Task first in build order with no dependency of its own and makes every other Task depend on it,
   takes the mark off any other Task, and a plan that needs the Task and has none is a gap the
   decomposer's correction fills. The system test repository's Story gets none.
-
-## 9. Corrections: missing work and wrong text
-
-**Subject:** what the elaboration lane does with one correction record.
-**Scope:** from a record a build, a Story deploy (`orchestrator/flows/deploy_corrections.py`: a
-repository that must deploy and has no `deploy` task, a Story whose Tasks' work is missing, a fix whose
-resolution is `design` or `outside`, a resource name or removal policy stack recovery refuses, a
-producer that cannot deploy, a parameter the matrix's publisher does not publish, or a ledger that owes
-no deployed run; [deploy](pipelines-deploy.md) sections 1 to 4), the repository span or an
-architecture check (a matrix problem, section 2) made to its recorded result.
-**Purpose:** missing work is added, or wrong text corrected, in place, while the owning Epic stays done.
-**Boundary:** what the build records and how its Task waits are in [build](pipelines-build.md);
-attempts, relevant inputs and the owner Epic are in [driver](pipelines-driver.md) section 5; the
-record's fields are in `correction-request.schema.json`.
-**Sources:** [requirements/pipelines.md](../requirements/pipelines.md), "Three lanes, and the
-correction of what a build finds missing or wrong".
-
-```mermaid
-flowchart TD
-    rec(["A record has something to run, and its owner Epic is done"]) --> kind{"What is needed?"}
-    kind -->|"a repository to finish"| create["Attempt the repository's creation"] --> done(["Record done"])
-    kind -->|"a matrix problem of an Epic's architecture"| fixlink["correction_architecture: aws-solutions-architect writes one matrix change file; the output check refuses it until atw-matrix check no longer reports the problem"] --> done
-    kind -->|"only a dependency"| cyc{"Would the dependency close a cycle?"}
-    cyc -->|"no"| apply["correction.apply: write, read back, finish the record"]
-    cyc -->|"yes"| loopmap["correction_loops: task-dependency-mapper judges the dependencies that close the loop; one that consumes nothing is removed"]
-    loopmap -->|"that opens every loop"| apply
-    loopmap -->|"it does not"| resplit["correction_loops: task-decomposer moves work between the Tasks of the loop; a script checks every loop opens and no dependency closes a cycle"]
-    resplit --> apply
-    kind -->|"anything else"| resolve["correction.resolve: a script looks for Tasks that provide the output; when none does, task-dependency-mapper finds what exists and a script checks each citation"]
-    resolve -->|"Tasks already provide it"| cyc
-    resolve -->|"the text is no longer wrong"| apply
-    resolve -->|"no specification states it, or design text is wrong"| design["correction.design: design facts, then their exact text"]
-    resolve -->|"specification text is missing or wrong"| spec["correction.specification: the exact specification text"]
-    resolve -->|"a specification states it"| tasks["correction.tasks: only the new Tasks"]
-    design --> spec
-    spec -->|"work is missing"| tasks
-    spec -->|"only text was wrong, or the design needs no work"| apply
-    tasks --> apply
-    apply --> done
-```
-
-- **The flow:** `elaboration-correction` (`orchestrator/flows/elaboration_correction.py`) runs an
-  Epic's records one after another, and one record's failure is its own. It never reads or writes
-  the Epic's state or journal. Each record has its own journal and work folder,
-  `.claude/workflow-runs/correction-journals/<record id>/`. Nothing is written outside that folder
-  before `correction.apply`, except the creation of a repository and the matrix entries it needs.
-- **An architecture record** (`correction_architecture.py`, kind `architecture`, keyed by the
-  owning Epic and the problem's sentence, which names the link and its heading): an Epic's
-  architecture check records each problem `atw-matrix check` reports that names no entry of that
-  Epic for the Epic that owns it, and each problem of its own matrix left once its corrections are
-  spent for itself, so a problem every Epic's check finds is one record. `aws-solutions-architect`
-  repoints or removes the link in one matrix change file; the output check applies it to a copy of
-  the matrix and refuses it while `atw-matrix check` still reports the problem, and the accepted
-  file is applied in one locked update. Its relevant inputs are the problem and each named entry's
-  attributes and relationships.
-- **Design:** `aws-solutions-architect` decides the facts and `architecture-maintainer` writes
-  their text. **Specification:** `api-specification-author` writes the contracts and criteria, and
-  `data-model-specification-author` the data model. **Tasks:** `task-decomposer` returns only new
-  Tasks, so every saved Task, edge and score stays as it is. For finished code that only needs
-  publishing, it returns one release Task.
-- **A dependency that would close a cycle** (`correction_loops.py`): the producer already waits,
-  directly or through other Tasks, for the consumer, so each needs something the other provides and
-  the Tasks' split of work is wrong. Resolve finds each such loop before anything is written and
-  saves it with every standing dependency on a chain from the producer to the consumer, the open
-  Tasks of the loop and of their Stories, and the texts of those Tasks. `task-dependency-mapper`
-  judges, by its edge test, the dependencies of the shortest chain and every one into the consumer
-  or out of the producer; one whose Task consumes nothing from the other (work both plan, a runtime
-  call, an order of convenience) is removed, and when that opens every loop no other session runs.
-  Otherwise `task-decomposer` splits the work again: it moves the consumer's work that needs the
-  output to a Task built after the producer, or the provided piece to a Task built before the
-  consumer, as exact edits of the Tasks' descriptions and acceptance criteria, with the
-  dependencies the move makes unneeded or needs. A script checks that every loop opens, that only
-  those Tasks change, that no Task whose build started takes work unless it waits for the record,
-  and that no dependency it writes closes a cycle. Apply writes the edits with the record's other
-  texts, then removes and adds the dependencies in one write that refuses a cycle; a consumer whose
-  work that needed the output moved to the producer or to a Task that waits for it is served without
-  a dependency, and the work moved is the result's `moved`, which the consumer's build reads
-  (pipelines-build). A re-split is applied only in the attempt that decided it. An attempt that only
-  serves later consumers plans the same loop steps and an apply of their re-split when one of their
-  dependencies would close a cycle.
-- **Work the design does not need** (`correction_replaced.py`): the architect names each exact
-  specification text that asks for the output, and the heading that decides otherwise. The
-  specification step proves each one, and nothing is authored for the output. `correction.apply` writes
-  the design, then records each text as a `wrong-spec` record for the same Tasks, then finishes its own.
-  Each waiting Task's gate also waits for those records. They are corrected like any other wrong text.
-- **Review:** each text is reviewed once, by `architecture-conformance-reviewer` for design and
-  `spec-reviewer` for a specification, and corrected at most once (`correction_review.py`).
-- **A published output of a repository that publishes nothing yet** (`correction_resolve.required_stage`):
-  the Taskfile of the repository's integration branch declares no `publish` task, so no release Task can
-  be planned. The work is planned as built work: the added Tasks make the repository declare the package
-  the design names, and the consumers wait for them. The release follows through a `release` record,
-  which the consumer's build records when it finds the package unpublished, once the repository's Taskfile
-  declares `publish`. Whether it does is part of the record's relevant inputs, so the record is attempted
-  again within a run once the task appears.
-- **The Story** (`correction_story.py`): the owner Epic's open Story for the repository takes the
-  work when nothing of it has been deployed, its files are found, it builds every entry the work
-  needs and it has an open Task. Otherwise the work gets a Story of its own
-  (`correction_new_story.py`), and a repository it needs is created first. Its title is the
-  repository's name, the owner Epic's title and the record's output key (else its id), so it stays
-  as short as an elaboration Story's title; the record's statement goes in no title but opens the
-  Story's description, in full. An output key is at most 80 characters, and the Story document's
-  and the Tasks files' schemas hold every title to the 500 characters `bd create` accepts.
-- **Text:** an edit replaces text found exactly once in its original, in every live copy of it or
-  in none. A requirements document and arc42 section 2 are never a place that can change.
-- **Apply** (`correction_apply.py`) writes the text, the matrix, the new Story and Tasks, the
-  dependencies of the waiting Tasks, and the scores last. Each stage first finds what it already
-  wrote, so a stopped apply repeats nothing. It reads everything back before the record is done.
-  A dependency that would still close a cycle fails the write and the attempt, and the next
-  attempt finds the loop again. No closed bead, accepted review or finished step is changed.
-- **A failed attempt** is a `correction-failed` finding. The next record runs, and only the Tasks
-  that need the failed one wait.
