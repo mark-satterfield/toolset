@@ -409,6 +409,8 @@ flowchart TD
     vain -->|"no"| stuck{"A stack in a state CloudFormation must delete first (ROLLBACK_COMPLETE and the like)?"}
     stuck -->|"yes, AWS dev account confirmed"| orphan["Clear each orphan of the stack's own literal name no stack owns, then delete the stack"]
     orphan --> redeploy
+    stuck -->|"no, but its last change set failed early validation on a name that already exists, AWS dev account confirmed"| early["Clear each such orphan of the stack's own literal name no stack owns; the stack stays"]
+    early --> redeploy
     stuck -->|"an orphan another stack owns, or one cleared once already"| corrR(["missing-work correction for the Story's repository, one per resource; the Story waits for it"])
     stuck -->|"a blocking resource of a type recovery does not clear, or with no literal name"| held
     stuck -->|"no"| released{"A stack whose update rolled back because its current resource kept a replacement from being created (a type in RELEASE_KINDS)?"}
@@ -500,6 +502,14 @@ Notes on the diagram:
 - Failed deployment validation tests go to the fixer with their evidence (`deployed.json` in the
   evidence folder the failure names: the command, its exit status and its output); the fixer fixes the
   code or a test proved wrong, and the redeploy runs `task test:deployment` again.
+- CloudFormation's early validation fails a change set before it touches any resource, when a
+  resource the template names already exists: the stack keeps its status (`REVIEW_IN_PROGRESS` for
+  a stack the change set was to create, which holds nothing and never moves on its own, so the
+  verification does not wait for it) and its stack events show nothing. Stack recovery reads the
+  conflicts from the operation events of the stack's newest failed change set, which is the last
+  attempt to change the stack because executing a change set deletes every other, and clears each
+  orphan the way it clears one of a stuck stack, without deleting the stack. The failure record
+  states the CDK CLI's early-validation report, with each failing resource and why, as its cause.
 - Stack recovery that refuses a blocking resource hands it on with no agent: a literal name another
   stack owns, or an orphan that blocks again after it was cleared once (a retaining removal policy),
   is the Story's repository's design, recorded as a `missing-work` correction for that repository,
