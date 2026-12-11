@@ -82,7 +82,7 @@ at as below.
    bash <plugin>/skills/architecture-diagramming/scripts/render-check.sh <out-dir> <view.md> [more.md ...]
    ```
 
-   The script runs the Mermaid CLI version it pins on each file (all `.mmd` files in one run),
+   The script runs the latest Mermaid CLI release on each file (all `.mmd` files in one run),
    writes `<out-dir>/<file>-<n>.png` for the n-th Mermaid block, prints every PNG path, and
    exits non-zero when a block fails to render, naming each file that failed. For a single
    `.mmd` file the direct command is the script with that one file.

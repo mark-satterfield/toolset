@@ -69,8 +69,7 @@ DEPENDENCIES: tuple[str, ...] = (
     "types-PyYAML",
     "types-jsonschema",
     "boto3-stubs[cognito-idp,ssm]",
-    "chromadb==1.5.2",
-    "ollama==0.6.1",
+    "pydantic",
 )
 CHECK_TIMEOUT: int = 300
 PLUGIN_TOP_DIRS: frozenset[str] = frozenset({"skills", "orchestrator", "scripts"})

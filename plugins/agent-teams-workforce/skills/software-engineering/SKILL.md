@@ -66,6 +66,17 @@ Take the first option that fully works:
 Never cut: validation at trust boundaries, error handling that prevents data loss, security, accessibility, the
 calibration real hardware needs, anything the user asked for.
 
+## Versions of tools, packages and dependencies
+
+Use the latest release. Never pin, cap or fix a version by habit: not in a manifest (`pyproject.toml`, `package.json`,
+`requirements*.txt`), not in a command (`uvx tool@1.2`, `uv run --with 'x==1.2'`, `npx pkg@1.2`), not in a hook, a
+Taskfile, a script, a CI workflow action or a pre-commit `rev:`. Write a bare name, a lower bound (`>=`), or `@latest`
+where a cached tool must refresh (`uvx tool@latest`, `npx pkg@latest`). A pin is allowed only for a real, stated reason
+(a known breaking release, a version the project's own versioning rules set, a byte-identical rebuild), and the reason
+is written next to the pin. A pre-commit `rev:` must name a ref: use the hook repository's latest tag, which `pre-commit
+autoupdate` sets, and keep it current with `pre-commit autoupdate`. A lock file (`uv.lock`, `package-lock.json`) records
+a resolution and is not a pin.
+
 ## Refactoring
 
 Every refactor (a rename, an extract, a move, a split, a restructure) goes through GitNexus, without exception, as the

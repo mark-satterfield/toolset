@@ -1,6 +1,6 @@
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.0
+    rev: v0.17.7  # the latest tag; `pre-commit autoupdate` moves it to each new release
     hooks:
       - id: ruff
       - id: ruff-format
@@ -9,7 +9,7 @@ repos:
     hooks:
       - id: orchestrator-mypy
         name: Orchestrator strict typing
-        entry: uvx --with typeguard --with types-PyYAML --with types-jsonschema --with boto3-stubs[cognito-idp,ssm] --with chromadb==1.5.2 --with ollama==0.6.1 mypy --strict plugins/agent-teams-workforce/orchestrator
+        entry: uvx --with typeguard --with types-PyYAML --with types-jsonschema --with boto3-stubs[cognito-idp,ssm] --with pydantic mypy --strict plugins/agent-teams-workforce/orchestrator
         language: system
         files: ^plugins/agent-teams-workforce/(orchestrator|scripts/portfolio|skills/(beads-contract|wsjf|pipeline-contracts)/scripts)/.*\.py$
         pass_filenames: false

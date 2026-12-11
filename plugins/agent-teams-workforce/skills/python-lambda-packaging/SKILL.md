@@ -207,7 +207,8 @@ down for step 8.
 **A published library differs.** A library's `[project] dependencies` is what every consumer's
 resolver sees, so a library declares every package its shipped code imports at runtime, whether or not
 some layer provides it; leaving one out makes the library broken anywhere outside that layer
-arrangement. Use lower bounds, never `==` pins, and keep test tools in groups (F8). The function that
+arrangement. Use lower bounds, never `==` pins (the `software-engineering` skill, "Versions of tools, packages and
+dependencies"), and keep test tools in groups (F8). The function that
 bundles the library is where layer-provided packages are kept out of the zip (step 5, `--no-emit-package`).
 
 ## Step 4. Decide shared layer or function zip

@@ -7,7 +7,7 @@ common entries and the entries of each technology the tech-stacks scan finds in 
 canonical files of a technology it no longer holds; nothing here names a repository or a technology.
 
 Into `.code-checks/` go the runner payload (the scripts in `code_checks/` beside this module) and
-`checks.json`, which tells the runner the repository's technologies, the pins, its CDK apps and the files
+`checks.json`, which tells the runner the repository's technologies, its CDK apps and the files
 beside a `cdk.json` that belong to its app (the technologies' `hook_files`). The edit
 hook, the commit hook and the repository's `lint` task all run that runner, so every caller checks
 with one definition.
@@ -106,13 +106,11 @@ class ChecksSpec:
     """The parsed spec file."""
 
     source: Path
-    pins: dict[str, object]
     common_pre_commit: Path
     technologies: dict[str, TechnologySpec]
     supersede_repos: frozenset[str]
     supersede_tools: frozenset[str]
     lint_task: str
-    pre_commit_pin: str
 
 
 @dataclasses.dataclass(frozen=True)
@@ -326,18 +324,15 @@ def load_spec(spec_file: Path) -> ChecksSpec:
         raise ChecksSpecError(message) from error
     raw = _mapping(loaded, str(spec_file))
     folder = spec_file.parent
-    pins = _mapping(raw.get("pins"), "pins")
     supersedes = _mapping(raw.get("supersedes") or {}, "supersedes")
     technologies = _mapping(raw.get("technologies"), "technologies")
     return ChecksSpec(
         source=spec_file,
-        pins=pins,
         common_pre_commit=_source(folder, _mapping(raw.get("common"), "common").get("pre_commit"), "common"),
         technologies={name: _technology_spec(name, entry, folder) for name, entry in technologies.items()},
         supersede_repos=frozenset(_strings(supersedes.get("repos"), "supersedes.repos")),
         supersede_tools=frozenset(_strings(supersedes.get("local_entry_tools"), "supersedes.local_entry_tools")),
         lint_task=_string(raw.get("lint_task"), "lint_task"),
-        pre_commit_pin=_string(pins.get("pre-commit"), "pins.pre-commit"),
     )
 
 
@@ -992,11 +987,8 @@ def _extends_first(text: str, base: str) -> str | None:
 # the commit hook
 
 
-def _hook_section(spec: ChecksSpec) -> str:
+def _hook_section() -> str:
     """Build the section a shared hooks folder's pre-commit hook gets, which runs pre-commit.
-
-    Args:
-        spec: The spec, for the pre-commit pin.
 
     Returns:
         The marked section.
@@ -1009,7 +1001,7 @@ def _hook_section(spec: ChecksSpec) -> str:
         "  if command -v pre-commit >/dev/null; then",
         "    pre-commit run --hook-stage pre-commit || exit $?",
         "  else",
-        f"    uvx pre-commit@{spec.pre_commit_pin} run --hook-stage pre-commit || exit $?",
+        "    uvx pre-commit@latest run --hook-stage pre-commit || exit $?",
         "  fi",
         "fi",
         HOOK_END,
@@ -1017,12 +1009,11 @@ def _hook_section(spec: ChecksSpec) -> str:
     ])
 
 
-def _with_hook_section(current: str | None, spec: ChecksSpec) -> str:
+def _with_hook_section(current: str | None) -> str:
     """Put the marked section into a hook script, replacing an earlier copy of it.
 
     Args:
         current: The hook script, or None.
-        spec: The spec.
 
     Returns:
         The script.
@@ -1032,7 +1023,7 @@ def _with_hook_section(current: str | None, spec: ChecksSpec) -> str:
     begin, end = text.find(HOOK_BEGIN), text.find(HOOK_END)
     if begin != -1 and end > begin:
         text = text[:begin] + text[end + len(HOOK_END) :].lstrip("\n")
-    return text.rstrip("\n") + "\n" + _hook_section(spec)
+    return text.rstrip("\n") + "\n" + _hook_section()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1044,7 +1035,7 @@ class HookPlan:
     note: str | None
 
 
-def plan_hook(root: Path, spec: ChecksSpec, git_output: GitOutput) -> HookPlan:
+def plan_hook(root: Path, git_output: GitOutput) -> HookPlan:
     """Plan the commit hook.
 
     Without `core.hooksPath`, `pre-commit install` writes the hook (it refuses when the path is
@@ -1053,7 +1044,6 @@ def plan_hook(root: Path, spec: ChecksSpec, git_output: GitOutput) -> HookPlan:
 
     Args:
         root: The working tree.
-        spec: The spec.
         git_output: Runs git in a folder.
 
     Returns:
@@ -1067,7 +1057,7 @@ def plan_hook(root: Path, spec: ChecksSpec, git_output: GitOutput) -> HookPlan:
     current = path.read_text(encoding="utf-8") if path.is_file() else None
     if not git_output(root, ["config", "--get", "core.hooksPath"]):
         return HookPlan(None, install=current is None or PRE_COMMIT_GENERATED not in current, note=None)
-    wanted = _with_hook_section(current, spec)
+    wanted = _with_hook_section(current)
     if not path.is_relative_to(root.resolve()):
         note = None if current == wanted else f"core.hooksPath hook {path} outside the tree does not run pre-commit"
         return HookPlan(None, install=False, note=note)
@@ -1460,7 +1450,7 @@ def plan_repository(root: Path, found_technologies: Iterable[str], spec: ChecksS
     cdk_app_files = sorted({
         name for technology in technologies for names in technology.hook_files.values() for name in names
     })
-    checks = {"technologies": names, "pins": spec.pins, "cdk_apps": cdk_apps, "cdk_app_files": cdk_app_files}
+    checks = {"technologies": names, "cdk_apps": cdk_apps, "cdk_app_files": cdk_app_files}
     checks_json = json_text(checks)
     canonical = _canonical_files(technologies)
     current_pre_commit = _read(root, PRE_COMMIT_CONFIG)
@@ -1477,7 +1467,7 @@ def plan_repository(root: Path, found_technologies: Iterable[str], spec: ChecksS
         **_removals(root, files, technologies),
         **_repository_files(root, files, spec, technologies),
     }
-    hook = plan_hook(root, spec, git_output)
+    hook = plan_hook(root, git_output)
     changes = [FileChange(rel, _read(root, rel), text) for rel, text in sorted(wanted.items())]
     differing = [change for change in changes if change.current != change.wanted]
     return RepoPlan(

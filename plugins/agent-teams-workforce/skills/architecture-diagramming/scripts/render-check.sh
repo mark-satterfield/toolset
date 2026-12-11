@@ -13,8 +13,7 @@
 # back to rendering each file on its own, so every failure still names its file.
 set -euo pipefail
 
-readonly MERMAID_CLI_VERSION="12.2.0"
-mmdc=(npx -y "@mermaid-js/mermaid-cli@${MERMAID_CLI_VERSION}")
+mmdc=(npx -y "@mermaid-js/mermaid-cli@latest")
 render_options=(-s 2 -b white)
 
 failed=0

@@ -1,6 +1,6 @@
 #!/usr/bin/env -S uv run --quiet --script
 # /// script
-# requires-python = ">=3.11"
+# requires-python = ">=3.14"
 # dependencies = ["ruamel.yaml>=0.18", "pyyaml>=6", "tomlkit>=0.13", "jsonschema>=4.18", "typeguard>=4.4"]
 # ///
 """polyrepo — live facts about the project's repositories, and the manifest kept true to them.
@@ -8686,7 +8686,7 @@ def _checks_plan(sync: ChecksSync, path: Path, name: str) -> RepoPlan:
         raise PolyrepoError(str(exc)) from exc
 
 
-def _install_pre_commit(path: Path, sync: ChecksSync) -> str | None:
+def _install_pre_commit(path: Path) -> str | None:
     """Install the pre-commit hook in a primary tree (worktrees share it).
 
     Returns:
@@ -8694,7 +8694,7 @@ def _install_pre_commit(path: Path, sync: ChecksSync) -> str | None:
 
     """
     found = shutil.which("pre-commit")
-    argv = [found, "install"] if found else ["uvx", f"pre-commit@{sync.spec.pre_commit_pin}", "install"]
+    argv = [found, "install"] if found else ["uvx", "pre-commit@latest", "install"]
     try:
         cp = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv, no shell
             argv,
@@ -8726,7 +8726,7 @@ def write_checks(cfg: Config, dest: Path, name: str, space: str) -> bool:
         return False
     plan = _checks_plan(sync, dest, name)
     apply_changes(dest, plan.changes)
-    failure = _install_pre_commit(dest, sync) if plan.install_pre_commit else None
+    failure = _install_pre_commit(dest) if plan.install_pre_commit else None
     if failure:
         raise PolyrepoError(failure)
     return bool(plan.changes)
@@ -8869,7 +8869,7 @@ def _checks_sync_one(
         failure = _sync_checks_files(tree, plan, trailer, hooks_config(git, r.path, tree)) if plan.changes else None
         if failure is not None:
             return {**res, **failure}
-        installed = _install_pre_commit(tree, sync) if plan.install_pre_commit else None
+        installed = _install_pre_commit(tree) if plan.install_pre_commit else None
         return {**res, "status": "failed", "detail": installed} if installed else res
 
     return _land_sync(cfg, r, run_mode, tree_fn)

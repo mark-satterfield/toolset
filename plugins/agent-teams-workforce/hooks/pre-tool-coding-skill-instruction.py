@@ -8,6 +8,10 @@ is under a ``cdk/`` or ``stacks/`` directory below that ``cdk.json`` or imports 
 ``aws-cdk-lib`` or ``constructs``. An extensionless file is a shell script when its first line
 is an sh, bash or zsh shebang.
 
+Every coding skill goes with ``software-engineering``, which holds the language-neutral rules.
+Whenever the hook tells an agent to load a coding skill, it also names ``software-engineering``
+when the agent has not loaded it, so general-purpose and workflow agents get it too.
+
 A skill counts as loaded when the acting agent is a plugin agent whose definition preloads it in
 its ``skills:`` front matter, or when the acting agent's own transcript holds a successful Skill
 tool call for it, or (in the main session) the slash command that loads it. Inside a subagent
@@ -75,6 +79,7 @@ PYTHON: Final = CodeKind("Python", "python-coding")
 WEB: Final = CodeKind("web", "web-coding")
 SHELL: Final = CodeKind("shell", "shell-coding")
 CDK: Final = CodeKind("CDK", "cdk-coding")
+ENGINEERING: Final = CodeKind("any", "software-engineering")
 KIND_BY_SUFFIX: Final[dict[str, CodeKind]] = {
     ".py": PYTHON,
     **dict.fromkeys(
@@ -84,12 +89,12 @@ KIND_BY_SUFFIX: Final[dict[str, CodeKind]] = {
     **dict.fromkeys((".sh", ".bash", ".zsh"), SHELL),
 }
 CDK_LANGUAGES: Final = frozenset({PYTHON, WEB})
-ALL_KINDS: Final = (PYTHON, WEB, SHELL, CDK)
+ALL_KINDS: Final = (PYTHON, WEB, SHELL, CDK, ENGINEERING)
 UNREADABLE_INPUT_INSTRUCTION: Final = (
     "The coding-skill hook could not read this edit's hook input. Before editing code, load its coding skill "
     f"with the Skill tool and follow it: {PLUGIN_PREFIX}python-coding for Python, {PLUGIN_PREFIX}web-coding for "
     f"web files, {PLUGIN_PREFIX}shell-coding for shell scripts, and {PLUGIN_PREFIX}cdk-coding as well for a file "
-    "of a CDK app."
+    f"of a CDK app; with any of them, load {PLUGIN_PREFIX}software-engineering too."
 )
 
 
@@ -308,15 +313,16 @@ def required_kinds(event: HookEvent, file_path: Path) -> list[CodeKind]:
         file_path: The file the edit targets.
 
     Returns:
-        Each kind whose coding skill the edit needs; empty for a file of no kind.
+        Each kind whose coding skill the edit needs, software-engineering last; empty for a file
+        of no kind.
 
     """
     kind: CodeKind | None = language_kind(file_path, event.tool_name, event.tool_input)
     if kind is None:
         return []
     if kind in CDK_LANGUAGES and is_cdk_code(file_path.absolute(), event.tool_input):
-        return [kind, CDK]
-    return [kind]
+        return [kind, CDK, ENGINEERING]
+    return [kind, ENGINEERING]
 
 
 def bare_skill_name(skill_name: str) -> str:
@@ -660,6 +666,29 @@ def transcript_history(transcript: Path) -> TranscriptHistory:
     )
 
 
+def kind_instruction(kind: CodeKind) -> str:
+    """Write the instruction for one skill the agent has not loaded.
+
+    Args:
+        kind: The kind whose skill the agent is told to load.
+
+    Returns:
+        The instruction.
+
+    """
+    if kind is ENGINEERING:
+        return (
+            f"The {PLUGIN_PREFIX}{kind.skill} skill, which holds the rules every coding skill goes with, is not "
+            f"loaded in this agent. {instruction_lead(kind.skill)}, re-check the edit this tool call made against "
+            "it, and follow it for every further edit of code."
+        )
+    return (
+        f"This edit writes {kind.label} code and the {PLUGIN_PREFIX}{kind.skill} skill is not loaded in this agent. "
+        f"{instruction_lead(kind.skill)}, re-check the edit this tool call made against it, and follow it for this "
+        f"file and every further edit of {kind.label} code."
+    )
+
+
 def instruction_message(kinds: list[CodeKind]) -> str:
     """Write the instruction for the skills an edit needs and the agent has not loaded.
 
@@ -670,12 +699,7 @@ def instruction_message(kinds: list[CodeKind]) -> str:
         One instruction per skill.
 
     """
-    return " ".join(
-        f"This edit writes {kind.label} code and the {PLUGIN_PREFIX}{kind.skill} skill is not loaded in this agent. "
-        f"{instruction_lead(kind.skill)}, re-check the edit this tool call made against it, and follow it for this "
-        f"file and every further edit of {kind.label} code."
-        for kind in kinds
-    )
+    return " ".join(kind_instruction(kind) for kind in kinds)
 
 
 def edited_file(event: HookEvent) -> Path | None:
@@ -700,12 +724,13 @@ def suffix_kinds(event: HookEvent) -> list[CodeKind]:
         event: The hook input.
 
     Returns:
-        The kind the suffix table names for the file; empty for any other file or call.
+        The kind the suffix table names for the file, then software-engineering; empty for any
+        other file or call.
 
     """
     file_path: Path | None = edited_file(event)
     kind: CodeKind | None = None if file_path is None else KIND_BY_SUFFIX.get(file_path.suffix.lower())
-    return [] if kind is None else [kind]
+    return [] if kind is None else [kind, ENGINEERING]
 
 
 def unpreloaded_kinds(event: HookEvent) -> list[CodeKind]:
@@ -757,7 +782,8 @@ def kinds_to_instruct(event: HookEvent) -> list[CodeKind]:
         event: The hook input.
 
     Returns:
-        The kinds to instruct; on a read problem, every kind the hook can still tell.
+        The kinds to instruct, software-engineering only alongside a coding skill; on a read
+        problem, every kind the hook can still tell.
 
     """
     try:
@@ -765,13 +791,11 @@ def kinds_to_instruct(event: HookEvent) -> list[CodeKind]:
     except HookInputError as error:
         report_problem(error)
         return suffix_kinds(event)
-    if not kinds:
-        return []
     try:
-        return uninstructed_kinds(event, kinds)
+        kinds = uninstructed_kinds(event, kinds) if kinds else []
     except HookInputError as error:
         report_problem(error)
-        return kinds
+    return kinds if any(kind is not ENGINEERING for kind in kinds) else []
 
 
 def write_context(context: str) -> None:
