@@ -94,9 +94,6 @@ class _StdoutDiversion:
 
 
 _STDOUT: Final = _StdoutDiversion()
-FAILURE_SUMMARY_LINES: Final = 12
-"""The most lines of a failed command's own output a failure message carries."""
-FAILURE_SUMMARY_LINE_CHARS: Final = 300
 
 
 def _reported_error(stdout: JsonInput) -> str:
@@ -127,9 +124,8 @@ def _failure_summary(facts: Mapping[str, JsonInput]) -> str:
         facts: The failure's recorded facts (a command result's ``stderr`` and ``stdout``, or an ``exception``).
 
     Returns:
-        The error a JSON output reports (:func:`_reported_error`), else the first lines of the error output,
-        else of the output: at most FAILURE_SUMMARY_LINES non-blank lines, each cut to
-        FAILURE_SUMMARY_LINE_CHARS; empty when the facts hold no text.
+        The error a JSON output reports (:func:`_reported_error`), else the lines of the error output,
+        else of the output: every non-blank line, in full; empty when the facts hold no text.
 
     """
     texts: tuple[JsonInput, ...] = (
@@ -139,7 +135,7 @@ def _failure_summary(facts: Mapping[str, JsonInput]) -> str:
     for text in texts:
         lines: list[str] = [line.strip() for line in text.splitlines() if line.strip()] if isinstance(text, str) else []
         if lines:
-            return "\n".join(line[:FAILURE_SUMMARY_LINE_CHARS] for line in lines[:FAILURE_SUMMARY_LINES])
+            return "\n".join(lines)
     return ""
 
 

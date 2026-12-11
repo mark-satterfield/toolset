@@ -49,7 +49,6 @@ TEST_PREFIX: Final = "publish-test"
 TREE_PREFIX: Final = "publish"
 WORKTREES: Final = ".worktrees"
 RECEIPT_TEXT: Final = ("checkedCommit", "package", "version", "domain", "domainOwner", "repository")
-OUTPUT_TAIL: Final = 4000
 TRANSIENT_SIGNS: Final = (
     "could not resolve host",
     "name or service not known",
@@ -171,7 +170,7 @@ def _published(run: StepRun, tree: Path, commit: str, command: str) -> dict[str,
         check=False,
     )
     if done.exit:
-        printed: str = (done.stdout + done.stderr).strip()[-OUTPUT_TAIL:]
+        printed: str = (done.stdout + done.stderr).strip()
         failed: str = f"`{command}` exited {done.exit} on {commit}: {printed}"
         if any(sign in printed.lower() for sign in TRANSIENT_SIGNS):
             raise StepError(STAGE, NETWORK_CAUSE, (failed,))

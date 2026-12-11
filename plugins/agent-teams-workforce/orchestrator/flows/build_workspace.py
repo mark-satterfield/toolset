@@ -38,9 +38,6 @@ CHECKPOINT_STAGE: Final = "build:commit"
 HOOK_CONFIGURATION: Final = ".pre-commit-config.yaml"
 """The repository's hook configuration: tooling the checkpoint preserves, at the repository root."""
 HOOK_EXIT: Final = re.compile(r"^- exit code: (-?\d+)\s*$", re.MULTILINE)
-HOOK_REPORT_LINES: Final = 40
-"""How many lines of the hooks' output a rejection's message and record carry; the findings file has them all."""
-HOOK_REPORT_LINE_CHARS: Final = 300
 FRAMEWORK_ERROR: Final = re.compile(r"^An (?:unexpected )?error has occurred: ", re.MULTILINE)
 """pre-commit's report that it could not run the hooks at all (for example an invalid configuration)."""
 FRAMEWORK: Final = "pre-commit"
@@ -131,7 +128,7 @@ def _unrunnable(block: build_findings.HookBlock) -> bool:
 
 
 def _trimmed(lines: list[str]) -> str:
-    return "\n".join(line.strip()[:HOOK_REPORT_LINE_CHARS] for line in lines[:HOOK_REPORT_LINES])
+    return "\n".join(line.strip() for line in lines)
 
 
 def hook_failure(error: StepError) -> HookFailureError | None:
@@ -171,7 +168,7 @@ def hook_failure(error: StepError) -> HookFailureError | None:
     found: re.Match[str] | None = FRAMEWORK_ERROR.search(output)
     if found is None:
         return None
-    stated: list[str] = [line.strip()[:HOOK_REPORT_LINE_CHARS] for line in output[found.start() :].splitlines()]
+    stated: list[str] = [line.strip() for line in output[found.start() :].splitlines()]
     return HookUnrunnableError((FRAMEWORK,), _trimmed([line for line in stated if line]), str(evidence))
 
 

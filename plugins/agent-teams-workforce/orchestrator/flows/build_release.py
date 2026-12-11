@@ -643,7 +643,7 @@ def _github(tools: Tools, cwd: Path, stage: str, arguments: list[str]) -> list[d
     """
     read: CommandResult = tools.command(["gh", "pr", *arguments], stage=stage, cwd=cwd, check=False)
     if read.exit:
-        raise StepError(stage, NETWORK_CAUSE, (f"GitHub could not be read: {read.stderr.strip()[-2000:]}",))
+        raise StepError(stage, NETWORK_CAUSE, (f"GitHub could not be read: {read.stderr.strip()}",))
     found: object = json.loads(read.stdout)
     return [json_object(row) for row in (found if isinstance(found, list) else [found])]
 
@@ -781,12 +781,12 @@ def _opened(run: StepRun, workspace: Workspace, head: str) -> str:
     )
     standing: str | None = _standing(run, head)
     if standing is None:
-        printed: str = (opened.stdout + opened.stderr).strip()[-2000:]
+        printed: str = (opened.stdout + opened.stderr).strip()
         reason: str = f"the pull request command exited {opened.exit} and {head} has no pull request: {printed}"
         raise StepError(PULL_REQUEST_STEP, OTHER_CAUSE, (reason,))
     unattended: str | None = UNATTENDED.get(opened.exit)
     if unattended is not None:
-        stated: str = opened.stderr.strip()[-2000:]
+        stated: str = opened.stderr.strip()
         build_carried.record_tooling(run, "the pull request command", f"{unattended}: {stated}", (standing,))
     return standing
 

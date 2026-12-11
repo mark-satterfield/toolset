@@ -366,7 +366,7 @@ def unpark(tools: Tools, tree: Path, task: str) -> list[str]:
         write_json(git_directory(tools, tree) / APPLIED_FILE, {"commit": commit})
         return conflicts
     if applied.exit:
-        raise StepError(STAGE, OTHER_CAUSE, (f"{ref} could not be put back: {applied.stderr.strip()[-2000:]}",))
+        raise StepError(STAGE, OTHER_CAUSE, (f"{ref} could not be put back: {applied.stderr.strip()}",))
     finish_unpark(tools, tree, ref)
     return []
 

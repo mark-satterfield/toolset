@@ -70,8 +70,6 @@ STALL_HOURS_ENV: Final = "ATW_CORRECTION_STALL_HOURS"
 STALL_HOURS_DEFAULT: Final = "24"
 """How long a correction may leave a Task waiting before it gets its ``correction-stalled`` finding."""
 STALLED: Final[FindingKind] = "correction-stalled"
-DETAIL_LIMIT: Final = 300
-"""The most characters of a record's last attempt detail a stalled finding quotes."""
 
 
 def _recorded(journal: Journal, name: str) -> JsonValue:
@@ -249,7 +247,7 @@ def _lane_state(record: corrections.Correction, task: str) -> str:
     last: str = (
         "no attempt yet"
         if not attempts
-        else f"last attempt {attempts[-1]['outcome'] or 'unfinished'}: {attempts[-1]['detail'][:DETAIL_LIMIT]}"
+        else f"last attempt {attempts[-1]['outcome'] or 'unfinished'}: {attempts[-1]['detail']}"
     )
     return (
         f"correction {record['id']} ({record['kind']}) has left {task} waiting since "

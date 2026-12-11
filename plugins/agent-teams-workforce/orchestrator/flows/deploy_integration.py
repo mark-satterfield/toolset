@@ -252,7 +252,7 @@ def _join_commit(tools: Tools, tree: Path, wanted: str, what: str) -> bool:
     if left:
         raise build_integration.IntegrationConflictError(what, left, notes)
     if not build_integration.in_progress(tools, tree):
-        reason: str = f"joining {what}: {(merged.stdout + merged.stderr)[-2000:]}"
+        reason: str = f"joining {what}: {merged.stdout + merged.stderr}"
         raise build_integration.IntegrationRefusedError(STAGE, OTHER_CAUSE, (reason,))
     content: str = tools.git(tree, ["write-tree"], stage=STAGE).stdout.strip()
     commit: str = tools.git(

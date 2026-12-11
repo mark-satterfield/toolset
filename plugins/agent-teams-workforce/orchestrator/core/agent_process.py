@@ -72,7 +72,6 @@ WALL_PROBE_PROMPT: str = "Reply with the single word OK."
 """The one prompt the account-wall probe sends."""
 SERVED_STATUSES: frozenset[str] = frozenset({"allowed", "allowed_warning"})
 """The rate-limit statuses under which the account served the prompt."""
-PROBE_DETAIL_CHARS: int = 300
 """Characters of the probe's own output kept in an unavailable result's detail."""
 
 
@@ -254,7 +253,7 @@ def wall_probe_result(probe: WallProbe) -> WallProbeResult:
         return stated
     if result is not None and result.get("subtype") == "success" and not result.get("is_error"):
         return {"status": WALL_PROBE_ALLOWED, "detail": "the prompt succeeded and printed no rate-limit event"}
-    said: str = (done.stderr or done.stdout).decode("utf-8", errors="replace").strip()[-PROBE_DETAIL_CHARS:]
+    said: str = (done.stderr or done.stdout).decode("utf-8", errors="replace").strip()
     return {
         "status": WALL_PROBE_UNAVAILABLE,
         "detail": f"the prompt exited {done.returncode} with no rate-limit event and no successful result: {said}",

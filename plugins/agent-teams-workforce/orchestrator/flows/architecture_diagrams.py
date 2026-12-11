@@ -186,7 +186,7 @@ def syntax_problems(run: StepRun, arch: Path, documents: Sequence[str], folder: 
         for held in failed
         if held in sources
     ]
-    report: str = done.stderr.strip()[-4000:]
+    report: str = done.stderr.strip()
     return [*texts, *named, f"the render script exited {done.exit}: {report}"]
 
 

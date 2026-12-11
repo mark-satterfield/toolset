@@ -638,6 +638,11 @@ Retry when there is a reasonable expectation that the retry will succeed. Don't 
   once. When a probe is due, and how long the keeper waits before it relaunches a paused supervisor,
   follow the wall clock, so a time reached while the Mac sleeps has passed when it wakes. Process
   timeouts stay on the monotonic clock. The dashboard shows paused items as paused for the account limit, never as unresolved errors.
+- **Failure records keep the whole error.** A failure record (`failures.py`) holds the step, the command, its
+  exit code and the command's complete output, or an exception's complete text and traceback, with no
+  character or line limit, as does an orchestrator step failure's message. Its cause is the line a known pattern names (a stated cause, a failed CDK deployment or early
+  validation, a command exit, an error line), else the output's last lines in full; never a placeholder. The
+  dashboard shows the cause, wrapped, with the complete output beside it.
 - **Failure records clear themselves.** An item's open failure records, and its failed workflow
   attempts on the dashboard, clear when the item next succeeds, when it is held with no failure or waits on its release pull request, when it
   is re-queued at supervisor start, or when a later dispatch of it supersedes the failed attempt; the

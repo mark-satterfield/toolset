@@ -520,20 +520,16 @@ OUTPUT_CORRECTIONS: Final = 3
 """How many corrective resumes a session gets for an output its check refuses."""
 REPEAT_RESUMES: Final = 2
 """How many consecutive corrective resumes that end with the identical errors spend the rest."""
-FIRST_ERROR_LIMIT: Final = 300
-"""The most characters of a validation error a failure's message carries."""
 
 
-def _first_error(exc: Exception) -> str:
-    """Give the first line of a validation error, for a failure's evidence and headline.
+def _error_text(exc: Exception) -> str:
+    """Give the whole text of a validation error, for a failure's evidence and headline.
 
     Returns:
-        The error's first non-empty line, at most ``FIRST_ERROR_LIMIT`` characters, or its type
-        when it has no message.
+        The error's complete message, or its type when it has no message.
 
     """
-    line: str = next((text.strip() for text in str(exc).splitlines() if text.strip()), type(exc).__name__)
-    return line if len(line) <= FIRST_ERROR_LIMIT else line[: FIRST_ERROR_LIMIT - 1] + "…"
+    return str(exc).strip() or type(exc).__name__
 
 
 def _corrective_input(
@@ -558,7 +554,7 @@ def _corrective_input(
     content: dict[str, JsonValue]
     errors, content = _write_errors(step, refused)
     if spent or not step.corrective:
-        raise StepError(step.stage, OTHER_CAUSE, (_first_error(refused), str(errors), str(stream)))
+        raise StepError(step.stage, OTHER_CAUSE, (_error_text(refused), str(errors), str(stream)))
     if ("validation errors", errors) not in inputs:
         inputs.append(("validation errors", errors))
     return content
@@ -1021,7 +1017,7 @@ class AgentRunner:
             return again
         return None
 
-    def _session(  # ruff: ignore[too-many-arguments] - The process, its prompt, environment, stream, row and start hook.
+    def _session(  # ruff: ignore[too-many-parameters] - The process, its prompt, environment, stream, row and start hook.
         self,
         *,
         command: list[str],

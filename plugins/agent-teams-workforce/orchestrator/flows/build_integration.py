@@ -452,7 +452,7 @@ def merge(tools: Tools, tree: Path, target: str, message: str) -> None:
     merged: CommandResult = _attempt(tools, tree, "merge", "--no-ff", "--no-commit", "-m", message, target)
     if not in_progress(tools, tree):
         if merged.exit:
-            reason: str = f"merging {target}: {(merged.stdout + merged.stderr)[-2000:]}"
+            reason: str = f"merging {target}: {merged.stdout + merged.stderr}"
             raise IntegrationRefusedError(STAGE, OTHER_CAUSE, (reason,))
         return
     _settle(tools, tree, f"{message} ({target})")
@@ -513,7 +513,7 @@ def _pick(tools: Tools, tree: Path, producer: Producer, commit: Commit) -> None:
         conclude(tools, tree)
         return
     if picked.exit:
-        reason: str = f"picking {commit.sha}: {(picked.stdout + picked.stderr)[-2000:]}"
+        reason: str = f"picking {commit.sha}: {picked.stdout + picked.stderr}"
         raise IntegrationRefusedError(STAGE, OTHER_CAUSE, (reason,))
     if not _attempt(tools, tree, "diff", "--cached", "--quiet").exit:
         return

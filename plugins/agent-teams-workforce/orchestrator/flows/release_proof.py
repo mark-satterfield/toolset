@@ -147,7 +147,7 @@ def version_statuses(tools: Tools, registry: PackageRegistry, distribution: str,
     if read.exit and NO_PACKAGE.search(read.stderr):
         return {}
     if read.exit:
-        raise StepError(stage, OTHER_CAUSE, (f"CodeArtifact could not be read: {read.stderr.strip()[-2000:]}",))
+        raise StepError(stage, OTHER_CAUSE, (f"CodeArtifact could not be read: {read.stderr.strip()}",))
     rows: list[tuple[str, str]] = [
         (row[0], row[1]) for row in check_type(json.loads(read.stdout) or [], list[list[str]])
     ]

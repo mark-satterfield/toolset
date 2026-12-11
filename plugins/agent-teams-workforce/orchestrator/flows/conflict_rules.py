@@ -135,7 +135,7 @@ def _ledger(tools: Tools, tree: Path) -> str:
             *("--tree", str(tree), "--output", str(merged / LEDGER)),
         )
         if done.exit:
-            return f"{LEDGER} could not be merged by entry: {(done.stdout + done.stderr)[-1000:]}"
+            return f"{LEDGER} could not be merged by entry: {done.stdout + done.stderr}"
         _replace(merged, tree)
     tools.git(tree, ["add", "-A", "--", f":(literal){LEDGER}", f":(literal){PARTS}"], stage=STAGE)
     return ""
@@ -228,7 +228,7 @@ def _lock(tools: Tools, tree: Path, path: str) -> str:
     locked: CommandResult = _run(tools, (tree / path).parent, "uv", "lock", *upgrades, seconds=LOCK_SECONDS)
     if locked.exit:
         tools.git(tree, ["checkout", "--merge", "--", f":(literal){path}"], stage=STAGE)
-        return f"`uv lock` failed for {path}: {locked.stderr.strip()[-1000:]}"
+        return f"`uv lock` failed for {path}: {locked.stderr.strip()}"
     _stage(tools, tree, path)
     return ""
 
