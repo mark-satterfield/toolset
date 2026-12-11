@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Final, Literal, NotRequired, TypedDict
 
 SCHEMA_PATH: Final[Path] = Path(__file__).resolve().parents[1] / "schemas" / "story-deploy-args.schema.json"
-SCHEMA_SHA256: Final = "83b4d2deec91dce5c67a5d587288ca1bfa512016a9288e4c564331be82e22cec"
+SCHEMA_SHA256: Final = "3f62602dbc0b230d4e12d9372b8238f41f33ae14ffbbb7a00d54893f5342fcd9"
 
 type Composite = Literal["task-to-deploy", "story-deploy", "built-version", "story-deploy-fix", "deploy-mechanism"]
 COMPOSITE_TASK_TO_DEPLOY: Final[Composite] = "task-to-deploy"

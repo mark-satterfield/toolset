@@ -19,6 +19,12 @@ repos:
         language: system
         files: ^(plugins/agent-teams-workforce/skills/artifact-handoff/(schemas/checkpoint\.schema\.json|scripts/(checkpoint_contract|generate_checkpoint_contract)\.py)|\.pre-commit-config\.yaml)$
         pass_filenames: false
+      - id: story-deploy-args-fresh
+        name: Generated Story deploy argument contract matches its schema
+        entry: uv run --no-project --python 3.14 python plugins/agent-teams-workforce/skills/artifact-handoff/scripts/check_story_deploy_args.py
+        language: system
+        files: ^(plugins/agent-teams-workforce/(skills/artifact-handoff/(schemas/story-deploy-args\.schema\.json|scripts/(story_deploy_args|generate_story_deploy_args|check_story_deploy_args)\.py)|skills/beads-contract/schemas/.*\.json|scripts/shared-blocks/story-deploy-args\.js|workflows/.*\.js)|\.pre-commit-config\.yaml)$
+        pass_filenames: false
       - id: checkpoint-contract-mypy
         name: Checkpoint contract strict typing
         entry: uvx mypy --strict plugins/agent-teams-workforce/skills/artifact-handoff/scripts/checkpoint_contract.py plugins/agent-teams-workforce/skills/artifact-handoff/scripts/generate_checkpoint_contract.py
