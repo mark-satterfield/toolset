@@ -62,7 +62,7 @@ one place of each:
 | Run cost sidecar | `<driver>/costsidecar.py` |
 | Fable inventory, model fallback arguments and the held allowance refusal (build and deploy lanes only) | `<driver>/recoverytypes.py` (`ModelInventory`, `WorkflowInventory`, `BlockedRecovery`); the inventory is produced by `<plugin>/scripts/fable-inventory.py`, and the plugin's Fable shared block (`<plugin>/scripts/shared-blocks/fable.js`) reads the model fallback arguments `fableAgentTypes` and `fableFallback` with no typed definition (open item, QUESTIONS.md) |
 | Relay request, receipt and registered result (build and deploy lanes only) | not defined in one place (open item, QUESTIONS.md): `<plugin>/scripts/portfolio/relayregistry.py`, `<plugin>/scripts/portfolio/relaycapture.py`, the relay shared block of the workflows, and the argument names `<driver>/headless.py` writes |
-| Step journal (one file per bead; the only thing that decides where a run begins) | `<orch>/core/step_journal.py`, schema `<plugin>/skills/pipeline-contracts/schemas/step-journal.schema.json`; the driver loads the module through `<driver>/stepjournal.py`, reads it for the dashboard (`journalprogress.py`), resets it only through `journalstart.py`, and writes one only through `<orch>/port_journal.py` (`journalport.py`) |
+| Step journal (one file per bead; the only thing that decides where a run begins) | `<orch>/core/step_journal.py`, schema `<plugin>/skills/pipeline-contracts/schemas/step-journal.schema.json`; the driver loads the module through `<driver>/stepjournal.py`, reads it for the dashboard (`journalprogress.py`) and resets it only through `journalstart.py` |
 
 `<arch>` below is the architecture directory, the one the driver surface's `ARCH_PATH_ENV` names.
 

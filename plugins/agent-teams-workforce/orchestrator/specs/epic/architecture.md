@@ -202,12 +202,10 @@ changes a subject depends on in each request for detailed design; once the check
 
 ## Earlier work on this PRD
 
-A journal that `orchestrator/port_journal.py` builds for an Epic with saved run data holds, under
-the Architecture container, a step "Earlier work on this PRD" (`architecture_earlier.carry`). It
-contains one done step per piece of that work, each holding its files as artifacts named
-`earlier work: <what the file is>`, so the journal records what was done. The open-run step, which
-runs first, plans the pack, the TRD seed, the architect's Analyze step, and the index and the
-check after it. The architect is not handed those files: they are unapproved copies and summaries from a
+The journal of an Epic whose architecture work was under way when the pipeline took its present form
+may hold, under the Architecture container, a step "Earlier work on this PRD" with one done step per
+piece of that work, each holding the files an earlier form of the pipeline wrote, so the journal
+records what was done. Nothing in the pipeline writes such steps. The architect is not handed those files: they are unapproved copies and summaries from a
 pipeline that no longer runs, and the matrix and the arc42 documents are the architect's sources.
 Such a step has the script `architecture.earlier_work`, which records nothing when it runs: it runs only
 after the owner asks for a start at or before it.

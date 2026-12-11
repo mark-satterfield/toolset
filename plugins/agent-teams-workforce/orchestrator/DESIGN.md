@@ -83,7 +83,6 @@ Layout:
 | `<orch>/run.py` | argument parsing, the flow registry, handback writing, signal handling, the top-level handler of section 6.7 |
 | `<orch>/core/` | the step journal (`step_journal.py`) and its runner (`journal_run.py`, `journal_steps.py`, `journal_changes.py`), the registry of step code (`journal_registry.py`), the session runner and launcher (`agents.py`, `agent_context.py`, `agent_process.py`, `frontmatter.py`), the tools layer for `bd`, git, `gh`, `polyrepo.py` and `cdk` (`tools.py`, `tool_locks.py`), the section 2 guard (`constraints.py`), the event writer (`events.py`), the handback contract and classification (`handback_contract.py`, `handback.py`), the run record (`manifest.py`) and the driver modules the plugin loads (`driver_contracts.py`) |
 | `<orch>/flows/` | the steps of the Epic's journal: `prd_to_spec.py` (the dispatch and the open-run step), `architecture.py`, `architecture_check.py`, `architecture_ruling.py`, `architecture_promotion.py`, `architecture_earlier.py`, `architecture_files.py`, `trd_steps.py`, `trd_authoring.py`, `repo_scoping.py`, `repo_placement.py`, `spec_authoring.py`, `spec_authoring_ui.py`, `spec_review.py`, `task_decomposition.py`, `task_edges.py`, `elaboration_steps.py`, `elaboration_files.py`, `elaboration_support.py`, `elaboration_result.py` |
-| `<orch>/port_journal.py` | builds the step journal of a bead that has saved run data and no journal; the driver's `journalport.py` calls it |
 | `<orch>/specs/`, `<orch>/measurements/`, `<orch>/DESIGN.md` | documents |
 
 There is no brief template folder: a brief is built in code from facts only (section 2.3).
@@ -425,8 +424,7 @@ a replaced or shortened file is read again from its start, and a request whose u
 component is reported as unknown usage. The event's `io` (`handback_contract.StepIO`) counts,
 with no content, what the step read and wrote: step journal reads, full checks, writes and their
 bytes, the files its session was handed and their size, the transcript bytes read, the file reads
-its sessions requested and the requests with unknown usage. The driver sums the events of a run's `.out` file per Epic, agent and step
-(`<driver>/stepcost.py`). The budgets are data, in one table,
+its sessions requested and the requests with unknown usage. The budgets are data, in one table,
 `orchestrator/step-budgets.json` (read by `core/step_budgets.py`): a script step's time budget by
 its script key, an agent step's time and token budgets by its agent, and one pair for any other
 agent; a script step runs no session and has no token budget. A step over a budget also emits a
@@ -1074,9 +1072,8 @@ cap: an Epic run is many sessions long, and each session is bounded by its hard 
 | `journalprogress.py` (`observe.journal_progress`) | reads it for the dashboard: the outermost steps, the steps running, the next step, a failed step, the counts |
 | `journalstart.py`, run by `elabmark.py --bead <id> --start-at <step>` | sets the named step and every step after it back to planned, when the owner asks for an earlier start |
 | `elabmark.py --bead <id> --steps` | lists the steps and marks the one the next run begins at |
-| `journalport.py` | writes a journal for a bead that has saved run data and none yet, through `<orch>/port_journal.py` |
 
-The driver changes a journal in those two cases only. A run begins at the first step the journal
+The driver changes a journal in that case only. A run begins at the first step the journal
 does not mark done; no other file, state or argument makes it begin anywhere else.
 
 ## 10. The matrix

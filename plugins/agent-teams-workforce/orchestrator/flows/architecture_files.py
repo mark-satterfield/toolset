@@ -69,8 +69,6 @@ CHECK_DESCRIPTION: Final = "Check what code can check and list what is in review
 CHECK_PURPOSE: Final = (
     "Nothing a script can verify reaches the promotion unverified, and the architect's review of its own work is logged"
 )
-EARLIER_PREFIX: Final = "earlier work: "
-"""What the name of an artifact begins with when an earlier form of the pipeline produced the file."""
 
 ARCHITECTURE_FOLDER: Final = "architecture"
 PACK_FILE: Final = "pack.json"
