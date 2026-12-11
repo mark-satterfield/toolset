@@ -118,7 +118,7 @@ flowchart TD
     finalreview --> final[Whole suite and deterministic checks verified]
     final --> commit[Commit through normal hooks on Story branch]
     commit --> follow[Correct the matrix from the committed code]
-    follow --> done([Task built; driver closes Task])
+    follow --> done([Task built; driver sets its status to built])
 ```
 
 ## Delivery entry points
@@ -143,8 +143,8 @@ Cobertura XML report (a JaCoCo XML report for Kotlin) to `.agent-workforce/repor
 `test:deployment` runs exactly the repository's deployment validation tests against the deployment
 that `ENV` and the AWS profile name; `test` and `coverage` never collect them. The optional entry
 points are run when the repository declares them; a repository that does not declare one yet is
-recorded as not having it yet and is never failed for it.
-| `-assets`, `-docs`, the control repository | none |
+recorded as not having it yet and is never failed for it. An `-assets` or `-docs` repository, and
+the control repository, have no entry points.
 
 `build:delivery-entry-points` runs after the workspace, before the execution policy and Red. It
 reads the declared tasks with `task --list-all --json` (`scripts/portfolio/declaredtasks.py`, the one
@@ -323,7 +323,7 @@ names no failing test is compared by its whole evidence identity. When a step's 
 this dispatch's diagnoses, are spent, the step fails with the message `correction rounds spent;
 failing tests: <sorted ids>` (or `findings: <sorted ids>`) and the evidence path, never an agent's
 wording, so the same failure always reads the same. Only an error stops a build: a failed command or suite, a crash, an exhausted retry of failing work, or a
-missing input; the Task closes only when its tests pass, and a stopped build is dispatched again
+missing input; the Task is set `built` only when its tests pass, and a stopped build is dispatched again
 after the driver's backoff, resuming at the failed step. A review finding is a judgment that something should
 change, never an error: an unresolved failing suite or scope check records its evidence and stops,
 and a review finding still open when its correction allowance is spent is carried, so no quality
@@ -500,9 +500,10 @@ and the Task is held at `build:prerequisites-suite`, with no implementer, until 
 install failure at the baseline on inputs already diagnosed is a `prerequisite-carried` finding,
 and the baseline is measured without it.
 
-A `built` or `published` producer holds the Task only while the producer Task is open: a release
-Task closes only on the proof of what its published version holds ("Releasing a package"). The
-build's tests need nothing deployed, so no deployment holds a Task. Accepted history is retained.
+A producer whose output must be built or published holds the Task until the producer Task is
+`built` (or closed by the owner): a release Task is set `built` only on the proof of what its
+published version holds ("Releasing a package"). The build's tests need nothing deployed, so no
+deployment holds a Task. Accepted history is retained.
 
 An empty implementer selection is reassessed only after its recorded test/tree fingerprint
 changes. One appended whole-suite run and independent code review then use the normal selector.
@@ -757,10 +758,12 @@ Parallel releases of one package need no lease: the publish command serializes u
 is not in the version another release published takes a further round. Every step reads its own result
 first, so a stopped release resumes where it stopped.
 
-The build's success carries `packageRelease`, and the driver closes a release Task only with it. A release
+The build's success carries `packageRelease`, and the driver sets a release Task `built` only with it.
+Nothing in the pipelines closes a release Task, and nothing refuses the owner's close of one. A release
 made before this rule is proved the same way, and its proof is kept in
 `.claude/workflow-runs/package-releases/<task>.json` (`release_proof.record_earlier`).
-`release_proof.recorded` reads either one, and a closed release Task without one has released nothing.
+`release_proof.recorded` reads either one, and a
+release Task that is `built` or closed without one has released nothing.
 
 A consumer Task builds with the proved version of each release it depends on directly. `build:integrate`
 plans `build:package-upgrade` when a `uv.lock` resolves such a package to an earlier version, or takes it

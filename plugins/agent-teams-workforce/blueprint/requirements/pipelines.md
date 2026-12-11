@@ -7,11 +7,53 @@ There are three pipelines. Each works one kind of bead and hands its result to t
 | Pipeline | Runs once per | Takes in | Produces |
 |---|---|---|---|
 | Elaboration | Epic | A ready Epic and its PRD | The architecture and design the PRD needs, the TRD, a Spec and a Story for each repository the Epic's work reaches, and the Tasks under each Story, scored and ordered |
-| Build | Task | A Task with its build contract, on its Story's branch | The Task's code and tests committed to the Story's branch, with the repository's whole test suite passing |
-| Deploy | Story | A Story whose Tasks are all built | One checked PR merged into develop; the repository deployed to AWS when it has anything to deploy there; matrix verification records. It publishes no package |
+| Build | Task | A Task with its build contract, on its Story's branch | The Task's code and tests committed to the Story's branch, with the repository's whole test suite passing; the Task's status set to `built` |
+| Deploy | Story | A Story whose Tasks are all built | One checked PR merged into develop; the repository deployed to AWS when it has anything to deploy there, with its deployment validation tests passing; matrix verification records; the Story's status set to `deployed`. It publishes no package |
 
 Every unit of work the pipelines do is an Epic, a Story or a Task, and reaches a pipeline
 as one of those.
+
+## Who runs the pipelines
+
+Only the owner runs `keeper.py` and `supervisor.py`; their real runs are the test of the
+pipelines. No session or agent runs them, pre-tests them or rehearses them: no dry runs, no runs
+on scratch copies, no `apply:false` or replay runs, no stub-dispatcher runs, and no dispatching of
+workflows or plugin commands as a test. A pipeline run is long and expensive, so a successful run
+must make real project progress.
+
+The owner sets each Epic's dependencies on other Epics and its WSJF values in beads before
+`keeper.py` runs (the `epic-sequencing` and `wsjf` skills say how). Nothing the pipelines run
+starts a dependency assessment or WSJF scoring of an Epic.
+
+## Statuses, and the owner's acceptance
+
+The owner's requirements:
+
+- A Task is closed (beads status `closed`) only by the owner, on acceptance after user acceptance
+  testing. When its build completes successfully, the pipeline sets the custom beads status
+  `built`. `built` unblocks the Tasks that depend on it. This holds for every Task, a release Task
+  included: its publication proof sets it `built`. Nothing in the pipelines closes a Task, and
+  nothing may refuse the owner's close of one.
+- A Story is closed only by the owner, on acceptance. When it deploys successfully, the pipeline
+  sets the custom beads status `deployed`; `deployed` satisfies anything that waits for that Story
+  to deploy. Nothing in the pipelines closes a Story.
+- An Epic's elaboration state moves to done when its elaboration completes.
+- Acceptance holds no other work: `built` and `deployed` are what the pipelines wait for, so no
+  pipeline waits for the owner's close of a Task or a Story.
+
+## The Build pipeline
+
+The owner's requirements:
+
+- The build tests only inside its repository. It writes two kinds of test: unit tests, which mock
+  everything outside the repository, and deployment validation tests, with no mocks, which the
+  deploy runs after each deployment of the repository. The project's Testing Standard states
+  what each kind is, its isolation and coverage, when each is defined and written, and the test
+  gates; for SkillSpoke it is the vault's
+  `docs/tech/architecture/arc42/08-crosscutting-concepts/testing-standard.md`.
+- The build never reads a PRD.
+- The build has no regression testing.
+- The build owns its steps.
 
 ## The Elaboration pipeline
 
@@ -179,6 +221,8 @@ The owner, 2026-11-30:
 - "There are 3 lanes: - elaboration -> Creates stories and tasks from Epics. - build -> Builds tasks. - deploy -> when all tasks for a story are "done", repo for that story is deployed."
 - "deploy means deploy to AWS. It doesn't mean publish to codeartifact"
 - "A story isn't supposed to have dependencies. Only Epics and Tasks. Stories ONLY deploy. Once all tasks for a story are finished, then the story deploys. Task development is independent of stories."
+
+A Task is "done" or "finished" here when it is `built` ("Statuses, and the owner's acceptance").
 
 The plan the owner approved on 2026-11-30, stated here and not quoted:
 

@@ -754,8 +754,13 @@ Decisions in this diagram, each for one reason:
 - Task context includes dependency links from the entries being built and their containing
   stacks. The decomposer discovers real external producer Tasks in those upstream stacks as
   well as same-stack overlapping work, records justified prerequisites in `blockedByExternal`,
-  and leaves resource creation to the producer's normal build and deployment. A closed producer
-  Task alone does not establish that a required resource is deployed.
+  and leaves resource creation to the producer's normal build and deployment. A `built` or closed
+  producer Task alone does not establish that a required resource is deployed.
+- Elaboration defines the tests the project's Testing Standard places in it ("When each kind is
+  written and when it runs"): a Task's acceptance criteria define its unit tests, and a Story's
+  specification defines its repository's deployment validation tests. The build writes both
+  ([build](pipelines-build.md)); the deploy runs the deployment validation tests
+  ([deploy](pipelines-deploy.md), section 3).
 - One Epic builds a matrix entry and every other Epic uses it (the owner: "If one Epic builds
   something that another Epic needs, then the second epic should just use the first Epic's
   work."). The span step marks each item whose entry a Task of another Epic already builds (any

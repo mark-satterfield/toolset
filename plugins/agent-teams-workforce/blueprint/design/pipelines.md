@@ -13,9 +13,10 @@ Epic (PRD) becoming ready."
 ## How to read these documents
 
 Every diagram shows a pipeline as the owner wants it. The sources, in order: the owner's own words
-(quoted with their qualifiers), the vault's `docs/sdlc/sdlc.md`, the SkillSpoke repository's root
-`AGENTS.md` and `.claude/rules/git-conventions.md`, and the blueprint's requirements documents
-where they agree with the owner's words. For `keeper.py` and `supervisor.py`, which already exist,
+(quoted with their qualifiers), the blueprint's requirements documents, the vault's
+`docs/sdlc/sdlc.md`, and the SkillSpoke repository's root `AGENTS.md` (project settings) and
+`.claude/rules/git-conventions.md` (how any pull request is opened and merged). These documents are
+the one home of how the pipelines behave; every other file links here instead of restating it. For `keeper.py` and `supervisor.py`, which already exist,
 the code in `ops/sdlc-automation` is the source. Where the owner has not said what is wanted, the step is
 drawn as an open question and listed at the end of its document with a recommendation. Questions
 Q1 to Q16 are the owner's questions from the elaboration plan.
@@ -71,11 +72,11 @@ flowchart TD
     elab -->|"approved architecture and design, TRD, Specs, Stories and Tasks"| fork1(("fork: each Task"))
     fork0 -->|"build lane"| build
     fork1 --> build["Build, once per Task - pipelines-build.md"]
-    build -->|"code and tests on the Story's branch, whole suite passing"| join1(("join: every Task of the Story built"))
+    build -->|"code and tests on the Story's branch, whole suite passing, the Task set built"| join1(("join: every Task of the Story built"))
     join1 --> deploy["Deploy, once per Story - pipelines-deploy.md"]
     fork0 -->|"deploy lane"| deploy
     deploy -->|"deployed to AWS dev and tested, CI checks and CDK deployment test passing"| ver["What the Story built and tested set verified in the matrix"]
-    ver --> merged(["The Story's pull request merged, a separate step after the test"])
+    ver --> merged(["The Story's pull request merged, a separate step after the test; the Story set deployed"])
 ```
 
 Notes on the diagram:
@@ -84,6 +85,10 @@ Notes on the diagram:
   [pipelines-driver.md](pipelines-driver.md).
 - A Bug is not pipeline work; a person triages it into an Epic, a Task or a closure
   ([requirements/pipelines.md](../requirements/pipelines.md), "Bugs").
+- The pipelines set a Task `built` and a Story `deployed`; only the owner closes a Task or a Story,
+  on acceptance, and no pipeline waits for that close
+  ([requirements/pipelines.md](../requirements/pipelines.md), "Statuses, and the owner's
+  acceptance").
 - Verified is set per Story when its test passes, on what it built and tested; it waits for no
   other Story and for no merge, because verified belongs to each stack and component, not to an
   Epic ([requirements/matrix.md](../requirements/matrix.md), section 3.5).

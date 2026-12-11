@@ -6,12 +6,13 @@ The deploy pipeline runs once per Story. It takes a Story whose Tasks are all bu
 code and tests on the Story's branch in the Story's worktree, and produces the Story's repository
 deployed to AWS dev with CDK when it has anything to deploy, the deployment working, and one pull request
 into develop that GitHub merges once the shepherd has its checks
-passing and its threads resolved. When the Story's test passes (its CI checks and the test that its
+passing and its threads resolved, and sets the Story's status to `deployed`. When the Story's test passes (its CI checks and the test that its
 CDK deployment works), what the Story built and tested is set verified in the matrix, before and
 apart from the merge. This document draws the deploy
 **as the owner wants it**. The sources are the owner's messages of 2026-10-19 (Part 1 of the
 elaboration plan, items 1.8, 1.11 and 1.13, and its questions), the vault's `docs/sdlc/sdlc.md`,
-the SkillSpoke repository's root `AGENTS.md` and `.claude/rules/git-conventions.md`, and
+the SkillSpoke repository's `.claude/rules/git-conventions.md` for how any pull request is opened and
+merged, and
 [requirements/pipelines.md](../requirements/pipelines.md) and
 [requirements/matrix.md](../requirements/matrix.md) where they agree with the owner's words. Where
 the owner has not said what is wanted, the step is drawn as an open question, listed at the end
@@ -37,7 +38,7 @@ the only way to prove tht the architecture is likely to work."
 | "fork" / "join" nodes (activity) | Work that runs concurrently, and the point where all of it has finished |
 | "merge" node (activity) | Alternative paths coming back together; no waiting |
 | `[*]` and labelled transitions (state machine) | Initial state; event [guard] / effect |
-| `keeper.py`, `supervisor.py` | The driver in `ops/sdlc-automation`. The owner runs only `keeper.py`, which runs `supervisor.py`; the supervisor's deploy lane starts the deploy of a Story and closes the Story bead |
+| `keeper.py`, `supervisor.py` | The driver in `ops/sdlc-automation`. The owner runs only `keeper.py`, which runs `supervisor.py`; the supervisor's deploy lane starts the deploy of a Story and sets the Story bead's status to `deployed` |
 | beads | The issue tracker that holds the Epic, its Stories and their Tasks |
 | matrix | The one record of how Epics, documents, resources, stacks, SSM parameters and repositories relate ([requirements/matrix.md](../requirements/matrix.md)). It holds no Story and no Task |
 | arc42 (vault) | The arc42 architecture and design documents in the `skillspoke-docs` vault |
@@ -55,28 +56,27 @@ how it is chosen is plan question 4.
 
 **Subject:** the deploy of one Story.
 **Scope:** from a Story whose Tasks are all built to what it built set verified, its pull request
-merged and the Story closed.
+merged and the Story set `deployed`.
 **Purpose:** the order of the steps, what each needs before it starts, and where each loop ends.
 **Boundary:** the build of each Task is in [build](pipelines-build.md); each step here is drawn in
 detail in the sections that follow.
 **Sources:** the owner: "keeper is what knows to deploy a story."; the code, which is the source for
 `keeper.py` and `supervisor.py`: `keeper.py` runs `supervisor.py`, whose deploy lane
 (`selection.select_deploy`, `storyscope.deploys`) takes a Story, whatever its status while it is open, only when it has at least one Task
-and every Task of it is closed (`storyscope.deployable`), before any deploy step, `cdk` command or
+and every Task of it is `built` or closed (`storyscope.deployable`), before any deploy step, `cdk` command or
 agent runs; a Story with no Task is never deployed. Elaboration creates a Story bead only in the
 transaction that creates its Tasks (`beadwrite.write_story_tasks`), and its done rule closes, with
 reason "no Tasks", any open Story of the Epic left with no Task, blocked or not, after moving each
 bead that waits for it onto what it waits for. One deploy of a repository runs in AWS dev at a
 time (section 2). It runs a Story's deploy through `storydeploy.run`, whose
-`deploy:close` step closes the Story bead (`ops/sdlc-automation/keeper.py`, `supervisor.py`, `selection.py`, `storyscope.py` and `storydeploy.py`); the requirements row for Deploy:
+last step sets the Story bead's status to `deployed` (`ops/sdlc-automation/keeper.py`, `supervisor.py`, `selection.py`, `storyscope.py` and `storydeploy.py`); the requirements row for Deploy:
 "A Story whose Tasks are all built" ([requirements/pipelines.md](../requirements/pipelines.md));
 publishing, the owner: "deploy means deploy to AWS. It doesn't mean publish to codeartifact" (a
 package is published by its release Task's build, [build](pipelines-build.md), "Releasing a package");
 not every repository has a stack, the owner: "I want to remind you
-that not all repos have stacks."; verification, the owner, quoted above; the pull request,
-`git-conventions.md`: "The agent that writes a change commits it, pushes the branch, and opens the
-PR with `skillspoke-pr` before it reports." and "PRs merge automatically. Never ask the owner to
-merge, and never merge yourself."
+that not all repos have stacks."; verification, the owner, quoted above; the statuses,
+[requirements/pipelines.md](../requirements/pipelines.md), "Statuses, and the owner's acceptance";
+the pull request, `git-conventions.md`, which section 6 links to.
 
 ```mermaid
 flowchart TD
@@ -106,7 +106,7 @@ flowchart TD
     ver --> gh["GitHub auto-merge merges the pull request, a separate step after the test"]
     ok -->|"no: the shepherd cannot fix what is left, or something other than the pull request blocks it"| blocked2(["Pull request and Story stay open, cause reported to the owner"])
     gh --> clean["The shepherd removes the Story's worktree, local branch and GitHub branch immediately after the merge"]
-    clean --> doneS(["Close the Story"])
+    clean --> doneS(["Set the Story's status to deployed"])
 ```
 
 Notes on the diagram:
@@ -143,7 +143,8 @@ Notes on the diagram:
   or develop changes.
 - A repository with nothing to deploy records that and goes on to its pull request, because not every
   repository has a stack and the Story still needs its code merged. A branch that would change no file
-  on develop, whose work another Story's pull request already merged, closes with no pull request.
+  on develop, whose work another Story's pull request already merged (`storydeploy.commits_ahead`),
+  is set `deployed` with no pull request.
 - A fix continues only while the failures change: a failure identical to one a fix of this dispatch
   already targeted gets one more fix, told the earlier cause was wrong, and then the Story is held
   until its inputs change, so one failing Story's work is bounded and does not hold up the rest.
@@ -151,10 +152,11 @@ Notes on the diagram:
   reported to the owner, because merge is automatic and never forced.
 - The shepherd, which waits for the merge, removes the Story's worktree, local branch and GitHub
   branch right after it, as the last step of landing, so no leftover branch outlives its work.
-- A Story is done when its code has merged and its deploy, when its repository has one, was verified
-  working, because both are proof; the driver then closes the Story bead, in the close step of `storydeploy.py`
-  that the deploy lane of `supervisor.py` runs, because the driver is the one setter of bead
-  states.
+- A Story is deployed when its code has merged and its deploy, when its repository has one, was
+  verified working, because both are proof; the driver then sets the Story bead's status to
+  `deployed`, in the last step of `storydeploy.py` that the deploy lane of `supervisor.py` runs,
+  because the driver is the one setter of pipeline states. Only the owner closes the Story, on
+  acceptance ([driver](pipelines-driver.md), section 4.2).
 - A value known only at deploy time, such as the region or the environment, is supplied at
   deploy time and stops nothing (section 3). The environment is the one the driver names in
   `ATW_DEPLOY_ENV`; every CDK command of the deploy passes it as `--context env=<name>`, and every
@@ -188,8 +190,8 @@ only when every stack's status was read and proves nothing new is left: the stac
 is `ROLLBACK_COMPLETE` or `UPDATE_ROLLBACK_COMPLETE`. The deployed commit then stays as it was, so code
 that cannot deploy does not reach the other Stories. Any other status, one that could not be read
 (`UNREAD`) included, keeps the first ref. When the Story's next deploy has a different commit, the kept
-one first becomes the deployed commit, because a failed deploy rolls back to it. Closing a Story removes
-its refs: develop holds its work.
+one first becomes the deployed commit, because a failed deploy rolls back to it. Setting a Story
+`deployed` removes its refs: develop holds its work.
 
 A conflict, a merge git refuses, or a merge commit the hooks reject is a failed `integrate` step. The
 merge or pick stays in progress; the fix of section 4 resolves it in place, its commit step concludes
@@ -356,7 +358,11 @@ Notes on the diagram:
   to the fixer and keeps its deploying ref, because nothing shows how much of it was deployed.
 - The region and the environment are supplied when the deploy runs and are not a reason to stop
   or to report a gap: the region by the AWS profile, the environment as `--context env=<name>` from
-  `ATW_DEPLOY_ENV` on every CDK command.
+  `ATW_DEPLOY_ENV` on every CDK command. Every `cdk` command names as its deploy environment the AWS
+  profile `SKILLSPOKE_AWS_PROFILE` gives; it has no default, and the deploy lane does not start
+  without it.
+- Stacks deploy only through this lane, in the order above. The SkillSpoke repository's
+  `deployment/` waves and its `deploy-wave` skill are a manual tool outside the pipelines.
 
 ## 4. The fix of a failed deploy (story-deploy-fix)
 
@@ -374,8 +380,8 @@ specific steps in a task that it needs to perform, it should still have access t
 architecture for the component that it is working on"; on trust: "I need more fault-tolerance for
 the pipeline, and need more trust."; on upstream decisions: "the task should be detailed so that
 the build doesn't need to guess or interpret or decide on how to do anything that was already
-concluded upstream in the elaboration (and architecture) pipeline."; `AGENTS.md` tier 1: "TDD
-London School (mock-first) for new code."; `git-conventions.md`: "When a pre-commit hook fails:
+concluded upstream in the elaboration (and architecture) pipeline."; the project's Testing
+Standard, "Unit tests" ("Isolation"); `git-conventions.md`: "When a pre-commit hook fails:
 fix **all** findings, restage, retry.", "If findings can't be fixed, **abort with no commit** and
 report." and "`git commit --no-verify` / `git push --no-verify` / `git commit -n` are
 **forbidden**".
@@ -496,7 +502,7 @@ Notes on the diagram:
   --on`) ranks before every other deploy. When its deploy stops, the stop is a priority failure: the
   `deploy-stopped` finding and the dashboard name the stack, resource and reason, and no Story of a
   repository that depends on it is dispatched until a Story of the shared repository deploys and
-  verifies (`state/deploy-priority/`). The record also goes when the Story that wrote it closes, and
+  verifies (`state/deploy-priority/`). The record also goes when the Story that wrote it is `deployed` or closed, and
   when it is read after that Story's journal was removed.
 - A fix that would change the design is not made in the deploy; it becomes a `wrong-spec`
   correction record, which the elaboration lane settles, because the specification and the
@@ -596,13 +602,10 @@ Notes on the diagram:
 follows the merge.
 **Boundary:** CI here is the pull request's checks; the CI the owner names in verification is
 these checks passing.
-**Sources:** `git-conventions.md`: "PRs: always `skillspoke-pr` (never `gh pr create`)", "Run
-`skillspoke-pr` inside the branch's worktree.", "It opens the PR with GitHub auto-merge switched
-on and hands it to the shepherd, which fixes until checks pass and threads resolve; GitHub then
-merges the PR.", "PRs merge automatically. Never ask the owner to merge, and never merge
-yourself.", "It never commits on `main` in a primary working tree, never pushes to `main`" and
-"A commit that is not pushed, or a branch with no PR, is unfinished work, not a handoff."; the
-requirements row: "one merged pull request".
+**Sources:** the SkillSpoke repository's `.claude/rules/git-conventions.md`, "Tier 1: the product
+flow", the one home of how any pull request is opened with `skillspoke-pr`, shepherded and merged
+by GitHub auto-merge, and of the rule that no agent merges; the requirements row: "one merged pull
+request"; the merge gate, the project's Testing Standard ("Test gates", "Merge into `develop`").
 
 ```mermaid
 sequenceDiagram
@@ -648,6 +651,10 @@ Notes on the diagram:
   pull request and the Story stay open and the cause is reported to the owner, because merge is
   automatic and never forced.
 - No agent merges and the owner is never asked to merge.
+- The pull request's checks are the merge gate of the Testing Standard: GitHub merges only when the
+  repository's whole unit suite has passed on the commit being merged.
+- In the pipelines a Task's build commits on the Story's branch and opens no pull request; this
+  step opens the Story's one pull request after its deploy is verified.
 - A pull request `skillspoke-pr` opened with auto-merge not armed (exit 3) or with no shepherd
   started (exit 4) is recorded as a `tooling-finding` of the Story, because nothing moves it on; a
   release pull request the build opens is recorded the same way (`build_release.py`).
@@ -657,7 +664,7 @@ Notes on the diagram:
   shepherd ended, or the pull request merged with a failed check, the Story stops with a
   `deploy-stopped` finding naming the checks and who fixes them, until its branch or develop changes.
 - A pull request GitHub reports closed is reopened once; closed again, the Story stops with a
-  `deploy-stopped` finding until its branch or develop changes. Closing the Story removes what the
+  `deploy-stopped` finding until its branch or develop changes. Setting the Story `deployed` removes what the
   deploy recorded for its pull request.
 
 ## 7. Verification: the matrix's verified marks
@@ -680,8 +687,8 @@ every situation." and "For an Epic, I should be able to instantly know what AWS 
 invalidated and what stacks and repos those AWS resources are in."; the owner's later statement of
 the requirement, recorded in [requirements/matrix.md](../requirements/matrix.md) section 3.5: the
 test passing is the trigger, not a merge, and verified belongs to each stack and component, valid
-for every Epic that relates to it; `AGENTS.md`: "A Story or Epic is never closed because its Tasks
-are closed, and an open Epic is never a condition for other work."
+for every Epic that relates to it; [requirements/pipelines.md](../requirements/pipelines.md),
+"Statuses, and the owner's acceptance"
 
 ```mermaid
 sequenceDiagram
@@ -720,7 +727,7 @@ Notes on the diagram:
 ## 8. The states of a Story through deploy
 
 **Subject:** one Story bead.
-**Scope:** from its last Task built to the Story closed, and what it built set verified.
+**Scope:** from its last Task built to the Story `deployed`, and what it built set verified.
 **Purpose:** every state the deploy moves a Story through, and what moves it.
 **Boundary:** the states of the matrix entries are in
 [architecture and matrix states](pipelines-architecture-states.md), section 2.
@@ -737,7 +744,7 @@ stateDiagram-v2
     state "pull request open, shepherd working" as shepherding
     state "tested - what it built set verified" as verifiedS
     state "merged" as merged
-    state "closed" as closed
+    state "deployed - status deployed" as closed
     state "held - until its inputs change" as held
     state "open - cause reported to the owner" as stuck
     state "waiting for a correction record" as design
@@ -762,9 +769,9 @@ stateDiagram-v2
     verifiedS --> merged : threads resolve / GitHub auto-merge
     shepherding --> shepherding : checks failed on a head not yet shepherded / the shepherd is started
     shepherding --> stuck : the shepherd ended and the head still fails, the pull request merged with a failed check, or it was closed twice / deploy-stopped finding
-    merged --> closed : the driver closes the Story
+    merged --> closed : the driver sets the Story's status to deployed
     record --> closed : develop already holds its content
-    closed --> [*]
+    closed --> [*] : the owner closes the Story on acceptance
 ```
 
 ## 9. Where the stores are read and written
@@ -814,7 +821,7 @@ sequenceDiagram
     PR-)G: pushes the branch, one pull request, merged by GitHub
     PR-)BD: records the pull request
     VF-)MX: sets verified on what the Story built and tested, when its checks pass and before the merge
-    KP-)BD: closes the Story bead
+    KP-)BD: sets the Story bead's status to deployed
 ```
 
 Notes on the diagram:
@@ -836,11 +843,11 @@ agent a reason to be used.
 pipeline that blindly sends everything to ever agent", "I do prefer to spin up agents in headless
 claude sessions to do work, and then get out." and "i'm a huge fan of the contracs being
 deterministic in files and code"; `git-conventions.md` on the shepherd; the owner: "keeper is what
-knows to deploy a story."; `ops/sdlc-automation/keeper.py`, `supervisor.py`, `selection.py`, `storyscope.py` and `storydeploy.py`, for who starts the deploy and closes the Story.
+knows to deploy a story."; `ops/sdlc-automation/keeper.py`, `supervisor.py`, `selection.py`, `storyscope.py` and `storydeploy.py`, for who starts the deploy and sets the Story `deployed`.
 
 | Role | Who fills it | Reason it is used |
 |---|---|---|
-| Starts the deploy of a Story, starts the verification of what it built, and closes the Story bead | The deploy lane of `supervisor.py`, which `keeper.py` runs (the owner: "keeper is what knows to deploy a story"; `selection.select_deploy`, `storydeploy.py`) | Knows the Story's Tasks are all built, and is the one setter of bead states |
+| Starts the deploy of a Story, starts the verification of what it built, and sets the Story bead's status to `deployed` | The deploy lane of `supervisor.py`, which `keeper.py` runs (the owner: "keeper is what knows to deploy a story"; `selection.select_deploy`, `storydeploy.py`) | Knows the Story's Tasks are all built, and is the one setter of pipeline states |
 | Reads whether the repository has anything to deploy to AWS, and records the correction of a `no-deploy-task` | `orchestrator/flows/deploy_mechanism.py` | Whether the Story's branch or develop holds a CDK app, whether their Taskfiles declare `deploy` (`task --list-all --json`), and whether the repository's type deploys through one (`build_delivery`) |
 | Takes in what other Stories deployed | `orchestrator/flows/deploy_integration.py` | A deployment removes what its branch lacks |
 | Runs `cdk deploy`, or `task deploy` when there is no root `cdk.json` | A script | Running a named command needs no reasoning |
