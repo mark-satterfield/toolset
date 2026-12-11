@@ -126,8 +126,13 @@ judgment, and each has an obvious next step:
   A `create` that stopped is rerun as it was run, with no cleanup. `create` renders, initializes
   and marks the repository (`.git/polyrepo-create`, naming the template, or holding `no-template` for a repo made with none) in a hidden folder and
   moves it into place, so its output always carries that file. A folder with that file and, for a template, a
-  `.copier-answers.yml` naming the same template is its own output; any other existing folder is
-  refused. A repository's creation is unfinished while it has that file and no commit after the
+  `.copier-answers.yml` naming the same template is its own output. A folder without that file
+  that is a git repository with a commit is adopted as a legacy repository: `create` leaves its
+  content to the remediation Task, creates the GitHub repo and `origin` only when missing, lands
+  the code checks as `checks-sync` does (`checks_error` when they do not land), gives a product
+  repository its integration branch when GitHub has none, and adds the manifest entry with its
+  tier; beads and GitNexus are left to `doctor --fix`. Any other existing folder is refused, and
+  so is a name the config's `exclude.names` lists. A repository's creation is unfinished while it has that file and no commit after the
   scaffold commit, or while its branches are still being initialized
   (`.git/product-branch-initialization.json`). Until `create` finishes it, `reconcile` reports it
   as `create-unfinished` and changes nothing, the syncs, `beads-setup`, `beads-fleet`,

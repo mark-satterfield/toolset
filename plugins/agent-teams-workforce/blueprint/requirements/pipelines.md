@@ -57,7 +57,7 @@ The owner's requirements:
 - The build is responsible for everything in a repository. A repository's content, from a
   template or legacy code, is never a reason for a pipeline step to fail: the first Task that
   touches the repository keeps, fixes or deletes it (the remediation Task,
-  `design/pipelines-elaboration.md`), and creating a repository checks none of it.
+  `design/pipelines-elaboration.md`), and creating or adopting a repository checks none of it.
 
 ## The Elaboration pipeline
 

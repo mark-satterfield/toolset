@@ -4014,12 +4014,14 @@ delete it (`_clear_unfinished`).
 OUTPUT_IGNORED = frozenset({".git", ".gitnexus"})
 """The top folders the output digest leaves out: git's own, and the index the background indexer writes."""
 
-type CreateResume = Literal["new", "replace", "replace-existing", "push", "push-existing"]
+type CreateResume = Literal["new", "replace", "replace-existing", "push", "push-existing", "adopt"]
 """Where `create` starts for a destination (`_create_resume`).
 
 new: no folder. replace: its own output with no commit, rendered again. push: its own output
 holding only the scaffold commit, not yet on GitHub. replace-existing and push-existing: the same,
 with the GitHub repo of the name that is already there (an empty one, for replace-existing).
+adopt: a git repository with commits that `create` did not make, adopted as a legacy repository
+(`_adopt`).
 """
 
 RESUME_REPLACES: frozenset[CreateResume] = frozenset({"replace", "replace-existing"})
@@ -4127,12 +4129,25 @@ def _unfinished_create_problem(dest: Path, tdir: Path | None) -> str | None:
     return None
 
 
+def _legacy_repository(dest: Path) -> bool:
+    """Tell whether a folder is a git repository with commits that `create` did not make.
+
+    Returns:
+        True when its `.git` folder holds no `CREATE_MARKER` and git lists a commit in it.
+
+    """
+    if not (dest / ".git").is_dir() or (dest / ".git" / CREATE_MARKER).is_file():
+        return False
+    return bool(git_out(dest, "rev-list", "--all", "--max-count=1"))
+
+
 def _create_checks(args: argparse.Namespace, cfg: Config) -> tuple[Path | None, Path, CreateResume]:
     """Validate a create request against the naming command, the templates, disk and GitHub.
 
-    A destination folder that already exists is accepted only when it is the output of an
-    earlier `create` of the same name from the same template, or with no template, that stopped
-    before it finished (`_create_resume`); `create` then replaces or finishes it.
+    A destination folder that already exists is accepted when it is the output of an earlier
+    `create` of the same name from the same template, or with no template, that stopped before it
+    finished, which `create` replaces or finishes; or a git repository with commits that `create`
+    did not make, which it adopts (`_create_resume`).
 
     Returns:
         (template folder, None for a repo made with no template; destination folder; where
@@ -4143,6 +4158,9 @@ def _create_checks(args: argparse.Namespace, cfg: Config) -> tuple[Path | None, 
 
     """
     name, space, template = args.name, args.space, args.template
+    if name in cfg.exclude_names:
+        msg = f"{name} is out of scope: the polyrepo config's exclude.names lists it"
+        raise PolyrepoError(msg)
     if not cfg.is_application_name(name):
         msg = f"{name} is refused as an application repository: {cfg.naming_problem(name)}"
         raise PolyrepoError(msg)
@@ -4287,14 +4305,15 @@ def _create_resume(cfg: Config, name: str, tdir: Path | None, dest: Path) -> Cre
     no commit.
 
     Returns:
-        new when the folder does not exist; replace when it is `create`'s own output with no
-        commit, or replace-existing when GitHub has the name as an empty repo; push when it holds
-        only the scaffold commit, or push-existing when GitHub has the name as well.
+        new when the folder does not exist; adopt when it is a git repository with commits that
+        `create` did not make; replace when it is `create`'s own output with no commit, or
+        replace-existing when GitHub has the name as an empty repo; push when it holds only the
+        scaffold commit, or push-existing when GitHub has the name as well.
 
     Raises:
         PolyrepoError: when a repo of the name is on disk elsewhere; the folder does not exist
-            and the manifest or GitHub has the name; the folder is anything but `create`'s own
-            output; or the manifest entry is another repository's. The refusals of
+            and the manifest or GitHub has the name; the folder is neither `create`'s own output
+            nor a repository to adopt; or the manifest entry is another repository's. The refusals of
             `_scaffold_commits` and `_require_empty_on_github` propagate.
 
     """
@@ -4316,12 +4335,17 @@ def _create_resume(cfg: Config, name: str, tdir: Path | None, dest: Path) -> Cre
             msg = f"{cfg.owner}/{name} already exists on GitHub"
             raise PolyrepoError(msg)
         return "new"
-    problem = _unfinished_create_problem(dest, tdir)
-    if problem is not None:
-        msg = f"{name} already exists on disk at {dest}, and it is not unfinished output of create: {problem}"
-        raise PolyrepoError(msg)
     if entry is not None and entry.get(ENTRY_ID) not in {None, holder["id"] if holder else None}:
         msg = f"{name} already has a manifest entry, and it does not record {cfg.owner}/{name} on GitHub"
+        raise PolyrepoError(msg)
+    if _legacy_repository(dest):
+        return "adopt"
+    problem = _unfinished_create_problem(dest, tdir)
+    if problem is not None:
+        msg = (
+            f"{name} already exists on disk at {dest}, and it is neither unfinished output of create nor a git "
+            f"repository with commits to adopt: {problem}"
+        )
         raise PolyrepoError(msg)
     if _scaffold_commits(name, tdir, dest):
         return "push" if holder is None else "push-existing"
@@ -4493,6 +4517,8 @@ def cmd_create(args: argparse.Namespace, cfg: Config) -> int:
     """Create a repo from its template, or with none for a type made without one, on disk and on GitHub.
 
     It gets its manifest entry, beads and GitNexus setup, and for a stack-holding template its stack.
+    A git repository with commits already at the destination that `create` did not make is adopted
+    instead (`_adopt`).
 
     Returns:
         0 on success, 1 when a step after rendering failed. A request that is invalid, and a
@@ -4518,6 +4544,8 @@ def cmd_create(args: argparse.Namespace, cfg: Config) -> int:
             emit(args, resumed, lambda: f"{name}: {resumed.get('error') or 'product branch initialization finished'}")
             return code
     tdir, dest, resume = _create_checks(args, cfg)
+    if resume == "adopt":
+        return _adopt(args, cfg, dest, product_policy)
     data = _template_data(cfg, name, tdir) if tdir is not None else {}
     res: dict[str, object] = {
         "repo": name,
@@ -4635,6 +4663,132 @@ def cmd_create(args: argparse.Namespace, cfg: Config) -> int:
         ),
     )
     return code
+
+
+def _adopt(args: argparse.Namespace, cfg: Config, dest: Path, policy: ProductBranchPolicy | None) -> int:
+    """Adopt a git repository `create` did not make as a legacy repository, leaving its content as it is.
+
+    Its content is the remediation Task's: the first Task that touches the repository keeps,
+    fixes or deletes it. Adoption makes only what creation itself needs: the GitHub repo and
+    origin when they are missing, the code-check configuration landed as `checks-sync` lands it,
+    a product repository's integration branch when GitHub has none, and the manifest entry with
+    its tier. Beads and GitNexus are left to `doctor --fix`, as for any repository that lacks them.
+
+    Returns:
+        0 when adopted, 1 when a step failed; a failed code-check landing (`checks_error`) leaves
+        it adopted.
+
+    """
+    name = args.name
+    tier = args.tier or default_tier(cfg, name)
+    steps = _adopt_plan(cfg, name, dest, policy, f"lifecycle {args.lifecycle}, tier {tier}")
+    res: dict[str, object] = {
+        "repo": name,
+        "space": args.space,
+        "path": str(dest),
+        "dry_run": args.dry_run,
+        "resumes": "adopt",
+        "steps": steps,
+    }
+    if args.dry_run:
+        emit(args, res, lambda: "\n".join([f"dry run: adopt {name} at {dest}", *[f"  {x}" for x in steps]]))
+        return 0
+    try:
+        _adopt_repository(cfg, LocalRepo(name=name, path=dest, space=args.space), policy, res)
+    except GitFailedError as exc:
+        res["error"] = str(exc)
+        emit(args, res, lambda: f"{name}: adoption at {dest} stopped: {res['error']}; run create again to finish it")
+        return 1
+    man = Manifest(cfg.manifest, GitHub(cfg, use_cache=False))
+    man.add_entry(name, entry_fields(cfg, name, args.lifecycle, {"tier": args.tier} if args.tier else None))
+    man.save()
+    adopted = f"{name}: adopted at {dest} as a legacy repository (tier {tier})"
+    note_change(cfg, "polyrepo create", [f"{adopted}; its content is left for its remediation Task"])
+    GitHub(cfg, use_cache=True).invalidate()
+    finish_records(cfg, res)
+    failed = f"; code checks not landed: {res['checks_error']}" if res.get("checks_error") else ""
+    emit(args, res, lambda: "\n".join([adopted + failed, *_records_line(res)]))
+    return 1 if failed else 0
+
+
+def _adopt_plan(cfg: Config, name: str, dest: Path, policy: ProductBranchPolicy | None, entry: str) -> list[str]:
+    """Describe the steps of an adoption (`_adopt`).
+
+    Returns:
+        The step lines.
+
+    """
+    github = (
+        f"create the private GitHub repo {cfg.owner}/{name} and push {cfg.default_branch} when GitHub has none; "
+        "point origin at it when origin is missing"
+    )
+    return [
+        f"adopt the git repository at {dest} as a legacy repository, leaving its content to its remediation Task",
+        github,
+        "land the canonical code checks and the commit hook as checks-sync does",
+        *(
+            [f"push {policy.integration_branch} at {policy.release_branch} as the default when GitHub has none"]
+            if policy is not None
+            else []
+        ),
+        f"add the manifest entry ({entry})",
+    ]
+
+
+def _adopt_repository(cfg: Config, r: LocalRepo, policy: ProductBranchPolicy | None, res: dict[str, object]) -> None:
+    """Give an adopted repository its GitHub repo, code checks and integration branch, recording the checks in res.
+
+    A gh or git failure propagates as the GitFailedError that `must` raises.
+    """
+    _adopt_remote(cfg, r.name, r.path)
+    checks = _adopt_checks(cfg, r)
+    if checks is not None:
+        res["checks"] = checks
+    if checks is not None and not landed(checks, write=True):
+        res["checks_error"] = str(checks.get("detail") or checks.get("status") or checks.get("state"))
+    if policy is not None:
+        _adopt_integration_branch(cfg, r.name, r.path, policy)
+
+
+def _adopt_remote(cfg: Config, name: str, dest: Path) -> None:
+    """Give an adopted repository its GitHub repo and origin when it lacks them.
+
+    A gh or git failure propagates as the GitFailedError that `must` raises.
+    """
+    if GitHub(cfg, use_cache=False).holder(name) is None:
+        create_on_github(cfg, name, dest)
+    elif not git_out(dest, "remote", "get-url", "origin"):
+        point_origin(dest, cfg.github_url(name))
+
+
+def _adopt_checks(cfg: Config, r: LocalRepo) -> dict[str, object] | None:
+    """Land the canonical code checks in an adopted repository, as `checks-sync` lands them.
+
+    Returns:
+        The sync's result, or None when the config gives the repository no code checks.
+
+    """
+    sync = _checks_sync(cfg)
+    if sync is None or not sync.applies_to(r.name, r.space):
+        return None
+    return _checks_sync_one(cfg, r, sync, "write", None)
+
+
+def _adopt_integration_branch(cfg: Config, name: str, dest: Path, policy: ProductBranchPolicy) -> None:
+    """Give an adopted product repository its integration branch at its release branch, as the default.
+
+    A repository whose GitHub repo already has the integration branch, or that has no release
+    branch, keeps its branches as they are. A gh or git failure propagates as the GitFailedError
+    that `must` raises.
+    """
+    integration, release = policy.integration_branch, policy.release_branch
+    if _remote_product_tip(dest, integration) is not None or _remote_product_tip(dest, release) is None:
+        return
+    must(git(dest, "fetch", "origin", release))
+    must(git(dest, "push", "origin", f"refs/remotes/origin/{release}:refs/heads/{integration}"))
+    _gh_json("-X", "PATCH", f"repos/{cfg.owner}/{name}", "-f", f"default_branch={integration}")
+    must(git(dest, "fetch", "origin"))
+    must(git(dest, "remote", "set-head", "origin", "-a"))
 
 
 def _scaffold_step(template: str | None, branch: str, dest: Path) -> str:

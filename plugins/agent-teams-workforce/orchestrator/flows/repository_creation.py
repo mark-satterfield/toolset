@@ -52,10 +52,11 @@ PRESENT_WHERE: Final[tuple[str, ...]] = ("disk", "github", "manifest")
 CREATE_PROBLEMS: Final[tuple[str, ...]] = (
     "format_error",
     "environment_error",
+    "checks_error",
     "beads_error",
     "gitnexus_error",
 )
-"""The steps of ``polyrepo create`` whose failure leaves the repository made for its first Task to fix."""
+"""The steps of ``polyrepo create`` whose failure leaves the repository made (or adopted) for its first Task to fix."""
 POLYREPO_CONFIG_ENV: Final = "POLYREPO_CONFIG"
 POLYREPO_CONFIG: Final = Path(".polyrepo") / "config.yaml"
 GITHUB_OWNER: Final = "github_owner"
