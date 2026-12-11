@@ -127,8 +127,12 @@ ordered list of tools the driver denies every headless build and deploy Workflow
 instead. `TERMINATE_GRACE` is the seconds a terminated child gets
 before it is killed.
 
-`$defs.RateLimitEvent` is the Claude CLI stream-json `rate_limit_event`. Only status `rejected` is
-acted on. The account windows are `ACCOUNT_WINDOWS`; any other window is model-specific; a window is
+`$defs.RateLimitEvent` is the Claude CLI stream-json `rate_limit_event`. One function decides
+whether an event is the account wall: `account_blocked(info)` in `driver_surface_types.py`. It is the
+wall when `errorCode` is `CREDITS_REQUIRED_ERROR`, or when `status` is `rejected` and purchased usage
+credits do not serve the request (`overageStatus` is not one of `OVERAGE_SERVING_STATUSES` and
+`isUsingOverage` is not true). A rejected plan window that usage credits serve is not a wall, and the
+session goes on. Every reader of a rate-limit event, the plugin's and the driver's, calls it. The account windows are `ACCOUNT_WINDOWS`; any other window is model-specific; a window is
 exhausted at `EXHAUSTED_UTILIZATION`.
 
 The account-wall probe is the one way the driver asks whether the account serves while a quota
@@ -136,8 +140,8 @@ hold stands. `WALL_PROBE_COMMAND` is its command, relative to the plugin root (`
 the driver runs it with its own Python interpreter and `--stream <file>`. It runs one tool-less
 `haiku` prompt (at most `WALL_PROBE_TIMEOUT` seconds), saves the prompt's output to that file and
 prints one `$defs.WallProbeResult` as JSON: `status` is `allowed` (the latest rate-limit event is
-`allowed` or `allowed_warning`, or a successful result with no rate-limit event), `rejected` (the
-latest rate-limit event is `rejected`, with its `rateLimitInfo`, `resetsAt` and `rateLimitType`) or
+not the account wall by `account_blocked`, or a successful result with no rate-limit event),
+`rejected` (the latest rate-limit event is the account wall, with its `rateLimitInfo`, `resetsAt` and `rateLimitType`) or
 `unavailable` (the CLI could not run, ran out of time, or printed neither), and `detail` says what
 the probe saw. The orchestrator's own probe of a session ended from outside
 (`SessionProcesses.account_wall`) runs the same prompt.

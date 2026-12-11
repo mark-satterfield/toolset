@@ -31,6 +31,7 @@ from driver_surface_types import (
     HEARTBEAT_ENV,
     RATE_LIMIT_EVENT_TYPE,
     RATE_LIMIT_INFO_KEY,
+    RATE_LIMIT_STATUSES,
     REJECTED_STATUS,
     SESSION_IDLE_DEFAULT,
     SESSION_IDLE_ENV,
@@ -44,6 +45,7 @@ from driver_surface_types import (
     RateLimitInfo,
     UsageWindow,
     WallProbeResult,
+    account_blocked,
 )
 
 _DURATIONS: tuple[tuple[str, str], ...] = (
@@ -70,8 +72,6 @@ WALL_PROBE_ARGUMENTS: tuple[str, ...] = (
 """The probe's session: the smallest model, no tools, no settings, MCP servers, commands or saved transcript."""
 WALL_PROBE_PROMPT: str = "Reply with the single word OK."
 """The one prompt the account-wall probe sends."""
-SERVED_STATUSES: frozenset[str] = frozenset({"allowed", "allowed_warning"})
-"""The rate-limit statuses under which the account served the prompt."""
 """Characters of the probe's own output kept in an unavailable result's detail."""
 
 
@@ -202,13 +202,14 @@ def _rate_result(info: dict[str, JsonValue]) -> WallProbeResult | None:
 
     """
     status: JsonValue = info.get("status")
-    if status != REJECTED_STATUS and status not in SERVED_STATUSES:
+    if status not in RATE_LIMIT_STATUSES:
         return None
-    rejected: bool = status == REJECTED_STATUS
+    rejected: bool = account_blocked(info)
+    served_note: str = " and usage credits served it" if status == REJECTED_STATUS and not rejected else ""
     result: WallProbeResult = {
         "status": WALL_PROBE_REJECTED if rejected else WALL_PROBE_ALLOWED,
         "rateLimitInfo": _contract_info(info),
-        "detail": f"the prompt's latest rate-limit event is {status}",
+        "detail": f"the prompt's latest rate-limit event is {status}{served_note}",
     }
     reset: JsonValue = info.get("resetsAt")
     if isinstance(reset, int | float) and not isinstance(reset, bool):
@@ -224,7 +225,8 @@ def wall_probe_result(probe: WallProbe) -> WallProbeResult:
     """Ask the Claude CLI whether the account serves, with one prompt.
 
     The probe runs the prompt and saves what it printed to ``probe.stream``. Its latest
-    rate-limit event decides: allowed or allowed_warning is allowed, rejected is rejected. With no
+    rate-limit event decides: it is rejected when it is the account wall (``account_blocked``) and
+    allowed otherwise, so a rejected plan window that usage credits serve is allowed. With no
     rate-limit event a successful result is allowed. A probe that cannot run, does not finish in
     ``probe.timeout`` seconds, or prints neither is unavailable.
 
@@ -585,6 +587,6 @@ class SessionProcesses:
             info: object = value.get(RATE_LIMIT_INFO_KEY)
             if isinstance(info, dict):
                 rate: dict[str, JsonValue] = json_object(info)
-                if rate.get("status") == REJECTED_STATUS:
+                if account_blocked(rate):
                     facts["rate"] = rate
         return value

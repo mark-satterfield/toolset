@@ -143,10 +143,16 @@
       "x-python": {"constant": "EXHAUSTED_UTILIZATION", "type": "float"}
     },
     "RateLimitStatus": {
-      "description": "RateLimitInfo.status; only rejected is acted on.",
+      "description": "RateLimitInfo.status. A rejected status is the account wall only while purchased usage credits do not serve the request (overageStatus not one of OVERAGE_SERVING_STATUSES and isUsingOverage not true); account_blocked decides.",
       "type": "string",
       "enum": ["allowed", "allowed_warning", "rejected"],
       "x-python": {"literal": "RateLimitStatus", "tuple": "RATE_LIMIT_STATUSES", "constants": {"rejected": "REJECTED_STATUS"}}
+    },
+    "OverageServingStatus": {
+      "description": "The overageStatus values with which purchased usage credits serve a request whose plan window is rejected.",
+      "type": "string",
+      "enum": ["allowed", "allowed_warning"],
+      "x-python": {"literal": "OverageServingStatus", "frozenset": "OVERAGE_SERVING_STATUSES"}
     },
     "UsageWindowName": {
       "description": "The account-wide usage windows. Any other window name is model-specific.",
@@ -173,7 +179,11 @@
         "unifiedWindows": {"type": "object", "additionalProperties": {"$ref": "#/$defs/UsageWindow"}, "description": "Window name -> usage window."},
         "resetsAt": {"type": "number", "description": "Top-level reset time in epoch seconds."},
         "rateLimitType": {"type": "string", "description": "The value with meaning here is MODEL_OVERAGE_TYPE.", "x-values": {"MODEL_OVERAGE_TYPE": "seven_day_overage_included"}},
-        "overageDisabledReason": {"type": "string", "description": "The value with meaning here is OUT_OF_CREDITS_REASON.", "x-values": {"OUT_OF_CREDITS_REASON": "out_of_credits"}}
+        "overageDisabledReason": {"type": "string", "description": "The value with meaning here is OUT_OF_CREDITS_REASON.", "x-values": {"OUT_OF_CREDITS_REASON": "out_of_credits"}},
+        "overageStatus": {"type": "string", "description": "Status of the purchased usage credits; one of OVERAGE_SERVING_STATUSES means they serve the request."},
+        "overageResetsAt": {"type": "number", "description": "Reset time of the usage credits window in epoch seconds."},
+        "isUsingOverage": {"type": "boolean", "description": "Whether the request is billed to purchased usage credits; true means they serve it."},
+        "errorCode": {"type": "string", "description": "The value with meaning here is CREDITS_REQUIRED_ERROR: the account is blocked until credits are added.", "x-values": {"CREDITS_REQUIRED_ERROR": "credits_required"}}
       },
       "required": ["status"]
     },

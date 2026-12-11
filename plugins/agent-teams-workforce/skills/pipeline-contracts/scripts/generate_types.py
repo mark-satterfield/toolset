@@ -529,6 +529,27 @@ _LOAD_SCHEMA: Final[tuple[str, ...]] = (
     "    return {str(key): value for key, value in document.items()}",
 )
 
+_ACCOUNT_BLOCKED: Final[tuple[str, ...]] = (
+    "",
+    "",
+    "def account_blocked(info: Mapping[str, object]) -> bool:",
+    '    """Tell whether a RateLimitInfo is the account\'s usage wall.',
+    "",
+    "    The account refuses the request when errorCode is CREDITS_REQUIRED_ERROR, or when status is",
+    "    REJECTED_STATUS and purchased usage credits do not serve the request: overageStatus is not one",
+    "    of OVERAGE_SERVING_STATUSES and isUsingOverage is not true.",
+    "",
+    "    Returns:",
+    "        Whether the account refuses the request.",
+    "",
+    '    """',
+    '    if info.get("errorCode") == CREDITS_REQUIRED_ERROR:',
+    "        return True",
+    '    if info.get("status") != REJECTED_STATUS:',
+    "        return False",
+    '    return info.get("overageStatus") not in OVERAGE_SERVING_STATUSES and info.get("isUsingOverage") is not True',
+)
+
 
 def render(schema: Schema) -> str:
     """Render the typed module text for a parsed schema.
@@ -553,6 +574,7 @@ def render(schema: Schema) -> str:
     _render_driver(lines, schema)
     _render_records(lines, schema)
     lines.extend(_LOAD_SCHEMA)
+    lines.extend(_ACCOUNT_BLOCKED)
     return "\n".join(lines) + "\n"
 
 

@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
 #: SHA-256 of the schema text this module was generated from.
-SCHEMA_SHA256: Final[str] = "f637c227740054619630c7107a18ab9e2e2dd9f105cd281e82d739334814cf04"
+SCHEMA_SHA256: Final[str] = "34f5de2ac2d2767784a14971c1ac851dd172534b7778bf815f0fb230f8ee0e18"
 #: The schema this module was generated from.
 SCHEMA_PATH: Final[Path] = Path(__file__).resolve().parent.parent / "schemas" / "driver-surface.schema.json"
 
@@ -121,6 +121,9 @@ EXHAUSTED_UTILIZATION: Final[float] = 1.0
 MODEL_OVERAGE_TYPE: Final[str] = "seven_day_overage_included"
 #: The value with meaning here is OUT_OF_CREDITS_REASON.
 OUT_OF_CREDITS_REASON: Final[str] = "out_of_credits"
+#: The value with meaning here is CREDITS_REQUIRED_ERROR: the account is blocked until credits are
+#: added.
+CREDITS_REQUIRED_ERROR: Final[str] = "credits_required"
 RATE_LIMIT_EVENT_TYPE: Final[str] = "rate_limit_event"
 RATE_LIMIT_INFO_KEY: Final[str] = "rate_limit_info"
 #: Path of the account-wall probe command, relative to the plugin root with '/' between its parts. The
@@ -174,7 +177,9 @@ DENIED_TOOLS: Final[tuple[DeniedTool, ...]] = (
     "mcp__plugin_slack_slack__slack_schedule_message",
 )
 
-#: RateLimitInfo.status; only rejected is acted on.
+#: RateLimitInfo.status. A rejected status is the account wall only while purchased usage credits do
+#: not serve the request (overageStatus not one of OVERAGE_SERVING_STATUSES and isUsingOverage not
+#: true); account_blocked decides.
 type RateLimitStatus = Literal["allowed", "allowed_warning", "rejected"]
 REJECTED_STATUS: Final[RateLimitStatus] = "rejected"
 RATE_LIMIT_STATUSES: Final[tuple[RateLimitStatus, ...]] = (
@@ -182,6 +187,14 @@ RATE_LIMIT_STATUSES: Final[tuple[RateLimitStatus, ...]] = (
     "allowed_warning",
     "rejected",
 )
+
+#: The overageStatus values with which purchased usage credits serve a request whose plan window is
+#: rejected.
+type OverageServingStatus = Literal["allowed", "allowed_warning"]
+OVERAGE_SERVING_STATUSES: Final[frozenset[OverageServingStatus]] = frozenset({
+    "allowed",
+    "allowed_warning",
+})
 
 #: The account-wide usage windows. Any other window name is model-specific.
 type UsageWindowName = Literal["five_hour", "seven_day"]
@@ -324,6 +337,10 @@ class RateLimitInfo(TypedDict):
     resetsAt: NotRequired[float]
     rateLimitType: NotRequired[str]
     overageDisabledReason: NotRequired[str]
+    overageStatus: NotRequired[str]
+    overageResetsAt: NotRequired[float]
+    isUsingOverage: NotRequired[bool]
+    errorCode: NotRequired[str]
 
 
 class RateLimitEvent(TypedDict):
@@ -358,3 +375,21 @@ def load_schema() -> dict[str, object]:
         message: str = "the driver-surface schema is not a JSON object"
         raise TypeError(message)
     return {str(key): value for key, value in document.items()}
+
+
+def account_blocked(info: Mapping[str, object]) -> bool:
+    """Tell whether a RateLimitInfo is the account's usage wall.
+
+    The account refuses the request when errorCode is CREDITS_REQUIRED_ERROR, or when status is
+    REJECTED_STATUS and purchased usage credits do not serve the request: overageStatus is not one
+    of OVERAGE_SERVING_STATUSES and isUsingOverage is not true.
+
+    Returns:
+        Whether the account refuses the request.
+
+    """
+    if info.get("errorCode") == CREDITS_REQUIRED_ERROR:
+        return True
+    if info.get("status") != REJECTED_STATUS:
+        return False
+    return info.get("overageStatus") not in OVERAGE_SERVING_STATUSES and info.get("isUsingOverage") is not True
