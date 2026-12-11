@@ -247,11 +247,7 @@ WSJF for ranking, for itself and for the Tasks under it, is the higher of its ow
 highest WSJF among the open Epics it blocks, directly or through other Epics (each Epic's unmet
 blockers, `elabstate.unmet_blockers`; a dependency cycle is walked once). The decision names the
 Epic it ranks for (`blocks`). A Story deploy of shared infrastructure (a repository other
-repositories' stacks depend on) ranks before all of this. A correction ranks as the
-highest-ranked of its owner Epic and the open Epics of its waiting Tasks (`stands_for`). Because a
-done Epic usually ranks above the Epics still waiting for elaboration, corrections hold at most half
-of the elaboration lane's slots (at least one) while an Epic's elaboration is selectable; with
-none selectable they take any free slot (`selection.shared_elaboration`).
+repositories' stacks depend on) ranks before all of this.
 
 Before an item is dispatched its waits are checked by script, at no token cost: a Task is
 selected only when every Task it depends on is `built` or closed, no hold of it stands
@@ -477,49 +473,12 @@ Notes on the diagram:
   (`AGENTS.md`).
 - A value known only at deploy time, such as the region or environment, is not a failure: it is
   handled at deploy time (the owner).
-- A problem only the elaboration lane corrects (a missing dependency, missing work, wrong
-  text, a missing release Task or an unfinished repository) is one correction record,
-  `.claude/workflow-runs/corrections/<id>.json` (`correction-request.schema.json`). Only
-  `orchestrator/core/corrections.py` writes it: every change is made under one lock and
-  replaces the file in one move, and every read checks the schema and that the record's parts agree.
-  Finding a problem again adds its Task and evidence to the same record.
-- A record gets one attempt for each set of relevant inputs: its need, its waiting Tasks' content
-  (not their priority, scores, notes or claim) and blockers, the Tasks it names, the specification,
-  authority and design files, and each matrix entry's owner Task, repository and approved mark. No
-  other bead, evidence or later waiting Task is one. Every attempt stays in the record, so a restart
-  forgets none. An interrupted attempt is the same attempt when it goes on. A failed record runs
-  again only on inputs no attempt worked from or left behind, or once after a supervisor start. A
-  Task that starts waiting after a result exists gets only its dependency. A dependency on the
-  record's producers that would close a dependency cycle, whether the producers were found or
-  written by the attempt, is resolved by re-splitting the loop's work before the dependency is
-  written (`correction_loops.py`, planned by `correction.apply`), so the cycle never fails the attempt.
-- `orchestrator/core/correction_owner.py` chooses the Epic that owns a record. A missing dependency
-  belongs to its consumer's Epic, and a missing release Task to the first producing Task's. A
-  repository to finish, and a matrix problem of an Epic's architecture (an `architecture` record),
-  belong to the Epic the record names. Wrong text
-  belongs to the Epic whose working folder, filed specification folder or TRD holds the file.
-  Otherwise the record's matrix entries decide: the Epic of their owner Tasks (the most entries,
-  then the earliest owner Task, then the lowest id), else, of the Epics that reach one, the one a
-  `drives` relationship with basis `owns` names, then the highest WSJF, then the lowest id. An Epic
-  whose status is `open` or `closed` owns nothing, and neither does no Epic: the first
-  waiting Task's Epic that can own the record then does. An Epic being elaborated stays the owner.
-- The driver (`correctionitems.py`) asks the plugin's `correction_items.py` which records have
-  something to run when a record file changes, and otherwise every 300 s. A done Epic with such
-  records is one ordinary item of the elaboration lane. It ranks as the highest-ranked of that Epic
-  and the waiting Tasks' Epics, and corrections share the lane's slots with Epics' elaboration
-  (section 2.1). Records of an Epic that is ready or being elaborated wait for that
-  elaboration. A record whose repository the `polyrepo` configuration's `exclude.names` puts out of
-  scope is no row: it holds no slot and its file stays as it is. A correction stopped for spending without progress fails the attempt that was
-  running and holds nothing else. Every supervisor start releases each failed record once.
-- A record whose every waiting Task is gone from the tracker (not found in the whole listing the
-  driver read, closed beads included; a failed `bd` read gives no listing and judges nothing), and
-  that no Epic can own, is defunct: `correction_items.py select` removes its file under the
-  records' lock, unless an attempt is unfinished. It is neither a row nor a problem, so nothing
-  waits for it and no error is reported for it.
-- The dashboard calls each one a specification correction (`correctionview.py`). It lists every
-  record with its kind, output, Tasks and state, and shows a running one at its own journal's step.
-- `atw-preflight` fails on a correction record that cannot be read and checks each correction's
-  journal against the correction steps, so the keeper launches nothing until they pass.
+- Elaboration is one-way: once an Epic is `done`, nothing in the pipelines runs under it or sets
+  it back; only the owner does, rarely, with `bd update <id> --status ready`
+  ([requirements/pipelines.md](../requirements/pipelines.md), "Elaboration is one-way"). A problem a
+  build or a deploy finds is fixed in that lane: the build fixes it in the Task's worktree, the deploy
+  fix in the Story's or a producer's worktree, and what no repository's code can fix is a finding
+  ([pipelines-build.md](pipelines-build.md), [pipelines-deploy.md](pipelines-deploy.md)).
 
 ### 5.1 Retries, holds and waits
 
@@ -617,10 +576,7 @@ Retry when there is a reasonable expectation that the retry will succeed. Don't 
   outermost step and the last agent as the agent-teams-workforce step loop that must change, the spend, and
   as evidence the dispatch's output and the step journal; and it hands back `budget-exhausted`: no failure and no backoff. The lane holds
   the item until its tracker facts change (`refusal_hold`), and every supervisor start releases it.
-  Progress is counted for each journal, so in a correction dispatch the same step of a second record's
-  journal is progress. Overspending there fails only the attempt that was running
-  (`correctionitems.overspent`): its Epic is not held, and its other records are dispatched again. Only when
-  no attempt was running, or the plugin could not be asked, is the item held as above. The
+  The
   limit is read at step boundaries, when a step event reports its tokens. The dashboard shows each
   running item's spend in its current dispatch.
 - **The account limit pauses; it is never a failure.** A handback stopped by the Anthropic usage limit
@@ -683,8 +639,7 @@ Retry when there is a reasonable expectation that the retry will succeed. Don't 
   agent definition, its output contract or the plugin version), and an agent step planned again for any cause (in the same dispatch, a later dispatch, or after a
   supervisor restart or keeper relaunch) is recorded from that output with no agent while the fingerprint
   is unchanged (the plugin's `orchestrator/core/input_fingerprint.py`). A step re-runs only when an input
-  changed or it failed in its own work. A correction keeps this rule: it adds only missing work or corrects
-  only wrong text, from a journal of its own, and the Task's build goes on from the same step.
+  changed or it failed in its own work.
 - **Stories are independent.** A Story has no dependencies and nothing waits for one. Tasks are chosen by
   their own dependencies, their Epic and their rank (`selection.select_build`), and Stories of one
   repository build at the same time, each in its own worktree. One Task at a time uses a Story's worktree:
@@ -699,10 +654,9 @@ Retry when there is a reasonable expectation that the retry will succeed. Don't 
   Task's work, the dependent Task waits for that Task too (`stopped-until-changed`), whatever the state
   of any Story. A dependency added to a started Task takes effect at its next safe point, the commit at the
   latest. Where finished work proves to need an open Task's work and no dependency says so, the build
-  records the missing dependency in `.claude/workflow-runs/corrections/` and waits for that Task; only the
-  elaboration lane writes dependencies.
+  waits for that Task and writes no dependency.
 - **A waiting Story is never printed `ok`.** The deploy lane prints a Story handed back waiting (for its
-  repository's deploy lock, SSM parameters, exports, a correction, a producer's fix or its pull request) as
+  repository's deploy lock, SSM parameters, exports, a producer's fix or its pull request) as
   `WAITING (held until ...; not counted as a failure)`, and one stopped until its inputs change as
   `STOPPED (held until ...; not counted as a failure)`, the way the build lane prints a held item
   (`storydeploy.WAIT_MARKS`, `lane._held_mark`).
@@ -713,10 +667,9 @@ Retry when there is a reasonable expectation that the retry will succeed. Don't 
   finding names what prevents the step:
   - *Commit hooks.* The plugin stages the hooks' own fixes, hands the hook findings once to
     `lint-finding-fixer` and commits again. When the hooks reject that commit too and the fixer reported
-    that the approved specification requires the rejected code, the plugin records a `wrong-spec`
-    correction for the elaboration lane to correct that text, and the Task waits for it with `holdInputs`
-    (below) and then builds and commits again against the corrected text. Otherwise it commits nothing and
-    holds the Task (`commit-hook-rejected`). Loosening a rule or the checks' configuration is never a
+    that the approved specification requires the rejected code, the implementers make the code pass the
+    hooks as the Task's own work, report the deviation from the specification, and the Task commits again.
+    Otherwise it commits nothing and holds the Task (`commit-hook-rejected`). Loosening a rule or the checks' configuration is never a
     resolution. A hook that could not run (`.code-checks/run.py` exit 3, a missing hook program, or
     pre-commit's own error) found nothing: the plugin repairs the worktree's environment and commits again,
     and when the same hooks still cannot run in that dispatch the item fails and is backed off. An
@@ -727,21 +680,19 @@ Retry when there is a reasonable expectation that the retry will succeed. Don't 
   - *A release* whose version must be reported instead of chosen, whose checks still fail after one
     correction, or whose publication proved nothing twice on the same inputs (`release-held`).
 
-  A Task that waits for a correction or for other Tasks, or whose suite fails for a cause it cannot change,
+  A Task that waits for other Tasks, or whose suite fails for a cause it cannot change,
   also hands back `holdInputs`. That hold ends only when one of these changes: the Task's content; its
-  blockers, or whether one is `built` or closed; whether another Task it waits for is `built` or closed; a specification file;
-  what a correction record means for this Task (whether it is settled, and its part of the result); or the
+  blockers, or whether one is `built` or closed; whether another Task it waits for is `built` or closed; a specification file; or the
   Task's own work in the worktree, which is its uncommitted changes, parked or not, and the branch's commits
   of the Task and its `built` or closed producers; and, for a Task waiting for SSM parameters, their state ([build](pipelines-build.md)).
-  An unrelated bead, a priority or claim change, a record that fails and another Task's edits or commits
-  there do not end it. The handback's `fingerprint` of the first five
+  An unrelated bead, a priority or claim change and another Task's edits or commits
+  there do not end it. The handback's `fingerprint` of the first four
   was read before the build decided to hold, so a change made since then ends the hold.
 
-  A repository whose creation is unfinished is finished by the elaboration lane, never by a build or a
-  deployment. It has one correction record of the kind `repository`, with one attempt for each set of inputs
-  and one more at each supervisor start. A failed creation is a `correction-failed` finding. A Task of that
-  repository is held with `holdInputs` before its worktree exists, until the record is done. Its hold names
-  the path the worktree will have.
+  A Task whose repository's creation is unfinished makes the creation attempt itself before its worktree
+  exists ([build](pipelines-build.md)). A failed attempt is a `repository-creation-failed` finding, and the
+  Task is held with `holdInputs` that name the path the worktree will have; every supervisor start releases
+  it for one more attempt.
 
   The build lane keeps each hold in `state/build-stopped/` (`buildstop.py`) and does not select the Task
   while nothing it names changed. One call of the plugin's `build_hold.py` reads every hold with
