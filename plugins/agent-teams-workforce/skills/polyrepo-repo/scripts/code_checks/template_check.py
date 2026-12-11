@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING, Final
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
 
-CFN_LINT: Final = "cfn-lint==1.51.4"
+CFN_LINT: Final = "cfn-lint==1.63.0"
 """The cfn-lint release the check runs; raise it deliberately, as for any pinned checker."""
 CFN_LINT_TIMEOUT_SECONDS: Final = 600
 EXIT_CLEAN: Final = 0
