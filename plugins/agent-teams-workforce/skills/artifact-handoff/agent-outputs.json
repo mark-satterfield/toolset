@@ -609,6 +609,23 @@
       ]
     },
     {
+      "output": "deploy CDK repair",
+      "agents": [
+        "cdk-stack-author"
+      ],
+      "schema": "skills/artifact-handoff/schemas/deploy-cdk-fix.schema.json",
+      "named": "schema",
+      "pointer": "brief",
+      "code": "orchestrator/flows/build_sessions.py",
+      "anchors": [
+        "params[\"schema\"]",
+        "validate=schema"
+      ],
+      "launches": [
+        "_launch"
+      ]
+    },
+    {
       "output": "Epic edge proposal",
       "agents": [
         "epic-dependency-assessor"

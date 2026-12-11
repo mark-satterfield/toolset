@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["cdkChangedFiles", "cdkResourceFailuresAddressed", "cdkTestCommand", "testIssues", "evidence"],
+  "properties": {
+    "cdkChangedFiles": {
+      "description": "The CDK app, stack and construct files the CDK fix changed in the deploy fix's worktree.",
+      "type": "array",
+      "items": {"type": "string"}
+    },
+    "cdkResourceFailuresAddressed": {
+      "description": "One entry for each resourceFailures entry of the failure that the CDK fix addresses: its logical id and the change that removes its reason.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["logicalId", "change"],
+        "properties": {
+          "logicalId": {"type": "string", "minLength": 1},
+          "change": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "cdkTestCommand": {
+      "description": "One shell command line that /bin/sh runs from the tree root, which runs the repository's synth assertion tests and exits non-zero when any fails.",
+      "type": "string",
+      "minLength": 1
+    },
+    "testIssues": {
+      "description": "Each test the CDK fix proves wrong: the test and what it must assert about the fixed template. The deploy-failure-fixer corrects them.",
+      "type": "array",
+      "items": {"type": "string", "minLength": 1}
+    },
+    "evidence": {"type": "string"},
+    "notes": {"type": "string"}
+  }
+}

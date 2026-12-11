@@ -92,7 +92,7 @@ flowchart TD
     merge2(("merge"))
     dep --> works{"Every stack complete and the deployment validation tests passing?"}
     works -->|"yes"| merge2
-    works -->|"no"| fix["story-deploy-fix: deploy-failure-fixer - section 4"]
+    works -->|"no"| fix["story-deploy-fix: deploy-failure-fixer, and cdk-stack-author for a CDK cause - section 4"]
     fix --> fixed{"How did the fix resolve it?"}
     fixed -->|"the fix's own pull request merged into develop, or a rerun succeeds"| what
     fixed -->|"the same failure twice in this dispatch, six fixes spent, or the fix stalled"| heldS(["Story held with a deploy-stopped finding until its code or stacks change, or the supervisor starts"])
@@ -218,7 +218,7 @@ new fresh checkout of `develop`.
 
 A parameter no repository's stack publishes in the matrix, and one whose producer deployed from its
 develop and verified while AWS dev still lacks it (`storydeploy._producer_problems`), go to the producer's
-fix: the fixer adds what publishes the parameter in the producer's deploy fix worktree, shipped as a
+fix: the deploy fix adds what publishes the parameter in the producer's deploy fix worktree, shipped as a
 producer fix, and the Story's built-architecture steps record the change (section 5). When no
 repository's code can publish it, the Story stops with a `deploy-stopped` finding naming the parameter.
 A producer that waits, is locked or is due is no problem: the Story waits for the parameter as before.
@@ -379,12 +379,16 @@ flowchart TD
     stale -->|"no"| who["Start deploy-failure-fixer"]
     who --> ctx["The fixer reads the output, the Task and spec, and the full architecture of the component through the spec's links in arc42 (vault)"]
     ctx --> cause{"Which resolution does the fixer report?"}
-    cause -->|"changed: a change in the deploy fix's own worktree, of the Story's repository or a producer's, a departure from the spec included"| change["Change the code or CDK in the deploy fix's worktree and report any departure from the spec or design"]
+    cause -->|"changed: a change in the deploy fix's own worktree, of the Story's repository or a producer's, a departure from the spec included"| change["The fixer changes the code outside the CDK app in the deploy fix's worktree and reports any departure from the spec or design"]
+    change --> cdkq{"The fixer's diagnosis names a cause in the CDK app, its stacks or its constructs?"}
+    cdkq -->|"yes"| cdkfix["Start cdk-stack-author in the same worktree with the diagnosis and the CloudFormation evidence; it writes the CDK fix"]
+    cdkq -->|"no"| tests
+    cdkfix --> tests
     cause -->|"outside, owner pipeline"| checkHold(["The Story waits until the pipeline's template check or its code changes, then its fix step settles with no agent and the synth runs again"])
     cause -->|"outside, owner aws-dev or a repository the fix cannot change"| held(["Story stopped with a deploy-stopped finding until its code or stacks change, or the supervisor starts"])
     cause -->|"rerun: the failure does not recur"| rerun["The flow runs the fixer's command again and requires exit 0"]
     rerun --> redeploy
-    change --> tests["The flow runs the fixer's test command"]
+    tests["The flow runs the fixer's and cdk-stack-author's test commands"]
     tests --> green{"Tests passing?"}
     green -->|"no: back to the fixer once in this dispatch"| change
     green -->|"yes"| commit["Commit on the deploy fix's own branch, every quality gate passing, never bypassed"]
@@ -434,8 +438,8 @@ Notes on the diagram:
   a fixer that reports `outside` with owner `aws-dev`, stop the Story the same way; for `aws-dev` the
   finding names the `stackrecovery.KINDS` entry the recovery lacks.
 - The fixer reports a resolution, with the evidence it requires (`deploy-fix.schema.json`), and the
-  flow checks it (`story_deploy_fix.py`): `changed` requires changed files and a test command that
-  passes when the flow runs it; `rerun` requires the command and its exit status, and the flow runs
+  flow checks it (`story_deploy_fix.py`): `changed` requires changed files and test commands that
+  pass when the flow runs them; `rerun` requires the command and its exit status, and the flow runs
   it again and accepts it only on exit 0, after which the deploy runs again with no change; `outside`
   requires the owner: `aws-dev`, a repository the fix cannot change in this deploy, which stops the Story
   with a `deploy-stopped` finding naming it, or `pipeline`. For `pipeline` the driver holds the
@@ -470,11 +474,20 @@ Notes on the diagram:
   Route 53 Resolver query logging association, which a VPC holds once per destination type) has that
   current resource released with no agent, and the deploy runs again; the stack is not deleted. One
   that blocks again after it was released once is handed on like an orphan that blocks again.
-- The fixer is `deploy-failure-fixer`, which diagnoses and fixes in the deploy fix's own worktree with the
-  CDK and CloudFormation skills, because deploy failures are CDK and infrastructure work. Its report
-  names, in `resourceFailuresAddressed`, the change it made for each resource of `resourceFailures`;
-  the flow refuses a fix that leaves one of them unaddressed, and a fix that changes only tooling
-  files, which no deploy fix carries. A fix that repeats an earlier one is no fix: the fixer starts
+- Two agents write the deploy fix, in the deploy fix's own worktree, and neither commits. The
+  `deploy-failure-fixer` diagnoses the failure from its output and the CloudFormation stack events
+  (read-only `aws___run_script` calls, in AWS dev only) and fixes what lies outside the CDK app:
+  Lambda packaging, application code, a test the fix proves wrong and a checker finding. When its
+  diagnosis names a cause in the CDK app, its stacks or its constructs (`cdkCause`), the flow's
+  `deploy:fix-cdk` step starts `cdk-stack-author`, the author of the CDK app, in the same worktree with
+  that diagnosis and its CloudFormation evidence (`cdkDiagnosis`, `cloudFormationEvidence`); it writes
+  the CDK fix (`deploy-cdk-fix.schema.json`), may make read-only `aws___run_script` calls in AWS dev
+  only, and names each test the CDK fix proves wrong in `testIssues`, which goes back to the fixer to
+  correct. The fixer's `resourceFailuresAddressed` and cdk-stack-author's
+  `cdkResourceFailuresAddressed` together name the change made for each resource of
+  `resourceFailures`; the flow refuses a fix that leaves one of them unaddressed, and a fix that changes
+  only tooling files, which no deploy fix carries. The flow runs both agents' test commands, commits
+  the fix, pushes the deploy fix's branch and opens its pull request with `skillspoke-pr`. A fix that repeats an earlier one is no fix: the fixer starts
   from what `earlierFixes` already tried.
 - Before the fixer changes code for a checker finding (`cfn-lint`, the template check, cdk-nag), it
   confirms the finding against the current AWS documentation or the resource type's schema; when AWS

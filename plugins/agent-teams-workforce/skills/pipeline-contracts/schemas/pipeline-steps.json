@@ -553,7 +553,7 @@
         "deploy:close"
       ],
       "inner": {
-        "deploy:fix": ["deploy:fix-author", "deploy:fix-verify", "deploy:fix-commit"],
+        "deploy:fix": ["deploy:fix-author", "deploy:fix-cdk", "deploy:fix-verify", "deploy:fix-commit"],
         "deploy:built-version": ["deploy:built-snapshot", "deploy:built-compare"]
       },
       "kinds": {
@@ -653,12 +653,12 @@
           "adds": [
             {"kinds": ["deploy:fix-pull-request", "deploy:fix-merge-wait"], "when": "the resolution is changed: the fix is committed on its own branch"}
           ],
-          "limit": "The fixer's resolution decides what follows: changed and rerun complete the step and the deploy runs again; where the specification requires what AWS refuses, the fixer changes the code to what AWS accepts (changed) and states the departure, which the Story's deploy records in the architecture; outside with owner pipeline holds the Story, no failure, until the pipeline's template check or its code changes; outside with any other owner (aws-dev, or a repository the fix cannot change) stops the Story until its inputs change, with a deploy-stopped finding naming the owner and the cause; a fix that changed nothing or stalled stops it the same way. Stack recovery's refusals go the same way with no agent: a resource name another stack owns, or an orphan a retaining removal policy leaves behind again, is the repository's design, which the deploy fixer changes in the deploy fix's own worktree; a blocking resource of a type recovery does not clear, or with no literal name, stops the Story with a finding naming the stackrecovery.KINDS entry it lacks",
+          "limit": "The fixer's resolution decides what follows: changed and rerun complete the step and the deploy runs again; where the specification requires what AWS refuses, the fixer changes the code to what AWS accepts (changed) and states the departure, which the Story's deploy records in the architecture; outside with owner pipeline holds the Story, no failure, until the pipeline's template check or its code changes; outside with any other owner (aws-dev, or a repository the fix cannot change) stops the Story until its inputs change, with a deploy-stopped finding naming the owner and the cause; a fix that changed nothing or stalled stops it the same way. Stack recovery's refusals go the same way with no agent: a resource name another stack owns, or an orphan a retaining removal policy leaves behind again, is the repository's design, which the deploy fix changes in the deploy fix's own worktree; a blocking resource of a type recovery does not clear, or with no literal name, stops the Story with a finding naming the stackrecovery.KINDS entry it lacks",
           "waits": "The Story is handed back, no failure, while it is stopped or held and the fix step's inputs are unchanged; the next dispatch settles the step with no agent when the code changed"
         },
         "deploy:fix-author": {
-          "description": "Diagnose the failure and fix it in the worktree, with deploy-failure-fixer",
-          "purpose": "The cause of the failed deploy is found in its output and resolved: corrected in the repository's code on the fix's own branch (changed), shown not to recur by a command (rerun), or handed to whoever must act (design, outside)",
+          "description": "Diagnose the failure with deploy-failure-fixer, which fixes in the worktree whatever lies outside the CDK app and names a cause in the CDK app for cdk-stack-author",
+          "purpose": "The cause of the failed deploy is found in its output and its CloudFormation stack events and resolved: corrected in the repository's code on the fix's own branch (changed), shown not to recur by a command (rerun), or handed to whoever must act (outside)",
           "runBy": "story-deploy-fix",
           "within": "deploy:fix",
           "reads": [],
@@ -668,12 +668,25 @@
           ],
           "adds": []
         },
+        "deploy:fix-cdk": {
+          "description": "Write the CDK fix in the worktree with cdk-stack-author when the diagnosis names a cause in the CDK app, its stacks or its constructs",
+          "purpose": "The CDK app, its stacks and its constructs are changed by their author, given the fixer's diagnosis and its CloudFormation evidence, in the same deploy fix worktree; nothing runs when the cause is not in the CDK app",
+          "runBy": "story-deploy-fix",
+          "within": "deploy:fix",
+          "reads": ["cdkCause", "cdkDiagnosis", "cloudFormationEvidence"],
+          "records": [
+            {"name": "cdkResourceFailuresAddressed", "kind": "value", "holds": "for a CDK cause: { logicalId, change } of each failed resource the CDK fix addresses"},
+            {"name": "cdkTestCommand", "kind": "value", "holds": "for a CDK cause: the command that runs the synth assertion tests, a string"},
+            {"name": "testIssues", "kind": "value", "holds": "for a CDK cause: each test the CDK fix proves wrong, which goes back to the fixer to correct"}
+          ],
+          "adds": []
+        },
         "deploy:fix-verify": {
           "description": "Check the fixer's resolution: measure and test a change, run a rerun command, or name who must act",
           "purpose": "What the fix changed, whether its tests pass and whether its rerun command succeeds are measured, not taken from the agent's report; an outside resolution names who must act",
           "runBy": "story-deploy-fix",
           "within": "deploy:fix",
-          "reads": ["fixCause", "fixTestCommand"],
+          "reads": ["fixCause", "fixTestCommand", "cdkResourceFailuresAddressed", "cdkTestCommand", "testIssues"],
           "records": [
             {"name": "fixResolution", "kind": "value", "holds": "changed, rerun or outside, a string"},
             {"name": "fixCause", "kind": "value", "holds": "the cause the agent found, a string"},
@@ -683,7 +696,7 @@
             {"name": "fixOwner", "kind": "value", "holds": "for outside: the repository that must change, pipeline, or aws-dev"}
           ],
           "adds": [],
-          "limit": "It fails with no-change when a changed fix changed no file; it fails when the tests fail, or when the rerun command exits other than 0. A failure here or in the commit goes back to the fixer once in the dispatch with the failure; a second failure ends the fix as fix-stalled unless the commit hooks' findings shrank"
+          "limit": "It fails with no-change when a changed fix changed no file; it fails when a failed resource is addressed neither by the fixer nor by the CDK fix, when the CDK fix names a test it proves wrong, when the tests the fixer and cdk-stack-author name fail, or when the rerun command exits other than 0. A failure here or in the commit goes back to the fixer once in the dispatch with the failure; a second failure ends the fix as fix-stalled unless the commit hooks' findings shrank"
         },
         "deploy:fix-commit": {
           "description": "Commit the fix on the deploy fix's own branch",

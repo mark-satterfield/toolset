@@ -767,7 +767,7 @@
     },
     {
       "name": "cdk-stack-author",
-      "description": "Writes AWS CDK stacks, constructs and app wiring in Python for an infrastructure Task, as the Task, its spec, the provisioning intent and the architecture give them, with the minimum change that makes the failing synth assertion tests pass. Never deploys.",
+      "description": "Writes AWS CDK stacks, constructs and app wiring in Python for an infrastructure Task, as the Task, its spec, the provisioning intent and the architecture give them, with the minimum change that makes the failing synth assertion tests pass; and writes the CDK fix of a failed deploy in the deploy fix's own worktree from the deploy-failure-fixer's diagnosis and its CloudFormation evidence. Never deploys.",
       "skills": [
         "agent-teams-workforce:subagent-contract",
         "agent-teams-workforce:validation-protocol",
@@ -1235,7 +1235,7 @@
     },
     {
       "name": "deploy-failure-fixer",
-      "description": "Diagnoses a failed cdk synth, cdk deploy to AWS dev, stack verification or deployed tests from its output and the CloudFormation stack events, fixes the CDK (or whatever else the deploy needs) in the deploy fix's own worktree, cut from develop, of the Story's repository or of a producer repository whose stacks the Story's stacks read, runs the repository's tests, corrects a test the fix proves wrong, and names the command that runs them; or reports that a rerun succeeds, or who outside the repository must act. Never deploys, commits or publishes.",
+      "description": "Diagnoses a failed cdk synth, cdk deploy to AWS dev, stack verification or deployed tests from its output and the CloudFormation stack events, fixes what lies outside the CDK app (Lambda packaging, application code, a test the fix proves wrong, a checker finding) in the deploy fix's own worktree, cut from develop, of the Story's repository or of a producer repository whose stacks the Story's stacks read, and hands a cause in the CDK app, its stacks or its constructs to cdk-stack-author with its diagnosis and CloudFormation evidence; names the command that runs the repository's tests, or reports that a rerun succeeds, or who outside the repository must act. Never deploys, commits or publishes.",
       "skills": [
         "agent-teams-workforce:subagent-contract",
         "agent-teams-workforce:validation-protocol",

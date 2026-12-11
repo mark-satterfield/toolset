@@ -2,13 +2,27 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "additionalProperties": false,
-  "required": ["cause", "resolution", "changedFiles", "resourceFailuresAddressed", "testCommand", "evidence"],
+  "required": ["cause", "resolution", "cdkCause", "changedFiles", "resourceFailuresAddressed", "testCommand", "evidence"],
   "properties": {
     "cause": {"type": "string"},
     "resolution": {
       "description": "How the failure is resolved. changed: the files in changedFiles fix it. rerun: the failure does not come back, as the command in rerunEvidence shows, so the deploy runs again with no change. outside: the cause lies outside this repository, and owner must act.",
       "type": "string",
       "enum": ["changed", "rerun", "outside"]
+    },
+    "cdkCause": {
+      "description": "True when the cause, or part of it, lies in the CDK app, its stacks or its constructs. Write no CDK code then: cdk-stack-author writes the CDK fix in the same worktree from cdkDiagnosis and cloudFormationEvidence, and resolution is changed.",
+      "type": "boolean"
+    },
+    "cdkDiagnosis": {
+      "description": "For cdkCause: what in the CDK app, its stacks or its constructs causes the failure, and what the CDK fix must change, naming each construct and each resourceFailures logical id it concerns.",
+      "type": "string",
+      "minLength": 1
+    },
+    "cloudFormationEvidence": {
+      "description": "For cdkCause: the CloudFormation stack events and the failure output that show the cause, each with the call or the output it was read from.",
+      "type": "string",
+      "minLength": 1
     },
     "changedFiles": {"type": "array", "items": {"type": "string"}},
     "rerunEvidence": {
@@ -27,7 +41,7 @@
       "minLength": 1
     },
     "resourceFailuresAddressed": {
-      "description": "One entry for each resourceFailures entry of the failure: its logical id and the change that removes its reason.",
+      "description": "One entry for each resourceFailures entry of the failure that your own change addresses: its logical id and the change that removes its reason. With cdkCause, the entries the CDK fix addresses are cdk-stack-author's.",
       "type": "array",
       "items": {
         "type": "object",
@@ -46,6 +60,10 @@
   },
   "allOf": [
     {"if": {"properties": {"resolution": {"const": "rerun"}}}, "then": {"required": ["rerunEvidence"]}},
-    {"if": {"properties": {"resolution": {"const": "outside"}}}, "then": {"required": ["owner"]}}
+    {"if": {"properties": {"resolution": {"const": "outside"}}}, "then": {"required": ["owner"]}},
+    {
+      "if": {"properties": {"cdkCause": {"const": true}}, "required": ["cdkCause"]},
+      "then": {"properties": {"resolution": {"const": "changed"}}, "required": ["cdkDiagnosis", "cloudFormationEvidence"]}
+    }
   ]
 }

@@ -38,10 +38,10 @@ Before executing any write or build tools, read the repository's `AGENTS.md` (or
 
 This lead is the face of the following team; each member and what it does:
 
-- **cdk-stack-author** — Writes AWS CDK stacks, constructs and app wiring in Python for an infrastructure Task.
+- **cdk-stack-author** — Writes AWS CDK stacks, constructs and app wiring in Python for an infrastructure Task, and the CDK fix of a failed deploy from the deploy-failure-fixer's diagnosis.
 - **github-actions-pipeline-implementer** — Writes and changes a repository's GitHub Actions workflows.
 - **dev-deployer** — Deploys one repository to AWS dev and runs its smoke tests or names the command that runs them.
-- **deploy-failure-fixer** — Diagnoses a failed synth, deploy, verification or deployed test run, and fixes it in the deploy fix's own worktree, cut from develop and landed through its own pull request, or reports that a rerun succeeds, that the design must change, or who outside the repository must act.
+- **deploy-failure-fixer** — Diagnoses a failed synth, deploy, verification or deployed test run, fixes what lies outside the CDK app in the deploy fix's own worktree, cut from develop and landed through its own pull request, and hands a cause in the CDK app to cdk-stack-author; or reports that a rerun succeeds, or who outside the repository must act.
 - **finops-analyst** — Analyzes pre-deployment feature cost posture — unit economics, scaling cost curves, budget impact — recommendations only, never decisions.
 - **deployment-strategy-decider** — Decides deployment strategy from received analyses — rollout, risk, FinOps — with recorded rationale; generates no analysis.
 - **cdk-infrastructure-drift-detector** — Detects drift between deployed infrastructure and its CDK stacks, reporting divergences with evidence.

@@ -2,7 +2,10 @@
 
 The fixer works in the deploy fix's own worktree, on its own branch ``deploy-fix/<repository>-<develop
 head>-<n>`` cut from ``origin/develop``, which the driver opens and whose pull request into ``develop`` the
-driver opens with ``skillspoke-pr`` once the fix is committed.
+driver opens with ``skillspoke-pr`` once the fix is committed. The deploy-failure-fixer diagnoses the
+failure and writes every fix outside the CDK app; when its diagnosis names a cause in the CDK app, its
+stacks or its constructs (``cdkCause``), cdk-stack-author writes the CDK fix in the same worktree from
+that diagnosis and its CloudFormation evidence. Neither agent commits.
 
 The fixer names how the failure is resolved (``resolution``). ``changed``: its files fix it; they are
 measured, the test command it names must pass, and they are committed on the fix's branch. ``rerun``: the failure no
@@ -58,6 +61,8 @@ if TYPE_CHECKING:
     from orchestrator.core.journal_run import JournalRunner
 
 AUTHOR: Final = "deploy:fix-author"
+CDK: Final = "deploy:fix-cdk"
+CDK_AUTHOR: Final = "cdk-stack-author"
 VERIFY: Final = "deploy:fix-verify"
 COMMIT: Final = "deploy:fix-commit"
 RETRIED: Final = frozenset({VERIFY, COMMIT})
@@ -87,6 +92,13 @@ ADDRESS: Final = (
     "reason. earlierFixes lists what earlier fixes of this deploy did; none of them made it succeed, so find "
     "why and do not make the same change again. A tooling file (AGENTS.md, CLAUDE.md, .claude/, .code-checks/) "
     "never reaches develop through a deploy fix, so changing one is no fix. "
+)
+CDK_SPLIT: Final = (
+    "When the cause, or part of it, lies in the CDK app, its stacks or its constructs, write no CDK code: set "
+    "cdkCause true, resolution changed, and give cdkDiagnosis and cloudFormationEvidence; cdk-stack-author then "
+    "writes the CDK fix in this worktree. Fix everything else yourself (Lambda packaging, application code, a "
+    "test the fix proves wrong, a checker finding) and list in resourceFailuresAddressed only the entries your "
+    "own change addresses. Otherwise set cdkCause false. "
 )
 RESOLUTIONS: Final = (
     "Report resolution. changed: the files you changed fix it, and your testCommand passes. rerun: the failure "
@@ -140,14 +152,59 @@ def _author(run: StepRun) -> Completion:
         f"Use only that absolute worktree; branch {args.get('branch', '')}. "
         "Diagnose the supplied output and correct the source. Do not deploy, publish, push or open a pull request. "
         f"{TESTED if step == DEPLOYED_TESTS else ''}"
-        f"{ADDRESS}{RESOLUTIONS}"
-        "Report cause, resolution, changedFiles, resourceFailuresAddressed, testCommand and evidence; the host "
-        "measures changes and runs tests.\n" + json.dumps(args["failure"], ensure_ascii=False) + earlier
+        f"{ADDRESS}{CDK_SPLIT}{RESOLUTIONS}"
+        "Report cause, resolution, cdkCause, changedFiles, resourceFailuresAddressed, testCommand and evidence; "
+        "the host measures changes and runs tests.\n" + json.dumps(args["failure"], ensure_ascii=False) + earlier
     )
     return reasoned(
         run,
         "deploy-failure-fixer",
         OutputContract(SCHEMAS / "deploy-fix.schema.json", "deploy fix"),
+        request,
+    )
+
+
+def _cdk_cause(run: StepRun) -> bool:
+    """Tell whether the fixer's diagnosis names a cause in the CDK app, its stacks or its constructs.
+
+    Returns:
+        The fixer's ``cdkCause``.
+
+    """
+    return latest(run, "cdkCause") is True
+
+
+def _cdk(run: StepRun) -> Completion:
+    """Start cdk-stack-author for the CDK fix when the diagnosis names a CDK cause.
+
+    Returns:
+        Its validated session as a journal child; nothing when the cause is not in the CDK app.
+
+    """
+    if not _cdk_cause(run):
+        return Completion(artifacts=())
+    args = arguments(run.context, "StoryDeployFixArgs")
+    request = (
+        f"Write the CDK fix of the deployment failure Story {run.context.bead}'s deploy met in {args['repoPath']}: "
+        "the deploy fix's own worktree, cut from develop. "
+        f"Use only that absolute worktree; branch {args.get('branch', '')}. The deploy-failure-fixer diagnosed a "
+        "cause in the CDK app, its stacks or its constructs and fixed everything else. Change the CDK app, its "
+        "stacks and its constructs so the cause is removed, with the smallest change that removes it. Every name "
+        "and decision stays as the stacks, the Task, its spec or the matrix give it, unless AWS refuses what it "
+        "requires: then change the code to what AWS accepts and state each departure in notes. You may read the "
+        "failed stacks with aws___run_script, read-only, in AWS dev only: never a call that creates, updates or "
+        "deletes anything. Do not deploy, destroy, publish, commit, push or open a pull request, and change no "
+        "test: name each test the fix proves wrong in testIssues. Address each resourceFailures entry the "
+        "diagnosis assigns to the CDK in cdkResourceFailuresAddressed, by its logicalId. Name in cdkTestCommand "
+        "the command that runs the synth assertion tests; the host runs it.\n"
+        f"Diagnosis: {latest(run, 'cdkDiagnosis')}\n"
+        f"CloudFormation evidence: {latest(run, 'cloudFormationEvidence')}\n"
+        + json.dumps(args["failure"], ensure_ascii=False)
+    )
+    return reasoned(
+        run,
+        CDK_AUTHOR,
+        OutputContract(SCHEMAS / "deploy-cdk-fix.schema.json", "deploy CDK fix"),
         request,
     )
 
@@ -253,13 +310,14 @@ def _rerun(run: StepRun, tree: Path, shared: tuple[JsonValue, ...]) -> Completio
 
 
 def _changed(run: StepRun, tree: Path, shared: tuple[JsonValue, ...]) -> Completion:
-    """Measure the fixer's change and run the test command it names.
+    """Measure the fix's change and run the test commands the fixer and cdk-stack-author name.
 
     Returns:
         The actual changed paths, the test command and its passing verdict.
 
     Raises:
-        StepError: The fixer changed no file, left a failed resource unaddressed, or its tests failed.
+        StepError: The fix changed no file, left a failed resource unaddressed, proved a test wrong that
+            the CDK fix names, or its tests failed.
 
     """
     msg: str = "no-change"
@@ -279,7 +337,16 @@ def _changed(run: StepRun, tree: Path, shared: tuple[JsonValue, ...]) -> Complet
     unaddressed: list[str] = _unaddressed(run)
     if unaddressed:
         raise StepError(VERIFY, OTHER_CAUSE, ("address each failed resource by its logicalId", *unaddressed))
-    test = check_type(latest(run, "testCommand") or latest(run, "fixTestCommand") or "", str).strip()
+    cdk: bool = _cdk_cause(run)
+    issues: list[str] = check_type(latest(run, "testIssues") or [], list[str]) if cdk else []
+    if issues:
+        wrong: str = "the CDK fix proves these tests wrong; correct each to assert what the fixed template must contain"
+        raise StepError(VERIFY, OTHER_CAUSE, (wrong, *issues))
+    commands: tuple[str, ...] = (
+        check_type(latest(run, "testCommand") or "", str).strip(),
+        check_type(latest(run, "cdkTestCommand") or "", str).strip() if cdk else "",
+    )
+    test: str = " && ".join(dict.fromkeys(command for command in commands if command))
     if test:
         result = run_suite(run.tools, tree, test, run.context.work / "deploy-fix-tests.json", VERIFY)
         if result.exit_code != 0:
@@ -294,7 +361,7 @@ def _changed(run: StepRun, tree: Path, shared: tuple[JsonValue, ...]) -> Complet
 
 
 def _unaddressed(run: StepRun) -> list[str]:
-    """Name each failed resource of the failure the fixer's resourceFailuresAddressed does not.
+    """Name each failed resource of the failure that neither the fixer nor the CDK fix addresses.
 
     Returns:
         ``<logicalId> (<stack>): <reason>`` for each.
@@ -302,9 +369,13 @@ def _unaddressed(run: StepRun) -> list[str]:
     """
     failure: dict[str, JsonValue] = json_object(run.context.args["failure"])
     rows: list[object] = check_type(failure.get("resourceFailures", []), list)
+    names: tuple[str, ...] = ("resourceFailuresAddressed",)
+    if _cdk_cause(run):
+        names = (*names, "cdkResourceFailuresAddressed")
     addressed: set[str] = {
         str(json_object(entry).get("logicalId"))
-        for entry in check_type(latest(run, "resourceFailuresAddressed") or [], list)
+        for name in names
+        for entry in check_type(latest(run, name) or [], list)
     }
     return [
         f"{row['logicalId']} ({row['stack']}): {row['reason']}"
@@ -468,6 +539,7 @@ def run(context: RunContext) -> dict[str, JsonValue]:
     _attempt_again(args)
     registry = Registry()
     registry.script_step(AUTHOR)(_author)
+    registry.script_step(CDK)(_cdk)
     registry.script_step(VERIFY)(_verify)
     registry.script_step(COMMIT)(_commit)
     attach(registry, PLUGIN)
