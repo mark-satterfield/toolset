@@ -11,7 +11,8 @@ Failures carry structured causes; the orchestrator owns retries of keyed operati
 Two dependency types carry order, one per level. An Epic-to-Epic dependency is a `tracks`
 edge: it orders ELABORATION, and `tracks` is non-blocking in beads, so it never removes an
 Epic, or anything beneath one, from `bd ready`. A Task-to-Task dependency is a `blocks` edge:
-it orders the BUILD, and `bd ready` releases the dependent Task when its blocker closes.
+it orders the BUILD, and the driver releases the dependent Task when its blocker is built or
+closed (`bd ready` alone waits for the close, which only the owner makes, on acceptance).
 `parent-child` also appears in a record's `dependencies`; it is hierarchy and is never read
 as a dependency.
 """
@@ -58,7 +59,7 @@ _ARGUMENT_ERROR: str = "Arguments violate the beadgraph input contract"
 #: through it is what keeps ONE statement of which keys exist and how they merge; a
 #: hand-rolled `bd update --metadata` here would be a second, silently divergent one.
 
-#: The dependency type of a Task-to-Task edge: a build prerequisite `bd ready` enforces.
+#: The dependency type of a Task-to-Task edge: a build prerequisite, met once its blocker is built or closed.
 BLOCKS = "blocks"
 
 #: The dependency type of an Epic-to-Epic edge: an elaboration prerequisite. Non-blocking in
@@ -85,8 +86,11 @@ def edge_type(kind: str) -> str:
     return TRACKS if kind == "epic" else BLOCKS
 
 
-#: Statuses that mean the bead is finished. An edge onto one of these is inert.
-CLOSED = frozenset({"closed"})
+#: The status only the owner sets, on acceptance; `bd` counts only it as a met blocker.
+CLOSED: Final = "closed"
+#: Statuses that mean the bead's work is finished: closed, a Task's ``built`` and a Story's ``deployed``,
+#: which the pipeline sets in place of closing. An edge onto one of these is inert.
+FINISHED: Final[frozenset[str]] = frozenset({CLOSED, "built", "deployed"})
 
 
 #: The cause of a failure the beads server or its connection made, not the command.
@@ -150,8 +154,8 @@ class Bead:
 
     @property
     def closed(self) -> bool:
-        """Whether the bead is finished."""
-        return self.status in CLOSED
+        """Whether the bead's work is finished: it is closed, built or deployed (``FINISHED``)."""
+        return self.status in FINISHED
 
     @property
     def depends_on(self) -> tuple[str, ...]:

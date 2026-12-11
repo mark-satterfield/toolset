@@ -107,7 +107,6 @@ sys.path.append(str(pathlib.Path(__file__).resolve().parents[3]))
 # isort: split
 from driver_surface_types import CONTROL_REPO_ENV
 from orchestrator.core.handback_contract import BD_TIMEOUT_CAUSE, CONTENTION_CAUSE, OTHER_CAUSE
-from release_closing import RELEASES_QUERY, close_refusal
 from story_dependencies import IDS_QUERY, STORIES_QUERY, full_ids, reads_stdin, refusal
 
 if TYPE_CHECKING:
@@ -1114,19 +1113,6 @@ class Reader:
         """
         return self._full_ids(beads) & self._ids(STORIES_QUERY)
 
-    @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-    def releases_among(self, beads: set[str]) -> set[str]:
-        """Return which of the given beads release a package.
-
-        Args:
-            beads: The bead ids.
-
-        Returns:
-            The release Tasks among them.
-
-        """
-        return self._full_ids(beads) & self._ids(RELEASES_QUERY)
-
     def _full_ids(self, named: set[str]) -> set[str]:
         """Give the full id of each bead, resolved as `bd` resolves it.
 
@@ -2096,11 +2082,7 @@ def run_passthrough(repo: str, args: list[str]) -> int:
     stdin: str | None = sys.stdin.read() if reads_stdin(args) else None
     reader: Reader = Reader(repo=repo)
     try:
-        refused: str = refusal(args, stdin or "", reader.stories_among) or close_refusal(
-            args,
-            stdin or "",
-            reader.releases_among,
-        )
+        refused: str = refusal(args, stdin or "", reader.stories_among)
         if refused:
             sys.stderr.write(f"[beads-contract] nothing was changed: {refused}\n")
             return 2

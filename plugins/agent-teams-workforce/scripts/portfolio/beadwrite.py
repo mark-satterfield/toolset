@@ -1425,10 +1425,15 @@ def _open_blockers(graph: Graph, bead: Bead) -> list[str]:
         bead: The bead.
 
     Returns:
-        Each `blocks` target that is not closed, or that the graph does not hold.
+        Each `blocks` target `bd` counts as open: one that is not closed, built and deployed included,
+        or that the graph does not hold.
 
     """
-    return [blocker for blocker in bead.blockers if blocker not in graph.beads or not graph.beads[blocker].closed]
+    return [
+        blocker
+        for blocker in bead.blockers
+        if blocker not in graph.beads or graph.beads[blocker].status != beadgraph.CLOSED
+    ]
 
 
 def _failure(story_id: str, error: beadgraph.GraphError) -> StoryCloseFailure:

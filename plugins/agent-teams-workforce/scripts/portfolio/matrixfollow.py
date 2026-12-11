@@ -248,8 +248,8 @@ def _still_building(task: TaskBead, scope: FollowScope, story: str | None) -> bo
     """Tell whether another Task's code may not be in the worktree or on the integration branch yet.
 
     Returns:
-        True for a Task that is not this one and is open, or is closed in another Story that is
-        not closed yet (Tasks close when built, before their Story's work is delivered).
+        True for a Task that is not this one and is unfinished, or is finished in another Story
+        that is not deployed yet (a Task is marked built before its Story's work is delivered).
 
     """
     if task.id == scope.task:
