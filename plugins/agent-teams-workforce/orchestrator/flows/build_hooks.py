@@ -56,7 +56,7 @@ from orchestrator.flows import build_carried, build_findings
 from orchestrator.flows.build_sessions import OutputContract, latest, reasoned, view_of
 from orchestrator.flows.build_state import CONTRACTS, artifact_document, build_rounds, in_dispatch, workspace_of
 from orchestrator.flows.build_state import new_step as _new
-from orchestrator.flows.build_suite import declared_task, run_suite
+from orchestrator.flows.build_suite import SuiteResult, declared_task, run_suite
 from orchestrator.flows.build_workspace import HOOK_CONFIGURATION, HookAutoFixedError, HookUnrunnableError
 
 if TYPE_CHECKING:
@@ -397,6 +397,36 @@ def run_repair(run: StepRun, *, hooks: bool, tree: Path | None = None) -> list[J
         run_suite(run.tools, repaired, command, folder / f"repair-{index}.json", script).document()
         for index, command in enumerate(commands)
     ]
+
+
+def prepare_environment(run: StepRun, tree: Path) -> dict[str, JsonValue] | None:
+    """Prepare a fresh worktree's environment with its Taskfile's ``install`` task, before any test or hook runs.
+
+    Args:
+        run: The step that created the worktree.
+        tree: The worktree.
+
+    Returns:
+        The install's suite-shaped result, or None when the Taskfile declares no ``install`` task.
+
+    Raises:
+        StepError: The install task failed; the message carries its complete output.
+
+    """
+    install: str | None = declared_task(tree, INSTALL_TASK)
+    if install is None:
+        return None
+    stage: str = check_type(run.step["script"], str)
+    evidence: Path = run.context.work / "build" / str(run.step["id"]) / "install.json"
+    result: SuiteResult = run_suite(run.tools, tree, install, evidence, stage)
+    if result.exit_code != 0:
+        output: str = "\n".join(part for part in (result.stdout.strip(), result.stderr.strip()) if part)
+        reason: str = (
+            f"`{install}` failed in the Task worktree {tree} with exit {result.exit_code} "
+            f"(evidence {evidence}):\n{output}"
+        )
+        raise StepError(stage, OTHER_CAUSE, (reason,))
+    return result.document()
 
 
 def repair(run: StepRun, failure: HookUnrunnableError) -> Completion:

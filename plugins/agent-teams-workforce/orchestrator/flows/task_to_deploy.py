@@ -513,18 +513,20 @@ def _judgment_instruction(suite: dict[str, JsonValue]) -> str:
 
 
 def _workspace_step(run: StepRun) -> Completion:
-    """Cut or reuse the Task's own worktree and branch from develop, and verify them independently.
+    """Cut or reuse the Task's own worktree and branch from develop, verify them, and prepare its environment.
 
     Returns:
-        The actual tree and branch artifacts.
+        The actual tree and branch artifacts and the result of the repository's install task.
 
-    ``TaskHeldError`` propagates while the repository's creation is unfinished.
+    ``TaskHeldError`` propagates while the repository's creation is unfinished, and ``StepError``
+    from :func:`build_hooks.prepare_environment` when the install task fails.
 
     """
     bead: dict[str, JsonValue] = _object(run, "bead")
     repository: Path = Path(check_type(bead["repoPath"], str))
     build_held.hold_for_repository(run, repository, str(run.bead))
     workspace: Workspace = provision(run.tools, repository, str(run.bead))
+    environment: dict[str, JsonValue] | None = build_hooks.prepare_environment(run, workspace.tree)
     additions: list[NewStep] = []
     if bead.get("cdsDesignSource") in {"bundle", "cds"}:
         additions.append(_new("build:design-source", "Carry the Task's recorded UI design source"))
@@ -536,6 +538,7 @@ def _workspace_step(run: StepRun) -> Completion:
             directory_artifact("worktree", workspace.tree),
             value_artifact("branch", workspace.branch),
             value_artifact("defaultBranch", workspace.default_branch),
+            value_artifact("environment", environment),
         ),
         add=(StepGroup(tuple(additions)),),
     )

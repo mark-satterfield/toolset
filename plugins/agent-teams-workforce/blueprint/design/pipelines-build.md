@@ -66,7 +66,11 @@ file that does not exist.
 `build_workspace.py` calls the existing git utilities directly to create the Task's worktree
 `<repository>/.worktrees/<task id>-<repository>` on the branch `task/<task id>`, cut from
 `origin/develop`, or reuse it when the Task resumes, and independently confirm its repository and
-branch. Every command pins its working
+branch. Right after that, the same step prepares the fresh worktree's environment (its virtual
+environment, `node_modules` and whatever else the repository installs) by running the repository's
+Taskfile `install` task when it declares one (`build_hooks.prepare_environment`), so no later step runs
+the repository's tests or commit hooks in an unprepared tree; a failed install fails the step with the
+command's output. Every command pins its working
 directory. A Task cannot commit on the default branch or detached HEAD.
 
 `build_sessions.py` plans actual reasoning agents as journal children. Their shared schemas,
@@ -98,7 +102,7 @@ ordinary helper steps keep their own contracts.
 
 ```mermaid
 flowchart TD
-    start([Task under its Story]) --> workspace[Create Task worktree from develop, or reuse it on resume, and verify]
+    start([Task under its Story]) --> workspace[Create Task worktree from develop, or reuse it on resume, verify, and run the repository's install task]
     workspace --> delivery[Add the delivery entry points the repository's type requires and lacks]
     delivery --> policy[Write and validate the Task's execution policy]
     policy --> setup[Run the repository's install task and record whole-suite baseline]
