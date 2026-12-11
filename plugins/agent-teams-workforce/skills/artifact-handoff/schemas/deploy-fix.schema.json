@@ -34,7 +34,7 @@
       }
     },
     "owner": {
-      "description": "For resolution outside: the repository whose code must change (its name), or aws-dev when the account itself holds what blocks the deploy and no repository's code can remove it.",
+      "description": "For resolution outside: the repository whose code must change (its name), pipeline when the pipeline's own check (the synth step's template check, or the repository's .code-checks/) rejects what AWS accepts, or aws-dev when the account itself holds what blocks the deploy and no repository's code can remove it.",
       "type": "string",
       "minLength": 1
     },

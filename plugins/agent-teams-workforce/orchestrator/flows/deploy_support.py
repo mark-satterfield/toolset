@@ -19,7 +19,6 @@ from orchestrator.core.journal_run import JournalRunner
 from orchestrator.core.journal_steps import NewStep
 from orchestrator.core.models import RunContext, StepError
 from orchestrator.core.tools import Tools
-from orchestrator.flows.build_sessions import attach
 from orchestrator.flows.build_tree import WorktreeLock
 
 if TYPE_CHECKING:
@@ -115,7 +114,6 @@ def execute(context: RunContext, args: dict[str, JsonValue], kind: str, registry
                 parent=identifier,
             ),
         )
-    attach(registry, PLUGIN)
     runner = JournalRunner(path, AgentRunner(context), Tools(context.work / "evidence"), registry)
     runner.run_within(identifier)
     return runner

@@ -22,7 +22,7 @@ from orchestrator.core.io import JsonValue, json_object, write_json
 from orchestrator.core.journal_registry import Registry
 from orchestrator.core.journal_steps import Completion, NewStep, StepGroup, StepRun, file_artifact, value_artifact
 from orchestrator.core.models import RunContext, StepError
-from orchestrator.flows.build_sessions import OutputContract, latest, reasoned
+from orchestrator.flows.build_sessions import OutputContract, attach, latest, reasoned
 from orchestrator.flows.build_state import built_rounds
 from orchestrator.flows.deploy_support import (
     PLUGIN,
@@ -715,6 +715,7 @@ def run(context: RunContext) -> dict[str, JsonValue]:
     }
     for key, handler in handlers.items():
         registry.script_step(key)(handler)
+    attach(registry, PLUGIN)
     worktree: WorktreeLock = use_worktree(context, args)
     lock = tool_locks.control_repo() / BUILT_VERSION_LOCK
     wait = tool_locks.seconds(LOCK_WAIT_ENV, LOCK_WAIT_SECONDS)

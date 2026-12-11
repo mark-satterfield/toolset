@@ -97,6 +97,7 @@ flowchart TD
     fixed -->|"changed and committed, or a rerun succeeds"| what
     fixed -->|"the same failure twice in this dispatch, six fixes spent, or the fix stalled"| heldS(["Story held with a deploy-stopped finding until its code or stacks change, or the supervisor starts"])
     fixed -->|"design, or outside with a repository that must change"| back(["Correction record for the elaboration lane; the Story waits until it is done or its code changes - sections 4 and 5"])
+    fixed -->|"outside, owner pipeline: the pipeline's own check is wrong"| checkW(["The Story waits until the pipeline's template check or its code changes, then the synth runs again - section 4"])
     none --> merge2
     merge2 --> built["What was built that differs from arc42 is recorded and sent to the architecture stage - section 5"]
     built --> pr["Push the Story's branch and open one pull request with skillspoke-pr from the Story's worktree - section 6"]
@@ -237,7 +238,8 @@ resolution decides the rest, as in section 4: a `changed` fix is committed on th
 started; the Story is handed back `waiting-for-producer-fix`, no failure and no backoff, and waits until the
 producer's develop on GitHub changes (or the pull request closes unmerged), when its SSM check deploys the
 producer again. `rerun` makes the next SSM check deploy the producer again; `design` and `outside` with a
-repository hold the Story for the correction the fix recorded. The fix allowance is a Story deploy's
+repository hold the Story for the correction the fix recorded; `outside` with owner `pipeline` holds the
+producer and the Story until the pipeline's template check changes, and the next fix of the producer starts then. The fix allowance is a Story deploy's
 (`SAME_FAILURE_FIXES` fixes of one failure, `MAX_FIXES_PER_DISPATCH` in all), counted since the producer
 last deployed and verified, and started again when a stop or a correction hold of its fixes is released (a
 correction hold is released when the correction is done or the producer's develop changes). When it is spent,
@@ -414,6 +416,7 @@ flowchart TD
     cause -->|"changed: a change within the design the task and spec give"| change["Change the code or CDK in the Story's worktree"]
     cause -->|"design: AWS refuses what the spec or design requires"| design(["wrong-spec correction record with the exact text; the Story waits until it is done or its code changes"])
     cause -->|"outside, owner a repository"| outside(["missing-work correction record for that repository; the Story waits until it is done or its code changes"])
+    cause -->|"outside, owner pipeline"| checkHold(["No record; the Story waits until the pipeline's template check or its code changes, then its fix step settles with no agent and the synth runs again"])
     cause -->|"outside, owner aws-dev"| held(["Story stopped with a deploy-stopped finding until its code or stacks change, or the supervisor starts"])
     cause -->|"rerun: the failure does not recur"| rerun["The flow runs the fixer's command again and requires exit 0"]
     rerun --> redeploy
@@ -473,7 +476,11 @@ Notes on the diagram:
   it again and accepts it only on exit 0, after which the deploy runs again with no change; `design`
   requires the specification or design document, its exact current text, the proposed text and the
   reason, which the flow records as a `wrong-spec` correction; `outside` requires the owner, a
-  repository, which the flow records as `missing-work` for it, or `aws-dev`. Each correction record
+  repository, which the flow records as `missing-work` for it (its output key is the kebab-case
+  `story-deploy-<story>`), `pipeline`, or `aws-dev`. `pipeline` writes no record: the driver holds the
+  Story at its fix step (`waiting-for-check`) while its branch, develop and the SHA-256 of the installed
+  plugin's `template_check.py` are unchanged (`storydeploy.check_inputs`), or until the supervisor
+  starts; the next dispatch settles the fix step with no agent, so the synth runs the changed check. Each correction record
   lists every Task of the Story as waiting, none blocking (`deploy_corrections.py`), and the Story
   waits at its fix step while the record is not done and its branch and develop are unchanged; the
   next dispatch settles the fix step with no agent, so the synth takes in what develop now holds.
@@ -500,8 +507,9 @@ Notes on the diagram:
   from what `earlierFixes` already tried.
 - Before the fixer changes code for a checker finding (`cfn-lint`, the template check, cdk-nag), it
   confirms the finding against the current AWS documentation or the resource type's schema; when AWS
-  accepts what the checker rejects, it changes no code and reports `outside`, owned by the
-  repository that holds the check.
+  accepts what the checker rejects, it changes no code and reports `outside`, owned by `pipeline`
+  when the pipeline provides the check (the synth step's template check, cfn-lint, and the
+  repository's `.code-checks/`), else by the repository whose code configures it.
 - A Story whose repository other repositories depend on (shared infrastructure: the matrix's
   dependency family reaches one of its stacks from another repository's stack, `atw-matrix deps
   --on`) ranks before every other deploy. When its deploy stops, the stop is a priority failure: the
@@ -767,6 +775,8 @@ stateDiagram-v2
     fixing --> held : the same failure after two fixes of this dispatch, six fixes spent, the fix stalled, or owner aws-dev
     held --> fixing : code or stacks changed, or the supervisor started
     fixing --> design : resolution design or outside with a repository / correction recorded
+    fixing --> checkwait : outside with owner pipeline / no record
+    checkwait --> deploying : the template check or the code changed, or the supervisor started / fix step settled with no agent
     design --> fixing : the correction is done, the code changed, or the supervisor started
     record --> shepherding : branch pushed, pull request opened with skillspoke-pr
     shepherding --> shepherding : the shepherd pushes a fix / checks re-run

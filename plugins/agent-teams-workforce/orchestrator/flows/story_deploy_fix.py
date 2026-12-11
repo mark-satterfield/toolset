@@ -23,6 +23,7 @@ and the driver stops the Story with a finding until its inputs change.
 from __future__ import annotations
 
 import json
+import re
 from itertools import starmap
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -39,7 +40,7 @@ from orchestrator.core.journal_steps import Completion, StepRun, value_artifact
 from orchestrator.core.models import RunContext, StepError
 from orchestrator.core.tool_locks import control_repo
 from orchestrator.flows import build_findings, build_hooks, build_integration, deploy_corrections, deploy_integration
-from orchestrator.flows.build_sessions import OutputContract, latest, reasoned
+from orchestrator.flows.build_sessions import OutputContract, attach, latest, reasoned
 from orchestrator.flows.build_suite import SuiteResult, run_suite
 from orchestrator.flows.build_workspace import (
     HookAutoFixedError,
@@ -50,7 +51,7 @@ from orchestrator.flows.build_workspace import (
     classify_tooling_paths,
     git_operation,
 )
-from orchestrator.flows.deploy_support import SCHEMAS, arguments, execute, handback, recorded, use_worktree
+from orchestrator.flows.deploy_support import PLUGIN, SCHEMAS, arguments, execute, handback, recorded, use_worktree
 
 if TYPE_CHECKING:
     from step_journal_contract import Journal
@@ -76,6 +77,10 @@ DESIGN: Final = "design"
 OUTSIDE: Final = "outside"
 AWS_DEV: Final = "aws-dev"
 """The owner of a cause that AWS dev itself holds, which no repository's code removes."""
+PIPELINE: Final = "pipeline"
+"""The owner of a check the pipeline provides that rejects what AWS accepts."""
+UNRECORDED_OWNERS: Final = frozenset({AWS_DEV, PIPELINE})
+"""Owners the driver holds or stops the Story for itself, with no correction record."""
 TEST_TAIL: Final = 40
 """How many of the last lines of a failed command's output a failure carries."""
 RESOLVE: Final = (
@@ -283,7 +288,7 @@ def _elsewhere(run: StepRun, resolution: str, shared: tuple[JsonValue, ...]) -> 
     """Record what the fixer found must change outside the Story's code, for the Story to wait on.
 
     Returns:
-        The resolution, the owner and the correction record; no record for owner ``aws-dev``.
+        The resolution, the owner and the correction record; no record for owner ``aws-dev`` or ``pipeline``.
 
     Raises:
         StepError: The record cannot be written; the fixer gets the reason as feedback.
@@ -292,7 +297,7 @@ def _elsewhere(run: StepRun, resolution: str, shared: tuple[JsonValue, ...]) -> 
     story: str = str(run.bead)
     failure: Path = _failure_file(run)
     owner: str = check_type(latest(run, "owner") or "", str) if resolution == OUTSIDE else ""
-    if owner == AWS_DEV:
+    if owner in UNRECORDED_OWNERS:
         return _resolved(shared, ("fixOwner", owner))
     graph: beadgraph.Graph = run.tools.portfolio_read(VERIFY, beadgraph.load, control_repo())
     try:
@@ -340,7 +345,8 @@ def _outside_problem(run: StepRun, owner: str, failure: Path) -> corrections.Pro
         f"{_cause(run)}. The work is the change in {owner} that removes it; the Story deploys again once it is done"
     )
     output: str = f"the change in {owner} that lets Story {story} deploy"
-    return deploy_corrections.missing(owner, f"story-deploy-{safe_key(story)}", output, statement, [str(failure)])
+    key: str = "-".join(re.findall(r"[a-z0-9]+", f"story-deploy-{story}".lower()))
+    return deploy_corrections.missing(owner, key, output, statement, [str(failure)])
 
 
 def _changed(run: StepRun, tree: Path, shared: tuple[JsonValue, ...]) -> Completion:
@@ -576,6 +582,7 @@ def run(context: RunContext) -> dict[str, JsonValue]:
     registry.script_step(AUTHOR)(_author)
     registry.script_step(VERIFY)(_verify)
     registry.script_step(COMMIT)(_commit)
+    attach(registry, PLUGIN)
     runner = _executed(context, args, registry)
     lock.release()
     results = recorded(
