@@ -85,9 +85,7 @@ flowchart TD
     what -->|"yes"| dep
     what -->|"no"| must{"Does its type deploy through a deploy task, or does its Taskfile name one otherwise?"}
     must -->|"no"| none["Record nothing to deploy"]
-    must -->|"yes: no-deploy-task"| corr["Record the repository's correction record: the elaboration lane writes a Task that adds its deploy task, and the build lane builds it"]
-    corr --> waitC(["Story waits at the mechanism step until its branch or develop changes, or the supervisor starts"])
-    waitC --> look
+    must -->|"yes: no-deploy-task"| fix
     dep["Take in what other Stories deployed - section 2 - and deploy with CDK - section 3"]
     merge2(("integration"))
     dep --> works{"Every stack complete and the deployment validation tests passing?"}
@@ -96,7 +94,7 @@ flowchart TD
     fix --> fixed{"How did the fix resolve it?"}
     fixed -->|"changed and committed, or a rerun succeeds"| what
     fixed -->|"the same failure twice in this dispatch, six fixes spent, or the fix stalled"| heldS(["Story held with a deploy-stopped finding until its code or stacks change, or the supervisor starts"])
-    fixed -->|"design, or outside with a repository that must change"| back(["Correction record for the elaboration lane; the Story waits until it is done or its code changes - sections 4 and 5"])
+    fixed -->|"outside, owner aws-dev or a repository the fix cannot change"| stopO(["Story stopped with a deploy-stopped finding naming who must act, until its code or stacks change, or the supervisor starts"])
     fixed -->|"outside, owner pipeline: the pipeline's own check is wrong"| checkW(["The Story waits until the pipeline's template check or its code changes, then the synth runs again - section 4"])
     none --> merge2
     merge2 --> built["What was built that differs from arc42 is recorded and sent to the architecture stage - section 5"]
@@ -114,7 +112,7 @@ Notes on the diagram:
 
 - The deployment fix loop returns to the deploy decision and exits when the deployment works, when
   a fix of this dispatch already targeted the same failure twice or the dispatch ran six fixes, when
-  the fix stalls, or when the fix hands the problem to a correction record (section 4).
+  the fix stalls, or when the fix names someone outside the Story's repositories who must act (section 4).
 - A script runs `cdk deploy`, and an agent works only on a failure, because running a named command
   needs no reasoning.
 - A repository deploys when the Story's branch (develop while it has none), or develop, which the
@@ -123,25 +121,20 @@ Notes on the diagram:
   Whether it publishes a package plays no part. A worktree with no root `cdk.json`, for example a static
   site's, is deployed by `task deploy` (section 3). The build of each Task gives its repository the
   `deploy` task its type requires before the Story reaches the deploy ([build](pipelines-build.md),
-  "Delivery entry points"), so this lane never adds one.
+  "Delivery entry points"); the deploy fix adds one only where a build left it out.
 - A repository with neither is `no-deploy-task` when its type, the suffix of its name (the name of its main
   repository folder, never its git remote), delivers through a
   `deploy` task (`-service`, `-infra` and `-web`; the types and their entry points are
   `build_delivery.ENTRY_POINTS`), or when its Taskfile declares a deploy task under another name
   (`cdk:deploy`, for example), which the pipeline never guesses at. That is missing work in the
-  repository, not a failed deploy, so it never reaches the deploy-failure fixer and starts no backoff.
-  The mechanism step records it as one `missing-work` correction record for the repository (output key
-  `deploy-entry-point`, every Task of the Story a non-blocking waiting row), the same record the build
-  lane writes for missing work, and the elaboration lane turns it into a Task of that repository whose
-  build adds the `deploy` task. The Story waits at its mechanism step (`waiting-for-correction`) while
-  its branch and the head of develop on GitHub are unchanged, because nothing else can change the
-  answer; once either changes, or the supervisor starts, the step reads the code again and the deploy
-  goes on when it holds the `deploy` task.
+  repository: the ruling carries its statement (what the standard `deploy` task must do) and its
+  evidence, and the Story goes to the deploy fix (section 4), whose fixer adds the `deploy` task in the
+  Story's worktree; once it is committed, the step reads the code again and the deploy goes on.
 - A Story with Tasks and no branch opens its worktree from develop when a commit of develop on
   GitHub names every Task (an `Atw-Task` trailer, or a `feat(build)` subject), because develop then
-  holds its work. Otherwise the Tasks' work is missing: the workspace step records a `missing-work`
-  correction for the repository (output key `story-work-<Story>`) and the Story waits until it is done
-  or develop changes.
+  holds its work. Otherwise the Tasks' work is missing, and the Story goes to the deploy fix with that
+  statement; when no repository's code can supply it, the Story stops with a `deploy-stopped` finding
+  until develop changes.
 - A repository with nothing to deploy records that and goes on to its pull request, because not every
   repository has a stack and the Story still needs its code merged. A branch that would change no file
   on develop, whose work another Story's pull request already merged (`storydeploy.commits_ahead`),
@@ -240,23 +233,24 @@ resolution decides the rest, as in section 4: a `changed` fix is committed on th
 `skillspoke-pr` as a pull request to the producer's develop, with GitHub auto-merge on and its shepherd
 started; the Story is handed back `waiting-for-producer-fix`, no failure and no backoff, and waits until the
 producer's develop on GitHub changes (or the pull request closes unmerged), when its SSM check deploys the
-producer again. `rerun` makes the next SSM check deploy the producer again; `design` and `outside` with a
-repository hold the Story for the correction the fix recorded; `outside` with owner `pipeline` holds the
+producer again. `rerun` makes the next SSM check deploy the producer again; `outside` with owner `aws-dev`
+or a repository the fix cannot change stops the Story with a `deploy-stopped` finding naming who must act;
+`outside` with owner `pipeline` holds the
 producer and the Story until the pipeline's template check changes, and the next fix of the producer starts then. The fix allowance is a Story deploy's
 (`SAME_FAILURE_FIXES` fixes of one failure, `MAX_FIXES_PER_DISPATCH` in all), counted since the producer
-last deployed and verified, and started again when a stop or a correction hold of its fixes is released (a
-correction hold is released when the correction is done or the producer's develop changes). When it is spent,
+last deployed and verified, and started again when a stop of its fixes is released. When it is spent,
 the fix stalls, the owner is `aws-dev` or stack recovery lacks an entry, the Story records a `deploy-stopped`
 finding that is a priority failure naming the repositories that depend on the producer, whose Stories wait
 until the producer deploys, and the Story waits until the producer's develop changes; the priority failure
 does not hold the Story that recorded it, whose SSM check then deploys the producer again. What stack recovery refused because of the producer's design (a name
-another stack owns, a retaining removal policy) is `missing-work` for the producer, as for a Story's own deploy.
+another stack owns, a retaining removal policy) goes to the producer's fix, as for a Story's own deploy.
 
-Only work no code provides is handed to the elaboration lane, and the consumer Story waits for that
-correction record instead of the parameter (`storydeploy._producer_problems`): a parameter no repository's
-stack publishes in the matrix, and one whose producer deployed from its develop and verified while AWS dev
-still lacks it, are matrix problems, recorded as `architecture` corrections of the consumer Story's Epic. A
-producer that waits, is locked or is due is no problem: the Story waits for the parameter as before.
+A parameter no repository's stack publishes in the matrix, and one whose producer deployed from its
+develop and verified while AWS dev still lacks it (`storydeploy._producer_problems`), go to the producer's
+fix: the fixer adds what publishes the parameter in the producer repository's worktree, shipped as a
+producer fix above, and the Story's built-architecture steps record the change (section 5). When no
+repository's code can publish it, the Story stops with a `deploy-stopped` finding naming the parameter.
+A producer that waits, is locked or is due is no problem: the Story waits for the parameter as before.
 
 The lock is held from there through the synth, the SSM check, the deploy and the verification, so what
 is deployed is what was synthesized. The SSM check releases it while it deploys producers. When the
@@ -375,7 +369,7 @@ Notes on the diagram:
 **Subject:** the fix of a Story's failed integration, synth, deploy, deployment check or deployed
 tests.
 **Scope:** from the failure's output to a fix committed on the Story's branch, a rerun shown to
-succeed, a correction record for whoever must act, or the fix stopping.
+succeed, a stop naming whoever outside the Story's repositories must act, or the fix stopping.
 **Purpose:** what the fix is given, who makes it, what it may change, where it commits, and where
 the loop ends.
 **Boundary:** the redeploy after the fix is sections 2 and 3. A finding that would change the
@@ -411,22 +405,20 @@ flowchart TD
     orphan --> redeploy
     stuck -->|"no, but its last change set failed early validation on a name that already exists, AWS dev account confirmed"| early["Clear each such orphan of the stack's own literal name no stack owns; the stack stays"]
     early --> redeploy
-    stuck -->|"an orphan another stack owns, or one cleared once already"| corrR(["missing-work correction for the Story's repository, one per resource; the Story waits for it"])
+    stuck -->|"an orphan another stack owns, or one cleared once already: the repository's code must change"| who
     stuck -->|"a blocking resource of a type recovery does not clear, or with no literal name"| held
     stuck -->|"no"| released{"A stack whose update rolled back because its current resource kept a replacement from being created (a type in RELEASE_KINDS)?"}
     released -->|"yes, AWS dev account confirmed"| release["Release the stack's own current resource and wait until it is gone"]
     release --> redeploy
-    released -->|"one released once already"| corrR
+    released -->|"one released once already"| who
     released -->|"no"| stale{"Stacks stand differently than when the deploy failed?"}
     stale -->|"yes"| redeploy
     stale -->|"no"| who["Start deploy-failure-fixer"]
     who --> ctx["The fixer reads the output, the Task and spec, and the full architecture of the component through the spec's links in arc42 (vault)"]
     ctx --> cause{"Which resolution does the fixer report?"}
-    cause -->|"changed: a change within the design the task and spec give"| change["Change the code or CDK in the Story's worktree"]
-    cause -->|"design: AWS refuses what the spec or design requires"| design(["wrong-spec correction record with the exact text; the Story waits until it is done or its code changes"])
-    cause -->|"outside, owner a repository"| outside(["missing-work correction record for that repository; the Story waits until it is done or its code changes"])
-    cause -->|"outside, owner pipeline"| checkHold(["No record; the Story waits until the pipeline's template check or its code changes, then its fix step settles with no agent and the synth runs again"])
-    cause -->|"outside, owner aws-dev"| held(["Story stopped with a deploy-stopped finding until its code or stacks change, or the supervisor starts"])
+    cause -->|"changed: a change in the Story's or a producer's worktree, a departure from the spec included"| change["Change the code or CDK in the worktree and report any departure from the spec or design"]
+    cause -->|"outside, owner pipeline"| checkHold(["The Story waits until the pipeline's template check or its code changes, then its fix step settles with no agent and the synth runs again"])
+    cause -->|"outside, owner aws-dev or a repository the fix cannot change"| held(["Story stopped with a deploy-stopped finding until its code or stacks change, or the supervisor starts"])
     cause -->|"rerun: the failure does not recur"| rerun["The flow runs the fixer's command again and requires exit 0"]
     rerun --> redeploy
     change --> tests["The flow runs the fixer's test command"]
@@ -482,17 +474,12 @@ Notes on the diagram:
 - The fixer reports a resolution, with the evidence it requires (`deploy-fix.schema.json`), and the
   flow checks it (`story_deploy_fix.py`): `changed` requires changed files and a test command that
   passes when the flow runs it; `rerun` requires the command and its exit status, and the flow runs
-  it again and accepts it only on exit 0, after which the deploy runs again with no change; `design`
-  requires the specification or design document, its exact current text, the proposed text and the
-  reason, which the flow records as a `wrong-spec` correction; `outside` requires the owner, a
-  repository, which the flow records as `missing-work` for it (its output key is the kebab-case
-  `story-deploy-<story>`), `pipeline`, or `aws-dev`. `pipeline` writes no record: the driver holds the
+  it again and accepts it only on exit 0, after which the deploy runs again with no change; `outside`
+  requires the owner: `aws-dev`, a repository the fix cannot change in this deploy, which stops the Story
+  with a `deploy-stopped` finding naming it, or `pipeline`. For `pipeline` the driver holds the
   Story at its fix step (`waiting-for-check`) while its branch, develop and the SHA-256 of the installed
   plugin's `template_check.py` are unchanged (`storydeploy.check_inputs`), or until the supervisor
-  starts; the next dispatch settles the fix step with no agent, so the synth runs the changed check. Each correction record
-  lists every Task of the Story as waiting, none blocking (`deploy_corrections.py`), and the Story
-  waits at its fix step while the record is not done and its branch and develop are unchanged; the
-  next dispatch settles the fix step with no agent, so the synth takes in what develop now holds.
+  starts; the next dispatch settles the fix step with no agent, so the synth runs the changed check.
 - A failed measurement, test run or commit goes back to the fixer once in the same dispatch, with
   what failed; for commit hooks, the complete findings, read by the shared findings parser
   (`build_findings.py`), are written to a file the fixer is given. Hooks that only fixed files are
@@ -512,8 +499,8 @@ Notes on the diagram:
   states the CDK CLI's early-validation report, with each failing resource and why, as its cause.
 - Stack recovery that refuses a blocking resource hands it on with no agent: a literal name another
   stack owns, or an orphan that blocks again after it was cleared once (a retaining removal policy),
-  is the Story's repository's design, recorded as a `missing-work` correction for that repository,
-  one record per resource name; a type the recovery does not clear, or a resource its template gives
+  is the Story's repository's code to change, and goes to the deploy-failure fixer with each refused
+  resource name; a type the recovery does not clear, or a resource its template gives
   no literal name, is the pipeline's gap, and the Story stops with a finding that names the
   `stackrecovery.KINDS` entry it lacks.
 - A stack in `UPDATE_ROLLBACK_COMPLETE` whose last update failed because the stack's own current
@@ -539,9 +526,9 @@ Notes on the diagram:
   repository that depends on it is dispatched until a Story of the shared repository deploys and
   verifies (`state/deploy-priority/`). The record also goes when the Story that wrote it is `deployed` or closed, and
   when it is read after that Story's journal was removed.
-- A fix that would change the design is not made in the deploy; it becomes a `wrong-spec`
-  correction record, which the elaboration lane settles, because the specification and the
-  architecture own design.
+- Where AWS refuses what the specification or design requires, the fixer changes the code to what AWS
+  accepts (`changed`) and reports the departure; the Story's built-architecture steps record what was
+  built (section 5), and nothing goes back to elaboration ([requirements](../requirements/pipelines.md), "Three lanes, and a build that fixes what it finds").
 - The inner loop from "Tests passing?" or the commit back to the change runs once in a dispatch,
   and ends when the tests pass and the commit is made, or when the fix stalls.
 - The outer loop from the redeploy back to the start ends when the deployment works, or when the
@@ -782,7 +769,6 @@ stateDiagram-v2
     state "deployed - status deployed" as closed
     state "held - until its inputs change" as held
     state "open - cause reported to the owner" as stuck
-    state "waiting for a correction record" as design
 
     [*] --> building
     building --> built : the last Task built and tested
@@ -794,12 +780,10 @@ stateDiagram-v2
     checking --> record : the deployment validation tests pass
     checking --> fixing : a deployment validation test fails
     fixing --> deploying : fix committed, or a rerun succeeds
-    fixing --> held : the same failure after two fixes of this dispatch, six fixes spent, the fix stalled, or owner aws-dev
+    fixing --> held : the same failure after two fixes of this dispatch, six fixes spent, the fix stalled, or outside with owner aws-dev or a repository
     held --> fixing : code or stacks changed, or the supervisor started
-    fixing --> design : resolution design or outside with a repository / correction recorded
-    fixing --> checkwait : outside with owner pipeline / no record
+    fixing --> checkwait : outside with owner pipeline
     checkwait --> deploying : the template check or the code changed, or the supervisor started / fix step settled with no agent
-    design --> fixing : the correction is done, the code changed, or the supervisor started
     record --> shepherding : branch pushed, pull request opened with skillspoke-pr
     shepherding --> shepherding : the shepherd pushes a fix / checks re-run
     shepherding --> verifiedS : checks pass / what the Story built and tested set verified
@@ -885,12 +869,11 @@ knows to deploy a story."; `ops/sdlc-automation/keeper.py`, `supervisor.py`, `se
 | Role | Who fills it | Reason it is used |
 |---|---|---|
 | Starts the deploy of a Story, starts the verification of what it built, and sets the Story bead's status to `deployed` | The deploy lane of `supervisor.py`, which `keeper.py` runs (the owner: "keeper is what knows to deploy a story"; `selection.select_deploy`, `storydeploy.py`) | Knows the Story's Tasks are all built, and is the one setter of pipeline states |
-| Reads whether the repository has anything to deploy to AWS, and records the correction of a `no-deploy-task` | `orchestrator/flows/deploy_mechanism.py` | Whether the Story's branch or develop holds a CDK app, whether their Taskfiles declare `deploy` (`task --list-all --json`), and whether the repository's type deploys through one (`build_delivery`) |
+| Reads whether the repository has anything to deploy to AWS, and rules a `no-deploy-task` for the deploy fix | `orchestrator/flows/deploy_mechanism.py` | Whether the Story's branch or develop holds a CDK app, whether their Taskfiles declare `deploy` (`task --list-all --json`), and whether the repository's type deploys through one (`build_delivery`) |
 | Takes in what other Stories deployed | `orchestrator/flows/deploy_integration.py` | A deployment removes what its branch lacks |
 | Runs `cdk deploy`, or `task deploy` when there is no root `cdk.json` | A script | Running a named command needs no reasoning |
 | Decides that the deployment works | A script: every stack complete and `task test:deployment`, when declared, passing | Deploy success alone does not show the code runs |
-| Fixes a failed deploy | `deploy-failure-fixer` | Its subject: diagnosing a failed integration, synth, deploy, verification or deployment validation test and resolving it: a fix in the worktree with its tests, a rerun shown to succeed, or a correction for whoever must act |
-| Records a correction the deploy cannot make | `orchestrator/flows/deploy_corrections.py`, called by the fix and the mechanism step and run by the driver's workspace, SSM and stack recovery steps | A correction record is the elaboration lane's input, and the Story waits on it |
+| Fixes a failed deploy | `deploy-failure-fixer` | Its subject: diagnosing a failed integration, synth, deploy, verification or deployment validation test and resolving it: a fix in the worktree with its tests, a rerun shown to succeed, or the name of whoever outside the repositories must act |
 | Records what was built where it differs | For example `built-architecture-comparer` | Its subject: "Compare the code one Story built with the approved architecture for its elements and record each difference" |
 | Corrects arc42 and the matrix from the built record, and takes a design-changing finding | `architecture-maintainer`, in the architecture stage | The arc42 writer; architecture has one approver |
 | Approves that correction | The architecture agent responsible for approving the architecture | An `effective` document is an approved one |
