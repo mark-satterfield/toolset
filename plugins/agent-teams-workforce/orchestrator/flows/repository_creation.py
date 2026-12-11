@@ -44,17 +44,18 @@ if TYPE_CHECKING:
 CREATION_STAGE: Final = "repo-creation"
 CREATE_TIMEOUT_ENV: Final = "ATW_REPO_CREATE_TIMEOUT"
 CREATE_TIMEOUT: Final = 3600.0
-"""Seconds ``polyrepo create`` may take: its own environment setup alone may take 1800 and a synth 900."""
+"""Seconds ``polyrepo create`` may take: its own environment setup alone may take 1800."""
 CREATE_LOCK_PREFIX: Final = "repo-create-"
 """The lock file of a repository's creation, beside the matrix's lock, is this prefix and the name."""
 PRESENT_WHERE: Final[tuple[str, ...]] = ("disk", "github", "manifest")
 """Where a repository that exists is present: its clone, GitHub and the manifest."""
 CREATE_PROBLEMS: Final[tuple[str, ...]] = (
     "format_error",
+    "environment_error",
     "beads_error",
     "gitnexus_error",
 )
-"""The steps of ``polyrepo create`` after the push to GitHub whose failure leaves the repository made."""
+"""The steps of ``polyrepo create`` whose failure leaves the repository made for its first Task to fix."""
 POLYREPO_CONFIG_ENV: Final = "POLYREPO_CONFIG"
 POLYREPO_CONFIG: Final = Path(".polyrepo") / "config.yaml"
 GITHUB_OWNER: Final = "github_owner"

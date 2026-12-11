@@ -4556,9 +4556,9 @@ def cmd_create(args: argparse.Namespace, cfg: Config) -> int:
             "run the repo's own formatters (.code-checks/run.py commit mode) over the rendered files once",
             (
                 "when it has a pyproject.toml and an install task, run its setup task (task install) and verify "
-                f".venv/bin/python, every declared dependency, and for a {' or '.join(ENV_SYNTH_KINDS)} template "
-                "cdk synth --profile dev, stopping before the first commit when any of it fails; then commit, "
-                "and when the commit hook rewrote staged files, stage its fixes and commit once more"
+                ".venv/bin/python and every declared dependency, reporting what fails without stopping; then "
+                "commit through the commit hook, whose checks report the content's findings at a first commit "
+                "without failing it, and when the hook rewrote staged files, stage its fixes and commit once more"
             ),
             (
                 f"use the GitHub repo {cfg.owner}/{name} that exists and push {b}"
@@ -4592,7 +4592,7 @@ def cmd_create(args: argparse.Namespace, cfg: Config) -> int:
         res["set_aside"] = None if aside is None else str(aside)
     try:
         _create_scaffold(args, cfg, dest, res, resume)
-    except (GitFailedError, CreateStoppedError) as exc:
+    except GitFailedError as exc:
         res["error"] = str(exc)
         res["rerunnable"] = _rerunnable(cfg, args.name, tdir, dest)
         emit(
@@ -4625,6 +4625,7 @@ def cmd_create(args: argparse.Namespace, cfg: Config) -> int:
                 f"{name}: created at {dest} and pushed to GitHub"
                 + (f"; the earlier output is kept at {res['set_aside']}" if res.get("set_aside") else "")
                 + (f"; formatting left findings: {res['format_error']}" if res.get("format_error") else "")
+                + (f"; environment problems: {res['environment_error']}" if res.get("environment_error") else "")
                 + (f"; beads setup failed: {res['beads_error']}" if res.get("beads_error") else "")
                 + (f"; GitNexus index failed: {res['gitnexus_error']}" if res.get("gitnexus_error") else "")
                 + (f"; {res['error']}" if res.get("error") else ""),
@@ -4825,7 +4826,7 @@ def _create_dry_run(
 
 
 class CreateStoppedError(Exception):
-    """`create` stopped before the new repo's first commit; the folder is left for a rerun to replace."""
+    """A template build (`templates-check`) stopped before its first commit: its environment did not set up."""
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -4837,17 +4838,14 @@ class NewRepo:
     template: str | None
 
 
-def _prepare_rendered(cfg: Config, repo: NewRepo, dest: Path, res: dict[str, object]) -> None:
+def _prepare_rendered(cfg: Config, repo: NewRepo, dest: Path, res: dict[str, object], *, synth: bool) -> None:
     """Make a rendered template a repo ready for its first commit, as `create` does.
 
     The repository is already started (`_start_repository`). It writes the shared AGENTS.md
     blocks and hook registrations, writes the canonical code checks, sets up and verifies the
-    environment (with `cdk synth --profile dev` for a kind that synthesizes), installs GitNexus's
-    files, copies the shared tooling and runs the repo's own formatters. What each step did is
-    recorded in res.
-
-    Raises:
-        CreateStoppedError: when the environment does not set up or verify.
+    environment (with `cdk synth --profile dev` when synth is set), installs GitNexus's files,
+    copies the shared tooling and runs the repo's own formatters. What each step did is recorded
+    in res, the environment's problems included: whether they stop the caller is its decision.
 
     """
     name, space = repo.name, repo.space
@@ -4864,11 +4862,7 @@ def _prepare_rendered(cfg: Config, repo: NewRepo, dest: Path, res: dict[str, obj
     res["checks_written"] = write_checks(cfg, dest, name, space)
     # Before the first commit, so the lockfile the setup task writes is committed too.
     if env_applicable(dest):
-        env_res = setup_environment(dest, _synthesizes(cfg, repo.template))
-        res["environment"] = env_res
-        if env_res["problems"]:
-            msg = f"environment setup failed before the first commit: {'; '.join(env_res['problems'])}"
-            raise CreateStoppedError(msg)
+        res["environment"] = setup_environment(dest, synth)
     res["gitnexus_files"] = gitnexus_install(cfg, dest)
     res["tooling_files"] = write_tooling(cfg, dest, name, space)
     # The template's output is formatted as the repo's own checkers format it, so the first
@@ -4876,6 +4870,17 @@ def _prepare_rendered(cfg: Config, repo: NewRepo, dest: Path, res: dict[str, obj
     format_problems = format_rendered(dest)
     if format_problems:
         res["format_error"] = "; ".join(format_problems)
+
+
+def _note_environment(res: dict[str, object]) -> None:
+    """Record in a `create` result the environment's problems, which leave the new repo made.
+
+    The repo's content is the build's to fix, so an environment that does not set up or verify
+    is reported as `environment_error` and creation goes on.
+    """
+    problems = _strs(_map(res.get("environment") or {"problems": []}, "environment")["problems"], "problems")
+    if problems:
+        res["environment_error"] = "; ".join(problems)
 
 
 def _synthesizes(cfg: Config, template: str | None) -> bool:
@@ -4928,7 +4933,6 @@ def _create_scaffold(
 
     Raises:
         GitFailedError: when a git or gh step fails.
-        CreateStoppedError: when the environment does not set up.
         PolyrepoError: when a preparation step's input is missing or invalid.
         OSError: when a preparation step cannot read or write a file.
 
@@ -4936,9 +4940,12 @@ def _create_scaffold(
     name = args.name
     if resume in RESUME_RENDERS:
         try:
-            _prepare_rendered(cfg, NewRepo(name=name, space=args.space, template=args.template), dest, res)
+            # Creation runs no synth and stops on no check's finding: the build of the repo's
+            # first Task makes its content pass them (blueprint requirements, pipelines.md).
+            _prepare_rendered(cfg, NewRepo(name=name, space=args.space, template=args.template), dest, res, synth=False)
+            _note_environment(res)
             _first_commit(dest, name, args.template)
-        except GitFailedError, CreateStoppedError, PolyrepoError, OSError:
+        except GitFailedError, PolyrepoError, OSError:
             (dest / ".git" / CREATE_OUTPUT).write_text(f"{_output_digest(dest)}\n")
             raise
     create_on_github(cfg, name, dest, exists=resume in RESUME_ON_GITHUB)
@@ -4952,7 +4959,7 @@ def _create_records(args: argparse.Namespace, cfg: Config, dest: Path, res: dict
     """Add the new repo's manifest entry, set its beads, and commit.
 
     Returns:
-        0, or 1 when the environment or beads setup failed.
+        0, or 1 when the GitNexus index or beads setup failed.
 
     """
     name = args.name
@@ -4966,6 +4973,8 @@ def _create_records(args: argparse.Namespace, cfg: Config, dest: Path, res: dict
     code = 0
     if res.get("environment"):
         log.append(f"environment set up: {'; '.join(_strs(_map(res['environment'], 'environment')['steps'], 'steps'))}")
+    if res.get("environment_error"):
+        log.append(f"environment problems, left for the build of its first Task: {res['environment_error']}")
     if res.get("gitnexus_error"):
         log.append(f"GitNexus index FAILED: {res['gitnexus_error']}")
         code = 1
@@ -4991,10 +5000,10 @@ def _create_records(args: argparse.Namespace, cfg: Config, dest: Path, res: dict
 
 
 # development environment -------------------------------------------------------------------------
-# Creating a repo ends with a working environment: the template's setup task has run,
-# `.venv/bin/python` runs, every declared dependency is installed and importable, and for an
-# infra or service template `cdk synth --profile dev` succeeds, before the first commit.
-# `doctor` reports a repo that lost any of it.
+# A working environment: the setup task has run, `.venv/bin/python` runs, every declared
+# dependency is installed and importable, and for an infra or service kind `cdk synth --profile
+# dev` succeeds. `create` sets it up before the first commit and reports what fails;
+# `templates-check` requires all of it of each template; `doctor` reports a repo that lost any of it.
 
 ENV_SYNTH_KINDS = ("infra", "service")
 ENV_SETUP_TIMEOUT = 1800
@@ -9834,6 +9843,7 @@ def _build_until_first_commit(cfg: Config, tdir: Path, dest: Path, build: Templa
 
     Raises:
         PolyrepoError: when the template does not render.
+        CreateStoppedError: when the environment does not set up or verify.
 
     """
     name = str(build["repo"])
@@ -9844,7 +9854,17 @@ def _build_until_first_commit(cfg: Config, tdir: Path, dest: Path, build: Templa
     build["steps"].append("rendered")
     res: dict[str, object] = {}
     _start_repository(cfg, dest, tdir.name)
-    _prepare_rendered(cfg, NewRepo(name=name, space=cfg.expected_space(name), template=tdir.name), dest, res)
+    _prepare_rendered(
+        cfg,
+        NewRepo(name=name, space=cfg.expected_space(name), template=tdir.name),
+        dest,
+        res,
+        synth=_synthesizes(cfg, tdir.name),
+    )
+    problems = _strs(_map(res.get("environment") or {"problems": []}, "environment")["problems"], "problems")
+    if problems:
+        msg = f"environment setup failed before the first commit: {'; '.join(problems)}"
+        raise CreateStoppedError(msg)
     build["steps"].extend(_strs(_map(res.get("environment") or {"steps": []}, "environment")["steps"], "steps"))
     if res.get("format_error"):
         build["problems"].append(f"formatting left findings: {res['format_error']}")
