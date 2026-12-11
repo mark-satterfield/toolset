@@ -411,7 +411,11 @@ flowchart TD
     orphan --> redeploy
     stuck -->|"an orphan another stack owns, or one cleared once already"| corrR(["missing-work correction for the Story's repository, one per resource; the Story waits for it"])
     stuck -->|"a blocking resource of a type recovery does not clear, or with no literal name"| held
-    stuck -->|"no"| stale{"Stacks stand differently than when the deploy failed?"}
+    stuck -->|"no"| released{"A stack whose update rolled back because its current resource kept a replacement from being created (a type in RELEASE_KINDS)?"}
+    released -->|"yes, AWS dev account confirmed"| release["Release the stack's own current resource and wait until it is gone"]
+    release --> redeploy
+    released -->|"one released once already"| corrR
+    released -->|"no"| stale{"Stacks stand differently than when the deploy failed?"}
     stale -->|"yes"| redeploy
     stale -->|"no"| who["Start deploy-failure-fixer"]
     who --> ctx["The fixer reads the output, the Task and spec, and the full architecture of the component through the spec's links in arc42 (vault)"]
@@ -502,6 +506,11 @@ Notes on the diagram:
   one record per resource name; a type the recovery does not clear, or a resource its template gives
   no literal name, is the pipeline's gap, and the Story stops with a finding that names the
   `stackrecovery.KINDS` entry it lacks.
+- A stack in `UPDATE_ROLLBACK_COMPLETE` whose last update failed because the stack's own current
+  resource kept its replacement from being created (a type in `stackrecovery.RELEASE_KINDS`, such as a
+  Route 53 Resolver query logging association, which a VPC holds once per destination type) has that
+  current resource released with no agent, and the deploy runs again; the stack is not deleted. One
+  that blocks again after it was released once is handed on like an orphan that blocks again.
 - The fixer is `deploy-failure-fixer`, which diagnoses and fixes in the Story's worktree with the
   CDK and CloudFormation skills, because deploy failures are CDK and infrastructure work. Its report
   names, in `resourceFailuresAddressed`, the change it made for each resource of `resourceFailures`;
