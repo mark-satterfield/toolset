@@ -65,9 +65,9 @@ detail in the sections that follow.
 (`selection.select_deploy`, `storyscope.deploys`) takes a Story, whatever its status while it is open, only when it has at least one Task
 and every Task of it is `built` or closed (`storyscope.deployable`), before any deploy step, `cdk` command or
 agent runs; a Story with no Task is never deployed. Elaboration creates a Story bead only in the
-transaction that creates its Tasks (`beadwrite.write_story_tasks`), and its done rule closes, with
-reason "no Tasks", any open Story of the Epic left with no Task, blocked or not, after moving each
-bead that waits for it onto what it waits for. One deploy of a repository runs in AWS dev at a
+transaction that creates its Tasks (`beadwrite.write_story_tasks`), and its done rule records any
+open Story of the Epic left with no Task as a finding and leaves it open for the owner
+(`beadwrite.stories_without_tasks`). One deploy of a repository runs in AWS dev at a
 time (section 2). It runs a Story's deploy through `storydeploy.run`, whose
 last step sets the Story bead's status to `deployed` (`ops/sdlc-automation/keeper.py`, `supervisor.py`, `selection.py`, `storyscope.py` and `storydeploy.py`); the requirements row for Deploy:
 "A Story whose Tasks are all built" ([requirements/pipelines.md](../requirements/pipelines.md));
