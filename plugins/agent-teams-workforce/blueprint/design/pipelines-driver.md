@@ -473,8 +473,7 @@ Notes on the diagram:
   (`AGENTS.md`).
 - A value known only at deploy time, such as the region or environment, is not a failure: it is
   handled at deploy time (the owner).
-- After an Epic is `done`, no elaboration runs for it again unless the owner sets its beads status back to `ready` or `in_progress`; its Stories and Tasks continue in the build and deploy lanes. No pipeline sets an Epic back
-  ([requirements/pipelines.md](../requirements/pipelines.md), "Elaboration is one-way"). A problem a
+- Only the owner elaborates a `done` Epic again ([requirements/pipelines.md](../requirements/pipelines.md), "Statuses, and the owner's acceptance"). A problem a
   build or a deploy finds is fixed in that lane: the build fixes it in the Task's worktree, the deploy
   fix in the Story's or a producer's worktree, and what no repository's code can fix is a finding
   ([pipelines-build.md](pipelines-build.md), [pipelines-deploy.md](pipelines-deploy.md)).
@@ -624,7 +623,7 @@ Retry when there is a reasonable expectation that the retry will succeed. Don't 
 - Runtime healing tiers have no meaning; do not emit or display them. Repository tier 1/tier 2 governance
   is a separate development policy.
 - Work that already succeeded is never redone. A `done` Epic is not dispatched for elaboration again
-  until the owner sets its status back to `ready` (the elaboration lane selects only Epics whose status is
+  until the owner sets its status back to `ready` or `in_progress` (the elaboration lane selects only Epics whose status is
   `ready` or `in_progress`, and the plugin refuses a `done` Epic as `epic-done`), and nothing in the pipeline
   sets an Epic, Story or Task journal back or re-specifies a Story. A plugin version change or a change to
   the step plan never creates a new journal for an item that has one and never sets a done step back. A

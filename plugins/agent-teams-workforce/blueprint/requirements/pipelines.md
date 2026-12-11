@@ -49,8 +49,9 @@ The owner's requirements:
   elaboration.
 - Once an Epic is `done`, its Stories and Tasks carry the work to `deployed` and `built`; the Epic
   never waits for them.
-- Only the owner elaborates an Epic again, rarely, by setting its status back to `ready` with
-  `bd update <id> --status ready` ("Elaboration is one-way").
+- After an Epic is `done`, no elaboration runs for it again unless the owner sets its beads status
+  back to `ready` or `in_progress` (`bd update <id> --status ready`), rarely; no pipeline sets it back
+  ("Elaboration is one-way").
 - Acceptance holds no other work: `built` and `deployed` are what the pipelines wait for, so no
   pipeline waits for the owner's close of a Task or a Story.
 
@@ -236,8 +237,8 @@ The owner, 2026-12-11:
 - "Elaboration is a one-way street. Once it is 'done', I would like it to stay 'done'. Rarely should we re-open the Epic for additional elaboration."
 - "Elaboration should not be the bottleneck of anything."
 
-After an Epic is `done`, no elaboration runs for it again unless the owner sets its beads status back to `ready` or `in_progress`; its Stories and Tasks continue in the build and deploy lanes. No pipeline reopens an Epic ("Statuses, and the owner's acceptance").
-Nothing a build or a deploy finds goes back to the elaboration lane.
+Only the owner elaborates a `done` Epic again ("Statuses, and the owner's acceptance"). Nothing a
+build or a deploy finds goes back to the elaboration lane.
 
 #### Three lanes, and a build that fixes what it finds
 

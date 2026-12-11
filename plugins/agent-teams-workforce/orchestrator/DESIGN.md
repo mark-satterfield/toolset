@@ -96,8 +96,8 @@ check suite exists for the pipeline tooling and none is written; a sanity check 
 committed, wired into a hook or run again by a later step. The owner's pipeline run is the test.
 
 The elaboration lane dispatches one flow. `prd-to-spec` elaborates an Epic: its work is the steps
-of the Epic's journal (section 2.1), not separate flows. After an Epic is `done`, no elaboration runs for it again unless the owner sets its beads status back to `ready` or `in_progress`; its Stories and Tasks continue in the build and deploy lanes. The build and deploy
-lanes fix in their own worktrees what stops their work. The only entry is the driver (CONTEXT 7.18).
+of the Epic's journal (section 2.1), not separate flows. Only the owner elaborates a `done` Epic again (`blueprint/requirements/pipelines.md`, "Statuses,
+and the owner's acceptance"). The only entry is the driver (CONTEXT 7.18).
 
 **Reasons and evidence.**
 - The flows call the plugin's agent definitions, skills and `scripts/portfolio/` modules, and must

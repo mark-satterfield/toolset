@@ -80,7 +80,8 @@ events, holds or backs off the Epic, files finished documents in the vault, and 
 token cost. The Epic pipeline's own behaviour is specified in `<orch>/specs/epic/prd-to-spec.md`
 and the per-workflow specs beside it; this file covers only the boundary with the driver.
 
-After an Epic is `done`, no elaboration runs for it again unless the owner sets its beads status back to `ready` or `in_progress`; its Stories and Tasks continue in the build and deploy lanes.
+Only the owner elaborates a `done` Epic again (`blueprint/requirements/pipelines.md`, "Statuses, and
+the owner's acceptance").
 
 ## 2. Selection facts the driver decides before dispatch
 

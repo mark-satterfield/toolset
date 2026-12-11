@@ -142,8 +142,7 @@ Notes on the diagram:
   Dependencies established ahead of time order shared work independently of approval and
   verification. Neither mark holds an Epic back; missing ordering is corrected in dependencies.
 - An Epic never corrects another Epic (the owner, 2026-11-19, `blueprint/requirements/pipelines.md`).
-  Elaboration is one-way: a `done` Epic stays `done`, and what a build or a deploy finds later is
-  fixed in that lane ([requirements](../requirements/pipelines.md), "Elaboration is one-way").
+  Elaboration is one-way ([requirements](../requirements/pipelines.md), "Elaboration is one-way").
   When this Epic changes an architecture entry, contract, stack or shared component that other
   Epics' work rests on, that work is treated as built and deployed, and every change it needs is
   planned, stated in the TRD and decomposed as Tasks of this Epic's own Stories, in the
