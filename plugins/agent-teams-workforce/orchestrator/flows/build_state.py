@@ -25,7 +25,6 @@ from orchestrator.flows.build_workspace import Workspace
 
 PLUGIN: Final = Path(__file__).resolve().parents[2]
 CONTRACTS: Final = PLUGIN / "skills" / "pipeline-contracts" / "schemas"
-REGRESSION: Final = PLUGIN / "scripts" / "portfolio" / "regression.py"
 TEST_LEAD: Final = "test-design-lead"
 """The agent that selects the test specialists a correction needs."""
 TEST_SELECTION: Final = "testSelection"
