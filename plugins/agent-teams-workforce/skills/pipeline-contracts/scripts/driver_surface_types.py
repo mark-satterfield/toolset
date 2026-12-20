@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
 #: SHA-256 of the schema text this module was generated from.
-SCHEMA_SHA256: Final[str] = "34f5de2ac2d2767784a14971c1ac851dd172534b7778bf815f0fb230f8ee0e18"
+SCHEMA_SHA256: Final[str] = "b4b4dd14d75992d40b3bd974537b057dd1a65645461ad495aca5370250a2b694"
 #: The schema this module was generated from.
 SCHEMA_PATH: Final[Path] = Path(__file__).resolve().parent.parent / "schemas" / "driver-surface.schema.json"
 
@@ -220,62 +220,12 @@ WALL_PROBE_STATUSES: Final[tuple[WallProbeStatus, ...]] = (
 # Driver modules.
 #: Path parts of the driver directory under ATW_CONTROL_REPO.
 DRIVER_DIR_PARTS: Final[tuple[str, ...]] = ("ops", "sdlc-automation")
-type DriverModule = Literal["headlessenv", "fablewall", "breaker", "childproc", "storydeploy"]
-HEADLESSENV_MODULE: Final[DriverModule] = "headlessenv"
-FABLEWALL_MODULE: Final[DriverModule] = "fablewall"
-BREAKER_MODULE: Final[DriverModule] = "breaker"
-CHILDPROC_MODULE: Final[DriverModule] = "childproc"
+type DriverModule = Literal["storydeploy"]
 STORYDEPLOY_MODULE: Final[DriverModule] = "storydeploy"
 #: Driver module -> the attributes the plugin reads from it.
 DRIVER_MODULES: Final[Mapping[DriverModule, tuple[str, ...]]] = MappingProxyType({
-    HEADLESSENV_MODULE: ("DENIED_TOOLS", "child_env"),
-    FABLEWALL_MODULE: ("is_refusal", "reset_of"),
-    BREAKER_MODULE: ("exhausted_reset",),
-    CHILDPROC_MODULE: ("TERMINATE_GRACE",),
     STORYDEPLOY_MODULE: ("build_parameter_wait",),
 })
-
-
-@runtime_checkable
-class HeadlessEnvironment(Protocol):
-    """Driver headlessenv module surface consumed by session setup."""
-
-    DENIED_TOOLS: tuple[str, ...]
-    """Tools every headless build and deploy Workflow session the driver dispatches is denied, in order."""
-
-    def child_env(self, scratch: Path) -> dict[str, str]:
-        """Build the subprocess environment: DriverEnvironment over the inherited one."""
-        ...
-
-
-@runtime_checkable
-class FableWall(Protocol):
-    """Driver fablewall module surface consumed by model fallback."""
-
-    def is_refusal(self, info: object) -> bool:
-        """Return whether a RateLimitInfo is a model-specific refusal."""
-        ...
-
-    def reset_of(self, info: object) -> float | None:
-        """Return the model-specific reset of a RateLimitInfo, in epoch seconds."""
-        ...
-
-
-@runtime_checkable
-class Breaker(Protocol):
-    """Driver breaker module surface consumed by quota handling."""
-
-    def exhausted_reset(self, info: object) -> float | None:
-        """Return the latest reset among the exhausted windows, in epoch seconds."""
-        ...
-
-
-@runtime_checkable
-class ChildProcess(Protocol):
-    """Driver childproc module termination policy."""
-
-    TERMINATE_GRACE: float
-    """Seconds a terminated child is given before it is killed."""
 
 
 @runtime_checkable

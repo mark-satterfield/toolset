@@ -650,9 +650,9 @@ claude -p --output-format stream-json --verbose --session-id <uuid>
   skills the session's plugin folder lists load with `--plugin-dir`. The `system`/`init` event at the top of an agent
   session's transcript lists what loaded (tools, skills, MCP servers, plugins).
 - **Not used:** `--bare` (it accepts only `ANTHROPIC_API_KEY` auth, and the pipeline runs on the
-  subscription: `breaker.exhausted_reset` reads the subscription windows); `--json-schema` (results
+  subscription: `rate_limits.exhausted_reset` reads the subscription windows); `--json-schema` (results
   are files, section 5.6); `--no-session-persistence` (the transcript is the cost record).
-- **Environment.** `headlessenv.child_env(<work>/scratch/<run id>)`, with the plugin's `bin`
+- **Environment.** `agent_process.session_environment(<work>/scratch/<run id>)`, with the plugin's `bin`
   folder first on `PATH` (so a session runs `atw-matrix` and `atw-step-journal` by name) and `ATW_MATRIX_ROLE` set to the launched agent's `role` when the matrix contract knows it.
 
 ### 5.3 `isolation: worktree` (QUESTIONS 2)
@@ -696,7 +696,7 @@ alias (section 0). The Fable allowance is handled per step, from structured fact
 (`core/agents.py`):
 
 - When the stream of a session that runs on `fable` carries a rejected `rate_limit_event` whose
-  `rate_limit_info` `fablewall.is_refusal` accepts, the runner ends that session, emits a
+  `rate_limit_info` `rate_limits.is_refusal` accepts, the runner ends that session, emits a
   `fable-wall` event (the driver records it with `fablewall.record`), and runs **that one step
   again on `opus`**, resuming the same session so its work so far is kept. On the resume the
   launcher passes `--resume <sessionId> --agent <agent> --model opus`,
@@ -737,7 +737,7 @@ alias (section 0). The Fable allowance is handled per step, from structured fact
   step newly done, the driver fails the item.
 - **Kill.** Each session starts in its own process group (`start_new_session=True`), so the runner
   can kill one session with its MCP server children (`SIGTERM`, then `SIGKILL` after
-  `childproc.TERMINATE_GRACE`). `run.py` handles `SIGTERM` by killing every live session group,
+  `TERMINATE_GRACE` of the driver-surface contract). `run.py` handles `SIGTERM` by killing every live session group,
   writing a handback with stage `interrupted`, and exiting. The driver registers each session's
   `pgid` from the `session started` event, so its reap covers sessions even if the orchestrator is
   killed with `SIGKILL`.
@@ -748,8 +748,8 @@ alias (section 0). The Fable allowance is handled per step, from structured fact
 
 | Failure point | Structured fact | Cause |
 |---|---|---|
-| Agent session: account usage wall | a `rate_limit_event` with `rate_limit_info.status == "rejected"` that `fablewall.is_refusal` does not accept | `quota`, with `failure.resumeAt` = `breaker.exhausted_reset(info)` |
-| Agent session: Fable allowance | the same event, accepted by `fablewall.is_refusal`, in a session that runs on `fable` | none: the step reruns on `opus` (section 5.5) |
+| Agent session: account usage wall | a `rate_limit_event` with `rate_limit_info.status == "rejected"` that `rate_limits.is_refusal` does not accept | `quota`, with `failure.resumeAt` = `breaker.exhausted_reset(info)` |
+| Agent session: Fable allowance | the same event, accepted by `rate_limits.is_refusal`, in a session that runs on `fable` | none: the step reruns on `opus` (section 5.5) |
 | Agent session: API failure | the `result` event with `terminal_reason == "api_error"`, or `is_error` with `api_error_status` set | `api` |
 | Agent session: killed at its idle limit, its hard limit or a stalled subagent (section 5.6) | the runner's own timer | `timeout` |
 | Agent session: ended with no `result` event, a failure exit status, or a `result` whose `subtype` is not `success` | the exit status and the absence or `subtype` of the `result` event | `other` |

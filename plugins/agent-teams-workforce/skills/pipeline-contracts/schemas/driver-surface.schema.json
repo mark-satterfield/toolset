@@ -8,44 +8,6 @@
     "dirDoc": "Path parts of the driver directory under ATW_CONTROL_REPO.",
     "modules": [
       {
-        "module": "headlessenv",
-        "constant": "HEADLESSENV_MODULE",
-        "protocol": "HeadlessEnvironment",
-        "doc": "Driver headlessenv module surface consumed by session setup.",
-        "members": [
-          {"name": "DENIED_TOOLS", "kind": "attribute", "python": "tuple[str, ...]", "doc": "Tools every headless build and deploy Workflow session the driver dispatches is denied, in order."},
-          {"name": "child_env", "kind": "method", "params": [["scratch", "Path"]], "returns": "dict[str, str]", "doc": "Build the subprocess environment: DriverEnvironment over the inherited one."}
-        ]
-      },
-      {
-        "module": "fablewall",
-        "constant": "FABLEWALL_MODULE",
-        "protocol": "FableWall",
-        "doc": "Driver fablewall module surface consumed by model fallback.",
-        "members": [
-          {"name": "is_refusal", "kind": "method", "params": [["info", "object"]], "returns": "bool", "doc": "Return whether a RateLimitInfo is a model-specific refusal."},
-          {"name": "reset_of", "kind": "method", "params": [["info", "object"]], "returns": "float | None", "doc": "Return the model-specific reset of a RateLimitInfo, in epoch seconds."}
-        ]
-      },
-      {
-        "module": "breaker",
-        "constant": "BREAKER_MODULE",
-        "protocol": "Breaker",
-        "doc": "Driver breaker module surface consumed by quota handling.",
-        "members": [
-          {"name": "exhausted_reset", "kind": "method", "params": [["info", "object"]], "returns": "float | None", "doc": "Return the latest reset among the exhausted windows, in epoch seconds."}
-        ]
-      },
-      {
-        "module": "childproc",
-        "constant": "CHILDPROC_MODULE",
-        "protocol": "ChildProcess",
-        "doc": "Driver childproc module termination policy.",
-        "members": [
-          {"name": "TERMINATE_GRACE", "kind": "attribute", "python": "float", "doc": "Seconds a terminated child is given before it is killed."}
-        ]
-      },
-      {
         "module": "storydeploy",
         "constant": "STORYDEPLOY_MODULE",
         "protocol": "StoryDeploy",
@@ -58,7 +20,7 @@
   },
   "$defs": {
     "DriverEnvironment": {
-      "description": "The ATW_* and process environment the driver hands child and orchestrator processes.", "x-details": "headlessenv.child_env(scratch) returns these keys over the inherited os.environ (atw.environment fills only absent or blank values); the keeper, supervisor and orchestrator dispatch add ATW_STOP_FILE, ATW_EXECUTION_ID and ATW_ORCH_IDLE.",
+      "description": "The ATW_* and process environment the driver hands child and orchestrator processes.", "x-details": "The driver hands these keys to the orchestrator process; the orchestrator's session_environment(scratch) passes its own environment to each session, with PATH, TMPDIR, TMP, TEMP and CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS set; the keeper, supervisor and orchestrator dispatch add ATW_STOP_FILE, ATW_EXECUTION_ID and ATW_ORCH_IDLE.",
       "type": "object",
       "x-python": {"typeddict": "DriverEnvironment"},
       "properties": {

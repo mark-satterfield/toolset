@@ -50,17 +50,11 @@ from .agent_process import (
     SessionProcesses,
     SessionRequest,
     WallProbe,
+    session_environment,
     subagent_transcripts,
 )
 from .constraints import Section2Guard
-from .driver_contracts import (
-    DispatchArguments,
-    child_environment,
-    dispatch_arguments,
-    exhausted_reset,
-    is_refusal,
-    reset_of,
-)
+from .driver_contracts import DispatchArguments, dispatch_arguments
 from .events import EventSink, EventWriter
 from .findings import finding, record_finding
 from .handback_contract import (
@@ -91,6 +85,7 @@ from .models import (
     StepError,
     wait_meter,
 )
+from .rate_limits import exhausted_reset, is_refusal, reset_of
 from .tools import Tools
 
 # isort: split
@@ -853,7 +848,7 @@ class AgentRunner:
         """
         scratch: Path = self.context.work / SESSION_SCRATCH / safe_key(self.context.run_id)
         env: dict[str, str] = check_type(
-            child_environment(scratch),
+            session_environment(scratch),
             dict[str, str],
             collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS,
         )

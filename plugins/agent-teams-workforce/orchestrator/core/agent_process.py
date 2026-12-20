@@ -9,6 +9,7 @@ import re
 import selectors
 import signal
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - Fixed argv without shell; owned session groups are terminated.
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -19,26 +20,30 @@ from typing import IO
 
 from typeguard import CollectionCheckStrategy, check_type, typechecked
 
-from .driver_contracts import terminate_grace
+from . import portfolio_bootstrap  # ruff: ignore[unused-import] - Imported for its sys.path setup.
 from .handback_contract import OTHER_CAUSE
 from .io import JsonValue, json_object
 from .models import SessionFacts, StepError
 
 # isort: split
-# driver_contracts puts the pipeline-contracts scripts directory on sys.path; the contract import follows it.
+# portfolio_bootstrap puts the pipeline-contracts scripts directory on sys.path; the contract import follows it.
 from driver_surface_types import (
+    BACKGROUND_WAIT_ENV,
     HEARTBEAT_DEFAULT,
     HEARTBEAT_ENV,
+    PATH_ENV,
     RATE_LIMIT_EVENT_TYPE,
     RATE_LIMIT_INFO_KEY,
     RATE_LIMIT_STATUSES,
     REJECTED_STATUS,
+    SCRATCH_ENV_KEYS,
     SESSION_IDLE_DEFAULT,
     SESSION_IDLE_ENV,
     SESSION_LIMIT_DEFAULT,
     SESSION_LIMIT_ENV,
     SUBAGENT_IDLE_DEFAULT,
     SUBAGENT_IDLE_ENV,
+    TERMINATE_GRACE,
     WALL_PROBE_ALLOWED,
     WALL_PROBE_REJECTED,
     WALL_PROBE_UNAVAILABLE,
@@ -58,6 +63,32 @@ AGENT_TOOLS: frozenset[str] = frozenset({"Agent", "Task"})
 """The Claude Code tool names that start a subagent; an open call of one is watched."""
 SUBAGENT_CHECK_SECONDS: float = 15.0
 """How often the subagent transcripts of a session with an open Agent call are checked."""
+
+
+def session_environment(scratch: Path) -> dict[str, str]:
+    """Build a headless session's environment: the item process's own, with its scratch storage.
+
+    The item process's Python folder goes first on the path, unresolved, so the session's commands run
+    with the orchestrator's dependencies; the temporary-file variables point at ``scratch``, and
+    background waits are off.
+
+    Args:
+        scratch: The session's scratch folder; it is created when absent.
+
+    Returns:
+        String environment variables for the session process.
+
+    """
+    scratch.mkdir(parents=True, exist_ok=True)
+    environment: dict[str, str] = dict(os.environ)
+    runtime_bin: str = str(Path(sys.executable).parent)
+    inherited_path: list[str] = environment.get(PATH_ENV, os.defpath).split(os.pathsep)
+    environment[PATH_ENV] = os.pathsep.join([runtime_bin, *(entry for entry in inherited_path if entry != runtime_bin)])
+    environment.update(dict.fromkeys(SCRATCH_ENV_KEYS, str(scratch)))
+    environment.update(BACKGROUND_WAIT_ENV)
+    return environment
+
+
 WALL_PROBE_ARGUMENTS: tuple[str, ...] = (
     "--model",
     "haiku",
@@ -458,8 +489,7 @@ class SessionProcesses:
         except PermissionError:
             # macOS briefly reports EPERM while a signalled child is exiting.
             pass
-        grace = terminate_grace()
-        deadline = time.monotonic() + grace
+        deadline = time.monotonic() + TERMINATE_GRACE
         while time.monotonic() < deadline:
             process.poll()
             try:
