@@ -107,6 +107,8 @@ class Entry:
     latest: str | None
     selected: str | None
     syntax: str | None
+    version_command: str | None = None
+    family: LambdaRuntimeFamily | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -304,9 +306,31 @@ def _entry(row: CommentedMap, index: int, constraint_ids: frozenset[str]) -> Ent
         latest=_text(row, "latest", where),
         selected=_text(row, "selected", where),
         syntax=_text(row, "syntax", where),
+        version_command=_text(row, "version_command", where),
+        family=_family(row, where),
     )
     _check_entry(entry, where, constraint_ids)
     return entry
+
+
+def _family(row: CommentedMap, where: str) -> LambdaRuntimeFamily | None:
+    """Read a row's `family`: the Lambda runtime family whose repositories need the tool.
+
+    Returns:
+        The family, or None when the row names none.
+
+    Raises:
+        VersionsSpecError: when the family is not one of the Lambda runtime families.
+
+    """
+    raw = _text(row, "family", where)
+    if raw is None:
+        return None
+    try:
+        return LambdaRuntimeFamily(raw)
+    except ValueError as exc:
+        msg = f"{where}: unknown family {raw!r}; one of {[f.value for f in LambdaRuntimeFamily]}"
+        raise VersionsSpecError(msg) from exc
 
 
 def _entry_problems(entry: Entry, constraint_ids: frozenset[str]) -> list[str]:

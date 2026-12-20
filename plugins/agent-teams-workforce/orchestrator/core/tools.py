@@ -52,6 +52,8 @@ base does not class it as a code defect, and their traceback is kept in the evid
 """
 _LOG = logging.getLogger(__name__)
 _MAX_ATTEMPTS = 3
+CDK_COMMAND: Final = ("npx", "aws-cdk@latest")
+"""The CDK CLI every cdk call runs: the latest release, never whatever `cdk` is on PATH."""
 _PORTFOLIO_LOCK = threading.RLock()
 """Serializes the portfolio operations that may change shared state (tracker, matrix, vault, journals)."""
 
@@ -810,7 +812,7 @@ class Tools:
         stage: str,
         timeout: float = 300,
     ) -> CommandResult:
-        """Keep the AWS profile explicit and immediately after the subcommand, then the target environment.
+        """Run the latest CDK CLI (`CDK_COMMAND`), the AWS profile right after the subcommand, then the environment.
 
         Returns:
             The CDK command result.
@@ -828,7 +830,7 @@ class Tools:
             raise TypeError(argument_error)
         _command_arguments(args, timeout)
         return self.command(
-            ["cdk", subcommand, "--profile", target.profile, "--context", f"env={target.environment}", *args],
+            [*CDK_COMMAND, subcommand, "--profile", target.profile, "--context", f"env={target.environment}", *args],
             cwd=target.repository,
             stage=stage,
             timeout=timeout,

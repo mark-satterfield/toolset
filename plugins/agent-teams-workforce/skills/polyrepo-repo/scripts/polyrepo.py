@@ -45,6 +45,7 @@ Usage:
   polyrepo.py versions-sync [--check] [--dry-run] [--repo R ...] [--trailer TEXT] [--pr-footer TEXT]
   polyrepo.py versions-update [--trailer TEXT] [--pr-footer TEXT]
   polyrepo.py versions-list
+  polyrepo.py versions-tools [--check]
   polyrepo.py naming <name>
   polyrepo.py tier <path>
   polyrepo.py tiers
@@ -214,6 +215,7 @@ from versions_sync import (
     update_revs,
 )
 from versions_sync import lock_commands as python_node_locks
+from versions_tools import tool_states
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
@@ -9662,6 +9664,33 @@ def cmd_versions_update(args: argparse.Namespace, cfg: Config) -> int:
     return cmd_versions_sync(argparse.Namespace(**sync_args), cfg)
 
 
+def cmd_versions_tools(args: argparse.Namespace, cfg: Config) -> int:
+    """Bring this machine's tools and language toolchains to the central version file.
+
+    Each row with an `install` command is checked with its `version_command` and installed when it
+    differs; a row of a Lambda runtime family no fleet repository builds is skipped. With --check
+    nothing is installed.
+
+    Returns:
+        0 when every needed tool is current (or was installed), else 1.
+
+    """
+    vc = _versions_config(cfg)
+    spec = vc.load()
+    families = {family for repo in _versions_repos(cfg, vc) for family in repo.families}
+    states = tool_states(spec, families, write=not args.check)
+    bad = [s for s in states if s.action in {"failed", "out-of-date", "unresolved"}]
+
+    def text() -> str:
+        rows = [
+            f"  {s.name}: {s.action}  installed {s.installed or '-'}  wanted {s.wanted}  {s.detail}" for s in states
+        ]
+        return "\n".join([f"{len(states)} tools, {len(bad)} not current", *(r.rstrip() for r in rows)])
+
+    emit(args, {"tools": [dataclasses.asdict(s) for s in states], "not_current": len(bad)}, text)
+    return 1 if bad else 0
+
+
 def cmd_versions_list(args: argparse.Namespace, cfg: Config) -> int:
     """Print the central file's Lambda families and entries as tables.
 
@@ -12123,6 +12152,9 @@ def _add_versions_commands(add: Callable[[str, str], argparse.ArgumentParser]) -
     s.set_defaults(func=cmd_versions_update)
     s = add("versions-list", "print the central version file's Lambda families and entries")
     s.set_defaults(func=cmd_versions_list)
+    s = add("versions-tools", "install the tools and language toolchains of the central version file on this machine")
+    s.add_argument("--check", action="store_true", help="report what is out of date, install nothing")
+    s.set_defaults(func=cmd_versions_tools)
 
 
 def _add_tooling_commands(add: Callable[[str, str], argparse.ArgumentParser]) -> None:
