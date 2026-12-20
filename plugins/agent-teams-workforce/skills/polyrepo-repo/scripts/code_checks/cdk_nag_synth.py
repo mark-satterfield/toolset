@@ -636,8 +636,8 @@ def install_packs(cdk: ModuleType, cdk_nag: ModuleType, packs: Sequence[str]) ->
     original_synth: Synth = cdk.App.synth
 
     def recording_add_plugins(registry: ValidationsRegistry, *plugins: Plugin) -> None:
-        """Record the class of every plugin the app registers, then register them."""
-        added_packs.update(type(plugin).__name__ for plugin in plugins)
+        """Record the class of every plugin the app registers, and the classes it extends, then register them."""
+        added_packs.update(cls.__name__ for plugin in plugins for cls in type(plugin).__mro__)
         original_add_plugins(registry, *plugins)
 
     def synth_with_packs(app: object, **synth_options: object) -> object:
