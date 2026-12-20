@@ -36,8 +36,7 @@ earlier plan goes on from where it stands. The new step's inputs are the latest 
 earlier kinds that record an artifact it reads. After the last up-front step a release Task plans
 its release. A step not done whose kind `pipeline-steps.json` no longer defines is taken out of the
 journal before the build runs (`pipeline_steps.retired_steps`); a done one stays as the record of
-what ran. A change to the build's steps therefore needs no change to any journal. The dashboard
-counts the up-front steps still to come (`pipeline_steps.coming`) among a Task's steps.
+what ran. A change to the build's steps therefore needs no change to any journal.
 
 The driver validates transport arguments for the selected flow, then the shared
 `task-build-args.schema.json` validates the build leaf. Its Task brief keeps the Story under
@@ -377,8 +376,7 @@ runs next. An empty corrective selection cannot count as completed work.
 A carried finding is recorded as the `carriedFindings` value artifact on the step that decided it,
 with its review, owner, severity, detail, location and the reason it was carried. The build
 handback lists every carried finding once in `carriedFindings` (kept in the run's `run.json`) and
-counts them in its headline, and the dashboard's detail pane for the Task shows them above its step
-journal. The build still ends only with its whole suite passing: a carried contract finding that
+counts them in its headline. The build still ends only with its whole suite passing: a carried contract finding that
 leaves an acceptance criterion unmet names that criterion, so the Task's record states the criterion
 as unmet rather than met.
 

@@ -272,7 +272,8 @@ dependency, and `bd ready` releases it.
 - **`state/now.json`**, written by the status writer on the main loop at most twice a second: the
   run's Execution Start, pid and log file, the pause, and each lane's slots with their running
   items (bead, process group, phase, step, cost) and totals. It is empty (`{}`) when no SDLC
-  process runs. The dashboard reads it.
+  process runs. The dashboard (`dashboard.py`) shows the run's header and the Now view from it,
+  with the beads that wait (the `run_waiting` key set) read from beads.
 - **The run log**, `ops/sdlc-automation/logs/<execution start>.log`: every record of the SDLC
   process and of its item processes, in eight fields (`Execution Start | Lane | Item | Time | Level
   | Phase | Step | Message`), written by the log writer on the main loop. The terminal shows the

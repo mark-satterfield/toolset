@@ -497,7 +497,7 @@ Notes on the diagram:
 - A Story whose repository other repositories depend on (shared infrastructure: the matrix's
   dependency family reaches one of its stacks from another repository's stack, `atw-matrix deps
   --on`) ranks before every other deploy. When its deploy stops, the stop is a priority failure: the
-  `deploy-stopped` finding and the dashboard name the stack, resource and reason, and no Story of a
+  `deploy-stopped` finding names the stack, resource and reason, and no Story of a
   repository that depends on it is dispatched until a Story of the shared repository deploys and
   verifies (`state/deploy-priority/`). The record also goes when the Story that wrote it is `deployed` or closed, and
   when it is read after that Story's journal was removed.
@@ -574,8 +574,7 @@ Notes on the diagram:
   runs again), the deploy does not stop: the latest correction stands, the reviewed documents are promoted, the remaining findings
   (review findings and changed files the review did not cover) and the built views they leave
   unmatched are carried in `built-version-carried.json` in the Story's built-version artifact
-  folder and in the step's `carriedFindings` value, the dashboard shows their count and that
-  file, and the deploy goes on to verification. A write outside the Story's bounds, a change
+  folder and in the step's `carriedFindings` value, and the deploy goes on to verification. A write outside the Story's bounds, a change
   to section 2 or a promotion the architecture tool refuses for another reason still fails the
   Story.
 - Each built-version step that writes the vault commits and pushes exactly what it wrote
