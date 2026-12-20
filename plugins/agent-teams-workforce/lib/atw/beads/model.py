@@ -18,6 +18,7 @@ add_script_folders()
 from bead_metadata import (  # ruff: ignore[module-import-not-at-top-of-file] - the folder is put on sys.path just above
     KEY_ELAB_KEY,
     KEY_PRD_PATH,
+    KEY_REPO_PATH,
     KEY_RUN_ATTEMPTS,
     KEY_RUN_COST_USD,
     KEY_RUN_FAILURE_FINGERPRINT,
@@ -31,8 +32,10 @@ from bead_metadata import (  # ruff: ignore[module-import-not-at-top-of-file] - 
     KEY_RUN_SECONDS,
     KEY_RUN_STARTED_AT,
     KEY_RUN_WAITING,
+    KEY_WSJF,
     RUN_KEYS,
 )
+from infra_vocabulary import INFRA_TYPES  # ruff: ignore[module-import-not-at-top-of-file] - the folder is put on sys.path just above
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -40,6 +43,7 @@ if TYPE_CHECKING:
 __all__ = [
     "KEY_ELAB_KEY",
     "KEY_PRD_PATH",
+    "KEY_REPO_PATH",
     "KEY_RUN_ATTEMPTS",
     "KEY_RUN_COST_USD",
     "KEY_RUN_FAILURES",
@@ -53,6 +57,7 @@ __all__ = [
     "KEY_RUN_SECONDS",
     "KEY_RUN_STARTED_AT",
     "KEY_RUN_WAITING",
+    "KEY_WSJF",
     "RUN_KEYS",
     "Bead",
     "BeadChange",
@@ -77,6 +82,8 @@ CUSTOM_STATUSES: Final[Mapping[str, str]] = MappingProxyType({
 """Each custom status with its beads category (``status.custom``): ``done`` satisfies what it blocks."""
 FINISHED_STATUSES: Final[frozenset[str]] = frozenset({CLOSED, BUILT, DEPLOYED, DONE})
 HOLD_LABEL: Final = "hold"
+BUILD_TYPES: Final[frozenset[str]] = frozenset({"task", *INFRA_TYPES})
+"""The bead types the build works on: a Task, and each infrastructure type of ``infra_vocabulary``."""
 MVP_LABEL_PREFIX: Final = "mvp:"
 
 type BeadKind = Literal["epic", "story", "task"]
