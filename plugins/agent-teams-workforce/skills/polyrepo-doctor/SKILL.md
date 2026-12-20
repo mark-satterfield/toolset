@@ -3,7 +3,7 @@ name: polyrepo-doctor
 description: >-
   Health check for the project's repositories and the steward's records of them: reconcile
   disk, GitHub and the manifest; check that every repo carries the current shared
-  `AGENTS.md` blocks; audit every repo's beads and the beads fleet list; check that no
+  `AGENTS.md` blocks; check that no
   deprecated repo has an open pull request and none is overdue for archiving; check that every governance entry and
   knowledge-store pointer still resolves; check the template types with the naming command;
   check that every
@@ -28,9 +28,6 @@ tool: start from `doctor --json`, or `doctor --fix --json` to repair first.
 | `tooling-sync` | `tooling-sync --check` | every repo that is not deprecated (the control repo excluded) holds current copies of the tooling the config's `tooling_sync.files` names for it (the GitNexus scripts, the project skills, a library's release script) |
 | `control-pointers` | `control-pointers`: the tracked files of every repo that is not deprecated (the control repo excluded), the records `rename.sweep_exclude` lists left out | no line names a variable `control_pointers.variables` lists, the control repo's path or a relative path that climbs into it. Kind: `control-pointer` (the file, line and text). Not repaired by `--fix`: fix the line in the repository (a product file of a product repository through a worktree and a pull request) and its source in the control repo |
 | `gitnexus-sync` | `gitnexus-sync --check` | every repo that is not deprecated has `.gitnexusrc`, the `.gitnexus` ignore rule, the current `.claude/skills/gitnexus/` and the re-index git hook; the GitNexus group holds exactly those repos and no other member: a repo missing from the group is named in the finding (added under `--fix`), and a member that is none of them (its clone is missing, or the repository is deprecated or archived) is named in the finding (removed under `--fix`) |
-| `beads` | `polyrepo-beads/scripts/audit-fleet.sh --json` over every non-deprecated, non-archived repo on disk, in every app space | no anomaly |
-| `beads-setup` | `beads-setup --check`: every non-deprecated, non-archived repo (whatever its lifecycle, `planned` included) has `.beads/config.yaml`, `metadata.json` and `.beads/.gitignore` committed, a beads sync remote and Dolt remote `origin` that name its GitHub repository (`beads-remote-stale` otherwise; `beads-setup` repairs it), an entry in the beads fleet list, and a `.gitignore` with the beads and standard ignores | no gap |
-| `beads-fleet` | `beads-fleet`: the beads fleet list (`repos.additional` in the control repo's `.beads/config.yaml`), which the project's fleet-watch launchd agent watches | every listed path exists and is an active fleet repo, and every active repo with a `.beads` folder is listed |
 | `environment` | `environment`: every non-deprecated, non-archived Python repo (a `pyproject.toml` and an `install` task in its Taskfile) | `.venv/bin/python` exists and runs, every declared dependency is installed and importable, and `aws_cdk` imports wherever the code uses it. A gap is repaired with `environment <repo> --fix` (removes a `.venv` whose interpreter is missing, a dangling link or does not start, then runs the repo's `task install --force`; it is not part of `doctor --fix`); a failure that needs a change to the repo's code or `pyproject.toml` is reported to the owner |
 | `python-names` | `python-names`: every non-deprecated, non-archived repo with a `pyproject.toml` (the control repo excluded) | The repo's `pyproject.toml` name, import package and source folder compared with what the naming command gives the repository name (`name repository-names`); `src` present when the template that builds the repository's type renders a `pyproject.toml` and a `src` folder (never for a type the config makes without a template); `tests` present; no `__init__.py` in a project or team folder. A failure is repaired by `rename <repo> [--also R …]`, which opens a pull request; a missing `tests` folder is the repo's own work and is reported |
 | `deprecated-prs` | `deprecated-prs`: every open pull request on GitHub in a repo of the owner whose name starts with `deprecated-` | no deprecated repo has an open pull request |
@@ -49,13 +46,12 @@ steward's organization record.
 
 ## `--fix`
 
-`doctor --fix` runs `reconcile --fix`, `agents-sync`, `hooks-sync`, `checks-sync`, `gitnexus-sync`, `tooling-sync`, `beads-setup --all`, `beads-fleet --fix`,
+`doctor --fix` runs `reconcile --fix`, `agents-sync`, `hooks-sync`, `checks-sync`, `gitnexus-sync`, `tooling-sync`,
 `deprecated-prs --fix` and then `archive-due` before the checks; each commits and pushes what it changed.
 `gitnexus-sync` removes every GitNexus group member that is no active clone: the group entry only, never a file, an index or a clone.
 `archive-due` archives every deprecated repo that is due (the project's scheduled
 `archive-due` job runs it daily too, so `doctor --fix` catches up a missed day).
-`beads-fleet --fix` removes every listed path that is missing or not an active fleet repo
-and adds every unlisted active repo with a `.beads` folder. `deprecated-prs --fix` closes
+`deprecated-prs --fix` closes
 every open pull request in a deprecated repo with the comment "Closed: this repository is
 deprecated." and keeps its branch. `agents-sync`, `hooks-sync`, `checks-sync`, `tooling-sync` and the `gitnexus-sync` files commit every repo on `main` and push it, whatever its tier (`AGENTS.md`,
 `.claude/`, the GitNexus files and the code-check configuration are tier 2 in every repository): in a temporary `main` worktree when the
@@ -69,8 +65,6 @@ or whose push the remote rejects (`committed`) keeps its finding until that is s
   it must be kept) holds the repo deprecated; the next run
   archives it. `archived-clone-kept`: report the clone and the work that exists only there to
   the owner; never delete it. A repository is never deleted, and you never propose deleting one.
-- A beads anomaly: repair the repo with the **polyrepo-beads** skill (`converge-repo.sh`,
-  its troubleshooting runbook).
 - A governance entry or knowledge pointer that no longer resolves: find where the thing now
   lives and update the entry (**polyrepo-governance** or **polyrepo-info**), or retire it
   with the reason when the thing is gone.
@@ -82,5 +76,5 @@ Report exactly what changed and what is still open.
 ## Boundaries
 
 Every write goes through the tool or the owning skill (**polyrepo-repo**,
-**polyrepo-info**, **polyrepo-governance**, **polyrepo-beads**) and its learning protocol.
+**polyrepo-info**, **polyrepo-governance**) and its learning protocol.
 Every change to a vault document goes to the `filing-clerk`.

@@ -15,14 +15,14 @@ as one of those.
 
 ## Who runs the pipelines
 
-Only the owner runs `keeper.py` and `supervisor.py`; their real runs are the test of the
-pipelines. No session or agent runs them, pre-tests them or rehearses them: no dry runs, no runs
+Only the owner runs `sdlc.py`, the SDLC process that runs every lane; its real runs are the test
+of the pipelines. No session or agent runs them, pre-tests them or rehearses them: no dry runs, no runs
 on scratch copies, no `apply:false` or replay runs, no stub-dispatcher runs, and no dispatching of
 workflows or plugin commands as a test. A pipeline run is long and expensive, so a successful run
 must make real project progress.
 
 The owner sets each Epic's dependencies on other Epics and its WSJF values in beads before
-`keeper.py` runs (the `epic-sequencing` and `wsjf` skills say how). Nothing the pipelines run
+`sdlc.py` runs (the `epic-sequencing` and `wsjf` skills say how). Nothing the pipelines run
 starts a dependency assessment or WSJF scoring of an Epic.
 
 ## Statuses, and the owner's acceptance
@@ -386,4 +386,7 @@ rewrite is not complete without it.
 
 ## Repository Beads integration
 
-Fleet repository creation and repair leave Beads Git hooks absent in primary checkouts and worktrees. Quality checks and code indexing hooks remain enabled. Database identity repair and Dolt synchronization retain their existing behavior.
+Only the control repository has beads: one database, served for that repository alone, which
+holds every Epic, Story and Task of every repository. No other repository of the fleet has a
+`.beads` folder or a beads database. The `polyrepo` tool sets up, repairs and lists no beads: a
+repository it creates gets none, and no command of it runs `bd`.

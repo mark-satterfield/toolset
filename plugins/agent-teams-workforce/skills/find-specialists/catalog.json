@@ -2497,8 +2497,7 @@
         "agent-teams-workforce:graphrag-lookup",
         "agent-teams-workforce:polyrepo-repo",
         "agent-teams-workforce:polyrepo-info",
-        "agent-teams-workforce:polyrepo-governance",
-        "agent-teams-workforce:polyrepo-beads"
+        "agent-teams-workforce:polyrepo-governance"
       ],
       "mcpServers": [
         "gitnexus",

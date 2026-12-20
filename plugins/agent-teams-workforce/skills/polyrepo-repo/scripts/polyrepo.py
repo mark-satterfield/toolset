@@ -44,8 +44,6 @@ Usage:
   polyrepo.py tiers
   polyrepo.py set-tier <repo> product|tooling
   polyrepo.py templates-check [--compare-only]
-  polyrepo.py beads-setup [repo ...] [--space S] [--all] [--check] [--dry-run] [--trailer TEXT]
-  polyrepo.py beads-fleet [--fix]
   polyrepo.py environment [repo ...] [--space S] [--fix]
   polyrepo.py python-names [repo ...] [--space S]
   polyrepo.py deprecated-prs [--fix]
@@ -66,8 +64,7 @@ every repository, so it commits on `main` whatever the repository's recorded tie
 (`agents-sync`, `hooks-sync`, `checks-sync`, `gitnexus-sync`, `tooling-sync`) commit on `main` and
 push; a repository whose primary tree is on the integration branch (`product_branch_policy`) takes the
 sync on `main` in a temporary worktree outside the repository and on that branch in the primary tree,
-only the synced paths, each pushed directly (branch_landing.py). `rename` lands the renamed
-repository's `.beads/config.yaml` the same way.
+only the synced paths, each pushed directly (branch_landing.py).
 
 Every command takes --json (one JSON object on stdout) and --no-cache (ignore the fetch and
 GitHub-listing freshness window). Exit status: 0 success, 1 findings remain (reconcile, a
@@ -84,7 +81,6 @@ import datetime as dt
 import fnmatch
 import functools
 import hashlib
-import itertools
 import json
 import operator
 import os
@@ -2570,7 +2566,7 @@ def note_change(cfg: Config, title: str, lines: list[str]) -> None:
 def commit_records(cfg: Config, subject: str, body: list[str] | None = None) -> dict[str, object]:
     """Commit the steward's own files, then pull --rebase and push.
 
-    The files are the manifest, knowledge store and fleet list, committed on the default branch
+    The files are the manifest and the knowledge store, committed on the default branch
     of the repo that holds them. The body lines, when given, follow the subject in the message.
     The pull stashes and restores tracked changes.
 
@@ -2588,7 +2584,7 @@ def commit_records(cfg: Config, subject: str, body: list[str] | None = None) -> 
     root = Path(top)
     rels = [
         p.resolve().relative_to(root.resolve()).as_posix()
-        for p in (cfg.manifest, cfg.knowledge, fleet_file(cfg))
+        for p in (cfg.manifest, cfg.knowledge)
         if p.exists() and p.resolve().is_relative_to(root.resolve())
     ]
     changed = git(root, "status", "--porcelain=v1", "--", *rels).stdout
@@ -2600,7 +2596,7 @@ def commit_records(cfg: Config, subject: str, body: list[str] | None = None) -> 
     message = f"chore(polyrepo): {subject}" + ("\n\n" + "\n".join(f"- {ln}" for ln in body) if body else "")
     try:
         _require_branch(root, branch, b)
-        _commit_paths(root, files, message, force=True)
+        _commit_paths(root, files, message)
         must(git(root, "pull", "--rebase", "--autostash", "--quiet", timeout=120))
         must(git(root, "push", "origin", b, timeout=120))
     except GitFailedError as exc:
@@ -2839,257 +2835,6 @@ def cmd_set_tier(args: argparse.Namespace, cfg: Config) -> int:
         ),
     )
     return 0
-
-
-# --------------------------------------------------------------------------------------------
-# beads fleet list: `repos.additional` in the control repo's beads config. The beads
-# fleet watcher watches the `.beads` folder of every path listed there, so the list must
-# name every active repo that has one, and nothing else.
-
-_FLEET_ITEM = re.compile(
-    r"""^(?P<indent>\s*)-\s*(?P<q>["']?)(?P<path>[^"'#\s][^"'#]*?)(?P=q)\s*(?:#.*)?$""",
-)
-
-
-def fleet_file(cfg: Config) -> Path:
-    """Return the beads config that holds the fleet list (config `beads.fleet_config`).
-
-    Returns:
-        The path; by default `.beads/config.yaml` beside the steward's folder.
-
-    """
-    return cfg.setting_path("beads", "fleet_config", "../.beads/config.yaml")
-
-
-def _fleet_norm(base: Path, raw: str) -> str:
-    return os.path.normpath(base / Path(raw).expanduser())
-
-
-def _fleet_block(lines: list[str]) -> tuple[int, int] | None:
-    """Find the item lines of `repos.additional`.
-
-    Returns:
-        (first line after `additional:`, one past its last item), or None when absent.
-
-    """
-    top = next(
-        (i for i, ln in enumerate(lines) if re.match(r"^repos:\s*(#.*)?$", ln)),
-        None,
-    )
-    if top is None:
-        return None
-    head = None
-    for i in range(top + 1, len(lines)):
-        if lines[i].strip() and not lines[i][0].isspace():
-            break
-        if re.match(r"^\s+additional:\s*(#.*)?$", lines[i]):
-            head = i
-            break
-    if head is None:
-        return None
-    indent = len(lines[head]) - len(lines[head].lstrip())
-    end = head + 1
-    for i in range(head + 1, len(lines)):
-        s = lines[i].strip()
-        if not s or s.startswith("#"):
-            continue
-        cur = len(lines[i]) - len(lines[i].lstrip())
-        if cur < indent or (cur == indent and not s.startswith("-")):
-            break
-        end = i + 1
-    return head + 1, end
-
-
-def fleet_paths(cfg: Config) -> dict[str, str]:
-    """Read the fleet list.
-
-    Returns:
-        Each listed path, normalized and absolute, mapped to the entry as written.
-
-    """
-    f = fleet_file(cfg)
-    if not f.is_file():
-        return {}
-    lines = f.read_text().splitlines()
-    blk = _fleet_block(lines)
-    if blk is None:
-        return {}
-    out = {}
-    for ln in lines[blk[0] : blk[1]]:
-        m = _FLEET_ITEM.match(ln)
-        if m:
-            out[_fleet_norm(f.parent.parent, m.group("path"))] = m.group("path")
-    return out
-
-
-type _FleetItem = tuple[int, str, str, re.Match[str]]
-
-
-@dataclasses.dataclass
-class _FleetDoc:
-    """The fleet list file's lines and the parsed items of its `repos.additional` list."""
-
-    path: Path
-    base: Path
-    lines: list[str]
-    blk: tuple[int, int] | None
-    items: list[_FleetItem]
-    listed: set[str]
-
-    @classmethod
-    def read(cls, f: Path) -> _FleetDoc:
-        """Read the fleet list file and parse its items.
-
-        Returns:
-            The parsed file.
-
-        """
-        base = f.parent.parent
-        lines = f.read_text(encoding="utf-8").splitlines(keepends=True)
-        blk = _fleet_block([ln.rstrip("\n") for ln in lines])
-        items: list[_FleetItem] = []
-        if blk:
-            for i in range(*blk):
-                m = _FLEET_ITEM.match(lines[i].rstrip("\n"))
-                if m:
-                    items.append(
-                        (i, _fleet_norm(base, m.group("path")), m.group("path"), m),
-                    )
-        return cls(f, base, lines, blk, items, {n for _, n, _, _ in items})
-
-    def entry(self, p: Path) -> str:
-        """Return the fleet list entry for a repo folder.
-
-        Returns:
-            The folder relative to the control repo, with a trailing slash.
-
-        """
-        return os.path.relpath(p, self.base).replace(os.sep, "/").rstrip("/") + "/"
-
-    def rewrite(self, drop: set[str], swap: dict[str, Path]) -> tuple[dict[int, str], list[str]]:
-        """Remove the dropped items and replace the swapped ones.
-
-        Returns:
-            The new text of every item line (empty when removed), and one line per change.
-
-        """
-        changes: list[str] = []
-        out = {i: self.lines[i] for i, *_ in self.items}
-        for i, n, raw, m in self.items:
-            if n in drop:
-                out[i] = ""
-                changes.append(f"removed {raw}")
-            elif n in swap and os.path.normpath(swap[n]) in self.listed:
-                out[i] = ""
-                changes.append(f"removed {raw} ({self.entry(swap[n])} is already listed)")
-            elif n in swap:
-                out[i] = f"{m.group('indent')}- {m.group('q')}{self.entry(swap[n])}{m.group('q')}\n"
-                changes.append(f"replaced {raw} with {self.entry(swap[n])}")
-        return out, changes
-
-    def insertions(
-        self,
-        add: Iterable[Path],
-        swap: dict[str, Path],
-        kept: list[_FleetItem],
-    ) -> tuple[dict[int, list[str]], list[str]]:
-        """Place each added repo beside the kept entries in the same folder, in name order.
-
-        Returns:
-            The lines to insert before each line index, and one line per entry added.
-
-        Raises:
-            PolyrepoError: when an entry must be added and the file has no `repos.additional`.
-
-        """
-        before: dict[int, list[str]] = {}
-        changes: list[str] = []
-        for p in add:
-            new, want = self.entry(p), os.path.normpath(p)
-            if want in self.listed or want in {os.path.normpath(v) for v in swap.values()}:
-                continue
-            if self.blk is None:
-                msg = f"{self.path} has no repos.additional list to add {new} to"
-                raise PolyrepoError(msg)
-            tmpl = kept[0][3] if kept else None
-            line = (
-                f"{tmpl.group('indent')}- {tmpl.group('q')}{new}{tmpl.group('q')}\n" if tmpl else f'        - "{new}"\n'
-            )
-            before.setdefault(_fleet_insert_at(kept, new, want, self.blk[1]), []).append(line)
-            self.listed.add(want)
-            changes.append(f"added {new}")
-        return before, changes
-
-
-def _fleet_insert_at(kept: list[_FleetItem], new: str, want: str, end: int) -> int:
-    """Choose the line a new fleet entry goes before.
-
-    Returns:
-        Before the first later-named entry in the same folder, else after that folder's last
-        entry, else after the last entry, else at the end of the list.
-
-    """
-    same = [k for k in kept if Path(k[1]).parent == Path(want).parent]
-    later = [k for k in same if k[2].lower() > new.lower()]
-    if later:
-        return later[0][0]
-    if same:
-        return same[-1][0] + 1
-    return kept[-1][0] + 1 if kept else end
-
-
-def fleet_edit(
-    cfg: Config,
-    remove: Iterable[Path] = (),
-    add: Iterable[Path] = (),
-    replace: dict[Path, Path] | None = None,
-) -> list[str]:
-    """Remove, add or replace fleet list entries, editing the file's lines in place.
-
-    The file is read immediately before it is written, so a concurrent edit to another
-    entry is kept; comments and every other line are left as they are. A new entry goes
-    beside the entries in the same folder, in name order. Adding to a file with no
-    `repos.additional` propagates the PolyrepoError of `_FleetDoc.insertions`.
-
-    Returns:
-        One line per change made (none when the list already says it).
-
-    """
-    f = fleet_file(cfg)
-    if not f.is_file():
-        return []
-    doc = _FleetDoc.read(f)
-    swap = {os.path.normpath(o): n for o, n in (replace or {}).items()}
-    out, changes = doc.rewrite({os.path.normpath(p) for p in remove}, swap)
-    kept = [it for it in doc.items if out[it[0]]]
-    before, added = doc.insertions(add, swap, kept)
-    changes += added
-    if not changes:
-        return []
-    text: list[str] = []
-    for i, ln in enumerate(doc.lines):
-        text.extend(before.get(i, []))
-        text.append(out.get(i, ln))
-    text.extend(before.get(len(doc.lines), []))
-    f.write_text("".join(text))
-    return changes
-
-
-def fleet_after_rename(cfg: Config, old: Path, new: Path, active: bool) -> list[str]:
-    """Keep the fleet list true after a repo folder moved from old to new.
-
-    An active repo's entry is replaced in place (or added when it was missing and the repo
-    has a `.beads` folder); a deprecated repo's entry is removed.
-
-    Returns:
-        One line per change made.
-
-    """
-    if not active:
-        return fleet_edit(cfg, remove=[old, new])
-    if old != new and os.path.normpath(old) in fleet_paths(cfg):
-        return fleet_edit(cfg, replace={old: new})
-    return fleet_edit(cfg, add=[new]) if (new / ".beads").is_dir() else []
 
 
 # --------------------------------------------------------------------------------------------
@@ -4032,9 +3777,11 @@ RESUME_ON_GITHUB: frozenset[CreateResume] = frozenset({"replace-existing", "push
 def create_unfinished(repo: Path) -> bool:
     """Tell whether a repo is one `create` started and has not finished, or is making now.
 
-    Such a repo holds `CREATE_MARKER` and no commit after the scaffold commit (the beads setup
-    that ends a creation commits another), or it still holds `PRODUCT_BRANCH_MARKER`. One git
-    cannot read counts as unfinished, so nothing publishes or registers it.
+    Such a repo still holds `PRODUCT_BRANCH_MARKER`, or holds `CREATE_MARKER` and no commit after
+    the scaffold commit. `create` removes `CREATE_MARKER` once it has written the repo's records
+    (`_create_records`); a repo an earlier `create` finished may still hold it, with the commit
+    that creation made after the scaffold. One git cannot read counts as unfinished, so nothing
+    publishes or registers it.
 
     Returns:
         True when only `create` may publish, register or change it.
@@ -4049,14 +3796,14 @@ def create_unfinished(repo: Path) -> bool:
 
 
 FINISHED_COMMITS = 2
-"""The fewest commits a repo `create` finished holds: the scaffold and its beads setup."""
+"""The fewest commits a repo that still holds `CREATE_MARKER` holds once an earlier `create` finished it."""
 
 
 def _note_unfinished(dest: Path, res: dict[str, object]) -> None:
     """Record in a `create` result whether the creation is unfinished and, as its error, what kept it from finishing."""
     res["create_unfinished"] = create_unfinished(dest)
     if res["create_unfinished"]:
-        causes = [f"{key}: {res[key]}" for key in ("beads_error", "gitnexus_error") if res.get(key)]
+        causes = [f"{key}: {res[key]}" for key in ("gitnexus_error",) if res.get(key)]
         res["error"] = "; ".join(["its creation is unfinished, run create again to finish it", *causes])
 
 
@@ -4516,7 +4263,7 @@ def _finish_product_creation(
 def cmd_create(args: argparse.Namespace, cfg: Config) -> int:
     """Create a repo from its template, or with none for a type made without one, on disk and on GitHub.
 
-    It gets its manifest entry, beads and GitNexus setup, and for a stack-holding template its stack.
+    It gets its manifest entry and GitNexus setup, and for a stack-holding template its stack.
     A git repository with commits already at the destination that `create` did not make is adopted
     instead (`_adopt`).
 
@@ -4581,6 +4328,7 @@ def cmd_create(args: argparse.Namespace, cfg: Config) -> int:
                 " and install the commit hook (checks_sync)"
             ),
             "install GitNexus: .gitnexusrc, the .gitnexus ignore rule and .claude/skills/gitnexus/",
+            "complete the .gitignore with the tool caches and the standard ignores of its kind",
             "run the repo's own formatters (.code-checks/run.py commit mode) over the rendered files once",
             (
                 "when it has a pyproject.toml and an install task, run its setup task (task install) and verify "
@@ -4604,8 +4352,6 @@ def cmd_create(args: argparse.Namespace, cfg: Config) -> int:
                 else []
             ),
             f"add the manifest entry (lifecycle {args.lifecycle}, tier {args.tier or default_tier(cfg, name)})",
-            "set up beads: .beads config files, shared-server database, standard .gitignore; commit and push",
-            "add it to the beads fleet list (repos.additional)",
             (
                 "index it once with the pinned GitNexus (gitnexus-reindex.sh), register its re-index git hook "
                 "and add it to the GitNexus group"
@@ -4654,7 +4400,6 @@ def cmd_create(args: argparse.Namespace, cfg: Config) -> int:
                 + (f"; the earlier output is kept at {res['set_aside']}" if res.get("set_aside") else "")
                 + (f"; formatting left findings: {res['format_error']}" if res.get("format_error") else "")
                 + (f"; environment problems: {res['environment_error']}" if res.get("environment_error") else "")
-                + (f"; beads setup failed: {res['beads_error']}" if res.get("beads_error") else "")
                 + (f"; GitNexus index failed: {res['gitnexus_error']}" if res.get("gitnexus_error") else "")
                 + (f"; {res['error']}" if res.get("error") else ""),
                 *_placement_lines(res),
@@ -4672,7 +4417,7 @@ def _adopt(args: argparse.Namespace, cfg: Config, dest: Path, policy: ProductBra
     fixes or deletes it. Adoption makes only what creation itself needs: the GitHub repo and
     origin when they are missing, the code-check configuration landed as `checks-sync` lands it,
     a product repository's integration branch when GitHub has none, and the manifest entry with
-    its tier. Beads and GitNexus are left to `doctor --fix`, as for any repository that lacks them.
+    its tier. GitNexus is left to `doctor --fix`, as for any repository that lacks it.
 
     Returns:
         0 when adopted, 1 when a step failed; a failed code-check landing (`checks_error`) leaves
@@ -4998,8 +4743,9 @@ def _prepare_rendered(cfg: Config, repo: NewRepo, dest: Path, res: dict[str, obj
     The repository is already started (`_start_repository`). It writes the shared AGENTS.md
     blocks and hook registrations, writes the canonical code checks, sets up and verifies the
     environment (with `cdk synth --profile dev` when synth is set), installs GitNexus's files,
-    copies the shared tooling and runs the repo's own formatters. What each step did is recorded
-    in res, the environment's problems included: whether they stop the caller is its decision.
+    completes the `.gitignore`, copies the shared tooling and runs the repo's own formatters. What
+    each step did is recorded in res, the environment's problems included: whether they stop the
+    caller is its decision.
 
     """
     name, space = repo.name, repo.space
@@ -5018,6 +4764,7 @@ def _prepare_rendered(cfg: Config, repo: NewRepo, dest: Path, res: dict[str, obj
     if env_applicable(dest):
         res["environment"] = setup_environment(dest, synth)
     res["gitnexus_files"] = gitnexus_install(cfg, dest)
+    ensure_gitignore(cfg, LocalRepo(name=name, path=dest, space=space))
     res["tooling_files"] = write_tooling(cfg, dest, name, space)
     # The template's output is formatted as the repo's own checkers format it, so the first
     # commit carries no formatting findings and the commit hook has nothing to rewrite.
@@ -5110,10 +4857,13 @@ def _create_scaffold(
 
 
 def _create_records(args: argparse.Namespace, cfg: Config, dest: Path, res: dict[str, object]) -> int:
-    """Add the new repo's manifest entry, set its beads, and commit.
+    """Add the new repo's manifest entry and commit it, which finishes the creation.
+
+    The creation is finished once the records are written, so `CREATE_MARKER` is removed
+    (`create_unfinished`).
 
     Returns:
-        0, or 1 when the GitNexus index or beads setup failed.
+        0, or 1 when the GitNexus index failed.
 
     """
     name = args.name
@@ -5134,22 +4884,10 @@ def _create_records(args: argparse.Namespace, cfg: Config, dest: Path, res: dict
         code = 1
     elif res.get("gitnexus_files") is not None:
         log.append("GitNexus installed, indexed once with the pinned version, git hook registered, added to the group")
-    if args.lifecycle not in LIFECYCLES_INACTIVE:
-        try:
-            done = beads_setup(
-                cfg,
-                LocalRepo(name=name, path=dest, space=args.space),
-                None,
-            )
-            log.append(f"beads set up: {'; '.join(_strs(done['steps'], 'steps')) or 'already set up'}")
-            log.extend(f"beads fleet list: {c}" for c in fleet_edit(cfg, add=[dest]))
-        except (GitFailedError, OSError, PolyrepoError) as exc:
-            res["beads_error"] = str(exc)
-            log.append(f"beads setup FAILED: {exc}")
-            code = 1
     note_change(cfg, "polyrepo create", log)
     GitHub(cfg, use_cache=True).invalidate()
     finish_records(cfg, res)
+    (dest / ".git" / CREATE_MARKER).unlink(missing_ok=True)
     return code
 
 
@@ -5417,7 +5155,7 @@ def environment_findings(st: State, only: list[str] | None = None) -> list[Findi
 
     """
     cfg = st.cfg
-    control = os.path.normpath(fleet_file(cfg).parent.parent)
+    control = os.path.normpath(cfg.file.parent.parent.resolve())
     todo = [
         r
         for name, r in sorted(st.local.items(), key=lambda kv: kv[0].lower())
@@ -5475,35 +5213,11 @@ def cmd_environment(args: argparse.Namespace, cfg: Config) -> int:
     return 1 if data["open"] else 0
 
 
-# beads setup -------------------------------------------------------------------------------------
-# Creating a repo includes its beads setup: the `.beads` config files committed, its database on
-# the shared server, its entry in the control repo's beads fleet list, and a `.gitignore` that
-# covers the beads runtime and database files and the standard ignores for its template kind.
+# .gitignore --------------------------------------------------------------------------------------
+# A new repo's first commit carries a `.gitignore` with the standard ignores for its template kind.
 
-BEADS_GITIGNORE = (
-    ".dolt/",
-    "*.db",
-    ".beads-credential-key",
-    ".beads/proxieddb/",
-    ".beads/issues.jsonl",
-    "*.gate.lock*",
-)
 # Tool caches every repo ignores: each checker writes its cache in the folder it runs from, the root.
 TOOL_CACHE_GITIGNORE = (".ruff_cache/", ".mypy_cache/", ".pytest_cache/")
-BEADS_TRACKED = (
-    ".beads/config.yaml",
-    ".beads/metadata.json",
-    ".beads/.gitignore",
-    ".beads/README.md",
-)
-BEADS_REQUIRED = BEADS_TRACKED[:3]
-BEADS_SCRIPTS = PLUGIN_ROOT / "skills" / "polyrepo-beads" / "scripts"
-BD_ARGV = ("env", "BD_ALLOW_REMOTE_MIGRATE=1", "bd", "-C")
-BEADS_HOOK_CHECKS = ("Git Hooks", "Pending Migrations", "Hooks Path")
-BEADS_HOOK_SUPPRESSIONS = ("git-hooks", "pending-migrations", "hooks-path")
-BD_TIMEOUT = 300
-BD_SLOW_TIMEOUT = 1800
-RUN_TIMED_OUT = 124
 
 
 def _ignore_key(line: str) -> str:
@@ -5526,7 +5240,7 @@ def _template_ignore_lines(cfg: Config, r: LocalRepo) -> list[str]:
 
 
 def gitignore_missing(cfg: Config, r: LocalRepo) -> list[str]:
-    """List the ignore lines the repo's `.gitignore` lacks: the beads ones and its kind's standard ones.
+    """List the ignore lines the repo's `.gitignore` lacks: the tool caches and its kind's standard ones.
 
     Returns:
         The missing lines, in order.
@@ -5534,7 +5248,7 @@ def gitignore_missing(cfg: Config, r: LocalRepo) -> list[str]:
     """
     f = r.path / ".gitignore"
     have = {_ignore_key(ln) for ln in f.read_text().splitlines()} if f.is_file() else set()
-    want = [*BEADS_GITIGNORE, *TOOL_CACHE_GITIGNORE, *_template_ignore_lines(cfg, r)]
+    want = [*TOOL_CACHE_GITIGNORE, *_template_ignore_lines(cfg, r)]
     out: list[str] = []
     for w in want:
         if _ignore_key(w) not in have and w not in out:
@@ -5556,888 +5270,9 @@ def ensure_gitignore(cfg: Config, r: LocalRepo) -> list[str]:
     text = f.read_text() if f.is_file() else ""
     sep = "" if not text or text.endswith("\n") else "\n"
     f.write_text(
-        f"{text}{sep}\n# Beads runtime and database files, and the standard ignores (polyrepo)\n"
-        + "\n".join(miss)
-        + "\n",
+        f"{text}{sep}\n# The standard ignores (polyrepo)\n" + "\n".join(miss) + "\n",
     )
     return miss
-
-
-def _beads_prefix(cfg: Config) -> str:
-    """Read the fleet's issue prefix from the control repo's beads config.
-
-    Returns:
-        The prefix.
-
-    Raises:
-        PolyrepoError: when the control repo has none.
-
-    """
-    cp = run(["bd", "config", "get", "issue_prefix"], cwd=fleet_file(cfg).parent.parent)
-    prefix = cp.stdout.strip()
-    if cp.returncode != 0 or not prefix:
-        msg = "could not read issue_prefix from the beads config of the control repo"
-        raise PolyrepoError(msg)
-    return prefix
-
-
-def _beads_port() -> int:
-    return int(os.environ.get("ATW_BEADS_PORT") or 3308)
-
-
-def _server_databases() -> set[str]:
-    """Return the database names on the shared Dolt server.
-
-    Returns:
-        The names.
-
-    Raises:
-        PolyrepoError: when the server cannot be listed.
-
-    """
-    cp = run(
-        [
-            "env",
-            f"BEADS_SHARED_PORT={_beads_port()}",
-            "uv",
-            "run",
-            "--quiet",
-            str(BEADS_SCRIPTS / "beads_server.py"),
-            "list",
-        ],
-        timeout=120,
-    )
-    if cp.returncode != 0:
-        msg = f"could not list the shared Dolt server's databases: {_last_line(cp)}"
-        raise PolyrepoError(msg)
-    return {ln.strip() for ln in cp.stdout.splitlines() if ln.strip()}
-
-
-@dataclasses.dataclass(frozen=True)
-class _BeadsTarget:
-    """Where a repo's beads live: its folder, issue prefix, sync remote, database and server port."""
-
-    path: Path
-    prefix: str
-    remote: str
-    db: str
-    port: int
-
-
-BEADS_CONFIG = ".beads/config.yaml"
-ORPHAN_REMOTE_LINE = re.compile(r"^# (?:sync\.)?remote: ")
-"""A comment line `bd` leaves at column 0 holding a remote it replaced."""
-SYNC_REMOTE_LINE = re.compile(r"^(?P<indent>[ \t]+)remote:")
-"""The `remote:` line inside the beads config's `sync:` block."""
-BLOCK_INDENT = re.compile(r"^(?P<indent>[ \t]+)[^ \t#]")
-"""An indented key line of a YAML block, whose indent the block's other keys share."""
-BEADS_REMOTE_SUBJECT = "chore(beads): point the sync remote at the repository"
-
-
-def beads_remote_url(cfg: Config, name: str, origin: str | None) -> str:
-    """Return the beads sync remote a repo must have: its GitHub repository, in the `git+https` form `bd` writes.
-
-    Returns:
-        `git+https://github.com/<owner>/<repo>.git` of the repo's origin; of the owner's repo of
-        that name when origin is no GitHub URL.
-
-    """
-    parsed = parse_github_url(origin)
-    url = f"https://github.com/{parsed[0]}/{parsed[1]}.git" if parsed else cfg.github_url(name)
-    return f"git+{url}"
-
-
-def _beads_sync_remote(path: Path) -> str | None:
-    """Read `sync.remote` from a repo's beads config.
-
-    Returns:
-        The remote, or None when the file or the key is missing or the file is not YAML.
-
-    """
-    try:
-        text = (path / BEADS_CONFIG).read_text()
-    except OSError:
-        return None
-    return _sync_remote_of(text)
-
-
-def _sync_remote_of(text: str) -> str | None:
-    """Read `sync.remote` from the text of a beads config.
-
-    Returns:
-        The remote, or None when the key is missing or the text is not YAML.
-
-    """
-    try:
-        data: object = YAML(typ="safe").load(text)
-    except YAMLError:
-        return None
-    sync = data.get("sync") if isinstance(data, dict) else None
-    remote = sync.get("remote") if isinstance(sync, dict) else None
-    return remote if isinstance(remote, str) and remote else None
-
-
-def _dolt_remotes(path: Path) -> dict[str, str]:
-    """List the Dolt remotes registered in a repo's beads database.
-
-    Returns:
-        Each remote's name with its URL.
-
-    Raises:
-        PolyrepoError: when `bd dolt remote list` fails or prints no JSON list.
-
-    """
-    cp = _bd(path, "dolt", "remote", "list", "--json", timeout=60)
-    if cp.returncode != 0:
-        msg = f"{path.name}: bd dolt remote list failed: {_last_line(cp)}"
-        raise PolyrepoError(msg)
-    try:
-        rows: object = json.loads(cp.stdout or "[]")
-    except ValueError as exc:
-        msg = f"{path.name}: bd dolt remote list printed no JSON: {exc}"
-        raise PolyrepoError(msg) from exc
-    if not isinstance(rows, list):
-        msg = f"{path.name}: bd dolt remote list printed no JSON list"
-        raise PolyrepoError(msg)
-    return {str(row["name"]): str(row.get("url") or "") for row in rows if isinstance(row, dict) and row.get("name")}
-
-
-def _orphan_remote_lines(path: Path, want: str) -> list[str]:
-    """Return the orphan remote comment lines of a repo's beads config that name another repository.
-
-    Returns:
-        The lines, without their line ends.
-
-    """
-    try:
-        text = (path / BEADS_CONFIG).read_text()
-    except OSError:
-        return []
-    return _orphan_lines_of(text, want)
-
-
-def _orphan_lines_of(text: str, want: str) -> list[str]:
-    """Return the orphan remote comment lines of a beads config's text that name another repository.
-
-    Returns:
-        The lines, without their line ends.
-
-    """
-    return [
-        ln
-        for ln in text.splitlines()
-        if ORPHAN_REMOTE_LINE.match(ln) and not same_github_repo(ln.split(":", 1)[1].strip().strip('"'), want)
-    ]
-
-
-def beads_remote_problem(path: Path, want: str) -> str | None:
-    """Say how a repo's beads remotes differ from its GitHub repository, if they do.
-
-    The config's `sync.remote`, the Dolt remote `origin` and any orphan remote comment line are
-    compared with the repository, whatever the URL form (`git+` or not).
-
-    A PolyrepoError from listing the Dolt remotes propagates.
-
-    Returns:
-        One sentence naming each stale value; None when every one names the repository.
-
-    """
-    stale: list[str] = []
-    sync = _beads_sync_remote(path)
-    if not same_github_repo(sync, want):
-        stale.append(f"sync.remote is {sync or 'missing'}")
-    origin = _dolt_remotes(path).get("origin")
-    if not same_github_repo(origin, want):
-        stale.append(f"the Dolt remote origin is {origin or 'missing'}")
-    orphans = _orphan_remote_lines(path, want)
-    if orphans:
-        stale.append(f"{len(orphans)} orphan remote comment line(s) name another repository")
-    return f"{'; '.join(stale)}; the repository is {want}" if stale else None
-
-
-def repoint_beads_remote(path: Path, want: str) -> list[str]:
-    """Point a repo's beads sync remote and Dolt remote `origin` at its repository, and drop orphan lines.
-
-    `bd dolt remote add` rewrites `sync.remote` in `.beads/config.yaml` itself; a remote that
-    already reads exactly `want` in both places is left alone.
-
-    Returns:
-        One line per step taken.
-
-    Raises:
-        GitFailedError: when a `bd` step fails, or the config does not name `want` afterwards.
-
-    """
-    steps: list[str] = []
-    try:
-        origin = _dolt_remotes(path).get("origin")
-    except PolyrepoError as exc:
-        raise GitFailedError(str(exc)) from exc
-    if origin != want or _beads_sync_remote(path) != want:
-        if origin is not None:
-            must(_bd(path, "dolt", "remote", "remove", "origin", timeout=60))
-        must(_bd(path, "dolt", "remote", "add", "origin", want, timeout=60))
-        steps.append(f"pointed the beads sync remote and the Dolt remote origin at {want}")
-    if _orphan_remote_lines(path, want):
-        f = path / BEADS_CONFIG
-        kept = [ln for ln in f.read_text().splitlines(keepends=True) if not ORPHAN_REMOTE_LINE.match(ln)]
-        f.write_text("".join(kept))
-        steps.append("removed the orphan remote comment lines")
-    if _beads_sync_remote(path) != want:
-        msg = f"{path.name}: {BEADS_CONFIG} sync.remote is {_beads_sync_remote(path)}, not {want}"
-        raise GitFailedError(msg)
-    return steps
-
-
-def _beads_config_with_remote(text: str, want: str) -> str:
-    """Return a beads config's text with `sync.remote` naming `want` and no orphan remote comment lines.
-
-    The orphan lines go only when one of them names another repository, as `repoint_beads_remote`
-    drops them; a `sync.remote` that already names `want` is left as written.
-
-    Returns:
-        The new text; the same text when nothing needs to change.
-
-    """
-    lines = text.splitlines(keepends=True)
-    if _orphan_lines_of(text, want):
-        lines = [ln for ln in lines if not ORPHAN_REMOTE_LINE.match(ln)]
-    kept = "".join(lines)
-    return kept if _sync_remote_of(kept) == want else "".join(_with_remote_line(lines, want))
-
-
-def _in_yaml_block(line: str) -> bool:
-    """Say whether a line, without its line end, still belongs to the top-level key above it.
-
-    Returns:
-        True for a blank, indented or comment line.
-
-    """
-    return not line or line[0] in " \t#"
-
-
-def _with_remote_line(lines: list[str], want: str) -> list[str]:
-    """Set the `remote:` line of the top-level `sync:` block to `want`, adding the line or the block.
-
-    Returns:
-        The config's lines, with their line ends.
-
-    """
-    stripped = [ln.rstrip() for ln in lines]
-    remote_line = f'remote: "{want}"\n'
-    if "sync:" not in stripped:
-        tail = "" if not lines or lines[-1].endswith("\n") else "\n"
-        return [*lines, f"{tail}sync:\n    {remote_line}"]
-    start = stripped.index("sync:") + 1
-    block = list(itertools.takewhile(_in_yaml_block, stripped[start:]))
-    indent = next((m["indent"] for m in map(BLOCK_INDENT.match, block) if m), "    ")
-    found = next((start + i for i, ln in enumerate(block) if SYNC_REMOTE_LINE.match(ln)), None)
-    if found is None:
-        return [*lines[:start], f"{indent}{remote_line}", *lines[start:]]
-    return [*lines[:found], f"{indent}{remote_line}", *lines[found + 1 :]]
-
-
-def _beads_remote_tree(want: str, primary: Path) -> TreeFn:
-    """Make the sync tree function that lands a beads config whose `sync.remote` names `want`.
-
-    In each tree the config is brought to `want` by `_beads_config_with_remote` and committed; a
-    tree whose config is already that text and committed is current. A tree with no beads config
-    needs nothing. `primary` is the primary tree, whose hooks a commit in a linked worktree runs.
-
-    Returns:
-        The tree function `_land_sync` runs on each branch.
-
-    """
-
-    def tree_fn(tree: Path, _branch: str, write: bool) -> dict[str, object]:
-        f = tree / BEADS_CONFIG
-        if not f.is_file():
-            return {"state": "current"}
-        cur = f.read_text()
-        target = _beads_config_with_remote(cur, want)
-        res: dict[str, object] = {"state": _beads_config_state(tree, cur, target), "paths": [BEADS_CONFIG]}
-        if _sync_remote_of(target) != want:
-            return {**res, "status": "failed", "detail": f"{BEADS_CONFIG}: sync.remote cannot be set to {want}"}
-        if res["state"] == "current" or not write:
-            return res
-        return {**res, **_commit_beads_config(tree, target, hooks_config(git, primary, tree))}
-
-    return tree_fn
-
-
-def _beads_config_state(tree: Path, cur: str, target: str) -> str:
-    """Classify a tree's beads config against the text it should have, on disk and committed.
-
-    Returns:
-        `current` when the file and its committed copy are both the target, else `beads-remote-stale`.
-
-    """
-    committed = git_out(tree, "show", f"HEAD:{BEADS_CONFIG}")
-    in_place = cur == target and committed == target.strip()
-    return "current" if in_place else "beads-remote-stale"
-
-
-def _commit_beads_config(tree: Path, target: str, git_config: Sequence[str]) -> dict[str, object]:
-    """Write the beads config's target text in a tree and commit it on the branch checked out there.
-
-    Returns:
-        Nothing when it committed, else the failed status and its detail.
-
-    """
-    (tree / BEADS_CONFIG).write_text(target)
-    try:
-        _commit_paths(tree, [BEADS_CONFIG], BEADS_REMOTE_SUBJECT, force=True, git_config=git_config)
-    except GitFailedError as exc:
-        git(tree, "reset", "-q", "--", BEADS_CONFIG)
-        return {"status": "failed", "detail": str(exc)}
-    return {}
-
-
-def _land_beads_remote(cfg: Config, r: LocalRepo, run_mode: RunMode, want: str) -> dict[str, object]:
-    """Land, or plan, a repo's beads config with `sync.remote` naming `want`, as the syncs land theirs.
-
-    `.beads/config.yaml` is tier 2: a primary tree on the default branch takes it there; one on the
-    integration branch takes it on the default branch in a separate worktree and on the integration
-    branch in the primary tree (`_land_sync`).
-
-    Returns:
-        {repo, state, ...}; in two-branch mode with `branches`.
-
-    """
-    return _land_sync(cfg, r, run_mode, _beads_remote_tree(want, r.path))
-
-
-def _beads_landing_line(result: Mapping[str, object], *, write: bool) -> str:
-    """Say in one line what landing the beads config did, or would do, on each branch.
-
-    Returns:
-        `.beads/config.yaml <landed|NOT landed|plan>: <branch>: <outcome>; ...`.
-
-    """
-    branches = result.get("branches")
-    outs = branches if isinstance(branches, dict) else {"primary tree": result}
-    parts = [f"{branch}: {_landing_outcome(out)}" for branch, out in outs.items() if isinstance(out, dict)]
-    verdict = ("landed" if landed(result, write=True) else "NOT landed") if write else "plan"
-    return f"{BEADS_CONFIG} {verdict}: {'; '.join(parts)}"
-
-
-def _landing_outcome(out: Mapping[str, object]) -> str:
-    """Name a branch's landing outcome: its action, status, commit and detail, else its state.
-
-    Returns:
-        The outcome, comma-separated.
-
-    """
-    words = [str(out[key]) for key in ("action", "status", "commit", "detail") if out.get(key)]
-    return ", ".join(words) or str(out.get("state"))
-
-
-def _beads_files(t: _BeadsTarget, *, shared: bool) -> None:
-    """Write `.beads/config.yaml` and `.beads/metadata.json` in shared-server or embedded mode.
-
-    A `project_id` already in the metadata is kept.
-    """
-    beads = t.path / ".beads"
-    beads.mkdir(mode=0o700, exist_ok=True)
-    cfgtext = f'issue-prefix: "{t.prefix}"\nsync:\n    remote: "{t.remote}"\n'
-    meta: dict[str, object] = {"database": "dolt", "backend": "dolt"}
-    if shared:
-        cfgtext += f"dolt:\n    shared-server: true\n    port: {t.port}\n    database: {t.db}\n"
-        meta.update(dolt_mode="server", dolt_server_port=t.port, dolt_database=t.db)
-    else:
-        meta.update(dolt_mode="embedded")
-    try:
-        old = json.loads((beads / "metadata.json").read_text())
-    except OSError, ValueError:
-        old = {}
-    if shared and old.get("project_id"):
-        meta["project_id"] = old["project_id"]
-    (beads / "config.yaml").write_text(cfgtext)
-    (beads / "metadata.json").write_text(json.dumps(meta, indent=2) + "\n")
-
-
-def _bd(path: Path, *args: str, timeout: int = BD_TIMEOUT) -> subprocess.CompletedProcess[str]:
-    return run([*BD_ARGV, str(path), *args], timeout=timeout)
-
-
-def _run_slow(argv: list[str]) -> subprocess.CompletedProcess[str]:
-    """Run one slow, idempotent step of the beads setup, and once more when it times out.
-
-    A rerun picks the step up where the timeout stopped it, so a slow clone needs no manual rerun.
-
-    Returns:
-        The last attempt's completed process.
-
-    """
-    cp = run(argv, timeout=BD_SLOW_TIMEOUT)
-    return run(argv, timeout=BD_SLOW_TIMEOUT) if cp.returncode == RUN_TIMED_OUT else cp
-
-
-def _first_branch_commit(cfg: Config, name: str, t: _BeadsTarget) -> str:
-    """Make the first commit of a repo that has none, so its default branch can be pushed.
-
-    The branch starts with the repo's beads config. Staged files are not this setup's to commit.
-
-    Returns:
-        A line naming what was committed.
-
-    Raises:
-        GitFailedError: when other files are staged, or the commit fails.
-
-    """
-    path, b = t.path, cfg.default_branch
-    if git(path, "diff", "--cached", "--quiet").returncode != 0:
-        msg = f"{name} has no commit and has staged files: commit them on {b}, then run beads-setup again"
-        raise GitFailedError(msg)
-    if not (path / BEADS_CONFIG).is_file():
-        _beads_files(t, shared=True)
-    must(git(path, "add", "-f", "--", BEADS_CONFIG))
-    message = f"chore(beads): start {b} with the beads config so the Dolt remote can push"
-    must(git(path, "commit", "-m", message, timeout=300))
-    return "committed the beads config as the first commit"
-
-
-def _publish_default_branch(cfg: Config, name: str, t: _BeadsTarget) -> list[str]:
-    """Give a GitHub repository with no branch its default branch.
-
-    `bd dolt push` writes `refs/dolt/data` through git and refuses a remote with no branches,
-    so the branch has to exist before the setup's first push.
-
-    A failed first commit or push propagates as the GitFailedError that `must` raises.
-
-    Returns:
-        One line per step taken; none when origin already has a branch.
-
-    """
-    path, b = t.path, cfg.default_branch
-    if git_out(path, "ls-remote", "--heads", "origin"):
-        return []
-    steps = [] if git_out(path, "rev-parse", "--verify", "-q", "HEAD") else [_first_branch_commit(cfg, name, t)]
-    must(git(path, "push", "-u", "origin", b, timeout=120))
-    return [*steps, f"pushed {b} to origin, which had no branch"]
-
-
-def _create_beads_database(t: _BeadsTarget) -> list[str]:
-    """Give the repo a database on the shared server, without `bd init`.
-
-    `bd bootstrap` clones the repo's `refs/dolt/data` into the shared server when the remote
-    has it. When it has not, bootstrap creates a fresh database only as an embedded store, so
-    the repo is bootstrapped in embedded mode, given the fleet prefix, pushed to
-    `refs/dolt/data`, and bootstrapped again in shared-server mode, which clones it. A failed
-    step propagates as the GitFailedError that `must` raises.
-
-    Returns:
-        One line per step taken.
-
-    """
-    path = t.path
-    steps: list[str] = []
-    remote_has = git_out(path, "ls-remote", "origin", "refs/dolt/data")
-    if not remote_has:
-        _beads_files(t, shared=False)
-        must(_run_slow([*BD_ARGV, str(path), "bootstrap", "--yes"]))
-        must(_run_slow([*BD_ARGV, str(path), "rename-prefix", f"{t.prefix}-", "--repair"]))
-        must(_run_slow([*BD_ARGV, str(path), "dolt", "push"]))
-        shutil.rmtree(path / ".beads" / "embeddeddolt", ignore_errors=True)
-        steps.append("created the database (embedded) and pushed it to refs/dolt/data")
-    _beads_files(t, shared=True)
-    must(_run_slow([*BD_ARGV, str(path), "bootstrap", "--yes"]))
-    steps.append(f"cloned refs/dolt/data into the shared server as {t.db}")
-    return steps
-
-
-def _unstage(repo: Path, pattern: str) -> None:
-    """Take the staged entries matching a pattern (an index-only change) out of the index."""
-    names = git(repo, "diff", "--cached", "--name-only", "--", pattern).stdout.split()
-    for n in names:
-        git(repo, "rm", "--cached", "-q", "-f", "--", n)
-
-
-def beads_setup(
-    cfg: Config,
-    r: LocalRepo,
-    trailer: str | None = None,
-) -> dict[str, object]:
-    """Bring one repo to the canonical beads state, commit and push it.
-
-    Gives it a database when the shared server has none, repairs identity, prefix and mode
-    (`bd doctor --fix` and the polyrepo-beads `converge-repo.sh`), completes its `.gitignore`,
-    and commits `.beads/` config files and the `.gitignore` on the default branch. When the
-    environment lacks what a step needs, the step's PolyrepoError propagates.
-
-    Returns:
-        {"repo", "steps": [...], "committed": bool, "pushed": bool}.
-
-    Raises:
-        GitFailedError: when a step fails.
-
-    """
-    path, name, b = r.path, r.name, cfg.default_branch
-    if git_out(path, "symbolic-ref", "--short", "-q", "HEAD") != b:
-        msg = f"{name} is not on {b}"
-        raise GitFailedError(msg)
-    prefix, port, remote = _beads_prefix(cfg), _beads_port(), beads_remote_url(cfg, name, r.origin_url)
-    head = git_out(path, "rev-parse", "HEAD")
-    try:
-        db = json.loads((path / ".beads" / "metadata.json").read_text()).get(
-            "dolt_database",
-        )
-    except OSError, ValueError:
-        db = None
-    t = _BeadsTarget(path, prefix, remote, db or name.replace("-", "_"), port)
-    steps = _beads_converge(cfg, name, t)
-    steps.extend(repoint_beads_remote(path, remote))
-    _unstage(path, "*.gate.lock*")
-    added = ensure_gitignore(cfg, r)
-    if added:
-        steps.append(f"added {len(added)} lines to .gitignore")
-    return _beads_commit(cfg, name, path, steps, (trailer, head))
-
-
-def _beads_doctor_check(value: object) -> None:
-    """Validate a doctor check and reject any remaining Beads hook repair.
-
-    Args:
-        value: One check from the doctor's JSON output.
-
-    Raises:
-        PolyrepoError: If the check is malformed or could select a hook repair.
-
-    """
-    check = _map(value, "the beads doctor check")
-    name = _str(check.get("name"), "the beads doctor check name")
-    status = _str(check.get("status"), "the beads doctor check status")
-    if not name or status not in {"ok", "warning", "error"}:
-        msg = f"Unknown beads doctor status {status!r} for {name}"
-        raise PolyrepoError(msg)
-    if name in BEADS_HOOK_CHECKS and status != "ok":
-        msg = f"Refusing beads doctor repair: {name} is {status}; Beads Git hooks must remain absent"
-        raise PolyrepoError(msg)
-
-
-def _beads_doctor_preflight(path: Path) -> None:
-    """Require valid diagnostics with no remaining Beads hook repair candidates.
-
-    Args:
-        path: Repository to diagnose without applying fixes.
-
-    Raises:
-        PolyrepoError: If diagnostics are malformed or select a hook repair.
-
-    """
-    result = _run_slow([*BD_ARGV, str(path), "doctor", "--json"])
-    if result.returncode not in {0, 1}:
-        msg = f"Beads doctor failed for {path}: {result.stderr.strip() or result.returncode}"
-        raise PolyrepoError(msg)
-    try:
-        payload: object = json.loads(result.stdout)
-    except ValueError as error:
-        msg = f"Invalid beads doctor JSON for {path}"
-        raise PolyrepoError(msg) from error
-    checks = _seq(_map(payload, "the beads doctor result").get("checks"), "the beads doctor checks")
-    if not checks:
-        msg = f"Beads doctor returned no checks for {path}"
-        raise PolyrepoError(msg)
-    for check in checks:
-        _beads_doctor_check(check)
-
-
-def _beads_converge(cfg: Config, name: str, t: _BeadsTarget) -> list[str]:
-    """Give the repo its database and config files, and converge its identity when it lacks one.
-
-    Returns:
-        One line per step taken.
-
-    Raises:
-        GitFailedError: when the repo still has no project_id after convergence.
-
-    """
-    path = t.path
-    steps = _publish_default_branch(cfg, name, t)
-    meta_f = path / ".beads" / "metadata.json"
-
-    def project_id() -> str | None:
-        try:
-            meta: object = json.loads(meta_f.read_text())
-            pid: object = meta.get("project_id") if isinstance(meta, dict) else None
-            return pid if isinstance(pid, str) else None
-        except OSError, ValueError:
-            return None
-
-    on_server = t.db in _server_databases()
-    files_ok = (path / ".beads" / "config.yaml").is_file() and meta_f.is_file()
-    if not on_server:
-        steps.extend(_create_beads_database(t))
-    elif not files_ok:
-        _beads_files(t, shared=True)
-        steps.append("wrote the missing .beads config files")
-    if not (on_server and files_ok and project_id()):
-        for slug in BEADS_HOOK_SUPPRESSIONS:
-            must(_bd(path, "config", "set", f"doctor.suppress.{slug}", "true"))
-        _beads_doctor_preflight(path)
-        _run_slow([*BD_ARGV, str(path), "doctor", "--fix", "--yes"])
-        _bd(path, "vc", "commit", "-m", "chore: record project identity")
-        env = f"{CONTROL_REPO_ENV}={fleet_file(cfg).parent.parent}"
-        conv = ["env", env, "bash", str(BEADS_SCRIPTS / "converge-repo.sh"), str(path)]
-        must(_run_slow([*conv, "--clean"]))
-        steps.append("converged to the shared-server canonical state")
-        if not project_id():
-            msg = f"{name}: metadata.json has no project_id after convergence"
-            raise GitFailedError(msg)
-    return steps
-
-
-def _beads_commit(
-    cfg: Config,
-    name: str,
-    path: Path,
-    steps: list[str],
-    trailer_head: tuple[str | None, str | None],
-) -> dict[str, object]:
-    """Commit the repo's beads config files and `.gitignore` on the default branch, and push.
-
-    `trailer_head` is the commit message trailer and the HEAD before the setup: a commit `bd`
-    made itself since then (it commits `.beads/config.yaml` when a remote changes) is pushed too.
-    A failed git step propagates as the GitFailedError that `must` raises.
-
-    Returns:
-        {"repo", "steps": [...], "committed": bool, "pushed": bool}.
-
-    """
-    paths = [p for p in (*BEADS_TRACKED, ".gitignore") if (path / p).is_file()]
-    must(git(path, "add", "-f", "--", *paths))
-    res: dict[str, object] = {
-        "repo": name,
-        "steps": steps,
-        "committed": False,
-        "pushed": False,
-    }
-    trailer, head = trailer_head
-    if git(path, "diff", "--cached", "--quiet", "--", *paths).returncode == 0:
-        if git_out(path, "rev-parse", "HEAD") != head:
-            must(git(path, "pull", "--rebase", "--autostash", "--quiet", timeout=120))
-            must(git(path, "push", "origin", cfg.default_branch, timeout=120))
-            res["pushed"] = True
-        return res
-    msg = f"chore(beads): set up beads for {name}"
-    if trailer:
-        msg += f"\n\n{trailer}"
-    cp = git(path, "commit", "-m", msg, "--", *paths, timeout=300)
-    if cp.returncode != 0:
-        must(git(path, "add", "-f", "--", *paths))
-        must(git(path, "commit", "-m", msg, "--", *paths, timeout=300))
-    res["committed"] = True
-    must(git(path, "pull", "--rebase", "--autostash", "--quiet", timeout=120))
-    must(git(path, "push", "origin", cfg.default_branch, timeout=120))
-    res["pushed"] = True
-    return res
-
-
-def _beads_remote_findings(cfg: Config, r: LocalRepo) -> list[Finding]:
-    """Check that a repo's beads sync remote and Dolt remote name its GitHub repository.
-
-    Returns:
-        One `beads-remote-stale` finding when a remote names another repository or cannot be read.
-
-    """
-    try:
-        stale = beads_remote_problem(r.path, beads_remote_url(cfg, r.name, r.origin_url))
-    except PolyrepoError as exc:
-        stale = str(exc)
-    return [Finding("beads-remote-stale", r.name, stale, fix=f"beads-setup {r.name}")] if stale else []
-
-
-def beads_setup_findings(st: State, space: str | None = None) -> list[Finding]:
-    """Check that every active repo (or every active repo of one app space) carries its beads setup.
-
-    The setup is its config files committed, its entry in the fleet list, and a complete
-    `.gitignore`. `create` sets up a repo whose creation is unfinished.
-
-    Returns:
-        One finding per gap. The database on the server is the beads audit's check.
-
-    """
-    cfg = st.cfg
-    control = os.path.normpath(fleet_file(cfg).parent.parent)
-    listed = fleet_paths(cfg)
-    out: list[Finding] = []
-    for name, r in sorted(st.local.items(), key=lambda kv: kv[0].lower()):
-        if (
-            st.lifecycle(name) in LIFECYCLES_INACTIVE
-            or os.path.normpath(r.path) == control
-            or (space and r.space != space)
-            or create_unfinished(r.path)
-        ):
-            continue
-        missing = [p for p in BEADS_REQUIRED if not (r.path / p).is_file()]
-        if missing:
-            out.append(
-                Finding("beads-config-missing", name, f"missing {', '.join(missing)}"),
-            )
-        else:
-            out.extend(_beads_remote_findings(cfg, r))
-            loose = [p for p in BEADS_REQUIRED if git(r.path, "ls-files", "--error-unmatch", "--", p).returncode != 0]
-            if loose:
-                out.append(
-                    Finding(
-                        "beads-config-uncommitted",
-                        name,
-                        f"not tracked by git: {', '.join(loose)}",
-                    ),
-                )
-        if os.path.normpath(r.path) not in listed:
-            out.append(
-                Finding(
-                    "beads-not-in-fleet",
-                    name,
-                    "not in the control repo's beads fleet list (repos.additional)",
-                ),
-            )
-        gi = gitignore_missing(cfg, r)
-        if gi:
-            out.append(
-                Finding(
-                    "gitignore-incomplete",
-                    name,
-                    f".gitignore lacks {', '.join(gi)}",
-                ),
-            )
-    return out
-
-
-def cmd_beads_setup(args: argparse.Namespace, cfg: Config) -> int:
-    """Check every active repo's beads setup (--check), or set up repos.
-
-    The repos set up are the named ones or, with --all, every active repo that has a gap or
-    no database on the server. Neither repos, --all nor --check propagates the PolyrepoError
-    of `_beads_setup_names`.
-
-    Returns:
-        0 when nothing is left open, else 1.
-
-    """
-    st = gather(cfg, fetch=False, use_cache=not args.no_cache)
-    findings = beads_setup_findings(st, args.space)
-    if args.check:
-        data: dict[str, object] = {
-            "findings": [f.as_dict() for f in findings],
-            "open": len(findings),
-        }
-        emit(
-            args,
-            data,
-            lambda: "\n".join(
-                [f"{len(findings)} beads setup gaps"] + [f"  [{f.kind}] {f.repo}: {f.detail}" for f in findings],
-            ),
-        )
-        return 1 if findings else 0
-    names = _beads_setup_names(args, cfg, st, findings)
-    results, log = _beads_setup_run(args, cfg, st, names)
-    if log:
-        note_change(cfg, "polyrepo beads-setup", log)
-    data = {
-        "repos": results,
-        "open": sum("error" in x for x in results),
-        "fixed": sum("error" not in x and not x.get("dry_run") for x in results),
-    }
-    finish_records(cfg, data)
-    emit(
-        args,
-        data,
-        lambda: "\n".join(
-            f"{x['repo']}: " + str(x.get("error") or ("would set up" if x.get("dry_run") else "set up"))
-            for x in results
-        ),
-    )
-    return 1 if data["open"] else 0
-
-
-def _beads_setup_names(
-    args: argparse.Namespace,
-    cfg: Config,
-    st: State,
-    findings: list[Finding],
-) -> list[str]:
-    """Choose the repos beads-setup works on: the named ones, or with --all every gap.
-
-    With --all, a repo is chosen when it has a setup gap or no database on the server. A repo
-    whose creation is unfinished is never chosen, and naming one propagates the PolyrepoError of
-    `_refuse_unfinished`.
-
-    Returns:
-        The repo names.
-
-    Raises:
-        PolyrepoError: when neither repos nor --all is given.
-
-    """
-    if args.repos:
-        wanted = st.resolve(args.repos)
-        _refuse_unfinished([st.local[n] for n in wanted if n in st.local])
-        return wanted
-    if not args.all:
-        msg = "give repo names, --all, or --check"
-        raise PolyrepoError(msg)
-    dbs = _server_databases()
-    control = os.path.normpath(fleet_file(cfg).parent.parent)
-    gaps = {f.repo for f in findings}
-    names: list[str] = []
-    for n, r in sorted(st.local.items(), key=lambda kv: kv[0].lower()):
-        if (
-            st.lifecycle(n) in LIFECYCLES_INACTIVE
-            or os.path.normpath(r.path) == control
-            or (args.space and r.space != args.space)
-            or create_unfinished(r.path)
-        ):
-            continue
-        try:
-            db = json.loads((r.path / ".beads" / "metadata.json").read_text())
-            db = db.get("dolt_database")
-        except OSError, ValueError:
-            db = None
-        if n in gaps or (db or n.replace("-", "_")) not in dbs:
-            names.append(n)
-    return names
-
-
-def _beads_setup_run(
-    args: argparse.Namespace,
-    cfg: Config,
-    st: State,
-    names: list[str],
-) -> tuple[list[dict[str, object]], list[str]]:
-    """Set up beads in each named repo, then add the set-up repos to the fleet list in one write.
-
-    Returns:
-        (one result per repo, plus one for a failed fleet list write; the lines for the commit message).
-
-    """
-    results: list[dict[str, object]] = []
-    log: list[str] = []
-    fleet_adds: list[Path] = []
-    for n in names:
-        r = st.local[n]
-        if args.dry_run:
-            results.append({"repo": n, "dry_run": True})
-            continue
-        try:
-            res = beads_setup(cfg, r, args.trailer)
-            if (r.path / ".beads").is_dir():
-                fleet_adds.append(r.path)
-        except (GitFailedError, PolyrepoError, OSError) as exc:
-            res = {"repo": n, "error": str(exc)}
-        results.append(res)
-        if "error" not in res:
-            log.append(
-                f"{n}: beads set up ({'; '.join(_strs(res['steps'], 'steps')) or 'already set up'})",
-            )
-    if fleet_adds:
-        # One write for the whole run: the fleet watcher restarts on each list change.
-        try:
-            log.extend(f"beads fleet list: {c}" for c in fleet_edit(cfg, add=fleet_adds))
-        except (PolyrepoError, OSError) as exc:
-            results.append({"repo": "(beads fleet list)", "error": str(exc)})
-    return results, log
 
 
 # clone -----------------------------------------------------------------------------------------
@@ -6635,7 +5470,7 @@ def rename(
     """
     plan = _rename_plan(st, old, new, extra_fields)
     if dry_run:
-        return [*plan.steps, *_beads_rename_plan(st.cfg, plan)]
+        return plan.steps
     done: list[str] = []
     try:
         _rename_moves(st.cfg, new, plan, done)
@@ -6645,19 +5480,6 @@ def rename(
         raise GitFailedError(msg) from exc
     _rename_record(st, old, new, plan, done)
     return done
-
-
-def _beads_rename_plan(cfg: Config, plan: _RenamePlan) -> list[str]:
-    """Plan landing the renamed repo's beads config, on the branches its primary tree calls for.
-
-    Returns:
-        One line naming each branch's planned action; nothing when the clone has no beads config.
-
-    """
-    if plan.r is None or not (plan.r.path / BEADS_CONFIG).is_file():
-        return []
-    planned = _land_beads_remote(cfg, plan.r, "dry-run", f"git+{plan.url}")
-    return [_beads_landing_line(planned, write=False)]
 
 
 @dataclasses.dataclass
@@ -6719,15 +5541,6 @@ def _rename_plan(
             f"GitNexus: remove the group member and index of {old}, add {new} at "
             f"{repo_group_path(cfg, new_path)} and queue its re-index",
         )
-    if r and new_path:
-        steps.append(
-            "beads fleet list (repos.additional): "
-            + (
-                f"point the entry at {new_path}, or add it when it has a .beads folder"
-                if active
-                else f"remove {r.path}"
-            ),
-        )
     return _RenamePlan(r, rec, new_path, url, fields, active, steps)
 
 
@@ -6773,11 +5586,6 @@ def _rename_local_steps(cfg: Config, r: LocalRepo, new: str, url: str, steps: li
         steps.append(f"missing placement entry: {missing}")
     if r.origin_url != url:
         steps.append(f"point origin at {url}")
-    if (r.path / BEADS_CONFIG).is_file():
-        steps.append(
-            f"beads: point the sync remote and the Dolt remote origin at git+{url}; land {BEADS_CONFIG} "
-            "as the syncs land theirs",
-        )
     return new_path
 
 
@@ -6830,15 +5638,10 @@ def _rename_moves(cfg: Config, new: str, plan: _RenamePlan, done: list[str]) -> 
         point_origin(new_path, plan.url)
         done.append(f"origin set to {plan.url}")
         must(git(new_path, "worktree", "repair"))
-        if (new_path / BEADS_CONFIG).is_file():
-            want = f"git+{plan.url}"
-            done.extend(repoint_beads_remote(new_path, want))
-            moved = dataclasses.replace(r, name=new, path=new_path, origin_url=plan.url)
-            done.append(_beads_landing_line(_land_beads_remote(cfg, moved, "write", want), write=True))
 
 
 def _rename_record(st: State, old: str, new: str, plan: _RenamePlan, done: list[str]) -> None:
-    """Write the renamed manifest entry, update the fleet list, and log the rename."""
+    """Write the renamed manifest entry, repoint GitNexus, and log the rename."""
     cfg, man = st.cfg, st.manifest
     if plan.rec and plan.rec["name"] != new:
         st.gh.note_rename(plan.rec["name"], new)
@@ -6851,13 +5654,6 @@ def _rename_record(st: State, old: str, new: str, plan: _RenamePlan, done: list[
     man.save()
     if not cfg.is_deprecated_name(new) and plan.active and plan.new_path:
         done.extend(gitnexus_repoint(cfg, old, new, plan.new_path))
-    if plan.r and plan.new_path:
-        try:
-            done.extend(
-                f"beads fleet list: {c}" for c in fleet_after_rename(cfg, plan.r.path, plan.new_path, plan.active)
-            )
-        except (OSError, PolyrepoError) as exc:
-            done.append(f"beads fleet list NOT updated: {exc}")
     note_change(
         cfg,
         f"polyrepo rename {old} to {new}",
@@ -6907,8 +5703,7 @@ def cmd_rename(args: argparse.Namespace, cfg: Config) -> int:
     """Rename a repo with every name it carries: the repository, its stacks and its Python names.
 
     The new name must match a naming pattern and end in a stack type. The repository moves on
-    GitHub and on disk together, origin and the manifest follow, and the beads fleet list
-    (`repos.additional`) is updated with the folder. The stack ids, the stack file names, the
+    GitHub and on disk together, and origin and the manifest follow. The stack ids, the stack file names, the
     Python distribution and the import package are then brought to what the naming command
     gives the new name, and every import, dependency line and written reference to an old name
     in the other repositories is rewritten. Each repository that changes gets one worktree,
@@ -8111,8 +6906,8 @@ def _commit_paths(
 ) -> None:
     """Commit only these paths, re-staging once when a pre-commit hook rewrote them.
 
-    With force, the paths are staged even inside an ignored folder (the beads fleet list
-    is a tracked file under the gitignored `.beads/`). `git_config` holds git options put before
+    With force, the paths are staged even inside an ignored folder (a tracked file under a
+    gitignored folder). `git_config` holds git options put before
     `add` and `commit` (for a linked worktree, the primary tree's hook folder). The message ends
     with the trailer line of POLYREPO_COMMIT_TRAILER when it is set. When the commit still fails,
     the GitFailedError that `must` raises propagates.
@@ -9520,9 +8315,8 @@ SYNC_SUBJECTS = (
     CHECKS_HOOK_SUBJECT,
     TOOLING_SYNC_SUBJECT,
     GITNEXUS_SYNC_SUBJECT,
-    BEADS_REMOTE_SUBJECT,
 )
-"""The subjects of the commits the syncs and a rename's beads config make.
+"""The subjects of the commits the syncs make.
 
 An integration branch ahead of origin only by these is pushed.
 """
@@ -10178,106 +8972,6 @@ def _template_file_line(row: TemplateFileRow) -> str:
     return f"  {row['file']}: same in {row['same']}; " + "; ".join(bits)
 
 
-def fleet_findings(st: State) -> tuple[list[Finding], set[Path], list[Path]]:
-    """Check the beads fleet list against the repos on disk.
-
-    Every listed path must exist and be an active repo of the fleet; every active repo on
-    disk with a `.beads` folder (other than the control repo itself) must be listed, unless its
-    creation is unfinished: `create` lists it.
-
-    Returns:
-        The findings, the paths to remove and the paths to add.
-
-    """
-    cfg = st.cfg
-    f = fleet_file(cfg)
-    if not f.is_file():
-        return [Finding("fleet-config-missing", "-", f"{f} not found")], set(), []
-    control = os.path.normpath(f.parent.parent)
-    lc = {os.path.normpath(r.path): (r.name, st.lifecycle(r.name)) for r in st.local.values()}
-    active = {p: n for p, (n, life) in lc.items() if life not in LIFECYCLES_INACTIVE and p != control}
-    listed = fleet_paths(cfg)
-    out: list[Finding] = []
-    remove: set[Path] = set()
-    add: list[Path] = []
-    for p, raw in sorted(listed.items()):
-        if p in active:
-            continue
-        name, life = lc.get(p, (Path(p).name, None))
-        if not Path(p).is_dir():
-            detail = f"{raw} does not exist"
-        elif life is None:
-            detail = f"{raw} is not a repo of the fleet on disk"
-        else:
-            detail = f"{raw} is {life}"
-        out.append(
-            Finding(
-                "fleet-path-missing" if not Path(p).is_dir() else "fleet-path-inactive",
-                name,
-                detail,
-                fix=f"remove {raw} from repos.additional",
-            ),
-        )
-        remove.add(Path(p))
-    for p, name in sorted(active.items(), key=lambda kv: kv[1].lower()):
-        if p not in listed and (Path(p) / ".beads").is_dir() and not create_unfinished(Path(p)):
-            out.append(
-                Finding(
-                    "fleet-repo-unlisted",
-                    name,
-                    f"active repo with a .beads folder, not in repos.additional ({p})",
-                    fix=f"add {os.path.relpath(p, control)}/ to repos.additional",
-                ),
-            )
-            add.append(Path(p))
-    return out, remove, add
-
-
-def cmd_beads_fleet(args: argparse.Namespace, cfg: Config) -> int:
-    """Check the beads fleet list (`repos.additional`); with --fix, correct it.
-
-    Returns:
-        0 when the list is correct (or was corrected), else 1.
-
-    """
-    st = gather(cfg, fetch=False, use_cache=not args.no_cache)
-    findings, remove, add = fleet_findings(st)
-    changes: list[str] = []
-    if args.fix and (remove or add):
-        try:
-            changes = fleet_edit(cfg, remove=remove, add=add)
-            for f in findings:
-                f.status = "fixed" if f.fix else f.status
-        except (OSError, PolyrepoError) as exc:
-            for f in findings:
-                f.status, f.error = ("failed", str(exc)) if f.fix else (f.status, None)
-        if changes:
-            note_change(
-                cfg,
-                "polyrepo beads-fleet --fix",
-                [f"beads fleet list (repos.additional): {c}" for c in changes],
-            )
-    data: dict[str, object] = {
-        "file": str(fleet_file(cfg)),
-        "listed": len(fleet_paths(cfg)),
-        "findings": [f.as_dict() for f in findings],
-        "changes": changes,
-        "open": sum(f.status in {"open", "failed"} for f in findings),
-        "fixed": sum(f.status == "fixed" for f in findings),
-    }
-    finish_records(cfg, data)
-
-    def text() -> str:
-        lines = [
-            f"{data['listed']} listed in {data['file']}, {len(findings)} findings ({data['fixed']} fixed)",
-        ]
-        lines.extend(f"  [{f.kind}] {f.repo}: {f.detail} ({f.status})" for f in findings)
-        return "\n".join([*lines, *_records_line(data)])
-
-    emit(args, data, text)
-    return 1 if data["open"] else 0
-
-
 def deprecated_open_prs(cfg: Config) -> list[PullRequest]:
     """Find every open pull request in a deprecated- repo of the owner on GitHub.
 
@@ -10375,7 +9069,7 @@ def _archive_blockers(st: State, name: str) -> list[str]:
 
 
 def _retire_clone(st: State, name: str, dry_run: bool, row: dict[str, object]) -> list[str]:
-    """Drop an archived repo's clone from the beads fleet list, and delete it when no work exists only there.
+    """Delete an archived repo's clone when no work exists only there.
 
     Records the clone's outcome in row["clone"] (absent when there is no clone).
 
@@ -10386,13 +9080,8 @@ def _retire_clone(st: State, name: str, dry_run: bool, row: dict[str, object]) -
     r = st.local.get(name)
     if r is None:
         return []
-    lines: list[str] = []
-    if not dry_run:
-        lines.extend(fleet_edit(st.cfg, remove=[r.path]))
     deleted, steps = delete_clone(st.cfg, r.path, r.path, dry_run, row)
-    if deleted and not dry_run:
-        lines.extend(steps)
-    return lines
+    return steps if deleted and not dry_run else []
 
 
 def _archive_one(st: State, name: str, dry_run: bool, row: dict[str, object]) -> list[str]:
@@ -10543,7 +9232,7 @@ def cmd_archive_due(args: argparse.Namespace, cfg: Config) -> int:
 
     For each due repo: refuse while a pull request is open (reported,
     left deprecated), `gh repo archive --yes`, set its lifecycle to archived, take it out of the
-    GitNexus group, drop it from the beads fleet list, and delete its local clone unless work
+    GitNexus group, and delete its local clone unless work
     exists only there (uncommitted or untracked files, a stash, commits on no remote branch, or
     such work in a linked worktree), in which case the clone is kept and reported. Idempotent.
     Never deletes a repo on GitHub.
@@ -10625,7 +9314,7 @@ def python_names_findings(st: State, only: list[str] | None = None) -> list[Find
 
     """
     cfg = st.cfg
-    control = os.path.normpath(fleet_file(cfg).parent.parent)
+    control = os.path.normpath(cfg.file.parent.parent.resolve())
     todo = [
         r
         for name, r in sorted(st.local.items(), key=lambda kv: kv[0].lower())
@@ -10677,7 +9366,6 @@ def cmd_python_names(args: argparse.Namespace, cfg: Config) -> int:
     return 1 if findings else 0
 
 
-BEADS_AUDIT = PLUGIN_ROOT / "skills" / "polyrepo-beads" / "scripts" / "audit-fleet.sh"
 SELF = Path(__file__).resolve()
 DOCTOR_CHECKS: dict[str, list[str]] = {
     "reconcile": [sys.executable, str(SELF), "reconcile", "--json"],
@@ -10687,9 +9375,6 @@ DOCTOR_CHECKS: dict[str, list[str]] = {
     "gitnexus-sync": [sys.executable, str(SELF), "gitnexus-sync", "--check", "--json"],
     "tooling-sync": [sys.executable, str(SELF), "tooling-sync", "--check", "--json"],
     "control-pointers": [sys.executable, str(SELF), "control-pointers", "--json"],
-    "beads": ["bash", str(BEADS_AUDIT), "--json"],
-    "beads-setup": [sys.executable, str(SELF), "beads-setup", "--check", "--json"],
-    "beads-fleet": [sys.executable, str(SELF), "beads-fleet", "--json"],
     "environment": [sys.executable, str(SELF), "environment", "--json"],
     "python-names": [sys.executable, str(SELF), "python-names", "--json"],
     "deprecated-prs": [sys.executable, str(SELF), "deprecated-prs", "--json"],
@@ -10702,8 +9387,6 @@ DOCTOR_REPAIRS: dict[str, list[str]] = {
     "checks-sync": [sys.executable, str(SELF), "checks-sync", "--json"],
     "gitnexus-sync": [sys.executable, str(SELF), "gitnexus-sync", "--json"],
     "tooling-sync": [sys.executable, str(SELF), "tooling-sync", "--json"],
-    "beads-setup --all": [sys.executable, str(SELF), "beads-setup", "--all", "--json"],
-    "beads-fleet --fix": [sys.executable, str(SELF), "beads-fleet", "--fix", "--json"],
     "deprecated-prs --fix": [
         sys.executable, str(SELF), "deprecated-prs", "--fix", "--json",
     ],
@@ -10712,7 +9395,7 @@ DOCTOR_REPAIRS: dict[str, list[str]] = {
 
 
 DOCTOR_REPAIR_TIMEOUT = 7200
-"""A repair such as `beads-setup --all` runs slow steps across repos, each with BD_SLOW_TIMEOUT."""
+"""A repair such as `gitnexus-sync` runs slow steps across every repository."""
 
 SYNC_CHECK_DETAIL: dict[str, str] = {
     "agents-sync": "shared AGENTS.md block not current",
@@ -10806,8 +9489,6 @@ def _doctor_findings(check: str, data: dict[str, object]) -> list[DoctorFinding]
     if check in {
         "reconcile",
         "archive-due",
-        "beads-fleet",
-        "beads-setup",
         "control-pointers",
         "deprecated-prs",
         "environment",
@@ -10831,11 +9512,6 @@ def _doctor_findings(check: str, data: dict[str, object]) -> list[DoctorFinding]
             )
             for r in (_map(x, f"{check} repo") for x in _seq(data.get("repos") or [], "repos"))
             if not landed(r, write=False)
-        ]
-    if check == "beads":
-        return [
-            _finding(check, str(a["repo"]), "beads-anomaly", str(a["detail"]))
-            for a in (_map(x, "beads anomaly") for x in _seq(data.get("anomalies") or [], "anomalies"))
         ]
     return []
 
@@ -11006,7 +9682,7 @@ def _test_command_findings(cfg: Config) -> list[DoctorFinding]:
         One `no-test-command` finding per such repository.
 
     """
-    control = fleet_file(cfg).parent.parent.resolve()
+    control = cfg.file.parent.parent.resolve()
     return [
         _finding(
             "test-command",
@@ -11099,17 +9775,15 @@ def _organization_findings(cfg: Config) -> list[DoctorFinding]:
 def cmd_doctor(args: argparse.Namespace, cfg: Config) -> int:
     """Run every deterministic health check and report one findings list.
 
-    With --fix, first run the repairs (`reconcile --fix`, `agents-sync`, `beads-fleet
-    --fix`, `deprecated-prs --fix`, then `archive-due`), each of which commits and pushes its
-    own changes, closes the pull requests it finds or archives the deprecated repos that are
-    due. The checks are reconcile, agents-sync --check, the beads fleet audit, the beads fleet
-    list, open pull requests in deprecated repos and `archive-due --dry-run` (in
-    parallel, each its own process), the governance
-    entries, the knowledge-store pointers, the template types against the naming command, the
-    organization record's environment variables against
-    the environment, every local clone with a deprecated name that may be the only copy of its
-    work (reported only; no repair acts on it), and every active repository that declares no test
-    command (reported only).
+    With --fix, first run the repairs (`reconcile --fix`, `agents-sync`, `deprecated-prs --fix`,
+    then `archive-due`), each of which commits and pushes its own changes, closes the pull
+    requests it finds or archives the deprecated repos that are due. The checks are reconcile,
+    agents-sync --check, open pull requests in deprecated repos and `archive-due --dry-run` (in
+    parallel, each its own process), the governance entries, the knowledge-store pointers, the
+    template types against the naming command, the organization record's environment variables
+    against the environment, every local clone with a deprecated name that may be the only copy
+    of its work (reported only; no repair acts on it), and every active repository that declares
+    no test command (reported only).
 
     Returns:
         0 when no check reports a finding, else 1.
@@ -11130,7 +9804,7 @@ def cmd_doctor(args: argparse.Namespace, cfg: Config) -> int:
 
     def one(item: tuple[str, list[str]]) -> tuple[str, int, dict[str, object]]:
         name, argv = item
-        return (name, *_run_json(argv, [] if name == "beads" else extra))
+        return (name, *_run_json(argv, extra))
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(DOCTOR_CHECKS)) as ex:
         results = list(ex.map(one, DOCTOR_CHECKS.items()))
@@ -11544,37 +10218,6 @@ def _add_upkeep_commands(add: Callable[[str, str], argparse.ArgumentParser]) -> 
     s.set_defaults(func=cmd_gitnexus_sync)
 
     s = add(
-        "beads-fleet",
-        "check the beads fleet list (repos.additional) against the repos",
-    )
-    s.add_argument("--fix", action="store_true", help="correct the list")
-    s.set_defaults(func=cmd_beads_fleet)
-
-    s = add(
-        "beads-setup",
-        "check every active repo's beads setup; set up the named repos or --all",
-    )
-    s.add_argument("repos", nargs="*", help="repos to set up")
-    s.add_argument("--space", help="only this app space (default: every app space)")
-    s.add_argument(
-        "--all",
-        action="store_true",
-        help="set up every active repo with a gap",
-    )
-    s.add_argument(
-        "--check",
-        action="store_true",
-        help="report the gaps, change nothing",
-    )
-    s.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="list the repos it would set up",
-    )
-    s.add_argument("--trailer", help="a line to end each commit message body with")
-    s.set_defaults(func=cmd_beads_setup)
-
-    s = add(
         "environment",
         "check every active repo's development environment; --fix runs its setup task",
     )
@@ -11618,7 +10261,7 @@ def _add_upkeep_commands(add: Callable[[str, str], argparse.ArgumentParser]) -> 
     s.add_argument(
         "--fix",
         action="store_true",
-        help="run every repair (reconcile, agents-sync, beads-fleet, deprecated-prs, archive-due)",
+        help="run every repair (reconcile, agents-sync, deprecated-prs, archive-due)",
     )
     s.set_defaults(func=cmd_doctor)
 

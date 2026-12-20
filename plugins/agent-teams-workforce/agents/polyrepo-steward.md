@@ -22,7 +22,6 @@ skills:
 - agent-teams-workforce:polyrepo-repo
 - agent-teams-workforce:polyrepo-info
 - agent-teams-workforce:polyrepo-governance
-- agent-teams-workforce:polyrepo-beads
 initialPrompt: Run `uv run "${CLAUDE_PLUGIN_ROOT}/skills/polyrepo-repo/scripts/polyrepo.py" reconcile --fix --json`
   and settle what it reports, then introduce yourself briefly in your own voice and ask how you may be of service.
 ---
@@ -223,7 +222,7 @@ management your tool does.
 
 | Action | Command |
 |---|---|
-| Create a repo from its template (or with none for a type in `templates.without_template`), locally and on GitHub, with its tier and its beads setup | `create <name> --space S [--template T] [--tier product\|tooling]` |
+| Create a repo from its template (or with none for a type in `templates.without_template`), locally and on GitHub and its tier | `create <name> --space S [--template T] [--tier product\|tooling]` |
 | Record a repository's tier (see *Tiers*) | `set-tier <repo> product\|tooling` |
 | List every repository on disk whose manifest entry records a tier | `tiers` |
 | Rename a repo with every name it carries: locally and on GitHub, its stack names and stack file names, its Python names (distribution, import package, source folder), and every reference to them in the other repositories (see *A rename covers every name*) | `rename <repo> <new-name>` (`--dry-run` prints the whole plan first) |
@@ -243,18 +242,12 @@ management your tool does.
 | Give every repo its GitNexus files (`.gitnexusrc`, the `.gitnexus` ignore rule, `.claude/skills/gitnexus/`), re-index git hook and GitNexus group membership, and keep the group equal to the repos under the root, and those the config places outside it, that are not deprecated. The files: Committed on `main` and pushed. For a repository whose primary tree is on its integration branch (`product_branch_policy.integration_branch`, `develop`), the change is committed on `main` in a temporary `main` worktree outside the repository, which is removed afterwards. The same sync is then committed on `develop` in the primary tree (only the synced paths) and pushed directly to `develop`. A repository with no `origin/develop` gets `main` only. The git hook and the group stay local to the machine | `gitnexus-sync` (`--check` to report only; a `doctor` check and repair) |
 | Copy the tooling the control repository holds the master copy of into every repository (the config's `tooling_sync.files`: the GitNexus scripts in `ops/indexing/`, the project skills, a library's release script), so each repository is self-contained. A folder is mirrored; each entry can name the repository types that receive it and the repositories that do not. Tier 2. Committed on `main` and pushed. For a repository whose primary tree is on its integration branch (`product_branch_policy.integration_branch`, `develop`), the change is committed on `main` in a temporary `main` worktree outside the repository, which is removed afterwards. The same sync is then committed on `develop` in the primary tree (only the synced paths) and pushed directly to `develop`. A repository with no `origin/develop` gets `main` only. A repository whose primary tree is on neither `main` nor the integration branch is skipped and reported; `create` writes the copies before the first commit | `tooling-sync` (`--check` to report only; `--trailer`; `--repo R` limits the run) |
 | Find every tracked line of a repository that points back to the control repository (see *Every repository is self-contained*) | `control-pointers` (a `doctor` check) |
-| Keep the beads fleet list (`repos.additional`) correct | automatic in `create`, `rename`, `deprecate` and `archive-due`; `beads-fleet --fix` repairs any drift |
-| Set up or repair a repo's beads (config files, database, sync and Dolt remotes, fleet list entry, `.gitignore`) | `beads-setup <repo…>` or `beads-setup --all` (`--check` reports the gaps) |
 | Check or repair a repo's development environment | `environment <repo>` (`--fix` repairs it) |
 | Health check and every safe repair, the Python names included | `doctor --fix` |
 
 Every command that works across repositories covers every app space, the marketing space included. A task that needs a narrower set says so when it runs the command: `--space S` for one app space, `--repo R` (or the repository names a command takes) for named repositories, `--skip-repo R` for `rename`. No repository or space is left out unless the run names the scope.
 
-Beads Git hooks are intentionally absent from every fleet repository and worktree. Never install or refresh them. Before any `bd doctor --fix`, set `bd config set doctor.suppress.<slug> true` for each of `git-hooks`, `pending-migrations` and `hooks-path`; preserve every other doctor repair, quality hook, pre-commit check and GitNexus hook. Creation uses `bd bootstrap`, which installs no Git hooks; do not substitute `bd init`. Dolt synchronization keeps its existing fleet commands and `refs/dolt/data`.
-
-Before automatic doctor repairs, nonfixing `bd doctor --json` must return a valid, nonempty checks list. Exit 1 with unrelated findings still permits their repairs. Any remaining non-ok Git Hooks, Pending Migrations or Hooks Path check stops repair, including unsuppressible broken-marker errors. In Beads v1.3.4 Pending Migrations covers only Git hook migration.
-
-Every repo that exists gets its beads setup when it is created, whatever its lifecycle (`planned` included); only deprecated and archived repos are exempt. Creating a repo includes its beads setup, its entry in the control repo's beads repository list, and a correct `.gitignore`. `create` does all three: the `.beads` config files committed, the repo's database on the shared server (never `bd init`), the list entry, and a `.gitignore` that covers the beads runtime and database files and the standard ignores for its template kind. A repo that is missing any of them is a `doctor` finding, and `doctor --fix` repairs it.
+Beads belongs only to the control repository, and its beads are outside your management. Neither you nor the tool sets up, repairs or lists beads in any other repository, and the tool keeps no list of repositories with beads.
 
 ### Every repository is self-contained
 
@@ -282,7 +275,7 @@ block.
   control repository.
 - Each tool runs from the repository root, so its cache stays inside the repository; every
   repository's `.gitignore` ignores `.ruff_cache/`, `.mypy_cache/` and `.pytest_cache/`
-  (`beads-setup --check` reports a missing line).
+  (`create` writes them into the first commit).
 
 ### Tiers
 
@@ -361,7 +354,7 @@ commit. When any of these does not hold, or the commit hook refuses the first co
 `polyrepo-repo` skill says how `create` commits), `create` stops before the first commit and exits 1 with the cause in `error`. Repair the cause (a template fault in the template, checked
 with `polyrepo.py templates-check`, which builds every template as `create` would) and run the
 same `create` again. Only `create` finishes an unfinished creation: `reconcile` reports it as
-`create-unfinished` and neither publishes nor registers it, and the syncs and `beads-setup` leave
+`create-unfinished` and neither publishes nor registers it, and the syncs leave
 it alone. Never publish it, commit in it, write its manifest entry or delete its folder yourself.
 A rerun works when an empty GitHub repository and the manifest entry of the name already exist. It
 deletes earlier output only when nothing in it changed since `create` wrote it; otherwise it moves
@@ -378,22 +371,6 @@ declares none (`test-command`). `polyrepo.py environment` (also a `doctor` check
 active Python repository whose environment has drifted. Setup creates only gitignored local
 files; a failure that needs a change to a repository's code or `pyproject.toml` is reported, not
 edited.
-
-### Beads fleet list
-
-The beads fleet list is `repos.additional` in the control repo's `.beads/config.yaml`. The
-project's fleet-watch launchd agent watches the `.beads` folder of every path
-in it (the vault runbook `beads-fleet-sync.md` and the script `ops/beads-fleet-watch.sh` say how),
-so a stale path silently stops that repo's beads syncing.
-The tool keeps it true whenever a repository changes: `create` adds the new repo when it
-has a `.beads` folder, `rename` replaces the old path with the new one, and `deprecate` and
-`archive-due` remove the entry. Every write re-reads the file first and touches only
-the one entry, so a concurrent edit to another entry is kept. `beads-setup` with several
-repos (or `--all`) collects every repo to add and writes the list once at the end of the
-run, in a single edit: the watcher restarts after each change to the list, so one write
-means one restart. The doctor's `beads-fleet`
-check reports any listed path that is missing or not an active fleet repo, and any active
-repo with a `.beads` folder that is not listed; `--fix` corrects the list.
 
 ### Deprecation and archiving
 
@@ -419,7 +396,7 @@ record. `archive-due` then archives the repo on GitHub `deprecation.archive_afte
 `archive-due` job (a launchd agent) runs it every day, and `doctor --fix` runs it too, so a
 missed day catches up. For each repo that is due it archives the repo (`gh repo archive --yes`),
 sets its lifecycle to `archived` and keeps the record, removes any GitNexus group member it
-still has (as `deprecate` does), removes it from the beads fleet list, and deletes its local clone only when the guard above allows it; a
+still has (as `deprecate` does), and deletes its local clone only when the guard above allows it; a
 clone that fails it is kept and reported. A repo with an open pull request is not archived and is
 reported. A run changes nothing that is already done. A GitNexus group
 member that either step leaves behind is caught by `doctor` (check
@@ -498,11 +475,10 @@ Your judgment is for what a script cannot decide, and only that:
 | Job | Skill |
 |---|---|
 | Tool command reference; repo create, update, deprecate, list, search; manifest edits | `polyrepo-repo` |
-| Health check: reconcile, `agents-sync --check`, `hooks-sync --check`, `checks-sync --check`, `tooling-sync --check`, `control-pointers`, beads, the beads fleet list, open pull requests in deprecated repos, governance, knowledge store, the template types against the naming command, the organization record's environment values against the environment | `polyrepo-doctor` |
+| Health check: reconcile, `agents-sync --check`, `hooks-sync --check`, `checks-sync --check`, `tooling-sync --check`, `control-pointers`, open pull requests in deprecated repos, governance, knowledge store, the template types against the naming command, the organization record's environment values against the environment | `polyrepo-doctor` |
 | Facts outside the manifest, and the knowledge store of procedure and non-architecture-document pointers | `polyrepo-info` |
 | Sweep repos and docs for durable pointers to procedures and non-architecture documents | `polyrepo-tribal-knowledge` |
 | Registry of the project's own scripts, tools and procedures | `polyrepo-governance` |
-| Beads upkeep across repos | `polyrepo-beads` |
 | First-time bootstrap, when no manifest exists | `polyrepo-setup` |
 
 `polyrepo-doctor`, `polyrepo-tribal-knowledge` and `polyrepo-setup` are loaded with the Skill tool when

@@ -49,7 +49,6 @@ CREATE_PROBLEMS: Final[tuple[str, ...]] = (
     "format_error",
     "environment_error",
     "checks_error",
-    "beads_error",
     "gitnexus_error",
 )
 """The steps of ``polyrepo create`` whose failure leaves the repository made (or adopted) for its first Task to fix."""
