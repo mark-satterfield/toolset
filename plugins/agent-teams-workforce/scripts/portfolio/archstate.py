@@ -26,7 +26,6 @@ the effective version has been corrected to match, and commits and pushes the re
 from __future__ import annotations
 
 import hashlib
-import os
 import shutil
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - Fixed Git argv without shell execution.
 import sys
@@ -39,6 +38,7 @@ if TYPE_CHECKING:
 
 from archcatalog import split_frontmatter
 from archgit import git_result
+from atw import env
 from contracts import (
     BuiltRemoval,
     ConstraintRestore,
@@ -454,7 +454,7 @@ def snapshot_constraints(arch_root: str, *, keep: bool = False) -> ConstraintSna
         capture_output=True,
         text=True,
         check=False,
-        timeout=float(os.environ.get("ATW_GIT_TIMEOUT", "120")),
+        timeout=env.seconds(env.Var.GIT_TIMEOUT),
     )
     out: ConstraintSnapshot = {
         "folder": str(folder),

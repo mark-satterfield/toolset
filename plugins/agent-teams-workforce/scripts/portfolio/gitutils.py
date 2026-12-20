@@ -96,6 +96,9 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, NotRequired, TypedDict
 
+import portfolio_path  # ruff: ignore[unused-import] - puts the shared library on sys.path.
+from atw import env
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterable, Sequence
     from types import FrameType
@@ -108,8 +111,6 @@ PR_ENDED: Final[frozenset[str]] = frozenset({"MERGED", "CLOSED"})
 RECENT_SECONDS: Final[int] = 3600
 LS_REMOTE_NO_MATCH: Final[int] = 2
 GITHUB_URL: Final[re.Pattern[str]] = re.compile(r"github\.com[:/](?P<owner>[^/]+)/(?P<name>[^/]+?)(?:\.git)?/?$")
-GIT_TIMEOUT_ENV: Final[str] = "ATW_GIT_TIMEOUT"
-GIT_TIMEOUT_DEFAULT_SECONDS: Final[float] = 120.0
 STOP_GRACE_SECONDS: Final[float] = 5.0
 DIAGNOSTIC_CHARS: Final[int] = 2000
 HASH_BATCH_PATHS: Final[int] = 512
@@ -337,20 +338,8 @@ def configured_timeout() -> float:
     Returns:
         The limit in seconds.
 
-    Raises:
-        GitError: When the variable is not a positive, finite number.
-
     """
-    raw: str = os.environ.get(GIT_TIMEOUT_ENV, str(GIT_TIMEOUT_DEFAULT_SECONDS))
-    try:
-        limit: float = float(raw)
-    except ValueError as exc:
-        message: str = f"{GIT_TIMEOUT_ENV} must be a number of seconds, got {raw!r}"
-        raise GitError(message) from exc
-    if not 0 < limit < math.inf:
-        message = f"{GIT_TIMEOUT_ENV} must be positive and finite, got {raw!r}"
-        raise GitError(message)
-    return limit
+    return env.seconds(env.Var.GIT_TIMEOUT)
 
 
 def command_timeout(shown: str) -> float:
