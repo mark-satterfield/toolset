@@ -68,7 +68,6 @@ from orchestrator.core.agents import check_files, strict_json
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.io import JsonValue, json_object, write_json
 from orchestrator.core.item_args import KEYS, ArgumentKeys
-from orchestrator.core.journal_changes import create_child_journal
 from orchestrator.core.journal_registry import agent_step, needs_params, script_step
 from orchestrator.core.journal_steps import (
     UNDER_CONTAINER,
@@ -119,8 +118,6 @@ from orchestrator.flows.elaboration_files import (
     WORK,
     Repository,
     control_repository,
-    creating,
-    handed_on,
     objects,
     project_root,
     repository,
@@ -154,14 +151,13 @@ from orchestrator.flows.trd_authoring import (
 
 # isort: split
 # The journal modules put the pipeline-contracts scripts directory on sys.path.
-from step_journal_contract import BEAD_TYPE_STORY, BeadId
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping, Sequence
 
     from matrix_contract import Entry, EntryId
     from matrixquery import Described, StoryScope
-    from step_journal_contract import Artifact, Step, StepPlan
+    from step_journal_contract import Step, StepPlan
 
     from orchestrator.core.models import OutputValidator, ValidationResult
 
@@ -1776,9 +1772,6 @@ async def story_bead(run: StepRun) -> Completion:
         "repoPath": held.path,
         "parentEpicKey": run.bead,
     }
-    if identifier:
-        handed: list[Artifact] = handed_on(run.inputs)
-        create_child_journal(run.journal_path.parent, BeadId(identifier), BEAD_TYPE_STORY, [creating(run)], handed)
     carried: list[JsonValue] = list(strings(bead["decisionIds"]))
     return Completion(
         artifacts=(

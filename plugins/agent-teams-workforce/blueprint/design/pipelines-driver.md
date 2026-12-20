@@ -271,9 +271,16 @@ dependency, and `bd ready` releases it.
   beads database every `--safety-interval` and pushes it every hour and at shutdown.
 - **Step keys and completion records** (`atw/beads/completion.py`): a `run_progress` step key is
   the path of plan positions from the flow name (for example `task-to-deploy/build:final-suite`).
-  What a completed step produced and planned is written once to
-  `$ATW_WORK_ROOT/<epic>/steps/<bead>/<key digest>.json`; the item process rebuilds a resumed
-  plan from the flow's root plan and the completion records of the done steps.
+  What a completed step produced and planned is written to
+  `$ATW_WORK_ROOT/<epic>/steps/<bead>/<key digest>.json`, and again when the step is set back and
+  runs again. At the start of each attempt the item process rebuilds the plan from the flow's root
+  plan and the completion records of the done steps (`orchestrator/core/progress_run.py`); the build,
+  whose root plan is empty, adds each next step as it plans it while running. The rebuilt plan is
+  written to the attempt's plan file, `plan.json` beside the records, which the runner, the step code
+  and the lead agents' sessions (`atw-step-journal`) read and change during the attempt; after each
+  step the item process records its done steps in `run_progress` and the records.
+- **Release proofs**: a release Task's proof is the file
+  `.claude/workflow-runs/package-releases/<task>.json`, beside `$ATW_WORK_ROOT`.
 - **`state/now.json`**, written by the status writer on the main loop at most twice a second: the
   run's Execution Start, pid and log file, the pause, and each lane's slots with their running
   items (bead, process group, phase, step, cost) and totals. It is empty (`{}`) when no SDLC

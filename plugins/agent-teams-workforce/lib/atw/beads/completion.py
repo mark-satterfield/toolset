@@ -6,13 +6,14 @@ the step's script key or agent name, or its description when it is a container w
 siblings share that name, each one's position adds its description in brackets; when siblings still
 share it, each adds ``#<n>`` by order among them.
 
-The completion record of a step is written once, when the step completes, to
-``$ATW_WORK_ROOT/<epic>/steps/<bead>/<key digest>.json``, and never changed. It holds what the step
-produced (its artifacts, with a parameter record named ``for <key of the step it planned>``), the keys
-of the steps whose artifacts it read, and the steps it planned: ``steps`` under itself and
-``following`` after itself among its siblings. The item process rebuilds a plan by taking the flow's
-root plan and applying the completion of each step in ``run_progress.done``, in order; a planned step
-whose key is already among the siblings is not added again.
+The completion record of a step is written when the step completes, to
+``$ATW_WORK_ROOT/<epic>/steps/<bead>/<key digest>.json``; a step set back and run again replaces it.
+It holds what the step produced (its artifacts, with a parameter record named
+``for <key of the step it planned>``), the keys of the steps whose artifacts it read, and the
+steps it planned: ``steps`` under itself and ``following`` after itself among its siblings. The
+item process rebuilds a plan by taking the flow's root plan and applying the completion of each
+step in ``run_progress.done``, in order; a planned step whose key is already among the siblings is
+not added again.
 """
 
 from __future__ import annotations
@@ -163,22 +164,25 @@ def completion_path(work_root: Path, epic: str, bead: str, key: str) -> Path:
 
 
 def write_completion(path: Path, completion: Completion) -> bool:
-    """Write a completion record once; an existing record is never changed.
+    """Write a completion record, replacing the record of an earlier run of the same step.
+
+    A step set back and run again completes anew, so its new record takes the old one's place.
 
     Args:
         path: The record's file (:func:`completion_path`).
         completion: The record.
 
     Returns:
-        True when written; False when the file already existed.
+        True when written; False when the file already held this record.
 
     """
-    if path.exists():
+    text: str = json.dumps(completion.document(), indent=2, sort_keys=True) + "\n"
+    if path.is_file() and path.read_text(encoding="utf-8") == text:
         return False
     path.parent.mkdir(parents=True, exist_ok=True)
-    text: str = json.dumps(completion.document(), indent=2, sort_keys=True) + "\n"
-    with path.open("x", encoding="utf-8") as record:
-        record.write(text)
+    scratch: Path = path.with_name(f"{path.name}.tmp")
+    scratch.write_text(text, encoding="utf-8")
+    scratch.replace(path)
     return True
 
 

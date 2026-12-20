@@ -91,7 +91,7 @@ def _releasing(run: StepRun) -> dict[str, PackageRelease]:
         graph.beads[blocker] for blocker in sorted(graph.beads[str(run.bead)].blockers) if blocker in graph.beads
     ]
     proofs: dict[str, PackageRelease | None] = {
-        bead.id: release_proof.recorded(run.journal_path.parent, bead.id)
+        bead.id: release_proof.recorded(bead.id)
         for bead in blockers
         if bead.closed and repository_of(graph, bead) != own
     }

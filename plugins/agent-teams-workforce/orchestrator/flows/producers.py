@@ -16,7 +16,6 @@ from orchestrator.flows import build_packages, release_proof
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Sequence
-    from pathlib import Path
 
     from orchestrator.core.io import JsonValue
 
@@ -25,7 +24,6 @@ def producer_candidates(
     graph: beadgraph.Graph,
     matrix: Matrix,
     stacks: set[str],
-    journals: Path,
 ) -> list[JsonValue]:
     """Keep the real Tasks of the given stacks, each with the Task that releases its Story's package.
 
@@ -33,7 +31,6 @@ def producer_candidates(
         graph: A current tracker snapshot.
         matrix: Current matrix relationships.
         stacks: The supplied own and upstream stack ids.
-        journals: The step journals' folder, where the proofs of releases are found.
 
     Returns:
         The matching Tasks, closed ones included. ``releaseTask`` is the Task of its Story that
@@ -41,7 +38,7 @@ def producer_candidates(
         is proved (``release_proof.recorded``). A closed Task without a proof released nothing.
 
     """
-    releases: dict[str, beadgraph.Bead] = _releases(graph, journals)
+    releases: dict[str, beadgraph.Bead] = _releases(graph)
     candidates: list[JsonValue] = []
     for record in graph.records:
         bead: beadgraph.Bead = beadgraph.bead_of(record)
@@ -59,14 +56,12 @@ def producer_candidates(
             "elements": list(elements),
             "story": story,
             "releaseTask": None if release is None else release.id,
-            "released": release is not None
-            and release.closed
-            and release_proof.recorded(journals, release.id) is not None,
+            "released": release is not None and release.closed and release_proof.recorded(release.id) is not None,
         })
     return candidates
 
 
-def _releases(graph: beadgraph.Graph, journals: Path) -> dict[str, beadgraph.Bead]:
+def _releases(graph: beadgraph.Graph) -> dict[str, beadgraph.Bead]:
     """Index each Story's release Task, an open one before a closed one.
 
     A Task that closed before the ``releases_package`` key existed is one when the proof of its
@@ -76,16 +71,15 @@ def _releases(graph: beadgraph.Graph, journals: Path) -> dict[str, beadgraph.Bea
         Story -> the Task that releases its package.
 
     """
-    ordered: list[beadgraph.Bead] = sorted(_release_tasks(graph, journals), key=lambda bead: (not bead.closed, bead.id))
+    ordered: list[beadgraph.Bead] = sorted(_release_tasks(graph), key=lambda bead: (not bead.closed, bead.id))
     return {str(bead.parent): bead for bead in ordered}
 
 
-def _release_tasks(graph: beadgraph.Graph, journals: Path) -> list[beadgraph.Bead]:
+def _release_tasks(graph: beadgraph.Graph) -> list[beadgraph.Bead]:
     return [
         bead
         for bead in graph.of_kind("task")
-        if bead.parent
-        and (bead.metadata.get(KEY_RELEASES_PACKAGE) or release_proof.earlier_file(journals, bead.id).is_file())
+        if bead.parent and (bead.metadata.get(KEY_RELEASES_PACKAGE) or release_proof.proof_file(bead.id).is_file())
     ]
 
 
@@ -111,7 +105,6 @@ def _follows(graph: beadgraph.Graph, task: str, earlier: str) -> bool:
 def releasing(
     graph: beadgraph.Graph,
     task: beadgraph.Bead,
-    journals: Path,
     consumers: Collection[str] = (),
 ) -> str | None:
     """Find the Task that releases a Task's code.
@@ -119,7 +112,6 @@ def releasing(
     Args:
         graph: A current tracker snapshot.
         task: The Task whose code is needed.
-        journals: The step journals' folder, where the proofs of releases are found.
         consumers: The Tasks that need the code.
 
     Returns:
@@ -130,15 +122,15 @@ def releasing(
         exists. A release that does not follow the Task need not hold its code.
 
     """
-    found: list[beadgraph.Bead] = _release_tasks(graph, journals)
+    found: list[beadgraph.Bead] = _release_tasks(graph)
     story: list[beadgraph.Bead] = [bead for bead in found if bead.parent == task.parent]
-    proved: list[str] = [bead.id for bead in story if _follows(graph, bead.id, task.id) and _proved(bead, journals)]
+    proved: list[str] = [bead.id for bead in story if _follows(graph, bead.id, task.id) and _proved(bead)]
     planned_here: list[str] = [bead.id for bead in story if not bead.closed]
     own: list[str] = [*proved, *sorted(planned_here, key=lambda name: not _follows(graph, name, task.id))]
     if own:
         return own[0]
     others: list[beadgraph.Bead] = _following_elsewhere(graph, task, found)
-    shipped: list[str] = [bead.id for bead in others if _proved(bead, journals)]
+    shipped: list[str] = [bead.id for bead in others if _proved(bead)]
     planned: list[str] = [
         bead.id
         for bead in others
@@ -147,8 +139,8 @@ def releasing(
     return _first(graph, shipped or planned, consumers)
 
 
-def _proved(bead: beadgraph.Bead, journals: Path) -> bool:
-    return bead.closed and release_proof.recorded(journals, bead.id) is not None
+def _proved(bead: beadgraph.Bead) -> bool:
+    return bead.closed and release_proof.recorded(bead.id) is not None
 
 
 def _following_elsewhere(

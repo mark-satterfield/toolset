@@ -161,8 +161,8 @@ def _from_plans(
     return built
 
 
-def _from_planned(planned: PlannedStep, keys: dict[StepId, str]) -> Step:
-    step_id: StepId = step_id_of(planned.key)
+def _from_planned(planned: PlannedStep, keys: dict[StepId, str], ids: Mapping[str, StepId]) -> Step:
+    step_id: StepId = ids.get(planned.key, step_id_of(planned.key))
     keys[step_id] = planned.key
     step: Step = {
         "id": step_id,
@@ -170,14 +170,14 @@ def _from_planned(planned: PlannedStep, keys: dict[StepId, str]) -> Step:
         "purpose": planned.purpose,
         "status": STATUS_PLANNED,
         "artifacts": [],
-        "steps": [_from_planned(child, keys) for child in planned.steps],
+        "steps": [_from_planned(child, keys, ids) for child in planned.steps],
     }
     if planned.agent:
         step["agent"] = planned.agent
     if planned.script:
         step["script"] = planned.script
     if planned.inputs:
-        step["inputs"] = [step_id_of(key) for key in planned.inputs]
+        step["inputs"] = [ids.get(key, step_id_of(key)) for key in planned.inputs]
     return step
 
 
@@ -228,8 +228,20 @@ class Plan:
         """
         return next((place for place in _places(self.journal["steps"]) if place[0][place[1]]["id"] == step_id), None)
 
+    def ids_by_key(self) -> dict[str, StepId]:
+        """Key every step of the plan as it stands, keeping the keys already given.
+
+        Returns:
+            The id of each step, by its key.
+
+        """
+        return {key: step_id for step_id, key in step_keys(self.flow, self.journal, self.keys).items()}
+
     def apply(self, completion: Completion) -> bool:
         """Apply one done step's completion record.
+
+        The step is found by its key, so a step that code added to the plan (with an id of its own)
+        is found as well as one built from a key.
 
         Args:
             completion: The record.
@@ -238,19 +250,40 @@ class Plan:
             False when no step of the plan has the record's key; True when applied.
 
         """
-        found: tuple[list[Step], int] | None = self.find(step_id_of(completion.key))
+        ids: dict[str, StepId] = self.ids_by_key()
+        found: tuple[list[Step], int] | None = self.find(ids[completion.key]) if completion.key in ids else None
         if found is None:
             return False
         siblings, index = found
         step: Step = siblings[index]
+        self.keys[step["id"]] = completion.key
         step["status"] = STATUS_DONE
-        to_ids: dict[str, str] = {key: step_id_of(key) for key in (*completion.inputs, *_planned_keys(completion))}
-        step["artifacts"] = [_to_artifact(artifact, to_ids) for artifact in completion.artifacts]
+        known: dict[str, StepId] = {
+            key: ids.get(key, step_id_of(key)) for key in (*completion.inputs, *_planned_keys(completion))
+        }
+        step["artifacts"] = [_to_artifact(artifact, known) for artifact in completion.artifacts]
         if completion.inputs:
-            step["inputs"] = [step_id_of(key) for key in completion.inputs]
-        _merge(step["steps"], len(step["steps"]), [_from_planned(child, self.keys) for child in completion.steps])
-        _merge(siblings, index + 1, [_from_planned(sibling, self.keys) for sibling in completion.following])
+            step["inputs"] = [known[key] for key in completion.inputs]
+        _merge(
+            step["steps"],
+            len(step["steps"]),
+            [_from_planned(child, self.keys, known) for child in completion.steps],
+        )
+        _merge(siblings, index + 1, [_from_planned(sibling, self.keys, known) for sibling in completion.following])
         return True
+
+    def done_keys(self) -> list[tuple[StepId, str]]:
+        """Name the done steps in walk order, keying every step and keeping those keys from here on.
+
+        Returns:
+            Each done step's id and key.
+
+        """
+        keys: dict[StepId, str] = step_keys(self.flow, self.journal, self.keys)
+        self.keys.update(keys)
+        return [
+            (step["id"], keys[step["id"]]) for step in _walk(self.journal["steps"]) if step["status"] == STATUS_DONE
+        ]
 
     def next_step(self) -> Step | None:
         """Return the first step with no child steps that is not done, in walk order.

@@ -20,9 +20,7 @@ from atw.beads.model import KEY_PRD_PATH, KEY_REPO_PATH
 from atw.log import utc_stamp
 from composites_contract import PRD_TO_SPEC, TASK_TO_DEPLOY
 from infra_vocabulary import INFRA_VOCABULARY, INFRA_VOCABULARY_ARG
-from step_journal_contract import BeadId
 
-from orchestrator.core import step_journal
 from orchestrator.core.io import JsonValue, json_object
 
 if TYPE_CHECKING:
@@ -52,7 +50,6 @@ class ArgumentKeys:
     KEY_EXECUTION_ID: str = "executionId"
     KEY_FABLE_UNTIL: str = "fableUntil"
     KEY_BEAD: str = "bead"
-    KEY_JOURNAL: str = "journal"
     KEY_PR_COMMAND: str = "prCommand"
     PRD_ID: str = "id"
     PRD_TITLE: str = "title"
@@ -66,8 +63,6 @@ class ArgumentKeys:
     DS_PACKAGES_DIR: str = "packagesDir"
     DS_MOCKS_DIR: str = "mocksDir"
     DS_SHELLS_DIR: str = "shellsDir"
-    JOURNAL_PATH: str = "path"
-    JOURNAL_RUN: str = "run"
 
 
 KEYS: Final = ArgumentKeys()
@@ -259,16 +254,15 @@ def task_block(task: Bead, chain: list[Bead]) -> dict[str, JsonValue]:
     return block
 
 
-def build_arguments(task: Bead, chain: list[Bead], work: Path) -> dict[str, JsonValue]:
+def build_arguments(task: Bead, chain: list[Bead]) -> dict[str, JsonValue]:
     """Build the arguments of ``task-to-deploy`` for a Task.
 
     Args:
         task: The Task bead.
         chain: Its ancestors, nearest first.
-        work: The Task's work directory, which names where step journals are held.
 
     Returns:
-        ``bead``, ``infraVocabulary``, ``prCommand``, ``journal``, ``executionId`` and, when it
+        ``bead``, ``infraVocabulary``, ``prCommand``, ``executionId`` and, when it
         resolves, ``designSystem``.
 
     Raises:
@@ -280,26 +274,23 @@ def build_arguments(task: Bead, chain: list[Bead], work: Path) -> dict[str, Json
         message: str = f"{env.Var.PR_COMMAND.value} is not set; it is the command that opens a pull request"
         raise ItemArgumentsError(message)
     run: str = execution_id()
-    journal: Path = step_journal.journal_path(step_journal.journals_directory(work), BeadId(task.id))
     args: dict[str, JsonValue] = {
         KEYS.KEY_BEAD: task_block(task, chain),
         INFRA_VOCABULARY_ARG: json_object(dict(INFRA_VOCABULARY)),
         KEYS.KEY_PR_COMMAND: command,
-        KEYS.KEY_JOURNAL: {KEYS.JOURNAL_PATH: str(journal), KEYS.JOURNAL_RUN: run},
         KEYS.KEY_EXECUTION_ID: run,
     }
     args.update(_design_system(with_cds=False))
     return args
 
 
-async def item_arguments(beads: Beads, flow: str, bead_id: str, work: Path) -> dict[str, JsonValue]:
+async def item_arguments(beads: Beads, flow: str, bead_id: str) -> dict[str, JsonValue]:
     """Read the bead and build the arguments of one flow.
 
     Args:
         beads: The beads port.
         flow: ``prd-to-spec`` or ``task-to-deploy``.
         bead_id: The bead the flow works on.
-        work: The bead's work directory.
 
     Returns:
         The flow's arguments.
@@ -312,6 +303,6 @@ async def item_arguments(beads: Beads, flow: str, bead_id: str, work: Path) -> d
     if flow == PRD_TO_SPEC:
         return elaboration_arguments(bead)
     if flow == TASK_TO_DEPLOY:
-        return build_arguments(bead, await ancestors(beads, bead), work)
+        return build_arguments(bead, await ancestors(beads, bead))
     message: str = f"{flow!r} is not a flow an item process runs: {sorted(FLOWS)}"
     raise ItemArgumentsError(message)

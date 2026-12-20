@@ -65,16 +65,17 @@ request with `skillspoke-pr` and wait for its merge into `develop`
 ([pipelines-build.md](../../blueprint/design/pipelines-build.md), "The Task's pull request"); the
 deploy plans no pull request step of its own.
 
-- Python: `orchestrator/core/pipeline_steps.py` gives the up-front plan (`plans`), the plan of one
-  step a result adds (`step_plan`) and `open_journal`, which opens a bead's journal for its pipeline.
+- Python: `orchestrator/core/pipeline_steps.py` gives the up-front plan (`plans`) and the plan of one
+  step a result adds (`step_plan`). A bead's plan for an attempt is rebuilt from its `run_progress`
+  (`orchestrator/core/progress_run.py`) and written to its plan file, which these functions read and
+  change.
 - The build owns its steps (`CODE_PLANNED`; [pipelines-build.md](../../blueprint/design/pipelines-build.md),
   "Execution and resumption"). `plan_next` adds the next up-front kind from the current
   plan once no step is left to run (the kind after the furthest up-front kind the journal holds; an
   up-front step is an outermost step of a plan kind no step records planning), `coming` lists the
   up-front steps still to reach for the dashboard's count, and `retired_steps` names the steps not
   done whose kind the definition no longer has, which the build takes out and the preflight does
-  not report. `journal_changes.create_child_journal` creates a Task's journal with the creating
-  step alone, and a Story's with the deploy pipeline's up-front plan after it.
+  not report.
 - Workflow scripts: the `step-journal` shared block (`scripts/shared-blocks/step-journal.js`) holds a
   copy of the journal, runs its steps from the next one with a table from step kind to function,
   and reports each change as a log line.

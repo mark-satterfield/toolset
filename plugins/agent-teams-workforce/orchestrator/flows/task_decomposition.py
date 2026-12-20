@@ -44,7 +44,6 @@ from orchestrator.core.findings import record_for_run, record_skipped_cycles
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.io import JsonValue, json_object, write_json
 from orchestrator.core.item_args import KEYS
-from orchestrator.core.journal_changes import create_child_journal
 from orchestrator.core.journal_registry import agent_step, needs_params, script_step
 from orchestrator.core.journal_steps import (
     AgentLaunch,
@@ -79,7 +78,6 @@ from orchestrator.flows.elaboration_files import (
     TASK_CORRECTION,
     TASK_EDGE_COUNTS,
     TASK_GAPS,
-    TASK_KEY,
     TASK_PLAN,
     TASK_PLAN_RECORD,
     TASK_RECORD,
@@ -92,8 +90,6 @@ from orchestrator.flows.elaboration_files import (
     WORK,
     Repository,
     control_repository,
-    creating,
-    handed_on,
     objects,
     project_root,
     repository,
@@ -112,7 +108,7 @@ from orchestrator.flows.spec_authoring import StoryPlan, design_system, items_by
 
 # isort: split
 # The journal modules put the pipeline-contracts scripts directory on sys.path.
-from step_journal_contract import BEAD_TYPE_STORY, BEAD_TYPE_TASK, KIND_VALUE, BeadId
+from step_journal_contract import KIND_VALUE
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -184,7 +180,6 @@ def task_facts(bead: beadgraph.Bead) -> dict[str, JsonValue]:
 def story_task_context(
     story: StoryPlan,
     graph: beadgraph.Graph,
-    journals: Path,
     existing: list[JsonValue],
 ) -> dict[str, JsonValue]:
     """State what a Story's Tasks are decomposed from (``task-context.schema.json``).
@@ -200,7 +195,6 @@ def story_task_context(
     Args:
         story: The Story.
         graph: The tracker.
-        journals: The step journals' folder.
         existing: The Tasks that exist.
 
     Returns:
@@ -215,7 +209,7 @@ def story_task_context(
         for dependency in depended["dependsOn"]
         if isinstance(dependency.get("stack"), str)
     }
-    candidates: list[JsonValue] = producer_candidates(graph, story.matrix, set(stacks) | upstream, journals)
+    candidates: list[JsonValue] = producer_candidates(graph, story.matrix, set(stacks) | upstream)
     asked: list[str] = list(dict.fromkeys([*stacks, *sorted(upstream)]))
     open_work: WorkBatch | None = None
     if asked:
@@ -291,7 +285,6 @@ def _write_context(run: StepRun, held: Repository, story_id: str, existing: list
         story_task_context,
         story,
         graph,
-        run.journal_path.parent,
         existing,
     )
     if not run.inputs.has(ARTIFACT_TESTS_SPAN):
@@ -943,24 +936,8 @@ def plan(run: StepRun) -> Completion:
     )
 
 
-def _task_journal_step(run: StepRun, name: str, task: dict[str, JsonValue]) -> StepPlan:
-    """Describe the step that wrote one Task bead as the first step of the Task's journal.
-
-    Returns:
-        The step plan: the one-Task step itself, or the Task's part of the Story's Task bead write.
-
-    """
-    if run.step.get("script") == TASK_WRITE:
-        return creating(run)
-    return {
-        "description": f"Write the Task bead {task['key']} of {name}: {task['title']}",
-        "purpose": "The Story has this Task as a bead",
-        "script": TASKS_WRITE,
-    }
-
-
 def _write_tasks(run: StepRun, stage: str, keys: list[str] | None) -> Completion:
-    """Write the chosen Task beads of a Story, every one when ``keys`` is None, and create their journals.
+    """Write the chosen Task beads of a Story, every one when ``keys`` is None.
 
     Each Task is found by its elaboration key under the Story, so a second run of the step
     refreshes the Tasks it wrote and creates no other. The Tasks file is checked against its
@@ -968,8 +945,7 @@ def _write_tasks(run: StepRun, stage: str, keys: list[str] | None) -> Completion
     read of beads finds that no other Epic came to own an entry the span planned for this Epic;
     otherwise nothing is written and the span runs again (``build_ownership.refuse_ownership_drift``).
     The Tasks the Story lacks are created through ``create_bead`` (``beadwrite.write_story_tasks``),
-    the Story bead first when it does not exist yet; the step that creates the Story creates its
-    journal. With no Task to write, no Story is created.
+    the Story bead first when it does not exist yet. With no Task to write, no Story is created.
 
     Returns:
         One value ``task`` per Task, as the dispatch reports it, the Story the Tasks are under
@@ -1002,24 +978,7 @@ def _write_tasks(run: StepRun, stage: str, keys: list[str] | None) -> Completion
 
     written: dict[str, JsonValue] = run.tools.operation(stage, attempt)
     tasks: list[dict[str, JsonValue]] = objects(written["tasks"])
-    name: str = Path(held.path).name
     story_id: str = check_type(written["story"], str)
-    if written.get("storyCreated") is True:
-        create_child_journal(
-            run.journal_path.parent,
-            BeadId(story_id),
-            BEAD_TYPE_STORY,
-            [creating(run)],
-            handed_on(run.inputs),
-        )
-    for task in tasks:
-        create_child_journal(
-            run.journal_path.parent,
-            BeadId(check_type(task["id"], str)),
-            BEAD_TYPE_TASK,
-            [_task_journal_step(run, name, task)],
-            [*handed_on(run.inputs, TASKS_FILE), value_artifact(TASK_KEY, task["key"])],
-        )
     return Completion(
         artifacts=(
             *(value_artifact(TASK, task) for task in tasks),

@@ -13,7 +13,7 @@ import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 # The driver surface is defined once, in the pipeline-contracts skill.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "pipeline-contracts" / "scripts"))
@@ -25,16 +25,16 @@ from orchestrator.core import step_journal
 from orchestrator.core.agents import strict_json
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.io import JsonValue, write_json
-from orchestrator.core.journal_steps import StepInputs, StepRun, file_artifact, stage_of
+from orchestrator.core.journal_steps import StepInputs, StepRun
 from orchestrator.core.models import StepError
 from orchestrator.core.tools import env_path
-from orchestrator.flows.architecture_files import ARTIFACT_TRD
 
 from atw import env  # isort: skip - the orchestrator package puts lib/ on sys.path
 
-# isort: split
-# step_journal puts the pipeline-contracts scripts directory on sys.path; the contract import follows it.
-from step_journal_contract import Artifact, Step, StepPlan
+if TYPE_CHECKING:
+    # isort: split
+    # step_journal puts the pipeline-contracts scripts directory on sys.path; the contract import follows it.
+    from step_journal_contract import Step
 
 SPECS_CONTAINER: Final = "Specs and Stories"
 TESTS_CONTAINER: Final = "System tests"
@@ -101,7 +101,6 @@ TASK_GAPS: Final = "task gaps"
 TASK_CORRECTION: Final = "task correction"
 TASK_PLAN_RECORD: Final = "task plan"
 TASK: Final = "task"
-TASK_KEY: Final = "task key"
 TASK_EDGE_COUNTS: Final = "task edge counts"
 TASKS_RESULT: Final = "tasks result"
 CLOSURE_EDGES: Final = "closure edges"
@@ -275,34 +274,6 @@ def story_files(inputs: StepInputs, scope: hierarchy.SpanFiles | None = None) ->
         ui_sources=inputs.optional_file(UI_SOURCES),
         task_context=inputs.optional_file(TASK_CONTEXT_FILE),
     )
-
-
-@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def handed_on(inputs: StepInputs, *more: str) -> list[Artifact]:
-    """List the files the later steps of a Story or a Task are handed.
-
-    Args:
-        inputs: The artifacts the creating step is handed.
-        more: Further artifact names to hand on, after the spec documents, the UI sources, the
-            TRD and the Story document.
-
-    Returns:
-        One file artifact per name the inputs hold, in that order.
-
-    """
-    names: tuple[str, ...] = (*SPEC_FILES, UI_SOURCES, ARTIFACT_TRD, STORY_DOCUMENT, *more)
-    return [file_artifact(name, path) for name in names if (path := inputs.optional_file(name)) is not None]
-
-
-@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def creating(run: StepRun) -> StepPlan:
-    """Describe a step as the first step of the journal of a bead it creates.
-
-    Returns:
-        The step plan: this step's description, purpose and script.
-
-    """
-    return {"description": run.step["description"], "purpose": run.step["purpose"], "script": stage_of(run.step)}
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)

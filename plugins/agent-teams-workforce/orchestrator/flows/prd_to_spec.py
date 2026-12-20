@@ -44,9 +44,11 @@ from orchestrator.core.io import JsonValue, json_object, write_json
 from orchestrator.core.item_args import KEYS, ArgumentKeys
 from orchestrator.core.item_outcome import REFUSAL_CAUSE, from_failure
 from orchestrator.core.journal_registry import children_together, fills, script_step
-from orchestrator.core.journal_run import JournalRunner, open_journal
+from orchestrator.core.journal_run import JournalRunner, bring_to_code
 from orchestrator.core.journal_steps import Completion, StepRun, file_artifact, value_artifact
 from orchestrator.core.models import RunContext, StepError
+from orchestrator.core.progress_plan import Identity
+from orchestrator.core.progress_run import FlowPlan, ProgressRun
 from orchestrator.core.tools import Tools, env_path
 from orchestrator.flows import (
     architecture_earlier,
@@ -102,11 +104,11 @@ from atw import env  # isort: skip - the orchestrator package puts lib/ on sys.p
 
 # isort: split
 # step_journal puts the pipeline-contracts scripts directory on sys.path; the contract import follows it.
+from atw.adapters.bd import BdCli
 from atw.contracts import Handback
 from step_journal_contract import (
     BEAD_TYPE_EPIC,
     PIPELINE_ELABORATION,
-    BeadId,
     StepPlan,
 )
 
@@ -414,26 +416,32 @@ class _Elaboration:
             "artifacts": {"dir": str(self.context.work), "epicId": self.context.bead, "phases": {}, "filing": {}},
         })
 
-    def _journal(self) -> JournalRunner:
-        """Open the Epic's journal: created with its outermost steps when its file does not exist.
+    async def _runner(self) -> JournalRunner:
+        """Rebuild the Epic's plan from its progress and write the attempt's plan file.
 
         Returns:
-            The runner of the journal.
+            The runner of the plan.
 
         """
-        return open_journal(
-            step_journal.journals_directory(self.context.work),
-            BeadId(self.context.bead),
-            BEAD_TYPE_EPIC,
-            PIPELINE_ELABORATION,
-            outermost_steps(),
-            self.runner,
-            self.tools,
+        identity: Identity = Identity(
+            bead=self.context.bead,
+            epic=self.context.bead,
+            bead_type=BEAD_TYPE_EPIC,
+            pipeline=PIPELINE_ELABORATION,
+            work_root=env.path(env.Var.WORK_ROOT),
         )
+        plans: list[StepPlan] = outermost_steps()
+        progress: ProgressRun = await ProgressRun.open(
+            BdCli(cwd=env.path(env.Var.CONTROL_REPO)),
+            identity,
+            FlowPlan(self.context.flow, plans),
+        )
+        bring_to_code(progress.path, plans)
+        return JournalRunner(progress.path, self.runner, self.tools, progress=progress)
 
     async def _elaborate(self) -> None:
         """Run the journal's steps and report from the journal, whether the loop ended or a step failed."""
-        loop: JournalRunner = self._journal()
+        loop: JournalRunner = await self._runner()
         failure: JsonObject = {}
         try:
             await loop.run()

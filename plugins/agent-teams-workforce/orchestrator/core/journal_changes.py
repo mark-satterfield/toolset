@@ -1,19 +1,16 @@
-"""The journal changes a step's result makes: one for a completed step, one for a new bead.
+"""The plan change a step's result makes.
 
-:func:`apply_completion` records the whole of one step's result in a journal, for the one write
-the runner makes when a step's output is accepted. :func:`create_child_journal` creates the
-journal of a Story or a Task in the step that creates the bead, with its first step already done.
+:func:`apply_completion` records the whole of one step's result in a plan, for the one write the
+runner makes when a step's output is accepted.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from pathlib import Path
-from typing import Literal, assert_never
+from typing import TYPE_CHECKING, Literal, assert_never
 
 from typeguard import CollectionCheckStrategy, typechecked
 
-from . import pipeline_steps, step_journal
+from . import step_journal
 from .journal_steps import (
     AFTER_THIS,
     UNDER_CONTAINER,
@@ -27,17 +24,17 @@ from .journal_steps import (
 # isort: split
 # step_journal puts the pipeline-contracts scripts directory on sys.path; the contract import follows it.
 from step_journal_contract import (
-    STATUS_PLANNED,
     Artifact,
-    BeadId,
     Journal,
     JsonValue,
-    Pipeline,
     Step,
     StepId,
     StepPlan,
     ValueArtifact,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 type ChildBeadType = Literal["story", "task"]
 
@@ -165,66 +162,3 @@ def apply_completion(journal: Journal, step_id: StepId, completion: Completion, 
     if completion.stays_running:
         return step_journal.find_step(journal, step_id)
     return step_journal.finish_step(journal, step_id, moment)
-
-
-@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def create_child_journal(
-    directory: Path,
-    bead: BeadId,
-    bead_type: ChildBeadType,
-    steps: Sequence[StepPlan],
-    artifacts: Sequence[Artifact],
-) -> Path:
-    """Create the journal of a Story or a Task in the step that creates the bead.
-
-    The journal's first outermost step is the creating step itself, done and holding the files
-    the bead's later steps are handed; it is started, given its artifacts and finished before the
-    one file write. A Story's journal holds the deploy pipeline's up-front steps
-    (``pipeline_steps.plans``) after the steps given; a Task's holds none, since the build adds
-    each of its steps as its run reaches it (``pipeline_steps.plan_next``). When the journal
-    already exists (the creating step is running again) and no step after the first has been
-    started, it is replaced; once a later step has been started it is left as it is.
-
-    Args:
-        directory: The directory that holds step journals (``step_journal.journals_directory``).
-        bead: The Story or Task bead id.
-        bead_type: ``story`` or ``task``; a Story's journal is for the deploy pipeline and a
-            Task's for the build pipeline.
-        steps: The creating step first, then the steps planned after it when the creating step
-            knows them.
-        artifacts: What the first step holds.
-
-    Returns:
-        The journal file.
-
-    """
-    moment: str = step_journal.timestamp()
-    pipeline: Pipeline = pipeline_steps.pipeline_of(bead_type)
-    upfront: list[StepPlan] = [] if pipeline in pipeline_steps.CODE_PLANNED else pipeline_steps.plans(pipeline)
-    journal: Journal = step_journal.new_journal(bead, bead_type, pipeline, [*steps, *upfront])
-    opening: StepId = journal["steps"][0]["id"]
-    step_journal.start_step(journal, opening, moment)
-    artifact: Artifact
-    for artifact in artifacts:
-        step_journal.record_artifact(journal, opening, artifact)
-    step_journal.finish_step(journal, opening, moment)
-    path: Path = step_journal.journal_path(directory, bead)
-    if not path.is_file():
-        step_journal.create_journal(path, journal)
-        return path
-
-    def replace(existing: Journal) -> None:
-        if any(step["status"] != STATUS_PLANNED for step in existing["steps"][1:]):
-            return
-        existing["beadType"] = journal["beadType"]
-        existing["pipeline"] = journal["pipeline"]
-        existing["steps"] = journal["steps"]
-        existing.pop("started", None)
-        existing.pop("finished", None)
-        if "started" in journal:
-            existing["started"] = journal["started"]
-        if "finished" in journal:
-            existing["finished"] = journal["finished"]
-
-    step_journal.update_journal(path, replace)
-    return path

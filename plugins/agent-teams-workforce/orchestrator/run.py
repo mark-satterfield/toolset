@@ -66,7 +66,7 @@ def parser() -> argparse.ArgumentParser:
 async def _context(flow: str, bead: str) -> RunContext:
     control: Path = env.path(env.Var.CONTROL_REPO)
     work: Path = work_directory(env.path(env.Var.WORK_ROOT), bead)
-    args: dict[str, JsonValue] = await item_arguments(BdCli(cwd=control), flow, bead, work)
+    args: dict[str, JsonValue] = await item_arguments(BdCli(cwd=control), flow, bead)
     run_id: JsonValue = args[KEYS.KEY_EXECUTION_ID]
     return RunContext(bead, flow, args, work, str(run_id))
 

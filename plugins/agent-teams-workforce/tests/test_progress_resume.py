@@ -9,11 +9,12 @@ from typing import TYPE_CHECKING, Final
 from atw.beads.completion import completion_path
 from atw.beads.model import KEY_RUN_PROGRESS, Bead, BeadChange
 from atw.beads.progress import Progress, parse_progress
+from orchestrator.core import step_journal
 from orchestrator.core.progress_plan import Identity
-from orchestrator.core.progress_run import ProgressRun
+from orchestrator.core.progress_run import FlowPlan, ProgressRun
 
 # isort: split
-from step_journal_contract import STATUS_DONE, Step, StepId, StepPlan
+from step_journal_contract import STATUS_DONE, Journal, Step, StepId, StepPlan
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -79,14 +80,19 @@ def _identity(work_root: Path) -> Identity:
 
 
 def _start(beads: FakeBeads, work_root: Path, flow: str = FLOW) -> ProgressRun:
-    return ProgressRun.start(beads, beads.bead(), _identity(work_root), flow, ROOT_PLANS)
+    return ProgressRun.start(beads, beads.bead(), _identity(work_root), FlowPlan(flow, ROOT_PLANS))
+
+
+def _finish_next(journal: Journal) -> Step:
+    step: Step | None = step_journal.next_step(journal)
+    assert step is not None
+    step["status"] = STATUS_DONE
+    return step
 
 
 def _complete_next(run: ProgressRun) -> Step:
-    step: Step | None = run.plan.next_step()
-    assert step is not None
-    step["status"] = STATUS_DONE
-    asyncio.run(run.record(step["id"]))
+    step: Step = step_journal.update_journal(run.path, _finish_next)
+    asyncio.run(run.save())
     return step
 
 
@@ -112,12 +118,14 @@ def test_resume_starts_at_the_first_step_not_done_with_what_done_steps_produced(
     """A new attempt starts at the first step not done, with the done steps' artifacts and planned steps."""
     beads: FakeBeads = FakeBeads()
     run: ProgressRun = _start(beads, tmp_path)
-    prepare: Step | None = run.plan.next_step()
-    assert prepare is not None
-    prepare["status"] = STATUS_DONE
-    prepare["artifacts"] = [{"name": "findings", "kind": "value", "value": ["lint"]}]
-    run.plan.journal["steps"].insert(1, dict(ADDED))  # type: ignore[arg-type]  # a copy of the Step literal
-    asyncio.run(run.record(prepare["id"]))
+
+    def prepare_found_lint(journal: Journal) -> None:
+        prepare: Step = _finish_next(journal)
+        prepare["artifacts"] = [{"name": "findings", "kind": "value", "value": ["lint"]}]
+        journal["steps"].insert(1, dict(ADDED))  # type: ignore[arg-type]  # a copy of the Step literal
+
+    step_journal.update_journal(run.path, prepare_found_lint)
+    asyncio.run(run.save())
 
     resumed: ProgressRun = _start(beads, tmp_path)
     upcoming: Step | None = resumed.plan.next_step()

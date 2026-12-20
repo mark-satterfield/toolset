@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+from functools import partial
 from itertools import count
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, NoReturn
 
 # step_journal installs the canonical generated contract's import path.
-from step_journal_contract import BEAD_TYPE_TASK, PIPELINE_BUILD, BeadId, Journal, Step, StepPlan, ValueArtifact
+from step_journal_contract import BEAD_TYPE_TASK, PIPELINE_BUILD, Journal, Step, ValueArtifact
 from typeguard import check_type
 
 from orchestrator.core import item_loop, pipeline_steps, step_journal
@@ -17,8 +18,9 @@ from orchestrator.core.agents import AgentRunner
 from orchestrator.core.findings import record_for_run
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.io import JsonValue, json_object, write_json
+from orchestrator.core.item_args import KEYS
 from orchestrator.core.journal_registry import Registry
-from orchestrator.core.journal_run import JournalRunner, require_handled
+from orchestrator.core.journal_run import JournalRunner, bring_to_code, require_handled
 from orchestrator.core.journal_steps import (
     Completion,
     NewStep,
@@ -29,6 +31,8 @@ from orchestrator.core.journal_steps import (
     value_artifact,
 )
 from orchestrator.core.models import RunContext, StepError
+from orchestrator.core.progress_plan import Identity
+from orchestrator.core.progress_run import FlowPlan, ProgressRun
 from orchestrator.core.tools import Tools
 from orchestrator.flows import (
     build_carried,
@@ -107,7 +111,9 @@ from orchestrator.flows.build_workspace import (
     provision,
 )
 
-from atw.contracts import Handback  # isort: skip - the orchestrator package puts lib/ on sys.path
+from atw import env  # isort: skip - the orchestrator package puts lib/ on sys.path
+from atw.adapters.bd import BdCli  # isort: skip
+from atw.contracts import Handback  # isort: skip
 
 if TYPE_CHECKING:
     from orchestrator.core.handback_contract import PackageRelease
@@ -2382,48 +2388,73 @@ def _registry() -> Registry:
 
 
 async def run(context: RunContext) -> Handback:
-    """Run one Task's build: the steps its journal holds that are not done, then each up-front step it reaches.
+    """Run one Task's build: the steps of its plan that are not done, then each up-front step it reaches.
 
-    The journal records only the steps that ran and the steps a result added. A step not done
-    whose kind the build no longer has is taken out first (``pipeline_steps.retired_steps``).
-    The next step is the journal's first step not done; when none is left, the build's next
-    up-front step is added (``pipeline_steps.plan_next``), and after the last one the Task's pull
-    request, and once it has merged a release Task's release.
+    The plan is rebuilt from the Task's progress (``progress_run``). The next step is the plan's
+    first step not done; when none is left, the build's next up-front step is added
+    (``pipeline_steps.plan_next``), and after the last one the Task's pull request, and once it has
+    merged a release Task's release (:func:`_next_planned`).
 
     Args:
-        context: The driver's validated dispatch context.
+        context: The item's run context.
 
     Returns:
         ``advanced`` once the Task's pull request has merged (and a release Task's release is
         proved); ``again`` while it waits for a pull request or is held.
 
     Raises:
-        TypeError: The context or journal arguments violate the shared contract.
+        TypeError: The context violates the shared contract.
 
     """
     if not isinstance(context, RunContext):
         message: str = "Task build requires RunContext"
         raise TypeError(message)
-    given: dict[str, JsonValue] = json_object(context.args["journal"])
-    path: Path = Path(check_type(given["path"], str))
     agents: AgentRunner = AgentRunner(context)
     tools: Tools = Tools(context.work / "build-evidence")
-    pipeline_steps.open_journal(path.parent, BeadId(context.bead), BEAD_TYPE_TASK)
-    if pipeline_steps.retired_steps(step_journal.read_journal(path)):
-        step_journal.update_journal(path, _drop_retired)
-    runner: JournalRunner = JournalRunner(path, agents, tools, _registry())
-    require_handled(step_journal.read_journal(path), runner.registry)
+    progress: ProgressRun = await ProgressRun.open(
+        BdCli(cwd=env.path(env.Var.CONTROL_REPO)),
+        _identity(context),
+        FlowPlan(context.flow, [], partial(_next_planned, context)),
+    )
+    runner: JournalRunner = JournalRunner(progress.path, agents, tools, _registry(), progress=progress)
+    bring_to_code(progress.path, [], runner.registry)
+    if pipeline_steps.retired_steps(step_journal.read_journal(progress.path)):
+        step_journal.update_journal(progress.path, _drop_retired)
+    require_handled(step_journal.read_journal(progress.path), runner.registry)
     while True:
-        journal = step_journal.read_journal(path)
-        held: Handback | None = _waiting(context, journal, tools)
+        held: Handback | None = _waiting(context, step_journal.read_journal(progress.path), tools)
         if held is not None:
             return held
         ran: Handback | bool = await _run_next(runner)
         if isinstance(ran, Handback):
             return ran
-        if not ran and not _planned_next(path) and not _landing_planned(context, path):
+        if not ran and not step_journal.update_journal(progress.path, partial(_next_planned, context)):
             break
-    return _built(context, path)
+    return _built(context, step_journal.read_journal(progress.path))
+
+
+def _identity(context: RunContext) -> Identity:
+    """Name the Task and its Epic, where its completion records are kept.
+
+    Returns:
+        The Task's identity.
+
+    Raises:
+        StepError: The Task's arguments name no Epic.
+
+    """
+    block: dict[str, JsonValue] = json_object(context.args[KEYS.KEY_BEAD])
+    epic: JsonValue = json_object(block["epic"]).get("id") if "epic" in block else None
+    if not isinstance(epic, str) or not epic:
+        stage: str = context.stage
+        raise StepError(stage, OTHER_CAUSE, (f"{context.bead} has no Epic ancestor",))
+    return Identity(
+        bead=context.bead,
+        epic=epic,
+        bead_type=BEAD_TYPE_TASK,
+        pipeline=PIPELINE_BUILD,
+        work_root=env.path(env.Var.WORK_ROOT),
+    )
 
 
 def _drop_retired(journal: Journal) -> None:
@@ -2431,22 +2462,36 @@ def _drop_retired(journal: Journal) -> None:
     step_journal.remove_steps(journal, pipeline_steps.retired_steps(journal), step_journal.timestamp())
 
 
-def _planned_next(path: Path) -> bool:
-    """Add the build's next up-front step once no step of the journal is left to run.
+def _next_planned(context: RunContext, journal: Journal) -> bool:
+    """Plan the build's next step once every step of the plan is done, in place.
+
+    The next up-front step (``pipeline_steps.plan_next``); after the last one, the Task's pull
+    request; once it has merged, a release Task's release (its build may have been committed
+    before it was named the release Task).
 
     Returns:
-        True when a step was added; False when the journal holds the last up-front step.
+        True when a step was planned; False while a step is left to run, or when the Task has
+        merged and releases nothing or its release is proved.
 
     """
-    added: list[Step] = step_journal.update_journal(
-        path,
-        lambda held: pipeline_steps.plan_next(held, step_journal.timestamp()),
-    )
-    return bool(added)
+    if step_journal.next_step(journal) is not None or step_journal.unclosed_steps(journal):
+        return False
+    moment: str = step_journal.timestamp()
+    if pipeline_steps.plan_next(journal, moment):
+        return True
+    key: str | None = None
+    if not build_pull_request.landed(journal):
+        key = build_pull_request.STAGE
+    elif build_release.package_of(context) and release_proof.recorded(context.bead) is None:
+        key = build_release.BRANCH_STAGE
+    if key is None:
+        return False
+    step_journal.add_steps(journal, [pipeline_steps.step_plan(PIPELINE_BUILD, key)], moment)
+    return True
 
 
 def _waiting(context: RunContext, journal: Journal, tools: Tools) -> Handback | None:
-    """Give the build slot back while the journal's next step waits for a pull request.
+    """Give the build slot back while the plan's next step waits for a pull request.
 
     Returns:
         The handback of a wait for the Task's or its release's pull request; None when the next step can run.
@@ -2456,21 +2501,20 @@ def _waiting(context: RunContext, journal: Journal, tools: Tools) -> Handback | 
     return task if task is not None else build_release.waiting(context, journal, tools)
 
 
-def _built(context: RunContext, path: Path) -> Handback:
+def _built(context: RunContext, journal: Journal) -> Handback:
     """Name the outcome of a Task whose every step is done and whose pull request has merged.
 
     Returns:
         ``advanced``; the message names a release Task's published release and the review findings carried.
 
     Raises:
-        StepError: The journal records no landing of the Task in the integration branch.
+        StepError: The plan records no landing of the Task in the integration branch.
 
     """
-    journal = step_journal.read_journal(path)
     if not build_pull_request.landed(journal):
         reason: str = f"{context.bead} has no merged pull request recorded by {build_pull_request.MERGE_WAIT_STAGE}"
         raise StepError(build_pull_request.MERGE_WAIT_STAGE, OTHER_CAUSE, (reason,))
-    release: PackageRelease | None = release_proof.recorded(path.parent, context.bead)
+    release: PackageRelease | None = release_proof.recorded(context.bead)
     carried: list[JsonValue] = build_carried.collected(
         [step for step in step_journal.steps_in_order(journal) if step["status"] == "done"],
     )
@@ -2480,30 +2524,6 @@ def _built(context: RunContext, path: Path) -> Handback:
     if carried:
         headline += f"; {len(carried)} review finding(s) carried for their owners"
     return Handback(outcome="advanced", stage="committed", message=headline)
-
-
-def _landing_planned(context: RunContext, path: Path) -> bool:
-    """Plan what lands a Task whose steps are all done: its pull request, then a release Task's release.
-
-    Its build may have been committed before it was named the release Task.
-
-    Returns:
-        True when a step was planned; False when the Task has merged and releases nothing or its release is proved.
-
-    """
-    key: str | None = None
-    if not build_pull_request.landed(step_journal.read_journal(path)):
-        key = build_pull_request.STAGE
-    elif build_release.package_of(context) and release_proof.recorded(path.parent, context.bead) is None:
-        key = build_release.BRANCH_STAGE
-    if key is None:
-        return False
-    plan: StepPlan = pipeline_steps.step_plan(PIPELINE_BUILD, key)
-    step_journal.update_journal(
-        path,
-        lambda held: step_journal.add_steps(held, [plan], step_journal.timestamp()),
-    )
-    return True
 
 
 async def _run_next(runner: JournalRunner) -> Handback | bool:

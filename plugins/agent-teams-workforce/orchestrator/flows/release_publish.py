@@ -264,6 +264,7 @@ def publish(run: StepRun) -> Completion:
             "tag": tags.get(taken),
         }
         return _another_round(run, commit, unproved)
+    release_proof.record(str(run.bead), proof)
     number: int = check_type(latest(run, build_release.ROUND), int)
     return Completion(
         artifacts=(

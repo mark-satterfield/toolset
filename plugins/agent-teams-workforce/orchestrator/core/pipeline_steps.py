@@ -6,14 +6,13 @@ Story, what each records and reads, which steps its result adds, and the steps p
 A step of these pipelines carries its kind as the journal step's ``script`` text.
 
 This module reads that file for the plugin and for the driver: :func:`plans` gives the up-front
-steps as step plans, :func:`step_plan` the plan of one step a result adds, and
-:func:`open_journal` opens a bead's journal for its pipeline.
+steps as step plans, and :func:`step_plan` the plan of one step a result adds.
 
 The build owns its steps: a Task's journal records only the steps that ran and the steps a
 step's result added at run time. Its up-front steps come from this definition each time the run
 reaches the next one (:func:`plan_next`), and a step not done whose kind the definition no longer
 has is ignored (:func:`retired_steps`), so a change to the build's steps needs no change to any
-journal. A Story's journal holds the deploy pipeline's up-front steps from the start.
+journal.
 """
 
 from __future__ import annotations
@@ -34,14 +33,9 @@ from . import step_journal
 # isort: split
 # step_journal puts the pipeline-contracts scripts directory on sys.path; the contract import follows it.
 from step_journal_contract import (
-    BEAD_TYPE_STORY,
-    BEAD_TYPE_TASK,
     PIPELINE_BUILD,
     PIPELINE_DEPLOY,
     STATUS_DONE,
-    STATUS_PLANNED,
-    BeadId,
-    BeadType,
     Journal,
     JsonValue,
     Pipeline,
@@ -315,28 +309,6 @@ def definition(pipeline: Pipeline) -> PipelineDefinition:
     raise PipelineStepsError(message)
 
 
-@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def pipeline_of(bead_type: BeadType) -> StepPipeline:
-    """Name the pipeline whose steps a Story's or a Task's journal lists.
-
-    Args:
-        bead_type: ``story`` or ``task``.
-
-    Returns:
-        ``deploy`` for a Story, ``build`` for a Task.
-
-    Raises:
-        PipelineStepsError: The bead is an Epic, whose journal lists elaboration steps.
-
-    """
-    if bead_type == BEAD_TYPE_STORY:
-        return PIPELINE_DEPLOY
-    if bead_type == BEAD_TYPE_TASK:
-        return PIPELINE_BUILD
-    message: str = f"a bead of type {bead_type} has no build or deploy pipeline"
-    raise PipelineStepsError(message)
-
-
 def _filled(text: str, params: Mapping[str, JsonValue], kind: str) -> str:
     """Replace each ``{name}`` of a description with the parameter of that name.
 
@@ -458,91 +430,6 @@ def inner_plans(pipeline: Pipeline, parent_kind: str) -> list[StepPlan]:
         message: str = f"the {pipeline} pipeline plans no child steps under {parent_kind!r}"
         raise PipelineStepsError(message)
     return _ordered(pipeline, inner[parent_kind])
-
-
-@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def is_planned(journal: Journal) -> bool:
-    """Tell whether a journal already holds a step of its pipeline's up-front plan.
-
-    A journal of a pipeline this module does not define raises ``PipelineStepsError``.
-
-    Args:
-        journal: The journal of a Story or a Task.
-
-    Returns:
-        True when an outermost step carries an up-front kind as its ``script`` text.
-
-    """
-    planned: set[str] = set(definition(journal["pipeline"]).plan)
-    return any(step.get("script") in planned for step in journal["steps"])
-
-
-@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def ensure_planned(journal: Journal, moment: str) -> list[Step]:
-    """Add the up-front steps of a journal's pipeline after its last outermost step, once.
-
-    A journal that already holds an up-front step is left as it is, so calling this again
-    changes nothing.
-
-    Args:
-        journal: The journal of a Story or a Task; changed in place.
-        moment: The present date-time, as ``step_journal.timestamp`` gives it.
-
-    Returns:
-        The steps added; empty when the journal already held its plan.
-
-    """
-    if is_planned(journal):
-        return []
-    return step_journal.add_steps(journal, plans(journal["pipeline"]), moment)
-
-
-@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def outdated_plan(journal: Journal) -> list[Step]:
-    """List the steps of an unstarted up-front plan that is not the plan its pipeline makes now.
-
-    A journal of a pipeline this module does not define raises ``PipelineStepsError``.
-
-    Args:
-        journal: The journal of a Story or a Task.
-
-    Returns:
-        The outermost steps that carry a kind of the pipeline, when every one of them is planned
-        and their kinds, in order, are not the pipeline's up-front plan. Empty when a step of the
-        pipeline has started, when the journal holds no step of the pipeline, and when the steps
-        are the up-front plan.
-
-    """
-    found: PipelineDefinition = definition(journal["pipeline"])
-    held: list[Step] = [step for step in journal["steps"] if step.get("script") in found.kinds]
-    if any(step["status"] != STATUS_PLANNED or step["steps"] for step in held):
-        return []
-    if tuple(step.get("script") for step in held) == found.plan:
-        return []
-    return held
-
-
-@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def replan(journal: Journal, moment: str) -> list[Step]:
-    """Replace an unstarted up-front plan with the plan the journal's pipeline makes now.
-
-    The steps :func:`outdated_plan` lists are taken out and the present up-front plan is added
-    after the last outermost step that remains. A journal with nothing to replace is left as it
-    is, so calling this again changes nothing.
-
-    Args:
-        journal: The journal of a Story or a Task; changed in place.
-        moment: The present date-time, as ``step_journal.timestamp`` gives it.
-
-    Returns:
-        The steps added; empty when the journal's plan was left as it is.
-
-    """
-    outdated: set[str] = {step["id"] for step in outdated_plan(journal)}
-    if not outdated:
-        return []
-    journal["steps"] = [step for step in journal["steps"] if step["id"] not in outdated]
-    return step_journal.add_steps(journal, plans(journal["pipeline"]), moment)
 
 
 def _kind_of(step: Step) -> str:
@@ -687,48 +574,6 @@ def retired_steps(journal: Journal) -> list[StepId]:
         for step in step_journal.steps_in_order(journal)
         if step["status"] != STATUS_DONE and "script" in step and _kind_of(step) not in kinds
     ]
-
-
-@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def open_journal(directory: Path, bead: BeadId, bead_type: BeadType) -> Path:
-    """Open the journal of a Story or a Task for its pipeline.
-
-    A Task with no journal gets one whose one step is the build's first up-front step; a Task's
-    journal that exists is not written, since its run adds each up-front step as it reaches it
-    (:func:`plan_next`). A Story with no journal gets one whose steps are the deploy pipeline's
-    up-front plan. A Story's journal that holds only the step that created the bead gets the plan
-    after that step, and one whose plan no step has started, and whose plan is not the one the
-    pipeline makes now, gets the present plan in its place. No step's status changes.
-
-    Args:
-        directory: The directory that holds step journals (``step_journal.journals_directory``).
-        bead: The Story or Task bead id.
-        bead_type: ``story`` or ``task``.
-
-    Returns:
-        The journal file.
-
-    Raises:
-        PipelineStepsError: The journal on disk lists another pipeline's steps.
-
-    """
-    pipeline: StepPipeline = pipeline_of(bead_type)
-    path: Path = step_journal.journal_path(directory, bead)
-    if not path.is_file():
-        first: list[StepPlan] = plans(pipeline)[:1] if pipeline in CODE_PLANNED else plans(pipeline)
-        step_journal.create_journal(path, step_journal.new_journal(bead, bead_type, pipeline, first))
-        return path
-    existing: Journal = step_journal.read_journal(path)
-    if existing["pipeline"] != pipeline:
-        message: str = f"the journal {path} lists {existing['pipeline']} steps, not {pipeline} steps"
-        raise PipelineStepsError(message)
-    if pipeline in CODE_PLANNED:
-        return path
-    if not is_planned(existing):
-        step_journal.update_journal(path, lambda journal: ensure_planned(journal, step_journal.timestamp()))
-    elif outdated_plan(existing):
-        step_journal.update_journal(path, lambda journal: replan(journal, step_journal.timestamp()))
-    return path
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)

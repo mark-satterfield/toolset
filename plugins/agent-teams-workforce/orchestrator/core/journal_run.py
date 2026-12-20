@@ -1,8 +1,10 @@
-"""The journal runner: one dispatch is a loop over the step journal of one bead.
+"""The step runner: one attempt is a loop over the plan of one bead.
 
-The loop asks the journal for the next step, runs it, and repeats until no step is left or one
-fails. There is no other cursor: a restart is the same loop on the same file, so it begins at the
-first step without child steps that is not done. A step is marked running before its code or its
+The plan is rebuilt from the bead's ``run_progress`` and written to the attempt's plan file
+(``progress_run.ProgressRun``); the loop asks it for the next step, runs it, and repeats until no
+step is left or one fails. After each step the done steps are recorded on the bead
+(``ProgressRun.save``), so a new attempt begins at the first step without child steps that is not
+done. A step is marked running before its code or its
 session starts; when its output is accepted, one journal change records its artifacts, the steps
 its result plans and its done mark (``journal_steps.apply_completion``).
 
@@ -119,6 +121,7 @@ from .models import (
     StepError,
     session_cap,
 )
+from .progress_run import ProgressRun
 from .step_budgets import Budget, step_budget
 from .step_journal import JournalIO, journal_io
 from .step_tokens import Measured, StepSession, Window, config_dir, measure
@@ -133,10 +136,8 @@ from step_journal_contract import (
     STATUS_RUNNING,
     Artifact,
     BeadId,
-    BeadType,
     Journal,
     JsonValue,
-    Pipeline,
     Step,
     StepId,
     StepJournalError,
@@ -901,18 +902,29 @@ class JournalRunner:
     """Runs the steps of one bead's journal, in order, from the first that is not done."""
 
     @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-    def __init__(self, path: Path, agents: AgentRunner, tools: Tools, registry: Registry = REGISTRY) -> None:
-        """Bind the journal file, the session runner, the tools and the code of the steps.
+    def __init__(
+        self,
+        path: Path,
+        agents: AgentRunner,
+        tools: Tools,
+        registry: Registry = REGISTRY,
+        *,
+        progress: ProgressRun | None = None,
+    ) -> None:
+        """Bind the plan file, the session runner, the tools, the code of the steps and the bead's progress.
 
-        A journal that cannot be read or does not conform raises ``StepJournalError``.
+        With ``progress``, the done steps are recorded on the bead after each step
+        (``ProgressRun.save``); the deploy leaves, which run inside a Story's plan, pass none.
+        A plan file that cannot be read or does not conform raises ``StepJournalError``.
         """
+        self.progress: ProgressRun | None = progress
         self.path: Path = path
         self.agents: AgentRunner = agents
         self.tools: Tools = tools
         if tools.stop_all not in agents.context.cleanup:
             agents.context.cleanup.append(tools.stop_all)
         self.registry: Registry = registry
-        self.bead: BeadId = step_journal.read_journal(path)["bead"]
+        self.bead: BeadId = step_journal.read_journal(self.path)["bead"]
         self.replanned: set[StepId] = set()
         """The steps planned again in this dispatch because a file they wrote was stale."""
         self.ownership_replans: dict[StepId, int] = {}
@@ -936,6 +948,11 @@ class JournalRunner:
         return self.agents.context
 
     @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
+    async def _save(self) -> None:
+        """Record the done steps on the bead when the runner has its progress."""
+        if self.progress is not None:
+            await self.progress.save()
+
     async def run(self) -> None:
         """Run every step that is not done, in order, until none is left.
 
@@ -1067,6 +1084,7 @@ class JournalRunner:
         self.replanned.update([*spans, *rewrites])
         if spans or rewrites:
             step_journal.update_journal(self.path, partial(_reset_stale, spans=spans, rewrites=rewrites))
+            await self._save()
 
     def _uncorrected(self, found: list[StaleInputError]) -> list[StepId]:
         """Correct each stale file in place (:meth:`_correct_stale`), and name the writers that must run again.
@@ -1181,6 +1199,7 @@ class JournalRunner:
                     self.path,
                     partial(step_journal.finish_step, step_id=step_id, moment=step_journal.timestamp()),
                 )
+            await self._save()
 
     def _accept_finish(self, step_id: StepId, finish_id: StepId) -> None:
         """Accept the "Finish" an agent closed in its own session, and record it on the agent's step.
@@ -1225,6 +1244,7 @@ class JournalRunner:
             await self._attempt(journal, step)
         finally:
             self._report(step, time.monotonic() - began, Window(started, time.time()), before)
+        await self._save()
 
     def _step_sessions(self, step: Step) -> list[StepSession]:
         """Name the sessions a step ran or continued in this run.
@@ -1876,50 +1896,26 @@ def _size(path: Path) -> int:
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def open_journal(  # ruff: ignore[too-many-parameters, too-many-positional-parameters] - One call names the journal and its services.
-    directory: Path,
-    bead: BeadId,
-    bead_type: BeadType,
-    pipeline: Pipeline,
-    plans: list[StepPlan],
-    agents: AgentRunner,
-    tools: Tools,
-    registry: Registry = REGISTRY,
-) -> JournalRunner:
-    """Create a bead's journal when its file does not exist, and return the runner for it.
+def bring_to_code(path: Path, plans: list[StepPlan], registry: Registry = REGISTRY) -> None:
+    """Bring a plan rebuilt from completion records to the code of the steps as it is now.
 
-    An existing journal alone says where the run begins. A step not done whose script key or agent
-    no flow plans any more is dropped, and no other step changes state (:func:`drop_removed`).
-    Of the other steps, no done step changes. Child steps a filling step planned under a container
-    that differ from the plans the lane registers for the container now are brought to those plans
-    in place, the filling step keeping its state (:func:`replan_retired`). Then a step that names a
-    script key or agent the registry holds no code for is replanned from the lane's current plan for its position
-    (:func:`replan_unhandled`), so a journal written before a key was renamed runs the step as the
-    lane plans it now. A journal that cannot be created, read or validated raises
-    ``StepJournalError``.
+    A record may hold a step planned by a version of the code that has since changed. A step not
+    done whose script key or agent no flow plans any more is dropped, and no other step changes
+    state (:func:`drop_removed`). Of the other steps, no done step changes. Child steps a filling
+    step planned under a container that differ from the plans the flow registers for the container
+    now are brought to those plans in place, the filling step keeping its state
+    (:func:`replan_retired`). Then a step that names a script key or agent the registry holds no
+    code for is replanned from the flow's current plan for its position (:func:`replan_unhandled`).
 
     Args:
-        directory: The directory that holds step journals (``step_journal.journals_directory``).
-        bead: The bead id.
-        bead_type: The kind of bead.
-        pipeline: The pipeline whose steps the journal lists.
-        plans: The outermost steps of a new journal, every one planned.
-        agents: The session runner of this dispatch.
-        tools: The deterministic tools of this dispatch.
+        path: The attempt's plan file (``progress_run.plan_path``).
+        plans: The flow's outermost steps.
         registry: The code of the steps.
 
-    Returns:
-        The runner of the bead's journal.
-
     """
-    path: Path = step_journal.journal_path(directory, bead)
-    if not path.is_file():
-        step_journal.create_journal(path, step_journal.new_journal(bead, bead_type, pipeline, plans))
-        return JournalRunner(path, agents, tools, registry)
     if drop_removed(step_journal.read_journal(path), registry):
         step_journal.update_journal(path, lambda journal: drop_removed(journal, registry))
     if replan_retired(step_journal.read_journal(path), registry):
         step_journal.update_journal(path, lambda journal: replan_retired(journal, registry))
     if replan_unhandled(step_journal.read_journal(path), plans, registry):
         step_journal.update_journal(path, lambda journal: replan_unhandled(journal, plans, registry))
-    return JournalRunner(path, agents, tools, registry)

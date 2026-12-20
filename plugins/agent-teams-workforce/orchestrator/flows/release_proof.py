@@ -8,9 +8,8 @@ commit took it. :func:`prove` accepts a version only when all of these hold:
 - the tag's commit is the release's merge commit or a descendant of it;
 - CodeArtifact reports the version Published now.
 
-Nothing here uploads, tags or runs a publisher. A release Task's proof is the ``packageRelease``
-value of its step journal. The proof of a release made before its Task recorded one is a file of
-its own (:func:`record_earlier`), because a done journal step never changes.
+Nothing here uploads, tags or runs a publisher. A release Task's proof is a file of its own
+(:func:`proof_file`), written by the step that publishes the release (:func:`record`).
 """
 
 from __future__ import annotations
@@ -22,10 +21,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Final
 
-from step_journal_contract import BeadId
 from typeguard import check_type
 
-from orchestrator.core import step_journal
 from orchestrator.core.handback_contract import OTHER_CAUSE, PackageRegistry, PackageRelease, validate_package_release
 from orchestrator.core.io import json_object, write_json
 from orchestrator.core.models import StepError
@@ -41,7 +38,7 @@ if TYPE_CHECKING:
 RELEASE: Final = "packageRelease"
 """The value artifact that holds a release Task's proof."""
 EARLIER: Final = "package-releases"
-"""The folder, beside the step journals' folder, of the proofs of earlier releases."""
+"""The folder, beside ``$ATW_WORK_ROOT``, of the release Tasks' proofs."""
 PYPROJECT: Final = "pyproject.toml"
 PUBLISHED: Final = "Published"
 NUMERIC: Final = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)")
@@ -235,68 +232,41 @@ def prove(tools: Tools, repository: Path, wanted: Wanted, stage: str) -> Package
     }
 
 
-def earlier_file(journals: Path, task: str) -> Path:
-    """Name the file that holds the proof of a Task's release made before its journal recorded one.
+def proof_file(task: str) -> Path:
+    """Name the file that holds the proof of a Task's release.
 
     Args:
-        journals: The step journals' folder.
         task: The release Task.
 
     Returns:
-        The file; it need not exist.
+        ``<parent of $ATW_WORK_ROOT>/package-releases/<task>.json``; it need not exist.
 
     """
-    return journals.parent / EARLIER / f"{task}.json"
+    return env.path(env.Var.WORK_ROOT).parent / EARLIER / f"{task}.json"
 
 
-def record_earlier(
-    tools: Tools,
-    repository: Path,
-    wanted: Wanted,
-    journals: Path,
-    task: str,
-) -> PackageRelease | None:
-    """Prove a release made before its Task recorded one, and keep the proof in a file of its own.
+def record(task: str, proof: PackageRelease) -> None:
+    """Keep the proof of a Task's release in its file.
 
     Args:
-        tools: The command boundary.
-        repository: The library's repository, freshly fetched.
-        wanted: The release.
-        journals: The step journals' folder.
-        task: The closed release Task.
-
-    Returns:
-        The proof, or None when there is none; then nothing is written.
+        task: The release Task.
+        proof: The proof.
 
     """
-    proof: PackageRelease | None = prove(tools, repository, wanted, EARLIER)
-    if proof is not None:
-        write_json(earlier_file(journals, task), json_object(proof))
-    return proof
+    write_json(proof_file(task), json_object(proof))
 
 
-def recorded(journals: Path, task: str) -> PackageRelease | None:
+def recorded(task: str) -> PackageRelease | None:
     """Read the proof of a Task's release.
 
     Args:
-        journals: The step journals' folder.
         task: The release Task.
 
     Returns:
-        The ``packageRelease`` its journal holds, else the proof of an earlier release, else None.
+        The proof its file holds, else None.
 
-    ``HandbackValidationError`` or ``StepJournalError`` propagates when a record cannot be read.
+    ``HandbackValidationError`` propagates when the file holds no proof.
 
     """
-    journal: Path = step_journal.journal_path(journals, BeadId(task))
-    held: list[object] = [
-        artifact["value"]
-        for step in (step_journal.steps_in_order(step_journal.read_journal(journal)) if journal.is_file() else [])
-        if step["status"] == "done"
-        for artifact in step["artifacts"]
-        if artifact["kind"] == "value" and artifact["name"] == RELEASE
-    ]
-    if held:
-        return validate_package_release(held[-1])
-    earlier: Path = earlier_file(journals, task)
-    return validate_package_release(json.loads(earlier.read_text(encoding="utf-8"))) if earlier.is_file() else None
+    held: Path = proof_file(task)
+    return validate_package_release(json.loads(held.read_text(encoding="utf-8"))) if held.is_file() else None

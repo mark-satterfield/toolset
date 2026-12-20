@@ -768,12 +768,11 @@ Parallel releases of one package need no lease: the publish command serializes u
 is not in the version another release published takes a further round. Every step reads its own result
 first, so a stopped release resumes where it stopped.
 
-The build's success carries `packageRelease`, and the driver sets a release Task `built` only with it.
-Nothing in the pipelines closes a release Task, and nothing refuses the owner's close of one. A release
-made before this rule is proved the same way, and its proof is kept in
-`.claude/workflow-runs/package-releases/<task>.json` (`release_proof.record_earlier`).
-`release_proof.recorded` reads either one, and a
-release Task that is `built` or closed without one has released nothing.
+The proof is kept in `.claude/workflow-runs/package-releases/<task>.json` (`release_proof.record`), and
+the build's success names it; the driver sets a release Task `built` only with it. Nothing in the
+pipelines closes a release Task, and nothing refuses the owner's close of one.
+`release_proof.recorded` reads the proof, and a release Task that is `built` or closed without one has
+released nothing.
 
 A consumer Task builds with the proved version of each release it depends on directly. The build plans
 `build:package-upgrade` when a `uv.lock` resolves such a package to an earlier version, or takes it from
