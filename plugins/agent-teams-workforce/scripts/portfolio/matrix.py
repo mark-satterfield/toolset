@@ -34,7 +34,7 @@ from typeguard import CollectionCheckStrategy, typechecked
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "artifact-handoff" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "pipeline-contracts" / "scripts"))
-from driver_surface_types import ARCH_PATH_ENV, CONTROL_REPO_ENV, PRD_DIR_ENV
+from driver_surface_types import ARCH_PATH_ENV, CONTROL_REPO_ENV, DOCS_ROOT_ENV
 from matrix_contract import (
     COMMAND_RULES,
     ENTRY_KINDS,
@@ -559,7 +559,7 @@ def _parser() -> argparse.ArgumentParser:
             f"the control repository bd runs in; default: {CONTROL_REPO_ENV}",
         ),
         "arch": _source("--arch", f"the architecture root in the vault; default: {ARCH_PATH_ENV}"),
-        "prds": _source("--prd-dir", f"the folder of the vault the PRD files are under; default: {PRD_DIR_ENV}"),
+        "prds": _source("--prd-dir", f"the folder of the vault the PRD files are under; default: {DOCS_ROOT_ENV}"),
         "folder": _source("--directory", "the seeding folder; default: state/seed beside the matrix file"),
     }
     parser: argparse.ArgumentParser = argparse.ArgumentParser(

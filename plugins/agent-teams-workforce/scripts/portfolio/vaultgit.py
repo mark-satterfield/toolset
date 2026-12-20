@@ -99,7 +99,7 @@ def commit_paths(
         repo: The vault, or any folder inside it (the architecture root, for one).
         paths: The paths the step wrote, absolute or relative to the vault's top folder.
         message: The commit message.
-        execution_id: The pipeline execution recorded on the commit; empty reads ``ATW_EXECUTION_ID``.
+        execution_id: The pipeline execution recorded on the commit; empty reads ``ATW_EXECUTION_START``.
 
     Returns:
         The commit this call made or pushed, or None when the paths held nothing to commit and

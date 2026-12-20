@@ -15,60 +15,60 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
 #: SHA-256 of the schema text this module was generated from.
-SCHEMA_SHA256: Final[str] = "b4b4dd14d75992d40b3bd974537b057dd1a65645461ad495aca5370250a2b694"
+SCHEMA_SHA256: Final[str] = "465a8d5a19c223f7b907fd7120d9625334f44fd5ec3db06840cb0a958bb61285"
 #: The schema this module was generated from.
 SCHEMA_PATH: Final[Path] = Path(__file__).resolve().parent.parent / "schemas" / "driver-surface.schema.json"
 
-#: Absolute path of the project root.
-PROJECT_ROOT_ENV: Final[str] = "ATW_PROJECT_ROOT"
-#: Path of the PRD-to-Epic sync script.
-PRD_EPIC_SYNC_ENV: Final[str] = "ATW_PRD_EPIC_SYNC"
-#: Path of the PRD-to-Epic verify script.
-PRD_EPIC_VERIFY_ENV: Final[str] = "ATW_PRD_EPIC_VERIFY"
-#: Absolute path of the control repository (the project's control repository, else the driver's
-#: repository root). The driver modules live under it at DRIVER_DIR_PARTS.
+#: Absolute path of the control repository, where the beads database is.
 CONTROL_REPO_ENV: Final[str] = "ATW_CONTROL_REPO"
-#: The architecture root; set only when the driver knows one. Readers use args.archPath first and fall
-#: back to it.
+#: Absolute path of the project root: the folder bead metadata records file paths relative to.
+PROJECT_ROOT_ENV: Final[str] = "ATW_PROJECT_ROOT"
+#: The architecture root in the vault.
 ARCH_PATH_ENV: Final[str] = "ATW_ARCH_PATH"
-#: The owner's cds design packages directory; optional.
-DESIGN_PACKAGES_ENV: Final[str] = "ATW_DESIGN_PACKAGES_DIR"
-#: The first PRD root; optional.
-PRD_DIR_ENV: Final[str] = "ATW_PRD_DIR"
-#: The executable that re-indexes the project's graph index of its architecture documents, run with no
-#: arguments by the architecture's index step once per pass, after the documents are written; optional:
-#: absent means the project keeps no such index.
-DOCS_INDEX_ENV: Final[str] = "ATW_DOCS_INDEX_COMMAND"
+#: The vault root: the folder the PRD files and the architecture are under.
+DOCS_ROOT_ENV: Final[str] = "ATW_DOCS_ROOT"
+#: The folder of every Epic's work directory, one folder per Epic.
+WORK_ROOT_ENV: Final[str] = "ATW_WORK_ROOT"
+#: The folder of the plugin's file locks and the state the item process keeps between runs.
+STATE_DIR_ENV: Final[str] = "ATW_STATE_DIR"
+#: The matrix data file, read and written only through atw-matrix.
+MATRIX_ENV: Final[str] = "ATW_MATRIX"
+#: The run's log folder, where agent session streams go.
+LOG_DIR_ENV: Final[str] = "ATW_LOG_DIR"
+#: The run's Execution Start, an ISO 8601 time.
+EXECUTION_START_ENV: Final[str] = "ATW_EXECUTION_START"
+#: The lane the item process runs in: elaboration, build or deploy.
+LANE_ENV: Final[str] = "ATW_LANE"
+#: The folder the fleet's repository checkouts are under.
+REPOS_ROOT_ENV: Final[str] = "ATW_REPOS_ROOT"
+#: The AWS profile every AWS and CDK command names; empty when the SDLC process has none, and the
+#: deploy lane does not start then.
+AWS_PROFILE_ENV: Final[str] = "ATW_AWS_PROFILE"
 #: The environment every CDK command of a deploy targets (synth, deploy, diff, destroy and any other),
 #: passed to the CDK app as `--context env=<name>`; the name is also the AWS profile every such command
 #: names as `--profile <name>`; the driver sets it from its own configuration and defaults it nowhere.
 #: Absent means the driver names no environment, and no CDK command runs.
 DEPLOY_ENV_ENV: Final[str] = "ATW_DEPLOY_ENV"
-#: The controller runtime's bin directory first, de-duplicated.
-PATH_ENV: Final[str] = "PATH"
-#: The dispatch scratch directory.
-TMPDIR_ENV: Final[str] = "TMPDIR"
-#: The dispatch scratch directory.
-TMP_ENV: Final[str] = "TMP"
-#: The dispatch scratch directory.
-TEMP_ENV: Final[str] = "TEMP"
-#: Disables the Claude CLI print-mode background wait.
-BACKGROUND_WAIT_KEY: Final[str] = "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"
-#: Disables the Claude CLI print-mode background wait.
-BACKGROUND_WAIT_ENV: Final[Mapping[str, str]] = MappingProxyType({BACKGROUND_WAIT_KEY: "0"})
-#: Path of the stop marker file; absent means no stop marker. A consumer touches the file (mode 0o600)
-#: to request a drain, or tests whether it exists. It only requests a stop: how a stop is classified
-#: belongs to the handback contract.
-STOP_FILE_ENV: Final[str] = "ATW_STOP_FILE"
-#: The driver execution id. Required for an orchestrator dispatch; set for a headless workflow session
-#: only when its arguments carry an executionId.
-EXECUTION_ID_ENV: Final[str] = "ATW_EXECUTION_ID"
-#: Orchestrator idle limit in seconds: a positive finite float. A non-finite or non-positive value is a
-#: ValueError.
-ORCH_IDLE_ENV: Final[str] = "ATW_ORCH_IDLE"
-#: Orchestrator idle limit in seconds: a positive finite float. A non-finite or non-positive value is a
-#: ValueError.
-ORCH_IDLE_DEFAULT: Final[str] = "3600"
+#: The executable that opens a pull request.
+PR_COMMAND_ENV: Final[str] = "ATW_PR_COMMAND"
+#: The project's naming command, which builds, converts and checks every resource name.
+NAMING_COMMAND_ENV: Final[str] = "ATW_NAMING_COMMAND"
+#: The executable that re-indexes the project's graph index of its architecture documents, run with no
+#: arguments by the architecture's index step once per pass, after the documents are written; optional:
+#: absent means the project keeps no such index.
+DOCS_INDEX_ENV: Final[str] = "ATW_DOCS_INDEX_COMMAND"
+#: The owner's cds design packages directory; optional.
+DESIGN_PACKAGES_ENV: Final[str] = "ATW_DESIGN_PACKAGES_DIR"
+#: How many agent sessions one item process runs at once: a positive integer.
+ORCH_SESSIONS_ENV: Final[str] = "ATW_ORCH_SESSIONS"
+#: How many agent sessions one item process runs at once: a positive integer.
+ORCH_SESSIONS_DEFAULT: Final[str] = "4"
+#: Time limit of one bd call. A positive finite number of seconds; a non-finite or non-positive value
+#: is refused.
+BD_TIMEOUT_ENV: Final[str] = "ATW_BD_TIMEOUT"
+#: Time limit of one bd call. A positive finite number of seconds; a non-finite or non-positive value
+#: is refused.
+BD_TIMEOUT_DEFAULT: Final[str] = "180"
 #: Agent session idle limit in seconds: a session that writes no stream line for this long is ended
 #: with cause timeout. A positive finite float; a non-finite or non-positive value is a ValueError.
 SESSION_IDLE_ENV: Final[str] = "ATW_SESSION_IDLE"
@@ -96,23 +96,61 @@ SUBAGENT_IDLE_DEFAULT: Final[str] = "300"
 HEARTBEAT_ENV: Final[str] = "ATW_HEARTBEAT"
 #: Seconds between the heartbeats a running agent session announces. A positive finite float; a non-
 #: finite or non-positive value is a ValueError.
-HEARTBEAT_DEFAULT: Final[str] = "300"
+HEARTBEAT_DEFAULT: Final[str] = "60"
 #: Configurable deadline in seconds for one repository suite command; positive and finite.
 SUITE_TIMEOUT_ENV: Final[str] = "ATW_SUITE_TIMEOUT"
 #: Configurable deadline in seconds for one repository suite command; positive and finite.
-SUITE_TIMEOUT_DEFAULT: Final[str] = "1200"
-#: Maximum correction rounds for build implementation, suite-quality and final-code review.
-BUILD_CORRECTION_ENV: Final[str] = "ATW_BUILD_CORRECTION_ROUNDS"
-#: Maximum correction rounds for build implementation, suite-quality and final-code review.
-BUILD_CORRECTION_DEFAULT: Final[str] = "3"
-#: Maximum additional architecture corrections after the initial correction during a Story built-
-#: version review.
-BUILT_CORRECTION_ENV: Final[str] = "ATW_BUILT_CORRECTION_ROUNDS"
-#: Maximum additional architecture corrections after the initial correction during a Story built-
-#: version review.
-BUILT_CORRECTION_DEFAULT: Final[str] = "2"
-#: Permission bits a consumer creates the stop marker file with.
-STOP_FILE_MODE: Final[int] = 0o600
+SUITE_TIMEOUT_DEFAULT: Final[str] = "1800"
+#: Time limit of one git, gh or aws command. A positive finite number of seconds; a non-finite or non-
+#: positive value is refused.
+GIT_TIMEOUT_ENV: Final[str] = "ATW_GIT_TIMEOUT"
+#: Time limit of one git, gh or aws command. A positive finite number of seconds; a non-finite or non-
+#: positive value is refused.
+GIT_TIMEOUT_DEFAULT: Final[str] = "120"
+#: Time limit of one git commit, whose hooks may run checks. A positive finite number of seconds; a
+#: non-finite or non-positive value is refused.
+GIT_COMMIT_TIMEOUT_ENV: Final[str] = "ATW_GIT_COMMIT_TIMEOUT"
+#: Time limit of one git commit, whose hooks may run checks. A positive finite number of seconds; a
+#: non-finite or non-positive value is refused.
+GIT_COMMIT_TIMEOUT_DEFAULT: Final[str] = "600"
+#: Time limit of creating one repository; the repository-creation lock waits twice as long. A positive
+#: finite number of seconds; a non-finite or non-positive value is refused.
+REPO_CREATE_TIMEOUT_ENV: Final[str] = "ATW_REPO_CREATE_TIMEOUT"
+#: Time limit of creating one repository; the repository-creation lock waits twice as long. A positive
+#: finite number of seconds; a non-finite or non-positive value is refused.
+REPO_CREATE_TIMEOUT_DEFAULT: Final[str] = "300"
+#: Longest wait for the matrix write lock and the architecture constraints guard. A positive finite
+#: number of seconds; a non-finite or non-positive value is refused.
+ARCH_LOCK_WAIT_ENV: Final[str] = "ATW_ARCH_LOCK_WAIT"
+#: Longest wait for the matrix write lock and the architecture constraints guard. A positive finite
+#: number of seconds; a non-finite or non-positive value is refused.
+ARCH_LOCK_WAIT_DEFAULT: Final[str] = "120"
+#: Longest wait for the vault's git lock. A positive finite number of seconds; a non-finite or non-
+#: positive value is refused.
+GIT_LOCK_WAIT_ENV: Final[str] = "ATW_GIT_LOCK_WAIT"
+#: Longest wait for the vault's git lock. A positive finite number of seconds; a non-finite or non-
+#: positive value is refused.
+GIT_LOCK_WAIT_DEFAULT: Final[str] = "120"
+#: Longest wait for the built-version lock of one Story's architecture correction. A positive finite
+#: number of seconds; a non-finite or non-positive value is refused.
+BUILT_VERSION_LOCK_WAIT_ENV: Final[str] = "ATW_BUILT_VERSION_LOCK_WAIT"
+#: Longest wait for the built-version lock of one Story's architecture correction. A positive finite
+#: number of seconds; a non-finite or non-positive value is refused.
+BUILT_VERSION_LOCK_WAIT_DEFAULT: Final[str] = "600"
+#: The role atw-matrix writes with; the SDLC process sets the operator role.
+MATRIX_ROLE_ENV: Final[str] = "ATW_MATRIX_ROLE"
+#: The controller runtime's bin directory first, de-duplicated.
+PATH_ENV: Final[str] = "PATH"
+#: The dispatch scratch directory.
+TMPDIR_ENV: Final[str] = "TMPDIR"
+#: The dispatch scratch directory.
+TMP_ENV: Final[str] = "TMP"
+#: The dispatch scratch directory.
+TEMP_ENV: Final[str] = "TEMP"
+#: Disables the Claude CLI print-mode background wait.
+BACKGROUND_WAIT_KEY: Final[str] = "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"
+#: Disables the Claude CLI print-mode background wait.
+BACKGROUND_WAIT_ENV: Final[Mapping[str, str]] = MappingProxyType({BACKGROUND_WAIT_KEY: "0"})
 #: Seconds a terminated child process is given before it is killed.
 TERMINATE_GRACE: Final[float] = 10.0
 #: A usage window whose utilization is at or above this value is exhausted.
@@ -244,32 +282,49 @@ class StoryDeploy(Protocol):
 
 
 class DriverEnvironment(TypedDict):
-    """The ATW_* and process environment the driver hands child and orchestrator processes."""
+    """The ATW_* environment the SDLC process sets for every item process, read through atw.env."""
 
-    ATW_PROJECT_ROOT: str
-    ATW_PRD_EPIC_SYNC: str
-    ATW_PRD_EPIC_VERIFY: str
     ATW_CONTROL_REPO: str
+    ATW_PROJECT_ROOT: NotRequired[str]
     ATW_ARCH_PATH: NotRequired[str]
-    ATW_DESIGN_PACKAGES_DIR: NotRequired[str]
-    ATW_PRD_DIR: NotRequired[str]
-    ATW_DOCS_INDEX_COMMAND: NotRequired[str]
+    ATW_DOCS_ROOT: NotRequired[str]
+    ATW_WORK_ROOT: NotRequired[str]
+    ATW_STATE_DIR: NotRequired[str]
+    ATW_MATRIX: NotRequired[str]
+    ATW_LOG_DIR: NotRequired[str]
+    ATW_EXECUTION_START: NotRequired[str]
+    ATW_LANE: NotRequired[str]
+    ATW_REPOS_ROOT: NotRequired[str]
+    ATW_AWS_PROFILE: NotRequired[str]
     ATW_DEPLOY_ENV: NotRequired[str]
-    PATH: str
-    TMPDIR: str
-    TMP: str
-    TEMP: str
-    CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: Literal["0"]
-    ATW_STOP_FILE: NotRequired[str]
-    ATW_EXECUTION_ID: NotRequired[str]
-    ATW_ORCH_IDLE: NotRequired[str]
+    ATW_PR_COMMAND: NotRequired[str]
+    ATW_NAMING_COMMAND: NotRequired[str]
+    ATW_DOCS_INDEX_COMMAND: NotRequired[str]
+    ATW_DESIGN_PACKAGES_DIR: NotRequired[str]
+    ATW_ORCH_SESSIONS: NotRequired[str]
+    ATW_BD_TIMEOUT: NotRequired[str]
     ATW_SESSION_IDLE: NotRequired[str]
     ATW_SESSION_LIMIT: NotRequired[str]
     ATW_SUBAGENT_IDLE: NotRequired[str]
     ATW_HEARTBEAT: NotRequired[str]
     ATW_SUITE_TIMEOUT: NotRequired[str]
-    ATW_BUILD_CORRECTION_ROUNDS: NotRequired[str]
-    ATW_BUILT_CORRECTION_ROUNDS: NotRequired[str]
+    ATW_GIT_TIMEOUT: NotRequired[str]
+    ATW_GIT_COMMIT_TIMEOUT: NotRequired[str]
+    ATW_REPO_CREATE_TIMEOUT: NotRequired[str]
+    ATW_ARCH_LOCK_WAIT: NotRequired[str]
+    ATW_GIT_LOCK_WAIT: NotRequired[str]
+    ATW_BUILT_VERSION_LOCK_WAIT: NotRequired[str]
+    ATW_MATRIX_ROLE: NotRequired[str]
+
+
+class SessionEnvironment(TypedDict):
+    """What session_environment(scratch) sets on the item process environment for each agent session."""
+
+    PATH: str
+    TMPDIR: str
+    TMP: str
+    TEMP: str
+    CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: Literal["0"]
 
 
 class UsageWindow(TypedDict):

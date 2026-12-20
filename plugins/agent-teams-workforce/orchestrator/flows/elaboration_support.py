@@ -115,8 +115,7 @@ def enter_phase(
 def failed(stage: str, exc: Exception, repository: str = "", *, agent_started: bool = False) -> dict[str, JsonValue]:
     """Preserve and classify a failed phase of this item.
 
-    The failure is the item's own: it is handed back for the driver to decide what it stops, and it
-    never requests the run-wide stop (``ATW_STOP_FILE``).
+    The failure is the item's own: it is handed back for the SDLC process to decide what it stops.
 
     Returns:
         The phase result with the complete original diagnostic.
@@ -152,10 +151,9 @@ def parallel[T](context: RunContext, jobs: list[Callable[[], T]]) -> list[T]:
     queue, not in a thread of their own, and the job's agent sessions still take the dispatch's
     session slots. Results are collected as each job ends; every job runs to its end whatever a
     sibling did, and the dominant failure is raised after all have ended (:func:`_parallel_results`).
-    A job's failure is this item's alone: it never requests the run-wide stop (``ATW_STOP_FILE``),
-    which would stop every other item's work. Live groups are terminated only on interruption. The
-    time each job waited in the queue is recorded in the work directory's wait metrics
-    (:func:`wait_meter`).
+    A job's failure is this item's alone and stops no other item's work. Live groups are terminated
+    only on interruption. The time each job waited in the queue is recorded in the work directory's
+    wait metrics (:func:`wait_meter`).
 
     Returns:
         Job results in the original submission order.

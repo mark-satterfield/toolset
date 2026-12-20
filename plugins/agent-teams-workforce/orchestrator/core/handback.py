@@ -10,7 +10,7 @@ from subprocess import (  # ruff: ignore[suspicious-subprocess-import] - excepti
 
 from typeguard import CollectionCheckStrategy, TypeCheckError, typechecked
 
-from orchestrator.core.agent_context import PipelineStoppedError, SessionCleanupError, SessionSetupError
+from orchestrator.core.agent_context import SessionCleanupError, SessionSetupError
 from orchestrator.core.handback_contract import (
     DEFECT_CLASS,
     INTERRUPTED_STAGE,
@@ -56,10 +56,10 @@ def _exception_chain(exc: BaseException) -> list[BaseException]:
 def stop_stage(exc: BaseException) -> StopStage | None:
     """Name the stop an exception chain records, if it records one.
 
-    A supervisor stop (``PipelineStoppedError``) is the shutdown stage, and so is a
-    ``SessionCleanupError`` caused by a ``BrokenPipeError``: persisting a session's end could not
-    reach the supervisor because it had stopped. An owner signal (``InterruptedError`` raised by the
-    SIGTERM/SIGINT handler, or ``KeyboardInterrupt``) is the interrupted stage. Any other
+    A ``SessionCleanupError`` caused by a ``BrokenPipeError`` is the shutdown stage: persisting a
+    session's end could not reach the supervisor because it had stopped. An owner signal
+    (``InterruptedError`` raised by the SIGTERM/SIGINT handler, or ``KeyboardInterrupt``) is the
+    interrupted stage. Any other
     ``SessionCleanupError`` in the chain is a code defect, not a stop, and yields ``None``.
 
     Returns:
@@ -75,8 +75,6 @@ def stop_stage(exc: BaseException) -> StopStage | None:
     chain: list[BaseException] = _exception_chain(exc)
     if any(isinstance(item, SessionCleanupError) for item in chain):
         return SHUTDOWN_STAGE if any(isinstance(item, BrokenPipeError) for item in chain) else None
-    if any(isinstance(item, PipelineStoppedError) for item in chain):
-        return SHUTDOWN_STAGE
     if any(isinstance(item, (InterruptedError, KeyboardInterrupt)) for item in chain):
         return INTERRUPTED_STAGE
     return None

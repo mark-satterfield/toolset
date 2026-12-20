@@ -99,10 +99,6 @@
 
 set -euo pipefail
 
-# A shepherd is not a pipeline session: the pipeline's stop markers never reach
-# its pass sessions. Every other variable does.
-unset ATW_STOP_FILE ATW_KEEPER_STOP_FILE ATW_KEEPER_STOP_FD
-
 PR_NUMBER="${1:?Usage: shepherd-pr.sh <pr-number> [owner/repo] [working-directory]}"
 REPO_SLUG="${2:-$(gh repo view --json nameWithOwner --jq .nameWithOwner)}"
 OWNER="${REPO_SLUG%%/*}"

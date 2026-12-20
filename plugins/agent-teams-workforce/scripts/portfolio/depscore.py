@@ -105,6 +105,7 @@ from archstate import (
 )
 from archstate import states as arch_states
 from assesscontext import assess_context, prd_paths, task_context
+from atw import env
 from atw.adapters.bd import BdError
 from bead_metadata import (
     KEY_ELAB_KEY,
@@ -146,13 +147,6 @@ from scoring import ScoringError, judge_input, plan, record, score
 from scoringcontracts import Plan
 from specui import SpecUiError, spec_ui_append
 from typeguard import CollectionCheckStrategy, check_type
-
-# The driver's environment variable names are generated into the pipeline-contracts skill, their
-# one definition.
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "pipeline-contracts" / "scripts"))
-
-# isort: split
-from driver_surface_types import PRD_DIR_ENV
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Coroutine
@@ -219,17 +213,10 @@ def _vault() -> Path:
     A folder that is in no git repository raises `MatrixError`, a `ValueError`, from `vault_root`.
 
     Returns:
-        The root of the repository the PRD folder is in.
-
-    Raises:
-        ValueError: The environment does not name the PRD folder.
+        The root of the repository ``ATW_DOCS_ROOT`` is in.
 
     """
-    stated: str = os.environ.get(PRD_DIR_ENV, "").strip()
-    if not stated:
-        message: str = f"locating the vault: set {PRD_DIR_ENV} to the folder of the vault the PRD files are under"
-        raise ValueError(message)
-    return vault_root(Path(stated).expanduser())
+    return vault_root(env.path(env.Var.DOCS_ROOT).expanduser())
 
 
 def _sync_documents(arch_root: str | None, files: list[str]) -> JsonObject | None:

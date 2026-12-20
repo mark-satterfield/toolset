@@ -21,6 +21,7 @@ class Var(StrEnum):
     """The names of the item process's environment."""
 
     CONTROL_REPO = "ATW_CONTROL_REPO"
+    PROJECT_ROOT = "ATW_PROJECT_ROOT"
     ARCH_PATH = "ATW_ARCH_PATH"
     DOCS_ROOT = "ATW_DOCS_ROOT"
     WORK_ROOT = "ATW_WORK_ROOT"

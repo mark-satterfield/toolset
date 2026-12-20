@@ -66,25 +66,11 @@ Three consequences bind every PRD author and reviewer:
    So the PRD's **first and only** `# ` heading is the Epic title, and everything after it is the
    Epic description. Do not add YAML frontmatter, and do not introduce a second `# ` heading; both break
    the split. `.delta.md` files are working artifacts, not PRDs, and are never synced.
-3. **A PRD edit is not finished until the Epic matches, and the one who writes the PRD's vault file
-   brings the Epic in sync.** An agent a workflow starts writes no bead and runs neither script
-   below: it writes the PRD where its brief says and names the slug in its result, and the
-   workflow's caller, which writes the vault file and the Epic bead, syncs them and records the
-   pair. A session that writes a PRD's vault file itself runs the sync. The project supplies two
-   scripts through environment variables whose names are defined only by the
-   `agent-teams-workforce:pipeline-contracts` skill (`schemas/driver-surface.schema.json`,
-   `$defs.DriverEnvironment`): the sync script is the variable whose `x-constant` is
-   `PRD_EPIC_SYNC_ENV`, the verify script the one whose `x-constant` is `PRD_EPIC_VERIFY_ENV`.
-   Read the names from that schema, never from memory, and run:
-
-   ```bash
-   "<sync script>" --only <slug> --apply     # document -> Epic (creates the Epic if absent)
-   "<verify script>" <slug>                  # check one PRD against its Epic
-   "<verify script>" <slug> --apply          # Epic -> document, when the Epic was edited first
-   ```
-
-   If a variable is unset, report its name and the exact slug that needs syncing rather than
-   leaving the halves divergent.
+3. **The owner makes the Epic of a new PRD.** No script syncs a PRD and its Epic, and no agent
+   creates an Epic. The owner creates it with `atw-bead create-epic --title <title> --prd <path
+   relative to the vault> --mvp <MVP>`, which records the PRD's path on the Epic as `prd_path`.
+   When you write a new PRD, report its path relative to the vault so the owner can create the
+   Epic.
 
 ## The Mechanism: `scripts/check_prd.py`
 

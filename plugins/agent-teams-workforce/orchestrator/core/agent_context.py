@@ -92,10 +92,6 @@ BRIEF_SCHEMA: Final[Path] = (
 """The contract of the brief every session is sent, which :func:`brief` checks before a session starts."""
 
 
-class PipelineStoppedError(RuntimeError):
-    """The supervisor requested cooperative shutdown between agent steps."""
-
-
 class SessionCleanupError(RuntimeError):
     """Session finalization failed; original execution evidence remains attached."""
 

@@ -59,8 +59,6 @@ Each pass is a fresh headless `claude --print` session, run in the working direc
 
 Each pass's full output is kept as stream-json in `pass-<time>-<n>.jsonl`, and the loop's own lines in `loop.log`, under `SHEPHERD_LOG_DIR` (default `${CLAUDE_CONFIG_DIR:-~/.claude}/shepherd-pr/<owner>-<repo>-<pr>`). After each pass the loop prints whether the fix-pr command was loaded, how many tools the pass called and its result. What the session printed on stderr is in `pass-<time>-<n>.stderr`.
 
-The loop removes the pipeline's stop variables (`ATW_STOP_FILE`, `ATW_KEEPER_STOP_FILE` and `ATW_KEEPER_STOP_FD`) from its environment before it starts anything: a shepherd is not a pipeline session, so a pipeline stop never stops a pass. Every other variable reaches the pass sessions.
-
 The pass session runs with `SHEPHERD_PR_PASS=1` in its environment. A session that sees `SHEPHERD_PR_PASS=1` is inside a pass: it never runs `scripts/shepherd-pr.sh`, so a pass never starts a loop of its own.
 
 ### When the loop starts a pass, and when it ends

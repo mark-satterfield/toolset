@@ -3,16 +3,9 @@
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 from typing import Final
 
-from driver_surface_types import (
-    BUILD_CORRECTION_DEFAULT,
-    BUILD_CORRECTION_ENV,
-    BUILT_CORRECTION_DEFAULT,
-    BUILT_CORRECTION_ENV,
-)
 from step_journal_contract import PIPELINE_BUILD, Step, StepId
 from typeguard import check_type
 
@@ -24,6 +17,10 @@ from orchestrator.flows.build_sessions import latest, view_of
 from orchestrator.flows.build_workspace import Workspace
 
 PLUGIN: Final = Path(__file__).resolve().parents[2]
+BUILD_CORRECTION_ROUNDS: Final = 3
+"""Correction rounds for build implementation, suite-quality and final-code review."""
+BUILT_CORRECTION_ROUNDS: Final = 2
+"""Correction rounds for the built architecture."""
 CONTRACTS: Final = PLUGIN / "skills" / "pipeline-contracts" / "schemas"
 TEST_LEAD: Final = "test-design-lead"
 """The agent that selects the test specialists a correction needs."""
@@ -68,40 +65,23 @@ def plugin_version() -> str | None:
 
 
 def build_rounds() -> int:
-    """Read the configured build correction allowance.
+    """Name the build correction allowance.
 
     Returns:
         A positive round count.
 
     """
-    return _rounds(BUILD_CORRECTION_ENV, BUILD_CORRECTION_DEFAULT)
+    return BUILD_CORRECTION_ROUNDS
 
 
 def built_rounds() -> int:
-    """Read the configured built-architecture correction allowance.
+    """Name the built-architecture correction allowance.
 
     Returns:
         A positive round count.
 
     """
-    return _rounds(BUILT_CORRECTION_ENV, BUILT_CORRECTION_DEFAULT)
-
-
-def _rounds(name: str, default: str) -> int:
-    """Resolve a positive configurable correction bound.
-
-    Returns:
-        The configured positive integer.
-
-    Raises:
-        ValueError: Configuration is not a positive integer.
-
-    """
-    count: int = int(os.environ.get(name, default))
-    if count < 1:
-        message: str = f"{name} must be a positive integer"
-        raise ValueError(message)
-    return count
+    return BUILT_CORRECTION_ROUNDS
 
 
 def new_step(key: str, description: str, params: dict[str, JsonValue] | None = None) -> NewStep:

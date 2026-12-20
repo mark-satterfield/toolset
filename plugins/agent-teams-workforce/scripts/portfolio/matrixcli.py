@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Final, Literal, TypedDict, assert_never
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "artifact-handoff" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "pipeline-contracts" / "scripts"))
-from driver_surface_types import ARCH_PATH_ENV, CONTROL_REPO_ENV, PRD_DIR_ENV
+from driver_surface_types import ARCH_PATH_ENV, CONTROL_REPO_ENV, DOCS_ROOT_ENV
 from matrix_contract import (
     ENTRY_KINDS,
     KIND_EVENT,
@@ -531,7 +531,7 @@ def _run_sync_epics(call: Call) -> Outcome:
         Epics with no PRD.
 
     """
-    prd_dir: Path = call.required_folder("prd_dir", [PRD_DIR_ENV])
+    prd_dir: Path = call.required_folder("prd_dir", [DOCS_ROOT_ENV])
     epics: list[EpicBead] = read_epics(call.folder("control", CONTROL_VARIABLES), call.text("bead"))
 
     def change(matrix: Matrix) -> EpicsSynced:
@@ -588,7 +588,7 @@ def _run_seed(call: Call) -> Outcome:
             call.matrix(),
             control=control,
             arch=call.required_folder("arch", [ARCH_PATH_ENV]),
-            prd_dir=call.required_folder("prd_dir", [PRD_DIR_ENV]),
+            prd_dir=call.required_folder("prd_dir", [DOCS_ROOT_ENV]),
             environ=call.environ,
             replace_existing=call.flag("replace"),
             wait=call.lock_wait(),
@@ -652,7 +652,7 @@ def _run_seed_inputs(call: Call) -> Outcome:
         seed_inputs(
             read_matrix(call.matrix()),
             arch=arch.expanduser(),
-            vault=vault_root(call.required_folder("prd_dir", [PRD_DIR_ENV])),
+            vault=vault_root(call.required_folder("prd_dir", [DOCS_ROOT_ENV])),
             repositories=read_repositories(_control(call)),
             directory=_seed_folder(call),
             allowance=READING_ALLOWANCE if allowance is None else allowance,
@@ -858,7 +858,7 @@ def _run_shared_items(call: Call) -> Outcome:
         if size < 1:
             message: str = "--batch-size must be 1 or more"
             raise MatrixRefusedError(message)
-        vault: Path = vault_root(call.required_folder("prd_dir", [PRD_DIR_ENV]))
+        vault: Path = vault_root(call.required_folder("prd_dir", [DOCS_ROOT_ENV]))
         return Outcome(write_batches(matrix, vault, Path(folder).expanduser(), size))
     bead: str | None = call.text("epic")
     epic: str | None = None if bead is None else bead.removeprefix("epic:")

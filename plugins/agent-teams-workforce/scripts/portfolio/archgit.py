@@ -2,38 +2,25 @@
 
 from __future__ import annotations
 
-import os
 import shutil
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - Fixed Git argv without a shell.
-import sys
 import time
 from collections.abc import Callable
 from functools import wraps
 from pathlib import Path
 from typing import ParamSpec, TypeVar
 
+import portfolio_path  # ruff: ignore[unused-import] - puts the shared library on sys.path.
 from contracts import GitFailure, GitFailureFact
 from typeguard import CollectionCheckStrategy, typechecked
 
-# The driver environment names are defined once, in the pipeline-contracts skill.
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "pipeline-contracts" / "scripts"))
-
 # isort: split
-from driver_surface_types import EXECUTION_ID_ENV
+from atw import env
 
 P = ParamSpec("P")
 R = TypeVar("R")
-GIT_LOCK_WAIT_ENV: str = "ATW_GIT_LOCK_WAIT"
-GIT_LOCK_WAIT_DEFAULT: str = "120"
-"""Environment variable, and its default in seconds, for the total wait for another process's index lock."""
 GIT_LOCK_POLL: float = 2.0
 """Seconds between checks of whether the index lock is gone."""
-GIT_TIMEOUT_ENV: str = "ATW_GIT_TIMEOUT"
-GIT_TIMEOUT_DEFAULT: str = "120"
-"""Environment variable, and its default in seconds, for how long one git command may run."""
-GIT_COMMIT_TIMEOUT_ENV: str = "ATW_GIT_COMMIT_TIMEOUT"
-GIT_COMMIT_TIMEOUT_DEFAULT: str = "600"
-"""Environment variable, and its default in seconds, for how long one ``git commit``, with its hooks, may run."""
 LOCK_REFUSAL: str = "index.lock"
 """What git's message names when another process's index lock refused a command."""
 
@@ -105,7 +92,7 @@ def _commit_message(arguments: list[str], execution_id: str) -> None:
         ArchitectureGitError: No pipeline execution trailer is available.
 
     """
-    execution_id = execution_id or os.environ.get(EXECUTION_ID_ENV, "")
+    execution_id = execution_id or env.get(env.Var.EXECUTION_START) or ""
     if "-m" not in arguments or arguments.index("-m") + 1 >= len(arguments):
         error_8: str = "Architecture commit requires an explicit -m message"
         raise ValueError(error_8)
@@ -186,7 +173,7 @@ def _run_through_index_lock(
             command timed out again after the lock it left was removed.
 
     """
-    budget: float = float(os.environ.get(GIT_LOCK_WAIT_ENV, GIT_LOCK_WAIT_DEFAULT))
+    budget: float = env.seconds(env.Var.GIT_LOCK_WAIT)
     deadline: float = time.monotonic() + budget
     cleared: bool = False
     result: subprocess.CompletedProcess[str] = _attempt_once_more(executable, root, arguments)
@@ -284,8 +271,8 @@ def _timeout(arguments: list[str]) -> float:
 
     """
     if arguments[0] == "commit":
-        return float(os.environ.get(GIT_COMMIT_TIMEOUT_ENV, GIT_COMMIT_TIMEOUT_DEFAULT))
-    return float(os.environ.get(GIT_TIMEOUT_ENV, GIT_TIMEOUT_DEFAULT))
+        return env.seconds(env.Var.GIT_COMMIT_TIMEOUT)
+    return env.seconds(env.Var.GIT_TIMEOUT)
 
 
 def _wait_for_index_lock(executable: str, root: str | Path, deadline: float) -> bool:

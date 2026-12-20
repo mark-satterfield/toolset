@@ -912,7 +912,7 @@ vocabulary in `core/handback_contract.py`). It is decided from the exception cha
 
 | Classification | When | What the driver does |
 |---|---|---|
-| `interrupted` | the stop file was seen between sessions (`PipelineStoppedError`, stage `shutdown`), a session cleanup error caused by a `BrokenPipeError` (the supervisor stopped before the session's end reached it, stage `shutdown`), or a signal or keyboard interrupt (stage `interrupted`); the stage that was running is kept as `interruptedStage` | never an item failure, never counted toward repeated failures |
+| `interrupted` | a session cleanup error caused by a `BrokenPipeError` (the supervisor stopped before the session's end reached it, stage `shutdown`), or a signal or keyboard interrupt (stage `interrupted`); the stage that was running is kept as `interruptedStage` | never an item failure, never counted toward repeated failures |
 | `pipeline-code-defect` | a session cleanup error not caused by a `BrokenPipeError`, a runtime type check failure, a handback validation failure, a `PipelineDefectError`; a `TypeError`, `ValueError`, `AttributeError`, `KeyError`, `NameError` or `IndexError` in the chain, or the cause `lane-wide`; an `ImportError` after an agent session started; any failure that is no `StepError` and fits no other row. An exception raised `from None` ends the chain: the content failure a step found in a file or an agent's output and stated in its evidence is raised that way, so it is an `item` failure | recorded for the item; stops its lane only for a known lane-wide cause |
 | `setup` | a failure before the flow started, a session setup error, or a `StepError` at stage `input`; an `ImportError` before any agent session started | recorded for the item; stops its lane only for a known lane-wide cause |
 | `item` | a retry allowance used up; any other `StepError` whose cause is not transient | recorded for the item; other items continue |
@@ -929,8 +929,7 @@ in a plugin file or naming a plugin file, or a `SyntaxError` in a plugin file (a
 plugin parses is never one). The driver's `storydeploy` states it for a template check that cannot
 run and for a step journal or driver contract that cannot be read or drifted.
 
-No classification touches the stop file `$ATW_STOP_FILE`: it is the supervisor's run-wide stop,
-and a failure of one item never stops another item's work. The driver decides what a failure
+No classification requests a run-wide stop: the item process stops only on SIGTERM, and a failure of one item never stops another item's work. The driver decides what a failure
 stops from the handback: its lane, until the supervisor restarts, for a known lane-wide cause (the
 flow fails to load, the cause `lane-wide`, `bd` cannot be executed, git or GitHub authentication
 fails, a required tool is missing), otherwise only its item. Of concurrent jobs of one item (`elaboration_support.parallel`), a job's own failure is
@@ -1038,9 +1037,9 @@ its own process group, reads its events (section 4.1), and reads the handback fi
 the arguments itself (`core/item_args.py`): the Epic, its PRD from the Epic's `prd_path`, and where
 things are. They say nothing about which steps are done.
 
-**The dispatch timeout is an idle timeout.** The driver kills the orchestrator's group only when it
-has written no event line (any of section 4.1, the heartbeat included) for `ATW_ORCH_IDLE` seconds
-(default 3600, above the 1800 s session idle limit and the 300 s heartbeat). There is no total
+**The dispatch timeout is an idle timeout.** The SDLC process kills the item process's group only
+when it has written no event line (any of section 4.1, the heartbeat included) for the SDLC
+process's `--item-idle-timeout`, above the 1800 s session idle limit and the 60 s heartbeat. There is no total
 cap: an Epic run is many sessions long, and each session is bounded by its hard limit
 (section 5.6).
 

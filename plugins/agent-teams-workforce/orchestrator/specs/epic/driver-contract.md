@@ -121,8 +121,7 @@ the installed plugin's `orchestrator/run.py` (`pluginversion.plugin_file`), and 
 `headlessenv.child_env(<scratch>)` (the driver surface, `DriverEnvironment` and
 `HeadlessEnvironment`, each variable set only if not already set), with the driver surface's
 `SCRATCH_ENV_KEYS` passed through only from the supervisor's own environment. The run is stopped
-when it writes no event for the idle limit, the driver surface's `ORCH_IDLE_ENV` (default
-`ORCH_IDLE_DEFAULT`), which must be a positive finite number.
+when it writes no event for the SDLC process's `--item-idle-timeout`.
 
 Run files per dispatch (`headlessenv.run_paths`):
 `state/runs/<bead>-<composite>-<YYYYMMDDTHHMMSS>-<pid>-<hex6>.{out,err,scratch}`, plus the cost

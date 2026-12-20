@@ -114,17 +114,18 @@ configuration file it cannot read or decode is a rule that cannot run (exit 1), 
 
 ## Driver surface and the ATW_* environment
 
-The driver (`ops/sdlc-automation` under `$ATW_CONTROL_REPO`) hands every orchestrator and headless
-session the environment `$defs.DriverEnvironment` lists. What an agent uses:
+The SDLC process sets every variable `$defs.DriverEnvironment` lists for each item process, and
+each agent session inherits them; the item process reads them only through `atw.env` (`lib/atw/env.py`,
+`Var`). `$defs.SessionEnvironment` lists what `session_environment(scratch)` adds for a session. What
+an agent uses:
 
-- `ATW_CONTROL_REPO` — the control repository. Always set.
-- `ATW_ARCH_PATH` — the architecture root, set only when known. Use the run's `archPath` argument
-  first and this variable second.
-- `ATW_STOP_FILE` — the stop marker, optional. Its absence means no marker. Touching the file (mode
-  0o600) requests a drain; testing whether it exists tells you a drain was requested. It only
-  requests a stop: how a stop is classified is the handback contract's business.
-- `ATW_EXECUTION_ID` — the driver execution id, always set for an orchestrator dispatch.
-- `ATW_ORCH_IDLE` — the orchestrator idle limit in seconds, a positive finite number; default 3600.
+- `ATW_CONTROL_REPO` — the control repository, where the beads database is. Always set.
+- `ATW_PROJECT_ROOT` — the folder bead metadata records file paths relative to.
+- `ATW_DOCS_ROOT` — the vault root; `ATW_ARCH_PATH` — the architecture root in it. Use the run's
+  `archPath` argument first and `ATW_ARCH_PATH` second.
+- `ATW_WORK_ROOT` — the folder of every Epic's work directory; `ATW_STATE_DIR` — the plugin's file
+  locks; `ATW_MATRIX` — the matrix data file.
+- `ATW_EXECUTION_START` — the run's Execution Start, recorded on the vault commits a run makes.
 - `ATW_DEPLOY_ENV` — the environment every infrastructure command of a build or a deploy targets
   (the build's CDK synth check and the cdk-nag checker included), and the AWS profile every `cdk` command
   names, set by the driver from its own configuration and defaulted nowhere. How a command passes it is in the

@@ -31,13 +31,12 @@ from . import portfolio_bootstrap  # ruff: ignore[unused-import] - Imported for 
 # isort: split
 import jsonschema
 import strictschema
-from driver_surface_types import ARCH_PATH_ENV, EXECUTION_ID_ENV, SESSION_LIMIT_ENV, STOP_FILE_ENV, WALL_PROBE_TIMEOUT
+from driver_surface_types import ARCH_PATH_ENV, SESSION_LIMIT_ENV, WALL_PROBE_TIMEOUT
 from typeguard import CollectionCheckStrategy, check_type, typechecked
 
 from .agent_context import (
     AgentDefinition,
     Launch,
-    PipelineStoppedError,
     SessionCleanupError,
     SessionSetupError,
     brief,
@@ -572,13 +571,6 @@ def emit_session(emit: EventSink, row: Session, state: SessionState) -> None:
     _emit(emit, session_event(row, state))
 
 
-def _check_stop() -> None:
-    stop_file = os.environ.get(STOP_FILE_ENV)
-    if stop_file and Path(stop_file).exists():
-        message = "supervisor stopped new agent steps"
-        raise PipelineStoppedError(message)
-
-
 @contextmanager
 def _finalization(operation: str) -> Generator[None]:
     original = sys.exception()
@@ -781,7 +773,6 @@ class AgentRunner:
             ``step.output``.
 
         Raises:
-            PipelineStoppedError: The supervisor requested a stop between sessions.
             SessionSetupError: Session configuration failed before launch.
             StepError: Execution or output validation failed.
 
@@ -789,7 +780,7 @@ class AgentRunner:
         identifier: str = str(UUID(session))
         try:
             return self._run_session(step, list(inputs), identifier, resume=resume, fresh_output=fresh_output)
-        except PipelineStoppedError, SessionSetupError:
+        except SessionSetupError:
             raise
         except StepError as exc:
             if exc.cause in ACCOUNT_CAUSES:
@@ -916,7 +907,6 @@ class AgentRunner:
         corrections: int = 0
         attempt: int = 0
         while True:
-            _check_stop()
             attempt += 1
             command: list[str] = [
                 self.executable,
@@ -1065,7 +1055,7 @@ class AgentRunner:
                 )
 
             facts = check_type(raw_facts, SessionFacts, collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-        except InterruptedError, KeyboardInterrupt, PipelineStoppedError:
+        except InterruptedError, KeyboardInterrupt:
             failure_cause = SHUTDOWN_CAUSE
             raise
         except (OSError, ValueError) as exc:
@@ -1076,8 +1066,7 @@ class AgentRunner:
             failure_cause = exc.cause
             raise
         else:
-            # Under the driver (its execution id is set) the driver records the wall it stopped the session for.
-            if _terminated_outside(facts) and not os.environ.get(EXECUTION_ID_ENV):
+            if _terminated_outside(facts):
                 facts["rate"] = self.processes.account_wall(
                     WallProbe(
                         [self.executable, "-p", "--output-format", "stream-json", "--verbose", *WALL_PROBE_ARGUMENTS],

@@ -23,7 +23,7 @@ from typing import Final, NotRequired, TypedDict
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "pipeline-contracts" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "artifact-handoff" / "scripts"))
 import elaborationcontracts
-from driver_surface_types import ARCH_PATH_ENV, CONTROL_REPO_ENV, PRD_DIR_ENV
+from driver_surface_types import ARCH_PATH_ENV, CONTROL_REPO_ENV, DOCS_ROOT_ENV
 from elaborationcontracts import Refused, Started
 from matrix_contract import LOCK_DIRECTORY, MatrixError
 from matrixstore import Matrix, matrix_path, update_matrix
@@ -325,7 +325,7 @@ def _sync_matrix(epics: list[EpicBead], prd: Path, arch: Path) -> str:
         commit: str = program_output("git", ["rev-parse", "HEAD"], vault).strip()
         dirty: set[str] = _uncommitted(vault, scope)
         since: set[str] | None = _since_record(record, vault, arch, scope)
-        sync_epics(held, epics, env_path(PRD_DIR_ENV), prd=str(prd))
+        sync_epics(held, epics, env_path(DOCS_ROOT_ENV), prd=str(prd))
         if since is None:
             sync_documents(held, arch)
         else:
