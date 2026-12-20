@@ -75,9 +75,8 @@ from .handback_contract import (
 )
 from .io import JsonValue, json_object, safe_key, write_json
 from .item_args import KEYS, ArgumentKeys
-from .manifest import RUN_MANIFEST_FILE, record_session
+from .manifest import record_session
 from .models import (
-    WAIT_METRICS_FOLDER,
     AgentStep,
     PipelineDefectError,
     RunContext,
@@ -606,28 +605,12 @@ class AgentRunner:
         context.cleanup.append(self.processes.stop_all)
         self._lock = threading.Lock()
         self._version_checked = False
-        self._recorded: dict[tuple[str, tuple[str, ...]], frozenset[str]] | None = None
         self.dispatch: ArgumentKeys = KEYS
         self.context.model_policy.setdefault(
             "fable_until",
             float(check_type(context.args.get(self.dispatch.KEY_FABLE_UNTIL) or 0, int | float)),
         )
         self.context.model_policy.setdefault("fable_blocked", False)
-
-    def bookkeeping(self) -> frozenset[Path]:
-        """Name the pipeline's own records in the work directory, which no session reads as an input.
-
-        They change with every session (session marks and scratch, wait metrics, the run record
-        and runner tracebacks), so the input fingerprint of a step whose session may read
-        the work directory leaves them out (``core.input_fingerprint``).
-
-        Returns:
-            The paths of those records, files and folders, in the work directory.
-
-        """
-        work: Path = self.context.work
-        named: tuple[str, ...] = (SESSION_MARKS, SESSION_SCRATCH, WAIT_METRICS_FOLDER, RUN_MANIFEST_FILE)
-        return frozenset((*(work / name for name in named), *work.glob(f"*{RUNNER_ERROR_SUFFIX}")))
 
     def _session_mark(self, session_id: str) -> Path:
         return self.context.work / SESSION_MARKS / f"{session_id}.json"
@@ -641,34 +624,6 @@ class AgentRunner:
 
         """
         return agent_fingerprint(self.plugin, step.agent, [Path(path) for path in _contracts_of(self.plugin, step)])
-
-    @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-    def recorded_fingerprints(self, step: AgentStep) -> frozenset[str]:
-        """Name every agent fingerprint a session of ``step``'s agent and output contract was started under.
-
-        An accepted output recorded before its fingerprint left the agent definition out holds a
-        fingerprint that includes the agent fingerprint of the session that wrote it; the session
-        marks of this work directory record each such agent fingerprint, so that record can still be
-        matched on its other inputs (``core.input_fingerprint``). The marks are read once per runner.
-
-        Returns:
-            The fingerprint of now and every one a session mark records for the same agent and contracts.
-
-        """
-        if self._recorded is None:
-            found: dict[tuple[str, tuple[str, ...]], set[str]] = {}
-            mark: Path
-            for mark in sorted((self.context.work / SESSION_MARKS).glob("*.json")):
-                fields: dict[str, JsonValue] = strict_json(mark)
-                agent: JsonValue = fields.get("agent")
-                contracts: JsonValue = fields.get("contracts")
-                fingerprint: JsonValue = fields.get("fingerprint")
-                if isinstance(agent, str) and isinstance(contracts, list) and isinstance(fingerprint, str):
-                    key: tuple[str, tuple[str, ...]] = (agent, tuple(str(path) for path in contracts))
-                    found.setdefault(key, set()).add(fingerprint)
-            self._recorded = {key: frozenset(values) for key, values in found.items()}
-        held: frozenset[str] = self._recorded.get((step.agent, tuple(_contracts_of(self.plugin, step))), frozenset())
-        return held | {self.step_fingerprint(step)}
 
     def _mark_session(self, session_id: str, step: AgentStep) -> None:
         """Record the agent, contracts and fingerprint a new session starts under."""

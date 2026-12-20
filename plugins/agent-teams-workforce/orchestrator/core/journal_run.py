@@ -35,9 +35,7 @@ found in one of them ends them all.
 
 Work that already succeeded is never redone: an agent step that did not fail and whose output
 file is valid and was written since the step started is recorded from that file, and its agent is
-not started again (``helper-steps.schema.json``); so is an agent step set back to planned whose
-accepted output was made from the inputs it would run on now (``core.input_fingerprint``).
-The first covers a helper a lead agent ran in its own
+not started again (``helper-steps.schema.json``). This covers a helper a lead agent ran in its own
 session and left unrecorded, and a session that wrote its output and stopped before the step was
 recorded. The output of a step that failed in its work is never reused: the failure was found in
 it, so the step runs a session, and that session is handed the earlier failure
@@ -80,7 +78,7 @@ from typeguard import CollectionCheckStrategy, check_type, typechecked
 
 from orchestrator.flows.elaboration_support import emit_event, run_together
 
-from . import input_fingerprint, step_journal
+from . import step_journal
 from .agents import CONTENT_FAILURES, AgentRunner, SessionNotResumedError, validate_output
 from .handback import failure_for, stop_stage
 from .handback_contract import (
@@ -1632,7 +1630,7 @@ class JournalRunner:
         held: str | None = _held_session(journal, step, launch)
         if held is not None and not self.agents.resumable(held):
             held = None
-        if held is None and (_finished_output(step, launch) or self._inputs_unchanged(step, inputs, launch)):
+        if held is None and _finished_output(step, launch):
             reused: StepRun = self._agent_run(self._start(step["id"], None, launch.keep), inputs, saved)
             self._complete(step["id"], await asyncio.to_thread(launch.accept, reused, launch.output))
             return
@@ -1664,10 +1662,9 @@ class JournalRunner:
         after: Step = index_journal(step_journal.read_journal(self.path)).step(step["id"])
         if after["status"] != STATUS_DONE and not after["steps"]:
             accepted: Completion = await asyncio.to_thread(
-                self._accepted,
-                launch,
+                launch.accept,
                 self._agent_run(after, inputs, saved),
-                inputs,
+                launch.output,
             )
             self._complete(step["id"], accepted)
             return
@@ -1675,89 +1672,6 @@ class JournalRunner:
         settled: bool = all(child["status"] == STATUS_DONE for child in after["steps"])
         if after["status"] == STATUS_RUNNING and settled and finish is not None:
             await asyncio.to_thread(self._accept_finish, step["id"], finish["id"])
-
-    def _input_fingerprints(
-        self,
-        step: Step,
-        inputs: StepInputs,
-        launch: AgentLaunch,
-        agents: Sequence[str | None] = (None,),
-    ) -> list[str]:
-        """Fingerprint what a session of an agent step is given and reads (``core.input_fingerprint``).
-
-        The facts are the request, the outcome and every input artifact as the journal records it;
-        the files are every file and directory artifact among the inputs, the launch's files and the
-        directories the session may read. The agent definition, its output contract, every other file
-        under the running plugin's root and the plugin version are not inputs. The journal file is
-        left out: it changes with every step, and what a step reads from it is its input artifacts.
-        So are the pipeline's own records in the work directory (``AgentRunner.bookkeeping``), which
-        change with every session and no session reads.
-
-        Args:
-            step: The agent step.
-            inputs: Its inputs.
-            launch: Its launch.
-            agents: For each fingerprint wanted, None for the fingerprint of now, or an agent
-                fingerprint to put among the facts as a record written before the agent definition
-                left the fingerprint holds it.
-
-        Returns:
-            One fingerprint per entry of ``agents``, in order.
-
-        """
-        facts: dict[str, JsonValue] = {
-            "request": launch.request or step["description"],
-            "outcome": launch.outcome,
-            "inputs": check_type(json.loads(json.dumps(inputs.sources)), list[JsonValue]),
-        }
-        paths: list[Path] = [
-            *(path for _, path in inputs.labelled_files()),
-            *(path for _, path in launch.files),
-            *launch.add_dirs,
-        ]
-        variants: list[JsonValue] = [facts if agent is None else {**facts, "agent": agent} for agent in agents]
-        plugin: Path = self.agents.plugin.resolve()
-        return input_fingerprint.input_fingerprints(
-            variants,
-            [path for path in paths if path != self.path and not path.resolve().is_relative_to(plugin)],
-            self.agents.bookkeeping(),
-        )
-
-    def _inputs_unchanged(self, step: Step, inputs: StepInputs, launch: AgentLaunch) -> bool:
-        """Tell whether an agent step's accepted output was made from the inputs it would run on now.
-
-        A step set back to planned for any cause, in this dispatch or a later one, is recorded from
-        that output and no agent starts (``core.input_fingerprint``). A step that failed in its work
-        (:func:`_work_failure`) or that planned child steps always runs; so does an output whose
-        check fails now.
-
-        Returns:
-            True when the recorded fingerprint equals the one of now, or a record written while the
-            agent definition was among the inputs holds the same inputs, and the output passes its check.
-
-        """
-        if _work_failure(step) is not None or step["steps"]:
-            return False
-        agents: list[str | None] = [None, *sorted(self.agents.recorded_fingerprints(_output_request(step, launch)))]
-        now, *earlier = self._input_fingerprints(step, inputs, launch, agents)
-        if not input_fingerprint.unchanged(launch.output, now, earlier):
-            return False
-        try:
-            validate_output(_output_request(step, launch))
-        except CONTENT_FAILURES:
-            return False
-        return True
-
-    def _accepted(self, launch: AgentLaunch, run: StepRun, inputs: StepInputs) -> Completion:
-        """Accept a session's validated output and record the fingerprint of the inputs it was made from.
-
-        Returns:
-            What the launch's accept function returns for the output.
-
-        """
-        completion: Completion = launch.accept(run, launch.output)
-        input_fingerprint.record(launch.output, self._input_fingerprints(run.step, inputs, launch)[0])
-        return completion
 
     def _count_handed(self, step_id: StepId, labelled: Sequence[tuple[str, Path]]) -> None:
         """Record how many files a step's session is handed and their total size, for its report."""

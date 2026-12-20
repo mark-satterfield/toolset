@@ -22,13 +22,9 @@ quick-and-easy way to do this."
 The journal continues a step's recorded session. When the CLI explicitly reports that requested
 conversation missing before any turn, the runner accepts its previously finished, validated
 output or starts the same step once with a new session id. The exact failure classification and
-recovery are in `orchestrator/DESIGN.md`, section 6.3. An agent step planned again for any
-cause, in the same dispatch or a later one, is recorded from its accepted output, and no agent
-starts, while the fingerprint of its inputs is the one recorded when that output was accepted
-(`orchestrator/core/input_fingerprint.py`); it re-runs only when an input changed, never because the plugin, an agent definition or a
-contract changed. The pipeline's own records in the work directory (session marks and scratch,
-wait metrics, the run record, runner tracebacks, fingerprint records and files still
-being written) are no input, and a file removed while the fingerprint is read is absent.
+recovery are in `orchestrator/DESIGN.md`, section 6.3. A step that was not done when an attempt
+ended runs again from its start in the next attempt (design 5.3); no fingerprint of its inputs is
+kept.
 
 ## Legend
 
