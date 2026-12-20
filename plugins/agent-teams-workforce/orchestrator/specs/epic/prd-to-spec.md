@@ -18,7 +18,7 @@ One dispatch is one operating-system process for one Epic. It:
 4. Runs the loop: ask the journal for the next step that is not done, run it, repeat, until no step
    is left or a step fails.
 5. Assembles the dispatch result from the journal (`flows/elaboration_result.py`).
-6. Writes the run record `<work>/run.json` and the handback.
+6. Writes the handback.
 
 The orchestrator writes no status: the SDLC process's claim sets the Epic `in_progress`, and its
 settling of the item's outcome sets `done` (`advanced`) or `ready` (any other outcome). Starting the Epic, the run record and the handback belong to the dispatch and are not

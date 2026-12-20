@@ -143,7 +143,6 @@ A `<workDir>` or `<artifacts.dir>` row belongs to an owner-run workflow and is n
 | `<work>/task-deps.json` | task-deps | task-dependency-mapper | python | artifact-handoff `schemas/task-deps.schema.json` | task-deps (`task_deps_contract.TaskDeps`) |
 | `<work>/task-edges/all.json` | task-edges | python | python | none | `<plugin>/scripts/portfolio/beadwrite/epic_edges.py` `write_all_task_edges` |
 | the handback (`run.py --handback`, and handbacks the driver builds) | handback | python | python | none | `<plugin>/orchestrator/core/handback_contract.py` `HandbackDocument` |
-| `<work>/run.json` | run-manifest | python | python | none | `<plugin>/orchestrator/core/manifest.py` `RunManifest` |
 | `<control>/ops/sdlc-automation/state/ledger.jsonl` (events appended) | events | python | python | none | `<control>/ops/sdlc-automation/ledgerevents.py` |
 | `<work>/repo-creation.json` | repo-creation | python | python | none | `<plugin>/orchestrator/flows/repo_scoping.py` `_create_missing` |
 | a new repository (local checkout and GitHub) | repo-creation | python | python | none | `<plugin>/orchestrator/flows/repository_creation.py` `create` |

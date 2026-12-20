@@ -27,7 +27,6 @@ produces and reads it, and the typed module named is its one definition.
 | helper steps: the child steps a lead agent adds for its helpers, and their files | a lead agent, through `atw-step-journal` | its helpers; the script that runs the journal | `skills/pipeline-contracts/schemas/helper-steps.schema.json` |
 | handback line: the last line of a headless dispatcher session | the headless dispatcher session | the driver | `skills/pipeline-contracts/schemas/handback-line.schema.json` |
 | handback: the orchestrator's result document | `orchestrator/run.py` | the driver | `orchestrator/core/handback_contract.py` `HandbackDocument` |
-| run manifest: `<work>/run.json` | the orchestrator | the driver; the owner | `orchestrator/core/manifest.py` `RunManifest` |
 | ledger events: `state/ledger.jsonl` | the driver | the driver | `<control>/ops/sdlc-automation/ledgerevents.py` |
 
 ## Workflow relay

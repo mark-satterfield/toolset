@@ -361,7 +361,8 @@ invalidate`), which resets it and every step after it; only the owner asks for i
 
 Files stay flat under `<work>`, with the architecture part's files under `<work>/architecture/`
 (`specs/epic/INDEX.md` lists them). Run facts that are not about one file (session ids, model,
-effort, timings, the cause of a failed step) go in the run record `<work>/run.json` (section 4.4).
+timings, the cause of a failed step) are log lines and events of the item process; no run record
+is kept.
 
 ### 3.2 The spec, Task and Task edge steps
 
@@ -462,13 +463,8 @@ The flow's report is projected to the wire contract by `handback_contract.wire_r
 that fails validation is saved beside the handback as `.invalid.json` and replaced by the
 contract's `rejected` document.
 
-`detailPath` is the run record `<work>/run.json`, whose shape is `orchestrator/core/manifest.py`
-`RunManifest`; each of its sessions is a `handback_contract.Session`. The record names its
-format (`formatVersion`); a record in an older format, or with none (format 0), is brought to the
-current one on read by the migration table `manifest.RUN_MIGRATIONS` and written back in the
-current shape; any key the current contract does not define fails the read. It also carries the flow's
-report and the note and verdict events of the dispatch. For a failure that escapes the flow
-(section 6.7) `detailPath` is the traceback file beside the handback.
+The session rows of an attempt (`handback_contract.Session`) are kept only in the run context
+(`RunContext.note_session`); no run record is written.
 
 `run.py` exits 0 whenever it wrote a handback, whatever `ok` says; a process that ended without
 one is a failed dispatch at the driver's stage `no-handback`, built from the child's last
@@ -494,7 +490,7 @@ onto one.
 session is its own top-level Claude Code session, so the record lists them:
 
 - The journal runner chooses each session's id (`--session-id <uuid>`, section 5.2) and records it
-  on the journal step; the session runner records it in `run.json` and the handback's `sessions[]`.
+  on the journal step; the session runner keeps its row in the run context.
   A resumed session (sections 2.1, 5.5, 6.3) keeps its id.
 - The driver measures the sessions the handback names together (`runcost.measure_sessions`), each
   from its transcript, and builds the per-phase and per-role totals from the session rows. The
@@ -666,7 +662,7 @@ so there is no repository to cut a worktree of.
 
 Model and effort are the definition's front matter (`model`, `effort`), which Claude Code applies
 when it loads the agent. The launcher passes `--model` (for the Fable fallback, section 5.5) and
-records the model in `run.json`; it passes no effort.
+records the model in the session's row; it passes no effort.
 
 | Agent | Role | Launched |
 |---|---|---|

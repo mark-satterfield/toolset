@@ -46,7 +46,6 @@ from orchestrator.core.handback_contract import (
 )
 from orchestrator.core.io import JsonValue, json_object
 from orchestrator.core.item_args import KEYS, ArgumentKeys
-from orchestrator.core.manifest import manifest_path, record_run
 from orchestrator.core.models import RunContext, WaitMeter, session_cap, wait_meter
 from orchestrator.core.tools import Tools
 
@@ -463,39 +462,4 @@ def repository_failure(rows: list[dict[str, JsonValue]]) -> Failure:
             result["diagnostic"] = fatal["diagnostic"]
     if resets and cause == QUOTA_CAUSE:
         result["resumeAt"] = max(resets)
-    return result
-
-
-@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def record(
-    context: RunContext,
-    result: dict[str, JsonValue],
-    phases: dict[str, JsonValue],
-    notes: list[JsonValue],
-) -> dict[str, JsonValue]:
-    """Persist detailed run evidence separately from the compact wire handback.
-
-    A ``StepError`` from ``record_run`` propagates unchanged when the run record could not be
-    read, validated or written.
-
-    Returns:
-        The result with its saved detail path and session manifest.
-
-    Raises:
-        TypeError: An argument violates the declared input contract.
-
-    """
-    if (
-        not (isinstance(context, RunContext))
-        or not (isinstance(result, dict))
-        or not (isinstance(phases, dict))
-        or not (isinstance(notes, list))
-    ):
-        raise TypeError(_ARGUMENT_ERROR)
-    dispatch: ArgumentKeys = KEYS
-    path: Path = manifest_path(context.work)
-    result.update(json_object({"beadId": context.bead, "detailPath": str(path), "sessions": context.sessions}))
-    prd: dict[str, JsonValue] = json_object(context.args.get(dispatch.KEY_PRD, {}))
-    prd_id: str | None = check_type(prd.get(dispatch.PRD_ID), str | None)
-    record_run(context, prd_id, result, phases, notes)
     return result

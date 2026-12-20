@@ -212,7 +212,7 @@ class Failure(TypedDict):
 
 
 class ArtifactReport(TypedDict):
-    """Accepted documents to file; detailed phase results live in run.json."""
+    """Accepted documents to file."""
 
     dir: str
     epicId: str
@@ -1045,7 +1045,7 @@ def wire_result(result: Mapping[str, JsonValue]) -> HandbackDocument:
     """Project a flow's detailed report to the contract's fields and validate it.
 
     Args:
-        result: The flow report; fields outside this contract stay in run.json.
+        result: The flow report; fields outside this contract are dropped.
 
     Returns:
         The validated document.

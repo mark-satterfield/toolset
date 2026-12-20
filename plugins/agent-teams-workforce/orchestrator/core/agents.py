@@ -75,7 +75,6 @@ from .handback_contract import (
 )
 from .io import JsonValue, json_object, safe_key, write_json
 from .item_args import KEYS, ArgumentKeys
-from .manifest import record_session
 from .models import (
     AgentStep,
     PipelineDefectError,
@@ -821,7 +820,7 @@ class AgentRunner:
             "agent": step.agent,
             "model": launch_model(agent, launch),
         }
-        record_session(self.context, row)
+        self.context.note_session(row)
         step.output.parent.mkdir(parents=True, exist_ok=True)
         return scratch, env, launch, row
 
@@ -903,7 +902,7 @@ class AgentRunner:
                 self._emit_fable_wall(info)
                 launch, resume = replace(launch, model_replacements=FABLE_REPLACEMENT), True
                 row["model"] = FABLE_REPLACEMENT[FABLE]
-                record_session(self.context, row)
+                self.context.note_session(row)
                 continue
             if asked_to_resume and attempt == 1 and _never_ran(facts, session_id):
                 raise SessionNotResumedError(step.stage, OTHER_CAUSE, (str(stream),))
@@ -979,7 +978,7 @@ class AgentRunner:
             if live is not None:
                 live()
             row.update({"pid": pid, "pgid": pid, "startedAt": time.time(), "endedAt": None})
-            record_session(self.context, row)
+            self.context.note_session(row)
             emit_session(self.emit, row, SESSION_STARTED)
 
         try:
@@ -1040,7 +1039,7 @@ class AgentRunner:
                 if pid is not None:
                     cause = failure_cause or (self._cause(facts) if facts else OTHER_CAUSE)
                     row.update({"endedAt": time.time(), "exit": facts["exit"] if facts else None, "cause": cause})
-                    record_session(self.context, row)
+                    self.context.note_session(row)
                     emit_session(self.emit, row, SESSION_ENDED)
                     session_cost(facts["result"] if facts else None)
 

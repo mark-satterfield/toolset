@@ -40,11 +40,10 @@ An agent reads and changes a step journal only through the command `atw-step-jou
 call the same module. A run of any pipeline begins at the first step of the bead's journal that is
 not done, and nothing else decides where it begins.
 
-A journal file and an Epic run record (`artifacts/<bead>/run.json`) each name the format they are
-written in (`formatVersion`). A reader brings a file in an older format, or with none (format 0),
-to the current one through the file's migration table (`step_journal.JOURNAL_MIGRATIONS`,
-`manifest.RUN_MIGRATIONS`) before it validates it; a change to what either file holds adds the
-next format and its migration there.
+A journal file names the format it is written in (`formatVersion`). A reader brings a file in an
+older format, or with none (format 0), to the current one through `step_journal.JOURNAL_MIGRATIONS`
+before it validates it; a change to what the file holds adds the next format and its migration
+there.
 
 ## The build and deploy steps
 

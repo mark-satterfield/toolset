@@ -367,7 +367,7 @@ runs next. An empty corrective selection cannot count as completed work.
 
 A carried finding is recorded as the `carriedFindings` value artifact on the step that decided it,
 with its review, owner, severity, detail, location and the reason it was carried. The build
-handback lists every carried finding once in `carriedFindings` (kept in the run's `run.json`) and
+handback lists every carried finding once in `carriedFindings` and
 counts them in its headline. The build still ends only with its whole suite passing: a carried contract finding that
 leaves an acceptance criterion unmet names that criterion, so the Task's record states the criterion
 as unmet rather than met.

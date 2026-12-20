@@ -429,6 +429,21 @@ class RunContext:
         default_factory=session_slots,
     )
     started: str = field(default_factory=dispatch_moment)
+    _sessions_lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
+
+    def note_session(self, row: Session) -> None:
+        """Keep a session row of this attempt, replacing an earlier row of the same session.
+
+        Sessions of one attempt run on several threads, so the rows change under a lock.
+
+        Args:
+            row: The session row.
+
+        """
+        with self._sessions_lock:
+            kept: dict[str, Session] = {held["sessionId"]: held for held in self.sessions}
+            kept[row["sessionId"]] = row.copy()
+            self.sessions[:] = kept.values()
 
     @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
     def __post_init__(self) -> None:

@@ -92,7 +92,6 @@ from orchestrator.flows.elaboration_support import (
     enter_phase,
     epic_judgment,
     failed,
-    record,
 )
 from orchestrator.flows.repo_scoping import (
     SPAN,
@@ -496,11 +495,11 @@ class _Elaboration:
             else "Epic elaboration incomplete",
         )
         self.result["lifecycleDone"] = self.state["done"]
-        return _outcome(record(self.context, json_object(self.result), {}, notes))
+        return _outcome(json_object(self.result))
 
 
 def _outcome(result: JsonObject) -> Handback:
-    """Name the outcome of one dispatch from its recorded report.
+    """Name the outcome of one dispatch from its report.
 
     Returns:
         The handback ``execute`` documents.
