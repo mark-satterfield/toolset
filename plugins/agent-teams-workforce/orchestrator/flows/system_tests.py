@@ -31,11 +31,11 @@ from matrixtraverse import stack_type
 from typeguard import check_type
 
 from orchestrator.core.agents import strict_json
+from orchestrator.core.findings import record_for_run
 from orchestrator.core.io import JsonValue, json_object, write_json
 from orchestrator.core.item_args import KEYS, ArgumentKeys
 from orchestrator.core.journal_registry import script_step
 from orchestrator.core.journal_steps import Completion, NewStep, StepGroup, StepRun, file_artifact, value_artifact
-from orchestrator.core.step_findings import record_for_run
 from orchestrator.flows.architecture_files import ARTIFACT_TRD
 from orchestrator.flows.elaboration_files import (
     ARTIFACT_REPOSITORIES,

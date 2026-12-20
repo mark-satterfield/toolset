@@ -129,9 +129,9 @@ matrix the file leaves that does not conform) goes back to the architect as a co
 wait that runs out or a failure to record the result fails the step, and nothing is written.
 Otherwise it fails only when the matrix written does not hold it, compared on the matrix as that
 update wrote it. It records the file `architecture result` and the values
-`conclusion`, `requirements with no feature`, `specialist recommendations` and `matrix
-transaction` (the update's duration in seconds with the lock wait, the time of the change under
-the lock, and how many operations it applied and approved marks it took off).
+`conclusion`, `requirements with no feature` and `matrix transaction` (the update's duration in seconds with the lock wait, the time of the change under
+the lock, and how many operations it applied and approved marks it took off). Each specialist
+recommendation of the result becomes a `recommendation:` comment on the Epic, once.
 
 A round: the accepting step plans one step per request whose answer cannot be reused
 (`architecture_rounds.reuse_refusal`), performed by the agent the request names and handed the

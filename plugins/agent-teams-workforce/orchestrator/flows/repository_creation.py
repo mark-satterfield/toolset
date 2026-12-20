@@ -23,11 +23,11 @@ from naming_command import NamingCommandError, check_repository
 from typeguard import CollectionCheckStrategy, check_type, typechecked
 
 from orchestrator.core.agent_context import SessionSetupError
+from orchestrator.core.findings import record_for_run
 from orchestrator.core.handback import failure_for
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.io import JsonValue, json_object
 from orchestrator.core.models import StepError
-from orchestrator.core.step_findings import record_for_run
 from orchestrator.core.tool_locks import file_lock, seconds
 from orchestrator.core.tools import Tools, env_path
 from orchestrator.flows.elaboration_support import REPO_SCOPING_PHASE

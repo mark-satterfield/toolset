@@ -17,10 +17,10 @@ import beadgraph
 import gitutils
 from matrixstore import matrix_path, read_matrix
 
+from orchestrator.core.findings import record_for_run
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.journal_steps import Completion, StepRun
 from orchestrator.core.models import StepError
-from orchestrator.core.step_findings import record_for_run
 from orchestrator.core.tool_locks import control_repo
 from orchestrator.flows import (
     build_hooks,

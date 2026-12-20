@@ -133,7 +133,6 @@ Every field comes from the journal, so the result is the same whichever dispatch
 | `artifacts.filing` | `trd.md`: the dispatch argument `trdPath`, once the TRD phase passed |
 | `closureEdges`, `crossStoryDependencies` | value `edges result` of step `beadwrite.write_all_task_edges` |
 | `lifecycleDone` | value `lifecycle done` |
-| `toolingRecommendations` | the latest value `specialist recommendations` of an architect step: each `agent`, `description` and `reason` |
 | `failure` | the cause recorded on the failed step, when this dispatch ran it |
 
 ## Story and Task journals

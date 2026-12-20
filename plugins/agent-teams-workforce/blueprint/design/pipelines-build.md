@@ -634,8 +634,8 @@ Task is held until its worktree changes: only the repository's tooling owner can
 A `tooling-finding` (`build_carried.record_tooling`) is the finding of a problem only the repository's
 tooling owner can correct: a hook or check that still cannot run after its repair, an uncommitted hook
 configuration, a `.code-checks/checks.json` that cannot be read, and a review finding the build carries to
-the tooling. It names the repository, the subject, the problem and the evidence, and is recorded once per
-finding text per repository in the Epic's `findings.jsonl`.
+the tooling. It names the repository, the subject, the problem and the evidence, and is recorded once as a
+comment on the Task.
 A check configuration committed broken is repaired only by
 `polyrepo checks-sync`, so such a Task holds on its `tooling-finding` until its worktree changes. An
 uncommitted change to a tracked `.pre-commit-config.yaml` makes pre-commit refuse every commit, and no fixer

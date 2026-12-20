@@ -47,11 +47,11 @@ from typing import TYPE_CHECKING, Final, NoReturn
 from typeguard import check_type
 
 from orchestrator.core import step_journal
+from orchestrator.core.findings import record_for_run
 from orchestrator.core.handback_contract import HELD_STAGE, OTHER_CAUSE
 from orchestrator.core.io import JsonValue, json_object
 from orchestrator.core.journal_steps import Completion, StepGroup, StepRun, value_artifact
 from orchestrator.core.models import StepError
-from orchestrator.core.step_findings import record_for_run
 from orchestrator.flows import build_carried, build_findings
 from orchestrator.flows.build_sessions import OutputContract, latest, reasoned, view_of
 from orchestrator.flows.build_state import CONTRACTS, artifact_document, build_rounds, in_dispatch, workspace_of

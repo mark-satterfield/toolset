@@ -9,24 +9,22 @@ artifact and reported in the build handback, and the build continues. A failing 
 (the repository's lint task, an infrastructure Task's CDK synth) is not a review finding and is never
 carried: ``build_checks`` routes it to its owner's correction or holds the Task.
 
-A finding owned by the tooling is also recorded as a ``tooling-finding`` finding
+A finding owned by the tooling is also recorded as a ``tooling-finding`` finding on the Task
 (:func:`record_tooling`), where the polyrepo tooling owners (the checks-sync of the control
-repository) read it: it names the repository, the review, hook or check, and the evidence. Each
-detail is recorded once per repository, however often a build carries it.
+repository) read it: it names the repository, the review, hook or check, and the evidence. The same
+finding is recorded once per Task, however often its build carries it.
 """
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from typeguard import check_type
 
-from orchestrator.core.findings import findings_file
+from orchestrator.core.findings import record_for_run
 from orchestrator.core.io import JsonValue, json_object
 from orchestrator.core.journal_steps import value_artifact
-from orchestrator.core.step_findings import record_for_run
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -113,26 +111,8 @@ def repository_of(run: StepRun) -> str:
     return Path(check_type(bead["repoPath"], str)).name
 
 
-def _recorded(run: StepRun, detail: str) -> bool:
-    """Tell whether the Task's Epic already holds this tooling finding.
-
-    Returns:
-        True when a ``tooling-finding`` line with this detail is in the Epic's findings file.
-
-    """
-    path: Path = findings_file(run.context.work.parent, str(run.bead))
-    if not path.is_file():
-        return False
-    folded: str = " ".join(detail.split())
-    lines: list[str] = path.read_text(encoding="utf-8").splitlines()
-    return any(
-        entry.get("kind") == TOOLING_FINDING and entry.get("detail") == folded
-        for entry in (json_object(json.loads(line)) for line in lines if line.strip())
-    )
-
-
 def record_tooling(run: StepRun, subject: str, problem: str, evidence: Sequence[str]) -> str:
-    """Record, once per repository, that the repository's tooling needs a change only its owner makes.
+    """Record, once per Task, that the repository's tooling needs a change only its owner makes.
 
     Args:
         run: The step that found it.
@@ -145,8 +125,7 @@ def record_tooling(run: StepRun, subject: str, problem: str, evidence: Sequence[
 
     """
     detail: str = f"{repository_of(run)}: {subject}: {problem}"
-    if not _recorded(run, detail):
-        record_for_run(run, str(run.bead), kind=TOOLING_FINDING, detail=detail, evidence=evidence)
+    record_for_run(run, str(run.bead), kind=TOOLING_FINDING, detail=detail, evidence=evidence)
     return detail
 
 

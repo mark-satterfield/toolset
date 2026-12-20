@@ -9,27 +9,24 @@ exact data the two sides exchange.
 
 ### Findings
 
-One finding is one JSON line in `<artifacts root>/<owner Epic>/findings.jsonl` (`<artifacts root>`
-is `<control>/.claude/workflow-runs/artifacts`; the owner Epic is the owner bead id cut at its
-first `.`), appended under an exclusive `fcntl.flock` on the file, with exactly the fields `at`
-(UTC ISO-8601 with `Z`), `owner`, `from`, `source` (`plugin` or `driver`), `stage`, `kind`,
-`detail` (one line) and `evidence` (a list of strings). The kinds are `matrix-problem`,
+A finding is a comment on the bead it is addressed to, written by the plugin's
+`orchestrator/core/findings.py` through `atw.beads.comment`: `finding:<kind> <detail>` (the detail
+on one line), then a line each for `stage:`, `from:` (the bead whose run found it, when that is
+another bead) and every `evidence:`. A bead holds the same finding once. The kinds are
+`finding_contract.FindingKind`: `matrix-problem`,
 `architecture-check-carried`, `output-schema-carried`, `trd-carried`, `span-problem`,
 `task-decomposition-carried`, `done-rule-carried`, `ownership-race`,
 `contract-finding`, `producer-missing`, `completion-cycle`, `prerequisite-unscheduled`,
 `regression-carried`, `prerequisite-carried`, `respec-request-converted`,
 `producer-epic-unordered`, `deploy-stopped`, `commit-hook-rejected`, `release-held`,
 `repository-creation-failed`, `dependency-cycle`, `spend-without-progress` and `tooling-finding` (a repository's hooks, checks or
-their configuration need a tier 2 change: the build records it once per detail and repository, and the
+their configuration need a tier 2 change: the build records it once per Task, and the
 Task that found it is held or continues as its step says), `check-rejected` (a failing lint or hooks check
 whose correction rounds no longer reduce its findings, listed one by one), `roster-finding` (a selection
 that named no specialist after it was asked for at least one: the Task is held until the agent roster
 changes) and `rounds-without-progress` (a build correction round that left the same failing tests or
-findings, or more: the Task is held until its inputs change). The plugin writes them with
-`orchestrator/core/findings.py` and emits,
-for each, the warning note `finding for <owner> (<kind>): <detail>` with the finding's stage as
-its step, which the driver records with the run's phase events. The driver writes them with
-`findingrecord.py` and records each as a `finding_recorded` ledger event. A handback has no
+findings, or more: the Task is held until its inputs change). Each finding is also a WARNING line in
+the item's log. A handback has no
 upstream-defect stage.
 
 Step S01g. What the driver at `<control>/ops/sdlc-automation` (`<driver>`) sends to an elaboration
@@ -164,7 +161,6 @@ Readers: `attempts.py` (turns a handback into an `Outcome`), `failurecause.py`, 
 | headline | Outcome headline; quota/API pause detection (`breaker.pause_of`: Fable wall mark, usage-limit text and reset time); the human need when no action is named |
 | `Refusal` | read by `refusal.code_of`: a code in `refusal.WAIT_CODES` -> wait, hold until the Epic's tracker facts change; a code in `refusal.NOTHING_TO_DO_CODES` -> skipped until the Epic's tracker facts change, not counted as a failure and with no notice |
 | required human actions | "needs a person" only when an entry names the account wall (`humanq.names_account_wall`, a `humanq.HUMAN_WALL_MARKERS` entry): the supervisor's `human_log` then writes one deduplicated `human_action` ledger event, and the item is not counted as a failure. Any other entry is ignored and the handback is handled as the failure it is. The driver holds no Epic for a person and keeps no owner inbox; the Epic flows return no required human actions (7.9). An ordinary item failure is recorded and excluded for the invocation; a fatal classification stops new dispatch |
-| `toolingRecommendations` | each `{agent, description, reason}` recorded once per Epic and agent as a `tooling_recommendation` ledger event (deduplicated against the ledger across supervisor invocations); never a human action, never the owner inbox, never failure counting (7.9) |
 | `ArtifactReport` | **only after** the lane reads the Epic's status `done` from the tracker: `artifactio.file_in_vault(<working dir>, phases, prd, trd_target)` files the TRD (target from the report's filing entry for the TRD file, a literal key in `lane.py`, or `KEY_TRD_PATH`) and Spec documents in the vault; `lane._vault_metadata` then composes the writes of the vault-path keys of the bead schema's `ARTIFACT_KEYS` group (the TRD's on the Epic, each Spec document's on its Story, matched by the Story's `KEY_ARTIFACT_SPEC_PATH` file name; kinds and the spec-file aspect map are `ARTIFACT_KINDS` and `SPEC_ASPECT_KIND`) |
 | detail paths, sessions | failure evidence; human-action detail paths |
 | beads emitted, lifecycle done | recorded on the handback event only; read by `outcomes.py` to word the ending ("Finished: N Story and Task beads written" when the lifecycle is done, else "unfinished") |
@@ -349,10 +345,8 @@ freshness check.
   never carries the stage `requires-human-action`, and `requiredHumanActions` is reserved for the
   Anthropic account wall (`humanq.HUMAN_WALL_MARKERS`), which only the owner can fix. The
   `architecture-decider` rules on every matter itself. The solutions architect's specialist
-  recommendations arrive in `toolingRecommendations` (each `agent`, `description`, `reason`); the
-  driver records each distinct one once per Epic and agent as a ledger event of type
-  `tooling_recommendation`, never as a human action, never in the owner inbox, and never in
-  failure counting. Every other failure carries its cause and its classification; ordinary item
+  recommendations are `recommendation:` comments on the Epic, written once by the architect step;
+  they are never a human action and never count as a failure. Every other failure carries its cause and its classification; ordinary item
   failures are recorded, and a failure stops its lane only for a known lane-wide cause.
 - **7.9 at the build boundary.** The elaboration lane makes sure a Task is ready; the build lane
   assumes every Task it receives is ready. Neither the driver's selection nor `task-to-deploy`

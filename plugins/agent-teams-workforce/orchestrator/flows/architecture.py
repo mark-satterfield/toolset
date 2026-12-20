@@ -83,6 +83,7 @@ from vaultgit import commit_paths
 
 from orchestrator.core import step_journal
 from orchestrator.core.agents import check_files, strict_json
+from orchestrator.core.findings import record_for_run, record_recommendation
 from orchestrator.core.io import json_object
 from orchestrator.core.item_args import KEYS
 from orchestrator.core.journal_registry import agent_step, any_agent_step, plan_under
@@ -97,7 +98,6 @@ from orchestrator.core.journal_steps import (
     value_artifact,
 )
 from orchestrator.core.models import MalformedRequestError, StaleInputError
-from orchestrator.core.step_findings import record_for_run
 from orchestrator.flows.architecture_check import check_step, handed_checklist, review_log_findings
 from orchestrator.flows.architecture_diagrams import syntax_problems
 from orchestrator.flows.architecture_files import (
@@ -106,7 +106,6 @@ from orchestrator.flows.architecture_files import (
     ARTIFACT_CHECK,
     ARTIFACT_CONCLUSION,
     ARTIFACT_PACK,
-    ARTIFACT_SPECIALIST_RECOMMENDATIONS,
     ARTIFACT_TRD,
     ARTIFACT_TRD_ANSWER,
     CHANGE_FILE,
@@ -895,19 +894,18 @@ def _round_check(context: ArchitectureContext) -> Callable[[Path], dict[str, Jso
     return check
 
 
-def _recommendation(entry: SpecialistRecommendation) -> JsonValue:
-    """State one specialist recommendation as the tooling recommendation the handback carries.
+def _recommendation(entry: SpecialistRecommendation) -> str:
+    """State one specialist recommendation as the recommendation recorded on the Epic.
 
     Returns:
-        The recommendation shaped as ``handback_contract.ToolingRecommendation``: the agent, what
-        to create or update in it, and the subject the architect designed itself for want of it.
+        What to create or update in which agent, then the subject the architect designed itself for
+        want of it.
 
     """
-    return {
-        "agent": entry["agent"],
-        "description": f"{entry['action']} the specialist agent {entry['agent']}: {entry['recommendation']}",
-        "reason": f"the solutions architect designed {entry['subject']} itself because no specialist covered it",
-    }
+    return (
+        f"{entry['action']} the specialist agent {entry['agent']}: {entry['recommendation']}\n"
+        f"reason: the solutions architect designed {entry['subject']} itself because no specialist covered it"
+    )
 
 
 def _ui_recommendation_problems(recommendations: Sequence[SpecialistRecommendation]) -> list[str]:
@@ -1050,6 +1048,8 @@ def architect(run: StepRun) -> AgentLaunch:
             if open_requests
             else write_steps(arch, Path(context["helpersFolder"]), result)
         )
+        for entry in result["specialistRecommendations"]:
+            record_recommendation(str(accepted.bead), _recommendation(entry))
         return Completion(
             add=follows,
             artifacts=(
@@ -1057,10 +1057,6 @@ def architect(run: StepRun) -> AgentLaunch:
                 value_artifact(ARTIFACT_CONCLUSION, result["conclusion"]),
                 value_artifact(NO_FEATURE, unserved),
                 value_artifact(MATRIX_TRANSACTION, recorded.transaction),
-                value_artifact(
-                    ARTIFACT_SPECIALIST_RECOMMENDATIONS,
-                    [_recommendation(entry) for entry in result["specialistRecommendations"]],
-                ),
             ),
         )
 

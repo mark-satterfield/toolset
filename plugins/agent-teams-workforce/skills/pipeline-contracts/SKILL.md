@@ -19,7 +19,7 @@ tooling-path rule (below); its definition is code, not a schema.
 | Composite names and phases | [schemas/composites.json](schemas/composites.json) under [schemas/composites.schema.json](schemas/composites.schema.json) | `scripts/composites_contract.py`, `scripts/shared-blocks/composite-phases.js` (plugin root) | `scripts/generate_composites.py` | `scripts/check_composites_contract.py` |
 | Step journal (one file per bead: its steps, each with its status, its session, its inputs and its artifacts), and the journal change a workflow script reports on its log (`definitions/journalChange`) | [schemas/step-journal.schema.json](schemas/step-journal.schema.json) | `scripts/step_journal_contract.py` | `scripts/generate_step_journal_contract.py` | the same script with `--check` |
 | Build and deploy steps (every step kind, what it records and reads, which steps its result adds, and the steps planned up front) | [schemas/pipeline-steps.json](schemas/pipeline-steps.json) under [schemas/pipeline-steps.schema.json](schemas/pipeline-steps.schema.json) | none: `orchestrator/core/pipeline_steps.py` reads and validates the file, and `scripts/shared-blocks.mjs` copies it into the `step-journal` shared block | none | `node scripts/shared-blocks.mjs --check` for the shared block |
-| Findings (the kinds of problem a check records without stopping, and the `findings.jsonl` line the plugin and the driver both append) | `scripts/finding_contract.py` (hand-written; it imports only the standard library so the driver loads it by path) | none | none | `orchestrator/check_driver_contracts.py` compares every finding kind the driver writes with it |
+| Finding kinds (the kinds of problem a check records without stopping, each the `finding:<kind>` prefix of a comment on the bead it concerns) | `scripts/finding_contract.py` (hand-written) | none | none | none |
 
 The SDLC process (`sdlc.py`) and the item process it starts (`orchestrator/run.py`) share two
 more contracts, read and written on both sides through the plugin's shared library
@@ -183,6 +183,6 @@ Workflow scripts carry `scripts/shared-blocks/composite-phases.js` as a shared b
 - Plugin Python imports `driver_surface_types`, `composites_contract` and `finding_contract` from this
   skill's `scripts/` directory.
 - The driver loads them through `pluginversion.plugin_file("skills", "pipeline-contracts",
-  "scripts", <module>)`, in `driversurface.contract()`, `compositecontract.contract()` /
-  `compositecontract.wire()` and `findingrecord.contract()`.
+  "scripts", <module>)`, in `driversurface.contract()` and `compositecontract.contract()` /
+  `compositecontract.wire()`.
 - `driver_surface_types.load_schema()` returns the driver-surface schema document.

@@ -1,44 +1,62 @@
-"""Findings: problems a check found that no longer stop the item that found them.
+"""Findings and recommendations: what a check or an agent records about a bead, as comments on that bead.
 
-A check that has spent its bounded correction attempts, or that finds a problem another Epic owns,
-records the problem as a finding and lets the step continue. One finding is one JSON line in
-``<artifacts root>/<owner Epic>/findings.jsonl`` (the owner Epic is the owner bead id cut at its
-first ``.``), appended under an exclusive lock on the file, with exactly the fields of
-:data:`Finding`. The driver writes the same file with the same fields (``source`` ``driver``).
+A finding is a problem a check found that no longer stops the item that found it: a check that has
+spent its bounded correction attempts, or that finds a problem another bead owns. It becomes the
+comment on the bead it is addressed to (laid out by ``atw.beads.comment``), and a WARNING log
+line. A recommendation (the solutions architect's recommendation to create or update a specialist
+agent) becomes a comment on the Epic, once.
 
-For each finding the dispatch's event sink receives a ``warning`` note,
-``finding for <owner> (<kind>): <detail>``, which the driver records with the run's phase events.
+A flow runs on a worker thread with no event loop, so each write runs its coroutine to completion
+with ``asyncio.run``.
 """
 
 from __future__ import annotations
 
-import fcntl
-import json
+import asyncio
+import logging
 from collections.abc import Sequence
-from datetime import UTC, datetime
-from pathlib import Path
+from typing import TYPE_CHECKING, Protocol
 
-from finding_contract import FINDINGS_FILE, SOURCE_PLUGIN, Finding, FindingKind, owner_epic
-from finding_contract import finding as contract_finding
+from finding_contract import FindingKind, one_line
 from typeguard import CollectionCheckStrategy, typechecked
 
-from .events import EventSink
-from .handback_contract import NOTE_EVENT, WARNING_NOTE
+from atw import env  # isort: skip - the orchestrator package puts lib/ on sys.path
+from atw.adapters.bd import BdCli  # isort: skip
+from atw.beads.comment import add_once, finding_comment, finding_text, recommendation_comment  # isort: skip
+
+if TYPE_CHECKING:
+    from beadgraph import SkippedCycle
+    from step_journal_contract import Step
+
+_LOGGER: logging.Logger = logging.getLogger(__name__)
 
 
-@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def findings_file(artifacts_root: Path, owner: str) -> Path:
-    """Name the findings file of the Epic a finding's owner belongs to.
+class RunningStep(Protocol):
+    """The running step a finding is recorded for (``journal_steps.StepRun``)."""
+
+    @property
+    def step(self) -> Step:
+        """The step."""
+        ...
+
+    @property
+    def bead(self) -> str:
+        """The bead whose run the step is part of."""
+        ...
+
+
+def _comment_once(bead: str, text: str) -> bool:
+    """Add a comment to a bead in the control repository's beads unless it already holds it.
 
     Returns:
-        ``<artifacts root>/<owner Epic>/findings.jsonl``.
+        True when the comment was added.
 
     """
-    return artifacts_root / owner_epic(owner) / FINDINGS_FILE
+    return asyncio.run(add_once(BdCli(cwd=env.path(env.Var.CONTROL_REPO)), bead, text))
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def finding(  # ruff: ignore[too-many-arguments] - One finding names each of its fields.
+def record_finding(  # ruff: ignore[too-many-parameters] - One finding names each of its fields.
     owner: str,
     origin: str,
     *,
@@ -46,60 +64,82 @@ def finding(  # ruff: ignore[too-many-arguments] - One finding names each of its
     kind: FindingKind,
     detail: str,
     evidence: Sequence[str],
-) -> Finding:
-    """Build one plugin finding stamped now.
+) -> bool:
+    """Record a finding as a comment on the bead it is addressed to, once, and log it as a warning.
 
     Args:
         owner: The bead the finding is addressed to.
         origin: The bead whose run found it.
         stage: The step script key or agent that found it.
         kind: What kind of problem it is.
-        detail: One line; line breaks become spaces.
+        detail: What was found, folded to one line by ``finding_contract.one_line``.
         evidence: Paths or quoted text.
 
     Returns:
-        The finding.
+        True when the comment was added; False when the bead already held the same finding.
 
     """
-    return contract_finding(
-        owner,
-        origin,
-        at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        source=SOURCE_PLUGIN,
-        stage=stage,
-        kind=kind,
-        detail=detail,
-        evidence=evidence,
-    )
+    folded: str = one_line(detail)
+    text: str = finding_text(folded, stage=stage, origin="" if origin == owner else origin, evidence=evidence)
+    _LOGGER.warning("finding for %s (%s): %s", owner, kind, folded)
+    return _comment_once(owner, finding_comment(kind, text))
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def record_finding(artifacts_root: Path, entry: Finding, emit: EventSink | None) -> Path:
-    """Append one finding to its owner Epic's findings file and announce it as a warning note.
+def record_recommendation(bead: str, text: str) -> bool:
+    """Record a recommendation as a comment on a bead, once.
 
     Args:
-        artifacts_root: The directory that holds every Epic's work directory.
-        entry: The finding.
-        emit: The dispatch's event sink, or None when no dispatch listens.
+        bead: The bead the recommendation concerns.
+        text: The recommendation.
 
     Returns:
-        The findings file written.
+        True when the comment was added; False when the bead already held it.
 
     """
-    path: Path = findings_file(artifacts_root, entry["owner"])
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as stream:
-        fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
-        try:
-            stream.write(json.dumps(entry, ensure_ascii=False) + "\n")
-            stream.flush()
-        finally:
-            fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
-    if emit is not None:
-        emit(
-            NOTE_EVENT,
-            kind=WARNING_NOTE,
-            step=entry["stage"],
-            detail=f"finding for {entry['owner']} ({entry['kind']}): {entry['detail']}",
+    return _comment_once(bead, recommendation_comment(text))
+
+
+def record_for_run(
+    run: RunningStep,
+    owner: str,
+    *,
+    kind: FindingKind,
+    detail: str,
+    evidence: Sequence[str],
+) -> bool:
+    """Record a finding the running step found (:func:`record_finding`).
+
+    Args:
+        run: The running step.
+        owner: The bead the finding is addressed to.
+        kind: What kind of problem it is.
+        detail: One line.
+        evidence: Paths or quoted text.
+
+    Returns:
+        True when the comment was added.
+
+    """
+    stage: str = run.step.get("script") or run.step.get("agent") or run.step["description"]
+    return record_finding(owner, str(run.bead), stage=stage, kind=kind, detail=detail, evidence=evidence)
+
+
+def record_skipped_cycles(run: RunningStep, skipped: Sequence[SkippedCycle]) -> None:
+    """Record, for the run's Epic, each ``blocks`` edge an edge write left out because it closes a cycle.
+
+    Args:
+        run: The running step of the Epic that wrote the edges.
+        skipped: The edges the step's writer left out, each with the loop it would close.
+
+    """
+    for edge in skipped:
+        loop: str = " -> ".join(edge["cycle"])
+        record_for_run(
+            run,
+            str(run.bead),
+            kind="dependency-cycle",
+            detail=f"blocks edge {edge['dependent']} -> {edge['blocker']} was not written because it would close "
+            f"the dependency cycle {loop}; every other edge was written",
+            evidence=tuple(edge["cycle"]),
         )
-    return path

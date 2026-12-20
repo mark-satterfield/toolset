@@ -1016,11 +1016,9 @@ carries it:
 - the `architecture-decider` rules on every matter the lead sends it, a conflict between two
   business requirements or with a section 2 constraint included, and records the ruling in the
   matrix like any other (section 10);
-- the solutions architect's specialist recommendations travel in the handback's
-  `toolingRecommendations` (each `agent`, `description`, `reason`;
-  `core/handback_contract.ToolingRecommendation`), which the driver records once per Epic and
-  agent in its ledger as a `tooling_recommendation` event; they ask nothing of a person and never
-  count as a failure.
+- the architect step records each of the solutions architect's specialist recommendations as a
+  `recommendation:` comment on the Epic, once (`core/findings.record_recommendation`); they ask
+  nothing of a person and never count as a failure.
 
 Every failure returns a `failure.cause` and a classification (section 6.8). A failed dispatch leaves the
 Epic's status `in_progress` (`prd-to-spec.md`, and section 6.7).

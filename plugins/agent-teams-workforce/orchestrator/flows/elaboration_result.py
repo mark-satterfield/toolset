@@ -7,7 +7,7 @@ recorded, so the report is the same whichever dispatch ran the step.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING, TypeIs
+from typing import TYPE_CHECKING
 
 from typeguard import CollectionCheckStrategy, check_type, typechecked
 
@@ -18,13 +18,12 @@ from orchestrator.core.handback_contract import (
     SPEC_PHASE_PREFIX,
     TRD_PHASE,
     ArtifactReport,
-    ToolingRecommendation,
 )
 from orchestrator.core.io import JsonValue, json_object
 from orchestrator.core.item_args import KEYS, ArgumentKeys
 from orchestrator.core.journal_steps import stage_of
 from orchestrator.core.models import RunContext
-from orchestrator.flows.architecture_files import ARTIFACT_SPECIALIST_RECOMMENDATIONS, ARTIFACT_TRD, CONFIRM_TRD
+from orchestrator.flows.architecture_files import ARTIFACT_TRD, CONFIRM_TRD
 from orchestrator.flows.elaboration_files import (
     ARTIFACT_CREATION,
     ARTIFACT_REPOSITORIES,
@@ -67,36 +66,6 @@ def _values(journal: Journal, name: str) -> list[JsonValue]:
     return [held["value"] for held in _artifacts(journal, name) if held["kind"] == "value"]
 
 
-def _is_tooling_recommendation(value: object) -> TypeIs[ToolingRecommendation]:
-    """Tell whether a recorded value is a tooling recommendation.
-
-    Returns:
-        True when it is an object whose ``agent``, ``description`` and ``reason`` are text and
-        that holds nothing else.
-
-    """
-    return (
-        isinstance(value, dict)
-        and set(value) == set(ToolingRecommendation.__required_keys__)
-        and all(isinstance(value[key], str) and value[key] for key in value)
-    )
-
-
-def _recommendations(journal: Journal) -> list[ToolingRecommendation]:
-    """Read the solutions architect's latest recommendations to create or update a specialist agent.
-
-    Every architect step rewrites one result in place, so the last step's recommendations are all
-    of them. A recorded value that is not a tooling recommendation is not one.
-
-    Returns:
-        The recommendations; empty when there are none.
-
-    """
-    recorded: list[JsonValue] = _values(journal, ARTIFACT_SPECIALIST_RECOMMENDATIONS)
-    latest: JsonValue = recorded[-1] if recorded else []
-    return [entry for entry in latest if _is_tooling_recommendation(entry)] if isinstance(latest, list) else []
-
-
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
 def journal_result(journal: Journal, context: RunContext) -> JsonObject:
     """Assemble what a dispatch reports from the Epic's journal alone.
@@ -107,9 +76,7 @@ def journal_result(journal: Journal, context: RunContext) -> JsonObject:
 
     Returns:
         The repository span, the Stories and the Tasks written so far, the artifact report, the edges, whether the
-        Epic's lifecycle is done, and the stage the journal stands at; under
-        ``toolingRecommendations``, the solutions architect's latest recommendations to create or
-        update a specialist agent, which ask nothing of a person.
+        Epic's lifecycle is done, and the stage the journal stands at.
 
     """
     dispatch: ArgumentKeys = KEYS
@@ -149,7 +116,4 @@ def journal_result(journal: Journal, context: RunContext) -> JsonObject:
     })
     for edges in map(json_object, _values(journal, EDGES_RESULT)):
         result.update({key: edges[key] for key in ("closureEdges", "crossStoryDependencies") if key in edges})
-    recommendations: list[ToolingRecommendation] = _recommendations(journal)
-    if recommendations:
-        result["toolingRecommendations"] = [json_object(dict(entry)) for entry in recommendations]
     return result

@@ -15,11 +15,11 @@ import beadwrite
 import elaboration
 from typeguard import check_type
 
+from orchestrator.core.findings import record_for_run
 from orchestrator.core.io import JsonValue, json_object
 from orchestrator.core.item_args import KEYS
 from orchestrator.core.journal_registry import removed, script_step
 from orchestrator.core.journal_steps import Completion, StepRun, value_artifact
-from orchestrator.core.step_findings import record_for_run
 from orchestrator.flows.elaboration_files import (
     ARTIFACT_REPOSITORIES,
     DONE_RULE,

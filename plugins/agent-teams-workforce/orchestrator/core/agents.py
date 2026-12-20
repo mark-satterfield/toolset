@@ -30,7 +30,6 @@ from . import portfolio_bootstrap  # ruff: ignore[unused-import] - Imported for 
 import jsonschema
 import strictschema
 from driver_surface_types import ARCH_PATH_ENV, EXECUTION_ID_ENV, SESSION_LIMIT_ENV, STOP_FILE_ENV, WALL_PROBE_TIMEOUT
-from finding_contract import FINDINGS_FILE
 from typeguard import CollectionCheckStrategy, check_type, typechecked
 
 from .agent_context import (
@@ -55,7 +54,7 @@ from .agent_process import (
 )
 from .constraints import Section2Guard
 from .events import EventSink, ItemEventSink, session_cost
-from .findings import finding, record_finding
+from .findings import record_finding
 from .handback_contract import (
     ACCOUNT_CAUSES,
     API_CAUSE,
@@ -622,8 +621,8 @@ class AgentRunner:
     def bookkeeping(self) -> frozenset[Path]:
         """Name the pipeline's own records in the work directory, which no session reads as an input.
 
-        They change with every session (session marks and scratch, wait metrics, the run record,
-        findings and runner tracebacks), so the input fingerprint of a step whose session may read
+        They change with every session (session marks and scratch, wait metrics, the run record
+        and runner tracebacks), so the input fingerprint of a step whose session may read
         the work directory leaves them out (``core.input_fingerprint``).
 
         Returns:
@@ -631,7 +630,7 @@ class AgentRunner:
 
         """
         work: Path = self.context.work
-        named: tuple[str, ...] = (SESSION_MARKS, SESSION_SCRATCH, WAIT_METRICS_FOLDER, RUN_MANIFEST_FILE, FINDINGS_FILE)
+        named: tuple[str, ...] = (SESSION_MARKS, SESSION_SCRATCH, WAIT_METRICS_FOLDER, RUN_MANIFEST_FILE)
         return frozenset((*(work / name for name in named), *work.glob(f"*{RUNNER_ERROR_SUFFIX}")))
 
     def _session_mark(self, session_id: str) -> Path:
@@ -995,16 +994,12 @@ class AgentRunner:
         if not changes:
             return failed
         record_finding(
-            self.context.work.parent,
-            finding(
-                self.context.bead,
-                self.context.bead,
-                stage=step.stage,
-                kind="output-schema-carried",
-                detail=f"{step.output.name} repaired by its contract's repair: {'; '.join(changes)}",
-                evidence=(str(step.output),),
-            ),
-            self.emit,
+            self.context.bead,
+            self.context.bead,
+            stage=step.stage,
+            kind="output-schema-carried",
+            detail=f"{step.output.name} repaired by its contract's repair: {'; '.join(changes)}",
+            evidence=(str(step.output),),
         )
         try:
             validate_output(step)

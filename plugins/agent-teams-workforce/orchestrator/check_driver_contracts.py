@@ -2,7 +2,7 @@
 
 The type check runs strict mypy over the real driver producers against the plugin's Protocols, and over
 the driver's Protocols against the plugin modules it loads by path. The value check reads the driver's
-modules without importing them and compares every value they share with the plugin (finding kinds, the
+modules without importing them and compares every value they share with the plugin (the
 deploy steps the driver runs, the plugin files it loads, the bead metadata names and handback line fields
 it reads) with the plugin's definitions.
 """
@@ -22,19 +22,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "skills" / "pipeline-contracts" / "scripts"))
 
 from driver_surface_types import CONTROL_REPO_ENV, DRIVER_DIR_PARTS
-from finding_contract import FINDING_KINDS, FINDING_SOURCES
 from typeguard import CollectionCheckStrategy, check_type, typechecked
 
-PROBE: str = """import findingrecord
-import storydeploy
-import finding_contract
+PROBE: str = """import storydeploy
 import handbackcontract
 from orchestrator.core import handback_contract
 from orchestrator.core.driver_contracts import StoryDeploy
 
 deploy_surface: StoryDeploy = storydeploy
 handback_module: handbackcontract.HandbackModule = handback_contract
-findings: findingrecord.FindingContract = finding_contract
 handback_rules: handbackcontract.HandbackContract = handbackcontract.HandbackContract(
     wire=handback_contract.wire,
     validate=handback_contract.validate,
@@ -123,24 +119,6 @@ def _calls(tree: ast.AST, module: str, functions: frozenset[str]) -> list[ast.Ca
         and node.func.value.id == module
         and node.func.attr in functions
     ]
-
-
-def _check_findings(drivers: Path) -> list[str]:
-    """Compare every finding kind and the source the driver writes with the plugin's finding contract.
-
-    Returns:
-        One problem per value the contract does not define.
-
-    """
-    constants: Constants = module_constants(drivers / "findingrecord.py")
-    problems: list[str] = [
-        f"findingrecord.{name} = {value!r} is not a finding kind of finding_contract.py"
-        for name, value in constants.items()
-        if name.startswith("KIND_") and value not in FINDING_KINDS
-    ]
-    if constants.get("SOURCE") not in FINDING_SOURCES:
-        problems.append(f"findingrecord.SOURCE = {constants.get('SOURCE')!r} is not a finding source")
-    return problems
 
 
 def _check_deploy_steps(drivers: Path, plugin_root: Path) -> list[str]:
@@ -341,7 +319,6 @@ def check_shared_values(drivers: Path, plugin_root: Path) -> list[str]:
 
     """
     return [
-        *_check_findings(drivers),
         *_check_deploy_steps(drivers, plugin_root),
         *_check_plugin_paths(drivers, plugin_root),
         *_check_bead_metadata(drivers, plugin_root),
@@ -370,7 +347,6 @@ def check_contracts(control_root: Path, plugin_root: Path) -> int:
     required: list[Path] = [
         drivers / f"{name}.py"
         for name in (
-            "findingrecord",
             "storydeploy",
             "handbackcontract",
             "orchestrated",
@@ -434,7 +410,6 @@ def check_contracts(control_root: Path, plugin_root: Path) -> int:
         command.extend((
             str(probe),
             str(plugin_root / "orchestrator"),
-            str(drivers / "findingrecord.py"),
             str(drivers / "handbackcontract.py"),
             str(drivers / "orchestrated.py"),
             str(drivers / "workitems.py"),

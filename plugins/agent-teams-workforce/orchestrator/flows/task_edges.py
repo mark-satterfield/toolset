@@ -31,6 +31,7 @@ from task_deps_contract import TaskDepsError, empty_task_deps, parse_task_deps
 from typeguard import check_type
 
 from orchestrator.core.agents import strict_json
+from orchestrator.core.findings import record_skipped_cycles
 from orchestrator.core.handback_contract import OTHER_CAUSE, warning_note
 from orchestrator.core.io import JsonValue, json_object, write_json
 from orchestrator.core.item_args import KEYS
@@ -44,7 +45,6 @@ from orchestrator.core.journal_steps import (
     file_artifact,
     value_artifact,
 )
-from orchestrator.core.step_findings import record_skipped_cycles
 from orchestrator.flows.elaboration_files import (
     CLOSURE_EDGES,
     CLOSURE_EDGES_SCHEMA,

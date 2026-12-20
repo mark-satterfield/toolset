@@ -27,7 +27,7 @@ cause, in the same dispatch or a later one, is recorded from its accepted output
 starts, while the fingerprint of its inputs is the one recorded when that output was accepted
 (`orchestrator/core/input_fingerprint.py`); it re-runs only when an input changed, never because the plugin, an agent definition or a
 contract changed. The pipeline's own records in the work directory (session marks and scratch,
-wait metrics, the run record, findings, runner tracebacks, fingerprint records and files still
+wait metrics, the run record, runner tracebacks, fingerprint records and files still
 being written) are no input, and a file removed while the fingerprint is read is absent.
 
 ## Legend
@@ -381,10 +381,8 @@ Notes on the diagram:
   update (the owner: "At the very least I would have likeed to been given the opportunity to
   update the agent or perhaps create some new agents."). It lists each one in its result under
   `specialistRecommendations` (`skills/artifact-handoff/schemas/architecture-result.schema.json`);
-  the architect step records them in the Epic's step journal, and the elaboration report
-  (`orchestrator/flows/elaboration_result.py`) puts the latest ones in the handback's
-  `toolingRecommendations`, which the driver records once per Epic and agent in its ledger as a
-  `tooling_recommendation` event whether or not the run succeeded. A recommendation asks nothing
+  the architect step records each one as a `recommendation:` comment on the Epic, once, whether
+  or not the run succeeds. A recommendation asks nothing
   of a person, never counts as a failure and never stops the run. A screen's UI or front-end
   design is never its subject: it goes through the CDS route (`ui-design-source-selector`,
   `cds-ui-implementer`), and the architect's result check refuses such a recommendation.

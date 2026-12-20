@@ -37,12 +37,12 @@ from step_journal_contract import STATUS_DONE
 
 from orchestrator.core import step_journal
 from orchestrator.core.agents import strict_json
+from orchestrator.core.findings import record_for_run
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.io import json_object, write_json
 from orchestrator.core.item_args import KEYS, ArgumentKeys
 from orchestrator.core.journal_steps import is_finish_of
 from orchestrator.core.models import PipelineDefectError, StaleInputError, StepError
-from orchestrator.core.step_findings import record_for_run
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -121,8 +121,6 @@ ARTIFACT_RESOLVED: Final = "every item is resolved"
 ARTIFACT_TRD: Final = "TRD"
 ARTIFACT_TRD_ANSWER: Final = "TRD answer"
 """The ``trd-author``'s answer (``trd-answer.schema.json``), which is never a specialist's ``answer``."""
-ARTIFACT_SPECIALIST_RECOMMENDATIONS: Final = "specialist recommendations"
-"""The solutions architect's recommendations to the owner to create or update a specialist agent."""
 
 ARCHITECT: Final = "aws-solutions-architect"
 LEAD: Final = "architecture-team-lead"
