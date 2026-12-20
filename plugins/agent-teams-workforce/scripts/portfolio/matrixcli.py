@@ -14,6 +14,7 @@ per attribute the kinds registry declares, in the form the registry's type of th
 calls for (:func:`attribute_options`).
 """
 
+import os
 import re
 import sys
 from dataclasses import dataclass
@@ -24,7 +25,7 @@ from typing import TYPE_CHECKING, Final, Literal, TypedDict, assert_never
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "artifact-handoff" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "pipeline-contracts" / "scripts"))
-from driver_surface_types import ARCH_PATH_ENV, CONTROL_REPO_ENV, PRD_DIR_ENV
+from driver_surface_types import ARCH_PATH_ENV, CONTROL_REPO_ENV, DEPLOY_ENV_ENV, PRD_DIR_ENV
 from matrix_contract import (
     ENTRY_KINDS,
     KIND_EVENT,
@@ -43,6 +44,7 @@ from matrix_contract import (
 )
 from matrixcall import EXIT_OK, EXIT_REFUSED, Call, Outcome
 from matrixcode import COMMAND_VERIFY, record_verified
+from matrixenvironments import synthesize
 from matrixevents import CATALOG_PATH, CatalogEvent, EventsSynced, read_catalog, sync_events
 from matrixfollow import COMMAND_FOLLOW_CODE, FollowResult, FollowScope, follow_code
 from matrixquery import impact_view
@@ -142,6 +144,7 @@ ENTRY_TABLE: Final[AttributeTable] = "entryKinds"
 RELATIONSHIP_TABLE: Final[AttributeTable] = "relationshipKinds"
 STANDS_PARTS: Final = 2
 """How many values ``settle --stands`` takes: the document and the heading."""
+CDK_JSON: Final = "cdk.json"
 CONTROL_VARIABLES: Final[tuple[str, ...]] = (CONTROL_REPO_ENV,)
 _CAMEL: Final[re.Pattern[str]] = re.compile(r"(?<=[a-z0-9])([A-Z])")
 
@@ -818,7 +821,7 @@ def _run_check_reuse(call: Call) -> Outcome:
 
 
 def _run_follow_code(call: Call) -> Outcome:
-    """Run ``follow-code``, after fetching the worktree's ``origin`` so its other branches are current.
+    """Run ``follow-code``, after fetching the worktree's ``origin`` and synthesizing its CDK apps.
 
     Returns:
         What the correction changed in the matrix from the Task's code, and what it left as it was.
@@ -826,12 +829,14 @@ def _run_follow_code(call: Call) -> Outcome:
     """
     worktree: Path = Path(call.required("worktree")).expanduser()
     program_output("git", ["fetch", "origin"], worktree)
+    apps: list[Path] = [worktree / app for app in call.texts("cdk_apps") or [CDK_JSON]]
     scope: FollowScope = FollowScope(
         task=call.required("task"),
         entry_ids=tuple(call.entries("ids")),
         worktree=worktree,
         files=tuple(call.texts("files")),
         tasks=tuple(read_tasks(call.folder("control", CONTROL_VARIABLES))),
+        synthesis=synthesize([app for app in apps if app.is_file()], os.environ.get(DEPLOY_ENV_ENV, "").strip()),
     )
 
     def change(matrix: Matrix) -> FollowResult:
@@ -1170,12 +1175,17 @@ def _build_parsers(
     follow: argparse.ArgumentParser = commands.add_parser(
         COMMAND_FOLLOW_CODE,
         parents=[where, control],
-        help="correct the supportedBy guesses of the features a built Task builds from what its code uses",
+        help="correct the supportedBy guesses and the environments of resources from a built Task's code",
     )
     follow.add_argument("--task", required=True, help="the Task's beads id")
     follow.add_argument("--ids", nargs="+", required=True, help="the ids the Task's matrix_elements state")
     follow.add_argument("--worktree", required=True, help="the worktree holding the Task's committed code")
     follow.add_argument("--files", nargs="+", default=[], help="the files the Task's own commits changed")
+    follow.add_argument(
+        "--cdk-apps",
+        nargs="+",
+        help=f"the cdk.json of each CDK app, relative to the worktree; default: its {CDK_JSON} when it has one",
+    )
     shared: argparse.ArgumentParser = commands.add_parser(
         "shared-items",
         parents=[where, sources["prds"]],

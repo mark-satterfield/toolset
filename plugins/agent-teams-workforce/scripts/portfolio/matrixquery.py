@@ -77,6 +77,7 @@ from matrix_contract import (
 from matrixstore import Matrix, name_key
 from matrixtraverse import (
     ATTR_APP,
+    ATTR_ENVIRONMENTS,
     ATTR_EXECUTION_USE,
     ATTR_HEADING,
     ATTR_PROVIDES,
@@ -119,6 +120,7 @@ BRIEF_ATTRIBUTES: Final[tuple[str, ...]] = (
     ATTR_APP,
     ATTR_EXECUTION_USE,
     ATTR_RESOURCE_TYPE,
+    ATTR_ENVIRONMENTS,
 )
 """The attributes an entry keeps when it is returned as the end of a relationship."""
 SEARCHED_ATTRIBUTES: Final[tuple[str, ...]] = (ATTR_STATEMENT, "subject", "group", "headings")
@@ -1579,8 +1581,30 @@ def _with_stack(matrix: Matrix, entry_id: EntryId) -> View:
     return view
 
 
+def _in_environment(matrix: Matrix, entry_id: EntryId, environment: str | None) -> bool:
+    """Tell whether an environment holds an entry.
+
+    Returns:
+        True when no environment is asked for, when the entry states no ``environments`` (it is in
+        every one), or when it names the environment asked for.
+
+    """
+    stated: JsonValue = matrix.entry(entry_id).attributes.get(ATTR_ENVIRONMENTS)
+    return environment is None or not isinstance(stated, list) or environment in stated
+
+
+def _asked(environment: str | None) -> View:
+    """Render the environment a view was narrowed to.
+
+    Returns:
+        ``environment`` when one was asked for; otherwise nothing.
+
+    """
+    return {} if environment is None else {"environment": environment}
+
+
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def resources_view(matrix: Matrix, bead: str) -> View:
+def resources_view(matrix: Matrix, bead: str, environment: str | None = None) -> View:
     """Return the AWS resources an Epic reaches, with their stacks and repositories.
 
     What the Epic reaches is what ``epic --closure`` walks (``epic_reach``): the entries its
@@ -1591,9 +1615,11 @@ def resources_view(matrix: Matrix, bead: str) -> View:
     Args:
         matrix: The matrix.
         bead: The Epic's beads id.
+        environment: Return only the resources this environment holds; None returns every one.
 
     Returns:
-        ``resources``: each resource with its stack and repository; ``stacks``: each stack that
+        ``resources``: each resource with its stack and repository, and its ``environments`` when
+        it is not in every one; ``stacks``: each stack that
         holds one, with its repository and the resources it holds; ``noStack``: the resources no
         stack holds.
 
@@ -1613,6 +1639,8 @@ def resources_view(matrix: Matrix, bead: str) -> View:
     for entry_id in sorted(reached):
         if not isinstance(matrix.entry(entry_id).attributes.get(ATTR_RESOURCE_TYPE), str):
             continue
+        if not _in_environment(matrix, entry_id, environment):
+            continue
         resources.append(_with_stack(matrix, entry_id))
         stack: EntryId | None = holder(matrix, entry_id)
         if stack is None:
@@ -1622,6 +1650,7 @@ def resources_view(matrix: Matrix, bead: str) -> View:
     return {
         "command": "resources",
         "epic": epic,
+        **_asked(environment),
         "resources": list(resources),
         "stacks": [
             {
@@ -1635,8 +1664,8 @@ def resources_view(matrix: Matrix, bead: str) -> View:
     }
 
 
-def _parameter(matrix: Matrix, parameter: EntryId) -> View:
-    """Render one SSM parameter with the entries that read it.
+def _parameter(matrix: Matrix, parameter: EntryId, environment: str | None) -> View:
+    """Render one SSM parameter with the entries that read it, in one environment when one is asked for.
 
     Returns:
         The parameter with the stack that writes it and its repository, and ``readBy``: each
@@ -1647,12 +1676,13 @@ def _parameter(matrix: Matrix, parameter: EntryId) -> View:
     view["readBy"] = [
         {"relationship": relationship_json(reading), "entry": _with_stack(matrix, reading.start)}
         for reading in matrix.incoming(parameter, (REL_READS,))
+        if _in_environment(matrix, reading.start, environment)
     ]
     return view
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def parameters_view(matrix: Matrix, stack: EntryId) -> View:
+def parameters_view(matrix: Matrix, stack: EntryId, environment: str | None = None) -> View:
     """Return the SSM parameters a stack writes and those it reads.
 
     An SSM parameter is an entry of ``resourceType`` ``ssm-parameter``; the stack that holds it
@@ -1662,6 +1692,8 @@ def parameters_view(matrix: Matrix, stack: EntryId) -> View:
     Args:
         matrix: The matrix.
         stack: The stack's id.
+        environment: Return only the parameters and readers this environment holds; None returns
+            every one.
 
     Returns:
         ``writes``: each parameter the stack holds, with the entries that read it; ``reads``:
@@ -1674,19 +1706,26 @@ def parameters_view(matrix: Matrix, stack: EntryId) -> View:
     if matrix.entry(stack).kind != KIND_STACK:
         message: str = f"{stack} is not a stack"
         raise MatrixError(message)
+    holds: list[EntryId] = [inside for inside in held(matrix, stack) if _in_environment(matrix, inside, environment)]
     writes: list[JsonValue] = [
-        _parameter(matrix, inside)
-        for inside in held(matrix, stack)
+        _parameter(matrix, inside, environment)
+        for inside in holds
         if matrix.entry(inside).attributes.get(ATTR_RESOURCE_TYPE) == RESOURCE_SSM_PARAMETER
     ]
-    readers: list[EntryId] = [stack, *held(matrix, stack)]
     reads: list[JsonValue] = [
         {"relationship": relationship_json(reading), "entry": _with_stack(matrix, reading.end)}
-        for reader in readers
+        for reader in (stack, *holds)
         for reading in matrix.outgoing(reader, (REL_READS,))
         if matrix.entry(reading.end).attributes.get(ATTR_RESOURCE_TYPE) == RESOURCE_SSM_PARAMETER
+        and _in_environment(matrix, reading.end, environment)
     ]
-    return {"command": "parameters", "stack": _brief(matrix, stack), "writes": writes, "reads": reads}
+    return {
+        "command": "parameters",
+        "stack": _brief(matrix, stack),
+        **_asked(environment),
+        "writes": writes,
+        "reads": reads,
+    }
 
 
 def _parts(matrix: Matrix, entry_id: EntryId) -> list[EntryId]:

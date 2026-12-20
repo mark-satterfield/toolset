@@ -20,6 +20,8 @@ removal is worse than a stale guess, so whatever cannot be judged safely is reco
   the Task builds wholly in its repository, or linked from that feature when there is none. A use
   shown only by prose signals (words and spaces, for example ``central event API``) is too weak
   to record on its own.
+- A resource entry of the worktree's repository records in ``environments`` which environments'
+  synthesized templates hold it (:mod:`matrixenvironments`), whichever ids the Task states.
 - Everything else that diverges is recorded as ``deferred`` with its reason, and ids the matrix
   holds no entry for as ``unknownIds``: the code gives no kind, home or deployed name to record.
 
@@ -53,6 +55,7 @@ from matrix_contract import (
     MatrixError,
     Relationship,
 )
+from matrixenvironments import EnvironmentsFollowed, Synthesis, follow_environments
 from matrixreuse import (
     PIPELINE_FOLDER,
     SOURCE_SUFFIXES,
@@ -138,6 +141,8 @@ class FollowResult(TypedDict):
     linked: list[FollowedRelationship]
     deferred: list[DeferredDivergence]
     unknownIds: list[str]
+    environments: EnvironmentsFollowed
+    """The resource entries whose ``environments`` the templates changed, and those they do not settle."""
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
@@ -155,6 +160,8 @@ class FollowScope:
     """The files the Task's own commits changed, relative to the worktree."""
     tasks: tuple[TaskBead, ...]
     """Every Task bead, to tell which other Tasks still build a feature."""
+    synthesis: Synthesis
+    """The resources the repository's CDK apps hold in each environment, synthesized from the worktree."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -695,15 +702,16 @@ def _follow_uses(
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
 def follow_code(matrix: Matrix, scope: FollowScope) -> FollowResult:
-    """Correct the ``supportedBy`` guesses of the features a Task builds from what its code uses.
+    """Correct the matrix from a Task's code: ``supportedBy`` guesses and the ``environments`` of resources.
 
     Args:
         matrix: The matrix, changed in place (the caller holds its lock through ``update_matrix``).
-        scope: The Task, its ids, its fetched worktree, its changed files and every Task bead.
+        scope: The Task, its ids, its fetched worktree, its changed files, every Task bead and the synthesis.
 
     Returns:
         The relationships removed, narrowed, widened and linked, the divergence left as it was
-        with its reason, and the ids the matrix holds no entry for.
+        with its reason, the ids the matrix holds no entry for, and the resources whose
+        environments were recorded.
 
     Raises:
         MatrixError: The worktree is not a directory, or git cannot list or search its files.
@@ -728,6 +736,7 @@ def follow_code(matrix: Matrix, scope: FollowScope) -> FollowResult:
         "linked": outcome.linked,
         "deferred": outcome.deferred,
         "unknownIds": unknown,
+        "environments": follow_environments(matrix, place.stacks, scope.synthesis),
     }
     if not known:
         return result

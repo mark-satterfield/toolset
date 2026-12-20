@@ -13,6 +13,13 @@
       "description": "executable: a service, a Lambda, anything run or called. imported: code other code imports.",
       "enum": ["executable", "imported"]
     },
+    "environments": {
+      "description": "The environments that hold the entry, only when it is absent from one or more of them. Absent means every environment.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"enum": ["dev", "qa", "prod"]}
+    },
     "resourceType": {
       "description": "The kind of one actual AWS resource, named by its AWS service and resource type in lowercase words joined by hyphens (for example dynamodb-table, lambda-function, ssm-parameter, kms-key). Checked by its form, not by a list: a resource of a kind the matrix has not held yet is named the same way. It names one AWS resource: a bundle or set of resources, a code construct, a module, a package, an agent, a data set, an event type or an SSM parameter path is not a resource type. Nothing routes a specialist by it.",
       "type": "string",
@@ -155,7 +162,8 @@
       "required": [],
       "attributes": {
         "resourceType": {"$ref": "#/$defs/resourceType"},
-        "executionUse": {"$ref": "#/$defs/executionUse"}
+        "executionUse": {"$ref": "#/$defs/executionUse"},
+        "environments": {"$ref": "#/$defs/environments"}
       }
     },
     "infrastructure": {
@@ -164,7 +172,8 @@
       "required": [],
       "attributes": {
         "resourceType": {"$ref": "#/$defs/resourceType"},
-        "matchesAllEvents": {"description": "Only on an eventbridge-rule: its event pattern matches every event on its bus, so it names no event types with matches.", "const": true}
+        "matchesAllEvents": {"description": "Only on an eventbridge-rule: its event pattern matches every event on its bus, so it names no event types with matches.", "const": true},
+        "environments": {"$ref": "#/$defs/environments"}
       }
     },
     "event": {

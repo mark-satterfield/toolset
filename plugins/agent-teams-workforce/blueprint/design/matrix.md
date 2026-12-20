@@ -56,6 +56,9 @@ The registry declares:
   may join: any entry may link to any other (requirement R58);
 - `resourceType` (`$defs/resourceType`): the form of the name of one AWS resource kind,
   lowercase words joined by hyphens, checked by the form and not by a list (requirement R61);
+- `environments` (`$defs/environments`): the environments (`dev`, `qa`, `prod`) that hold a
+  `component` or `infrastructure` entry, stated only when it is absent from one or more of them;
+  an entry without it is in every environment;
 - each `atw-matrix` command with the roles that run it (the `ATW_MATRIX_ROLE` variable).
 
 A new kind of entry is one declaration in the registry. A relationship kind is checked by its
@@ -109,8 +112,8 @@ holds.
 | `constraint` | One technical requirement or constraint. | `constraint:<slug>` | `statement`; `selector` when the rule applies to every entry of a class. A selector is a set of attribute values (any of `app`, `stackType`, `resourceType`, `executionUse`) that names every entry having those values. |
 | `document` | One arc42 document. | `document:<path under the architecture root>` | `lifecycle` (`effective`, `in-review`, `draft`), `section`, `viewType`, `scope`, `subject`, `headings` (the heading texts), `hash`. |
 | `service` | One service the architecture describes. | `service:<slug>` | `executionUse`. |
-| `component` | One component: a Lambda function, a module, a construct, a page. | `component:<slug>` | `resourceType` when it is one AWS resource (a Lambda function, an AgentCore runtime), `executionUse`. |
-| `infrastructure` | One piece of infrastructure: a table, a queue, a rule, an SSM parameter, a bus. An SSM parameter is one entry, named by its path, with `resourceType` `ssm-parameter` and `homeIn` the stack that writes it (requirement R59). | `infrastructure:<slug>` | `resourceType` when it is one AWS resource. |
+| `component` | One component: a Lambda function, a module, a construct, a page. | `component:<slug>` | `resourceType` when it is one AWS resource (a Lambda function, an AgentCore runtime), `executionUse`, `environments`. |
+| `infrastructure` | One piece of infrastructure: a table, a queue, a rule, an SSM parameter, a bus. An SSM parameter is one entry, named by its path, with `resourceType` `ssm-parameter` and `homeIn` the stack that writes it (requirement R59). | `infrastructure:<slug>` | `resourceType` when it is one AWS resource, `environments`. |
 | `event` | One event type: a fact with a meaning, its name, the services or components that publish it (`publishes`) and its description. On the architecture side its `purpose` is the description the event catalog in arc42 section 6 gives it and its publishers are the catalog's producers, both written by `atw-matrix sync-events`. It has no `homeIn`: its stack is its publisher's architecture-side stack. | `event:<detail type>` | `externalSource`: the system outside SkillSpoke that publishes it (for example Stripe), only for an event no SkillSpoke service or component publishes. |
 | `stack` | The home in code of services, components and infrastructure. | `stack:<stack name>` | `repository`, `app` (an open token: lowercase words joined by hyphens, for example `personal-agent`), `executionUse`, `epicDriver` (`none`: the owner's decision that the stack is deployed in advance, so no shared item realized or homed in it orders Epics, read by `epicorder.py`). `purpose` is required: why the stack exists, in the form of the example in requirements section 3.3, or the statement that the purpose is not stated. |
 | `package` | One Python package. | `package:<distribution name>` | `origin` (`project`, `third-party`). |
@@ -202,8 +205,14 @@ CDK-defined infrastructure. It is recorded for every stack, with `side: reposito
 verified flag, as a hint. It never replaces or contradicts an architecture-side fact, and a
 difference between the two sides is not a finding and is recorded nowhere. Seeding records
 both sides (section 3), and elaboration records what the architect designs or reads
-(section 4). No command reads a synthesized CDK assembly, and no build or deploy step adds an
-entry or a relationship.
+(section 4). One step reads synthesized CDK templates: `follow-code` (B8) records on a
+repository-side resource entry which environments hold it. No build or deploy step adds an entry
+from a template.
+
+The designed differences between environments are in the architecture's register
+(`arc42/07-deployment-view/environment-differences.md`). The architect states `environments` on the
+architecture side from the register's "Resources that exist here only" rows, with `describedBy` to the
+register and its heading. `purpose` never names an environment.
 
 ### 1.4 The approved and verified marks
 
@@ -335,8 +344,8 @@ today, each marked with its side.
 | Q21 | `node stack:<id>` | `executionUse` and the `distributedAs` package. The commands are not the matrix's: the repository's `Taskfile.yml` declares them as the standard tasks `test`, `publish` and `deploy`, and the pipeline runs `task <name>` (`scripts/portfolio/declaredtasks.py`). |
 | Q22 | `stacks --resource-type <type>` | The stacks that `holds` an entry with that `resourceType`. The type is checked by its form (`matrix_contract.definition_problems`), not by a list. |
 | Q24 | `stacks --repository <name>` | The stacks whose `repository` equals the name. |
-| Q27 | `resources --epic <id>` | Q12's walk (`epic_reach`): the entries the Epic's features lead to, what is in a repository for each, and the far end of every dependency of their stacks, with every entry the Epic links to itself. Each entry that states `resourceType` is returned with its stack (`holder`) and that stack's `repository`; `stacks` groups them by stack; `noStack` lists those no stack holds. |
-| Q28 | `parameters --stack <id>` | `writes`: each entry the stack holds whose `resourceType` is `ssm-parameter`, with each `readBy` relationship and the reader's stack and repository. `reads`: each `ssm-parameter` the stack or an entry it holds reads, with the stack that writes it. |
+| Q27 | `resources --epic <id> [--environment <name>]` | Q12's walk (`epic_reach`): the entries the Epic's features lead to, what is in a repository for each, and the far end of every dependency of their stacks, with every entry the Epic links to itself. Each entry that states `resourceType` is returned with its stack (`holder`) and that stack's `repository`; `stacks` groups them by stack; `noStack` lists those no stack holds. Each shows its `environments` when it states them; `--environment` keeps only the resources that environment holds. |
+| Q28 | `parameters --stack <id> [--environment <name>]` | `writes`: each entry the stack holds whose `resourceType` is `ssm-parameter`, with each `readBy` relationship and the reader's stack and repository. `reads`: each `ssm-parameter` the stack or an entry it holds reads, with the stack that writes it. `--environment` keeps only the parameters and readers that environment holds. |
 | Q29 | `documents --id <id>` | The entry, every entry that is `partOf` it to any depth and, for a stack, what it holds; every `document` or `file` any relationship of either direction joins to one of them, once, with its `lifecycle` and the relationships that join it. |
 | Q30 | `links --id <id> [--depth <n>] [--direction out\|in\|both] [--kinds <k,...>]` | Breadth first from the entry over every relationship (or the kinds named), outward by default, to any depth unless `--depth` bounds it; each entry is reached once and each relationship followed is returned with its depth, the direction and the far end. |
 | Q25 | `summary --unlinked` | `noArchitecture`: over the whole matrix, the entries with `side: repository`, of the kinds read from a repository (`matrixquery.FOUND_KINDS`: component, infrastructure, layer, stack), that no `correspondsTo` ends at. It is the other direction of Q13's `noCounterpart`. |
@@ -374,7 +383,8 @@ Every lookup reads the matrix file and nothing else. What Q6, Q9, Q12, Q15, Q16 
 return about stacks, layers, infrastructure and cross-stack dependencies is what seeding and
 elaboration recorded on the two sides: what arc42 states, which is the authority
 (requirement R43), and what is in a repository today, which is a hint (requirement R45).
-Each result carries its side. No lookup reads a repository's code or a synthesized assembly.
+Each result carries its side. No lookup reads a repository's code or a synthesized
+assembly; `environments` is what `follow-code` recorded from one.
 
 ## 3. Seeding
 
@@ -510,7 +520,7 @@ those lanes only as far as slices 27 and 29 of section 6 state.
 | B5 Reuse audit | `orchestrator/flows/build_reuse.py` `audit()` | `check_reuse` in process with the ids the Task states (`matrix_elements`) and the Task worktree, leaving out the capabilities the Task's own repository provides; the review, with each candidate match of a new definition with a provided behaviour, is recorded by script and starts no agent. Every finding is a note: divergence from the matrix's guess (unused, duplicate, ids the matrix lacks) blocks nothing and starts no correction round. | Nothing. B8 corrects the matrix. |
 | B6 Suite run | `workflows/suite-run.js` `resolvePrompt` | Nothing in the matrix: the repository's `test` task. The resolving session runs only when the Taskfile declares none. | Nothing. |
 | B7 Commit and Task `built` | `stepCommit`; `ops/sdlc-automation/lane.py` `_settle_build` | none | Nothing. No flag is set before the Story's test passes (D8). `build:commit` adds B8. |
-| B8 Matrix follows the code | `orchestrator/flows/build_follow.py` `follow()`; `scripts/portfolio/matrixfollow.py` `follow_code()` (`follow-code`, role `build-workflow`) | The ids the Task states, the Task worktree's tracked source, the committed source of `develop` and every open `task/*` branch (after a fetch), the files the Task's own `feat(build)` commits changed, the stacks of the worktree's repository, and the other Tasks from beads with whether their Story is finished (`deployed` or closed). | Under one `update_matrix`, only for a feature wholly in the worktree's repository: a relied `provides` item whose use signals occur nowhere in the worktree or those branches is dropped from the architecture-side `supportedBy` (unlinked when none is left) when no other Task still builds the feature (not finished, or `built` or closed in another Story not yet `deployed` or closed); an item whose code-shaped signals occur in the code (not comments or docstrings) of the changed product files, and that no reached relationship records, is added to `relies` of, or linked from, the Task's one wholly-local feature; a use shown only by prose signals, and everything else, is `deferred`, and ids the matrix lacks are `unknownIds`. The `matrixFollow` value records it. A changed relationship clears the start feature's `verified`; D8 sets it again. |
+| B8 Matrix follows the code | `orchestrator/flows/build_follow.py` `follow()`; `scripts/portfolio/matrixfollow.py` `follow_code()` (`follow-code`, role `build-workflow`) | The ids the Task states, the Task worktree's tracked source, the committed source of `develop` and every open `task/*` branch (after a fetch), the files the Task's own `feat(build)` commits changed, the stacks of the worktree's repository, and the other Tasks from beads with whether their Story is finished (`deployed` or closed). | Under one `update_matrix`, only for a feature wholly in the worktree's repository: a relied `provides` item whose use signals occur nowhere in the worktree or those branches is dropped from the architecture-side `supportedBy` (unlinked when none is left) when no other Task still builds the feature (not finished, or `built` or closed in another Story not yet `deployed` or closed); an item whose code-shaped signals occur in the code (not comments or docstrings) of the changed product files, and that no reached relationship records, is added to `relies` of, or linked from, the Task's one wholly-local feature; a use shown only by prose signals, and everything else, is `deferred`, and ids the matrix lacks are `unknownIds`. For every repository-side resource entry of the repository's stacks, `environments` is written when the templates of `dev`, `qa` and `prod` (`matrixenvironments.synthesize`: one `cdk synth` of each CDK app per environment, with the CDK context `env` and no lookups, before the lock is taken) show it absent from one or more, and removed when it is in all three; an entry the templates do not settle is left and listed as unjudged. The `matrixFollow` value records it. A changed relationship clears the start feature's `verified`; D8 sets it again. |
 
 ### Deploy (the driver's `storydeploy.py` and its workflows)
 
@@ -611,7 +621,7 @@ The Proof column names the command of a slice's sanity check where one fits.
 | 5 | `verify`; the Task script's `built`, `work` and `affected`; the three older marks and `story-built` leave | `scripts/portfolio/matrixcode.py`, new `matrixtasks.py` | The sanity check, lint and strict type checking on the changed files | 2 |
 | 6 | `sync-epics` with requirements; `sync-documents` with `describedBy`, removal and `--paths` | `scripts/portfolio/matrixsync.py` | `atw-matrix check` | 2 |
 | 7 | `seed` and its steps: the empty file, `seed-stacks`, `seed-packages`, `seed-inputs`, `seed-features --list`, `seed-realizers`, `seed-apply`; none runs a `cdk` command; `matrixcarry.py` leaves | new `scripts/portfolio/matrixseed.py`; `matrixcarry.py` | The sanity check, lint and strict type checking on the changed files | 2 |
-| 8 | `review-scope`, `check-reuse`, `follow-code` | `scripts/portfolio/matrixreview.py`, `matrixreuse.py`, `matrixfollow.py` | The sanity check, lint and strict type checking on the changed files | 2 |
+| 8 | `review-scope`, `check-reuse`, `follow-code` | `scripts/portfolio/matrixreview.py`, `matrixreuse.py`, `matrixfollow.py`, `matrixenvironments.py` | The sanity check, lint and strict type checking on the changed files | 2 |
 | 9 | Command table and roles | `scripts/portfolio/matrixcli.py`, `matrix.py`, `matrixcall.py`, `bin/atw-matrix` | `bin/atw-matrix --help` lists the commands of sections 1 to 4 and none of the removed ones | 3 to 8 |
 | 10 | Seed, script steps P1 to P6, no agent: one run of `atw-matrix seed` writes the empty file, the 127 open Epics with their 1,103 requirements, the 179 arc42 documents, one stack for each of the 63 repositories that are not deprecated and whose name ends in a listed type, their packages, and the batch files | `ops/sdlc-automation/matrix.json` through `atw-matrix`; the batch files | `atw-matrix check`; `atw-matrix summary` counts the Epics, requirements, documents, stacks and packages | 9 |
 | 11 | Seed, architecture side (G1), 9 agents: one `aws-solutions-architect` per batch of about 20 effective arc42 documents writes what each document describes, the stack it says each is in, the stack's purpose, the dependencies and the constraints; `seed-apply` records the result files | The result files; `ops/sdlc-automation/matrix.json` through `atw-matrix` | `atw-matrix check`; `atw-matrix layers` returns the layers arc42 states | 10 |
@@ -775,10 +785,10 @@ after slice 32 for the change to take effect. The first pipeline run follows sli
     repository from everything else. The two sides are separate entries joined by
     `correspondsTo`, so neither overwrites the other and no comparison of the two is stored.
     Seeding records both sides (Q9, Q15, Q16, Q22), and elaboration records what the
-    architect designs or reads. No command reads a synthesized assembly: the repositories'
-    CDK, built by hand and mostly empty, proves nothing (requirement R44), and no lookup in
-    requirements section 2 needs one (requirement R31). The build and deploy steps record
-    only the verified flag.
+    architect designs or reads. Synthesized templates are read for one fact only, the
+    environments that hold a repository-side resource, which the build records after a
+    Task's commit (B8); they add no entry and prove nothing about the architecture
+    (requirement R44).
 24. **Search beyond the matrix.** GraphRAG and GitNexus both stay in pipeline sessions.
     GraphRAG indexes the `skillspoke-docs` vault, arc42 and SDLC documents included, and the
     repositories, for search by meaning. GitNexus indexes each repository's call graph for

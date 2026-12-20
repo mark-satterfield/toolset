@@ -576,7 +576,10 @@ and no reached relationship records, to `relies` of the relationship from the Ta
 wholly-local feature, or links it from that feature. A wrong removal is worse than a stale guess:
 everything else that diverges, and a use shown only by prose signals, is recorded as deferred with
 its reason, and ids the matrix lacks as unknown, in the `matrixFollow`
-value. Only a matrix read or write that cannot be made fails the step.
+value. The step also synthesizes the repository's CDK apps once for each of `dev`, `qa` and `prod`
+(`matrixenvironments.synthesize`, before it takes the lock) and records `environments` on each
+repository-side resource entry that is absent from one or more of the three sets of templates; a
+synthesis that fails leaves those entries as they are and is recorded with its reason. Only a matrix read or write that cannot be made fails the step.
 
 ## Commit and completion
 

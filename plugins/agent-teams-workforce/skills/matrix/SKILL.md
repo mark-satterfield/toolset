@@ -43,6 +43,13 @@ or the architect; the planned design, which the build corrects from the code it 
 `repository` (what a repository holds today; a hint, never a finding when it differs). Any entry may link to any other; a relationship kind names no entry
 kinds, and an undeclared lowerCamelCase kind is accepted with no attributes.
 
+**`environments`** on a `component` or `infrastructure` entry lists the environments (`dev`, `qa`,
+`prod`) that hold it, only when it is absent from one or more of them; an entry without the
+attribute is in every environment. On the architecture side it indexes the "Resources that exist
+here only" row of the project's register of differences between environments, and the entry's
+`describedBy` names the register and the heading. On the repository side the build writes it from
+the synthesized templates. `purpose` says what the entry is for and never names an environment.
+
 The chain from an Epic to a repository:
 
 ```text
@@ -87,9 +94,9 @@ with direction and meaning, are in [references/model.md](references/model.md).
 | What an entry depends on / what depends on it (dependency family, any depth) | `atw-matrix deps --of <id>` / `deps --on <id>` |
 | What rests on an entry before you change it (**direct** features, constraints, dependents) | `atw-matrix impact --id <id>` |
 | Other Epics that share what this Epic reaches | `atw-matrix related --epic <beads id>` |
-| AWS resources an Epic reaches, with stacks and repositories | `atw-matrix resources --epic <beads id>` |
+| AWS resources an Epic reaches, with stacks and repositories | `atw-matrix resources --epic <beads id> [--environment dev\|qa\|prod]` (only what that environment holds; each resource not in every environment shows its `environments`) |
 | Stacks of an app, a repository, or holding a resource type | `atw-matrix stacks --app <a>` / `--repository <r>` / `--resource-type <t>` |
-| SSM parameters a stack writes and reads | `atw-matrix parameters --stack stack:<id>` |
+| SSM parameters a stack writes and reads | `atw-matrix parameters --stack stack:<id> [--environment dev\|qa\|prod]` (only the parameters and readers that environment holds) |
 | Every document related to an entry (and its parts) | `atw-matrix documents --id <id>` |
 | Follow links to any depth, either direction, chosen kinds | `atw-matrix links --id <id> --direction in --kinds describedBy,servedBy` |
 | Layers, their packages and users | `atw-matrix layers` |
@@ -239,7 +246,10 @@ are validated before the locked write; existing verified marks are preserved.
   `atw-matrix put <kind> --side architecture --name "<name>" --purpose "<one or two sentences>" [kind options]`,
   then `atw-matrix link <kind> --from <id> --to <id> --side architecture [--heading ...]`. A
   repository-side component, infrastructure or layer takes `--stack stack:<id>`. Look the entry
-  up with `find` first so one capability is one feature.
+  up with `find` first so one capability is one feature. A component or infrastructure entry that
+  some environments lack takes `--environments <name> ...` with the ones that hold it.
+  The names given join the ones held, so a correction that drops one first runs
+  `put <kind> --id <id> --side <side> --unset environments`.
 - A stack holds at most one entry, on each side, of each resource type the kinds registry lists
   in `onePerStack` (`rds-db-cluster`: a service's own database cluster). A new entry of such a
   type put with `--stack` of a stack that already holds one, or homed (`homeIn`) in it by `link`,
@@ -288,7 +298,7 @@ are validated before the locked write; existing verified marks are preserved.
 After `build:commit` commits a Task, the build fetches the repository's `origin` and runs
 `build:matrix-follow`, which calls `follow-code` in process (`scripts/portfolio/matrixfollow.py`;
 on the command line, which fetches first:
-`atw-matrix follow-code --task <beads id> --ids <id> ... --worktree <path> --files <path> ...`)
+`atw-matrix follow-code --task <beads id> --ids <id> ... --worktree <path> --files <path> ... [--cdk-apps <cdk.json> ...]`)
 with the ids in the Task's `matrix_elements`, its Task worktree and the files its own commits
 changed. A wrong removal is worse than a stale guess, so
 what cannot be judged safely is deferred, never written. It corrects the architecture-side
@@ -311,8 +321,18 @@ what cannot be judged safely is deferred, never written. It corrects the archite
 - Anything else that diverges is recorded as `deferred` with its reason, and ids the matrix lacks as
   `unknownIds`; neither is written. Items with no use signal are kept.
 
+It also records which environments hold each resource of the worktree's repository, whichever ids
+the Task states. Before it takes the matrix's lock it synthesizes each CDK app once for `dev`, `qa`
+and `prod` (`cdk synth --profile $ATW_DEPLOY_ENV --context env=<name> --no-lookups`, into a temporary
+folder), and it writes `environments` on each repository-side resource entry of the repository's
+stacks that is absent from one or more of the three sets of templates, and removes it from one that
+is in all three. An entry is matched to the template resources of its `resourceType` by a physical
+name, by where the type occurs, then by the words of its name. An entry the templates do not settle
+keeps what it states and is listed as unjudged with the reason, and so is every entry when an
+environment cannot be synthesized. It adds no entry and changes none on the architecture side.
+
 The step records the `matrixFollow` value (`repository`, `refs`, `removed`, `narrowed`,
-`widened`, `linked`, `deferred`, `unknownIds`). The build's reuse audit (`check-reuse`) records
+`widened`, `linked`, `deferred`, `unknownIds`, `environments` with `changed` and `unjudged`). The build's reuse audit (`check-reuse`) records
 divergence as notes only. A changed relationship clears the start feature's `verified` mark;
 `verify --story` at Story close sets it again on the corrected matrix.
 

@@ -48,6 +48,7 @@ from matrixcall import EXIT_OK, EXIT_REFUSED, PROGRAM, Call, Outcome
 from matrixchecklist import expected_values, load_checklist, skeleton
 from matrixcli import COMMANDS as CHANGE_COMMANDS
 from matrixcli import add_parsers
+from matrixenvironments import ENVIRONMENTS
 from matrixheadings import committed_headings
 from matrixquery import (
     DEFAULT_LIMIT,
@@ -201,20 +202,21 @@ def _run_resources(call: Call) -> Outcome:
     """Run ``resources``.
 
     Returns:
-        The AWS resources the Epic reaches, with their stacks and repositories.
+        The AWS resources the Epic reaches, or those one environment holds, with their stacks and repositories.
 
     """
-    return Outcome(resources_view(read_matrix(call.matrix()), call.required("epic")))
+    return Outcome(resources_view(read_matrix(call.matrix()), call.required("epic"), call.text("environment")))
 
 
 def _run_parameters(call: Call) -> Outcome:
     """Run ``parameters``.
 
     Returns:
-        The SSM parameters the stack writes, with the entries that read each, and those it reads.
+        The SSM parameters the stack writes, with the entries that read each, and those it reads,
+        or those one environment holds.
 
     """
-    return Outcome(parameters_view(read_matrix(call.matrix()), call.entry("stack")))
+    return Outcome(parameters_view(read_matrix(call.matrix()), call.entry("stack"), call.text("environment")))
 
 
 def _run_documents(call: Call) -> Outcome:
@@ -427,6 +429,9 @@ def _walk_parsers(
         help="the SSM parameters a stack writes, with their readers, and those it reads",
     )
     parameters.add_argument("--stack", required=True, help="the stack's id")
+    reading: argparse.ArgumentParser
+    for reading in (resources, parameters):
+        reading.add_argument("--environment", choices=ENVIRONMENTS, help="only what this environment holds")
     documents: argparse.ArgumentParser = commands.add_parser(
         "documents",
         parents=[where],
