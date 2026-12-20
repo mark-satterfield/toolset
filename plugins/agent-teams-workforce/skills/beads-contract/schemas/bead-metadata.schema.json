@@ -43,6 +43,14 @@
     {
       "name": "SEQUENCING_KEYS",
       "doc": "Keys dependency assessment writes."
+    },
+    {
+      "name": "RUN_KEYS",
+      "doc": "Keys the SDLC process and the item process write about a bead's runs: its step progress, attempts, failures, waiting, cost and timing."
+    },
+    {
+      "name": "EPIC_KEYS",
+      "doc": "Keys the owner sets on an Epic."
     }
   ],
   "x-constants": [
@@ -414,14 +422,24 @@
     },
     "build_prerequisites": {
       "$ref": "#/$defs/JsonObjectText",
-      "x-groups": ["CONTRACT_KEYS"],
-      "x-contract": {"argument": "buildPrerequisites", "kind": "object-or-unknown"},
+      "x-groups": [
+        "CONTRACT_KEYS"
+      ],
+      "x-contract": {
+        "argument": "buildPrerequisites",
+        "kind": "object-or-unknown"
+      },
       "description": "JSON object with producers: actual Task ids, parent Story ids, requiredStage built or published (a Task written earlier may hold deployed), consumed output and absolute evidence artifact paths. It is evidence: the Task's blocks edges are what it waits for."
     },
     "releases_package": {
       "type": "string",
-      "x-groups": ["CONTRACT_KEYS"],
-      "x-contract": {"argument": "releasesPackage", "kind": "text"},
+      "x-groups": [
+        "CONTRACT_KEYS"
+      ],
+      "x-contract": {
+        "argument": "releasesPackage",
+        "kind": "text"
+      },
       "description": "The matrix id of the package (package:<name>) this Task releases. Its build merges the finished library code through a pull request, publishes it and closes only when the publication is proved. Absent on every other Task. A Task that needs the published package depends on this Task."
     },
     "decision_ids": {
@@ -923,6 +941,109 @@
       "$ref": "#/$defs/IsoTime",
       "x-groups": [
         "SEQUENCING_KEYS"
+      ]
+    },
+    "run_progress": {
+      "type": "string",
+      "description": "JSON text {\"flow\": \"<flow>\", \"done\": [\"<step key>\", ...]}: the steps of the bead's current flow that are complete. The plugin writes it after each step.",
+      "x-groups": [
+        "RUN_KEYS"
+      ]
+    },
+    "run_attempts": {
+      "type": "string",
+      "description": "Attempts started for the current flow, all outcomes; an integer as text. Settling writes it.",
+      "x-groups": [
+        "RUN_KEYS"
+      ]
+    },
+    "run_failures": {
+      "type": "string",
+      "description": "Consecutive failed attempts; an integer as text, reset to 0 by an attempt that completed a step and by advanced.",
+      "x-groups": [
+        "RUN_KEYS"
+      ]
+    },
+    "run_not_before": {
+      "$ref": "#/$defs/IsoTime",
+      "description": "UTC ISO time before which the SDLC process's lanes skip the bead; empty when none.",
+      "x-groups": [
+        "RUN_KEYS"
+      ]
+    },
+    "run_waiting": {
+      "enum": [
+        "",
+        "pull-request",
+        "quota",
+        "backoff"
+      ],
+      "description": "Why the bead waits, from the handback; empty when it does not wait. The pull-request watcher clears pull-request.",
+      "x-groups": [
+        "RUN_KEYS"
+      ]
+    },
+    "run_pr_url": {
+      "type": "string",
+      "description": "The Task's open pull request, from the handback's prUrl; read by the pull-request watcher.",
+      "x-groups": [
+        "RUN_KEYS"
+      ]
+    },
+    "run_failure_fingerprint": {
+      "type": "string",
+      "description": "SHA-256 (first 16 hex) of stage, cause and the failure message with digits, hex ids and paths replaced by placeholders.",
+      "x-groups": [
+        "RUN_KEYS"
+      ]
+    },
+    "run_failure_repeats": {
+      "type": "string",
+      "description": "How many consecutive failures had that same fingerprint; an integer as text.",
+      "x-groups": [
+        "RUN_KEYS"
+      ]
+    },
+    "run_failure_message": {
+      "type": "string",
+      "description": "The first line of the failure message, verbatim.",
+      "x-groups": [
+        "RUN_KEYS"
+      ]
+    },
+    "run_failure_log": {
+      "type": "string",
+      "description": "<log file>:<first line number> of the failure's records in the run log.",
+      "x-groups": [
+        "RUN_KEYS"
+      ]
+    },
+    "run_started_at": {
+      "$ref": "#/$defs/IsoTime",
+      "description": "UTC ISO time the current attempt started.",
+      "x-groups": [
+        "RUN_KEYS"
+      ]
+    },
+    "run_seconds": {
+      "type": "string",
+      "description": "Wall-clock seconds of all attempts, cumulative; a number as text.",
+      "x-groups": [
+        "RUN_KEYS"
+      ]
+    },
+    "run_cost_usd": {
+      "type": "string",
+      "description": "Session cost of all attempts in US dollars, cumulative, from the Claude CLI's total_cost_usd; a number as text.",
+      "x-groups": [
+        "RUN_KEYS"
+      ]
+    },
+    "prd_path": {
+      "type": "string",
+      "description": "The Epic's PRD path relative to the vault root; set by the owner when the Epic is created.",
+      "x-groups": [
+        "EPIC_KEYS"
       ]
     }
   }

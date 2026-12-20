@@ -170,6 +170,16 @@ Which matrix entries a Task builds is its `builds_entries` key, and the entries 
 the fingerprint; `matrix_elements` also names the Task's stack and shared capabilities and is
 not the ownership record (the `matrix` skill, "Who builds an entry").
 
+The keys of the group `RUN_KEYS` (every one starts with `run_`) are the pipeline's record of a
+bead's runs: its step progress (`run_progress`), attempts, failures, waiting, cost and timing. The
+SDLC process and the item process write them, and import their names from `lib/atw/beads/model.py`,
+which re-exports the generated ones. `prd_path` (group `EPIC_KEYS`) is the Epic's PRD path relative
+to the vault root, set by the owner.
+
+Every Epic, Story and Task is created by the one function `create_bead` (`lib/atw/beads/create.py`):
+a Story or Task with `bd create --parent <parent> --no-inherit-labels`, so it gets the hierarchical
+id `<parent>.<n>` and none of its parent's labels, and idempotent by its `elab_key`.
+
 `bd` metadata is flat `key=value` TEXT, so **every value is a string**: lists and objects are
 compact JSON. No metadata key is inside the fingerprint, which is what lets each consumer store
 its own verdict without invalidating it.

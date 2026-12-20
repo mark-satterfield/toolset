@@ -16,7 +16,7 @@ type JsonValue = str | int | float | bool | list[JsonValue] | dict[str, JsonValu
 type JsonObject = dict[str, JsonValue]
 
 #: SHA-256 of the schema text this module was generated from.
-SCHEMA_SHA256: Final[str] = "d102ae0f676f8dcacaf5b20991cc6f28d91b89978ae8214103cfc93c2c9f8891"
+SCHEMA_SHA256: Final[str] = "492eb912e887f23a5bf650e0f3adedd6be81e0192dadc623f8bdfcfed066afc4"
 
 #: The literal a producer writes for an undecided -or-unknown contract value; read as None.
 UNKNOWN: Final[str] = "unknown"
@@ -216,6 +216,39 @@ KEY_SEQ_EDGE_REASONS: Final[str] = "seq_edge_reasons"
 #: withdrew.
 KEY_SEQ_EDGE_WITHDRAWN: Final[str] = "seq_edge_withdrawn"
 KEY_SEQ_ASSESSED_AT: Final[str] = "seq_assessed_at"
+#: JSON text {"flow": "<flow>", "done": ["<step key>", ...]}: the steps of the bead's current flow that are
+#: complete. The plugin writes it after each step.
+KEY_RUN_PROGRESS: Final[str] = "run_progress"
+#: Attempts started for the current flow, all outcomes; an integer as text. Settling writes it.
+KEY_RUN_ATTEMPTS: Final[str] = "run_attempts"
+#: Consecutive failed attempts; an integer as text, reset to 0 by an attempt that completed a step and by
+#: advanced.
+KEY_RUN_FAILURES: Final[str] = "run_failures"
+#: UTC ISO time before which the SDLC process's lanes skip the bead; empty when none.
+KEY_RUN_NOT_BEFORE: Final[str] = "run_not_before"
+#: Why the bead waits, from the handback; empty when it does not wait. The pull-request watcher clears pull-
+#: request.
+KEY_RUN_WAITING: Final[str] = "run_waiting"
+#: The Task's open pull request, from the handback's prUrl; read by the pull-request watcher.
+KEY_RUN_PR_URL: Final[str] = "run_pr_url"
+#: SHA-256 (first 16 hex) of stage, cause and the failure message with digits, hex ids and paths replaced by
+#: placeholders.
+KEY_RUN_FAILURE_FINGERPRINT: Final[str] = "run_failure_fingerprint"
+#: How many consecutive failures had that same fingerprint; an integer as text.
+KEY_RUN_FAILURE_REPEATS: Final[str] = "run_failure_repeats"
+#: The first line of the failure message, verbatim.
+KEY_RUN_FAILURE_MESSAGE: Final[str] = "run_failure_message"
+#: <log file>:<first line number> of the failure's records in the run log.
+KEY_RUN_FAILURE_LOG: Final[str] = "run_failure_log"
+#: UTC ISO time the current attempt started.
+KEY_RUN_STARTED_AT: Final[str] = "run_started_at"
+#: Wall-clock seconds of all attempts, cumulative; a number as text.
+KEY_RUN_SECONDS: Final[str] = "run_seconds"
+#: Session cost of all attempts in US dollars, cumulative, from the Claude CLI's total_cost_usd; a number as
+#: text.
+KEY_RUN_COST_USD: Final[str] = "run_cost_usd"
+#: The Epic's PRD path relative to the vault root; set by the owner when the Epic is created.
+KEY_PRD_PATH: Final[str] = "prd_path"
 
 # Build-contract argument names.
 ARG_REPO_PATH: Final[str] = "repoPath"
@@ -452,6 +485,25 @@ SEQUENCING_KEYS: Final[tuple[str, ...]] = (
     KEY_SEQ_EDGE_WITHDRAWN,
     KEY_SEQ_ASSESSED_AT,
 )
+#: Keys the SDLC process and the item process write about a bead's runs: its step progress, attempts, failures,
+#: waiting, cost and timing.
+RUN_KEYS: Final[tuple[str, ...]] = (
+    KEY_RUN_PROGRESS,
+    KEY_RUN_ATTEMPTS,
+    KEY_RUN_FAILURES,
+    KEY_RUN_NOT_BEFORE,
+    KEY_RUN_WAITING,
+    KEY_RUN_PR_URL,
+    KEY_RUN_FAILURE_FINGERPRINT,
+    KEY_RUN_FAILURE_REPEATS,
+    KEY_RUN_FAILURE_MESSAGE,
+    KEY_RUN_FAILURE_LOG,
+    KEY_RUN_STARTED_AT,
+    KEY_RUN_SECONDS,
+    KEY_RUN_COST_USD,
+)
+#: Keys the owner sets on an Epic.
+EPIC_KEYS: Final[tuple[str, ...]] = (KEY_PRD_PATH,)
 #: Every metadata key this pipeline writes; `metadata get` lists other keys as unrecognized.
 KNOWN_KEYS: Final[frozenset[str]] = frozenset((
     *CONTRACT_KEYS,
@@ -463,6 +515,8 @@ KNOWN_KEYS: Final[frozenset[str]] = frozenset((
     *STORY_KEYS,
     *WSJF_KEYS,
     *SEQUENCING_KEYS,
+    *RUN_KEYS,
+    *EPIC_KEYS,
 ))
 
 
@@ -541,6 +595,20 @@ class BeadMetadata(TypedDict, total=False):
     seq_edge_reasons: str
     seq_edge_withdrawn: str
     seq_assessed_at: str
+    run_progress: str
+    run_attempts: str
+    run_failures: str
+    run_not_before: str
+    run_waiting: str
+    run_pr_url: str
+    run_failure_fingerprint: str
+    run_failure_repeats: str
+    run_failure_message: str
+    run_failure_log: str
+    run_started_at: str
+    run_seconds: str
+    run_cost_usd: str
+    prd_path: str
 
 
 class BuildContract(TypedDict, total=False):

@@ -1,0 +1,226 @@
+"""Every Protocol for the outside world the SDLC process or a flow touches.
+
+Flow and step code receives these in its step context and never runs a command itself; the real
+adapters are in :mod:`atw.adapters`, each async over :func:`atw.command.run_command`, and the unit
+tests use fakes.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Literal, Protocol
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator, Mapping, Sequence
+    from contextlib import AbstractAsyncContextManager
+    from pathlib import Path
+
+    from atw.beads.model import Bead, BeadChange, BeadSpec, Edge
+
+type PullRequestState = Literal["open", "merged", "closed"]
+
+
+class Beads(Protocol):
+    """The beads database, through ``bd``. Calls are made freely: no lock, semaphore or pool."""
+
+    async def ready(
+        self,
+        *,
+        type: str,  # ruff: ignore[builtin-parameter-shadowing] - bd's own flag name
+        parent: str | None = None,
+        labels: Sequence[str] = (),
+        exclude_labels: Sequence[str] = (),
+    ) -> list[Bead]:
+        """Return the ready beads (``bd ready``) matching the filters."""
+        ...
+
+    async def list(  # ruff: ignore[too-many-parameters] - one keyword per bd filter
+        self,
+        *,
+        type: str | None = None,  # ruff: ignore[builtin-parameter-shadowing] - bd's own flag name
+        status: str | None = None,
+        parent: str | None = None,
+        labels: Sequence[str] = (),
+        exclude_labels: Sequence[str] = (),
+        has_metadata_key: str | None = None,
+        metadata_fields: Mapping[str, str] | None = None,
+    ) -> list[Bead]:
+        """Return the beads (``bd list``) matching the filters."""
+        ...
+
+    async def show(self, bead_id: str) -> Bead:
+        """Return one bead."""
+        ...
+
+    async def create(self, spec: BeadSpec) -> Bead:
+        """Create one bead and return it."""
+        ...
+
+    async def claim(self, bead_id: str, *, actor: str) -> bool:
+        """Claim a bead atomically for the actor; False when another actor holds it."""
+        ...
+
+    async def update(self, bead_id: str, change: BeadChange, *, if_assignee: str | None = None) -> bool:
+        """Apply a change; False when ``if_assignee`` no longer held and nothing was written."""
+        ...
+
+    async def comment(self, bead_id: str, text: str) -> None:
+        """Add a comment."""
+        ...
+
+    async def add_edges(self, edges: Sequence[Edge]) -> None:
+        """Add dependency edges in one call, with bd's cycle check."""
+        ...
+
+    async def delete(self, bead_id: str) -> None:
+        """Delete a bead."""
+        ...
+
+    async def dolt_commit(self) -> None:
+        """Commit the database's pending writes."""
+        ...
+
+    async def dolt_push(self) -> None:
+        """Push the database to its remote."""
+        ...
+
+
+class Git(Protocol):
+    """Git, in the fleet's checkouts and worktrees."""
+
+    async def worktree_add(self, repo: Path, path: Path, branch: str, base: str) -> None:
+        """Add a worktree on a new branch from ``base``."""
+        ...
+
+    async def worktree_remove(self, repo: Path, path: Path) -> None:
+        """Remove a worktree."""
+        ...
+
+    async def commit(self, worktree: Path, message: str) -> str:
+        """Commit everything staged and unstaged; return the commit id."""
+        ...
+
+    async def push(self, worktree: Path, branch: str) -> None:
+        """Push a branch to origin."""
+        ...
+
+    async def unpushed_commits(self, worktree: Path) -> list[str]:
+        """Return the commits of the worktree's branch missing from origin."""
+        ...
+
+    async def head(self, repo: Path, ref: str) -> str:
+        """Return the commit id a ref names."""
+        ...
+
+
+@dataclass(frozen=True)
+class SessionRequest:
+    """One headless ``claude -p`` session."""
+
+    agent: str
+    prompt: str
+    cwd: Path
+    model: str | None = None
+    stream_file: Path | None = None
+    extra_args: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class SessionEvent:
+    """One line of the session's ``stream-json`` output, its type and its raw text."""
+
+    type: str
+    line: str
+
+
+@dataclass(frozen=True)
+class SessionResult:
+    """How a session ended."""
+
+    ok: bool
+    session_id: str
+    result_text: str
+    cost_usd: float
+    rate_limited: bool = False
+    resets_at: str | None = None
+
+
+class Session(Protocol):
+    """A running session: its events, then its result."""
+
+    def events(self) -> AsyncIterator[SessionEvent]:
+        """Iterate the session's stream events as they arrive."""
+        ...
+
+    async def result(self) -> SessionResult:
+        """Wait for the session to end and return how it ended."""
+        ...
+
+
+class ClaudeSessions(Protocol):
+    """Headless Claude sessions."""
+
+    def run(self, request: SessionRequest) -> AbstractAsyncContextManager[Session]:
+        """Start a session; leaving the context ends it."""
+        ...
+
+
+@dataclass(frozen=True)
+class SynthResult:
+    """What ``cdk synth`` produced."""
+
+    ok: bool
+    assembly: Path
+    stacks: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class DeployResult:
+    """What ``cdk deploy`` did."""
+
+    ok: bool
+    stacks: tuple[str, ...] = ()
+    outputs: Mapping[str, str] = field(default_factory=dict)
+
+
+class Cdk(Protocol):
+    """The AWS CDK CLI, always ``npx --yes aws-cdk@latest``."""
+
+    async def synth(self, app_dir: Path, *, profile: str) -> SynthResult:
+        """Synthesize the app."""
+        ...
+
+    async def deploy(
+        self,
+        app_dir: Path,
+        stacks: Sequence[str],
+        *,
+        profile: str,
+        tags: Mapping[str, str],
+    ) -> DeployResult:
+        """Deploy stacks with tags."""
+        ...
+
+
+class Aws(Protocol):
+    """The AWS reads a flow needs."""
+
+    async def stack_tags(self, stack: str, *, profile: str) -> Mapping[str, str] | None:
+        """Return a stack's tags, or None when the stack does not exist."""
+        ...
+
+    async def ssm_parameters_exist(self, names: Sequence[str], *, profile: str) -> Mapping[str, bool]:
+        """Return, for each SSM parameter name, whether it exists."""
+        ...
+
+
+class GitHub(Protocol):
+    """GitHub pull requests."""
+
+    async def pull_request_states(self, urls: Sequence[str]) -> Mapping[str, PullRequestState]:
+        """Return the state of every pull request, in one call."""
+        ...
+
+    async def open_pull_request(self, worktree: Path, base: str, *, title: str, body: str) -> str:
+        """Open the worktree branch's pull request with ``ATW_PR_COMMAND``; return its URL."""
+        ...
