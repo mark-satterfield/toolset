@@ -219,6 +219,11 @@ Notes on the diagram:
   [requirements/pipelines.md](../requirements/pipelines.md)).
 - An Epic's readiness and its WSJF score are given, not decided here: a ready Epic's PRD has
   already been checked for completeness and accuracy, and it has its WSJF score (the owner).
+- The owner creates each Epic; the pipeline creates none. `bin/atw-bead create-epic --title ...
+  --prd <path relative to the skillspoke-docs vault> --mvp MVP-1` creates it through the shared
+  create function (`lib/atw/beads/create.py` `create_bead`, keyed `epic:<prd path>`, so one PRD
+  has one Epic), with the label `mvp:<MVP>` and the metadata `prd_path`; the Epic starts `open`
+  and the owner sets it `ready`.
 - The Epic-to-Epic `tracks` edges `epicorder.py` sets decide which ready Epics may be elaborated:
   an Epic waits for the Epic that goes first, by the judgment the matrix records, on each shared
   item they both need whose architecture is not approved, so that an Epic waits for the Epic that

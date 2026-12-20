@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# atw-bead create-epic --title <title> --prd <path relative to the skillspoke-docs vault> [--mvp MVP-1]
+# — the owner's command that creates the Epic of one PRD through the shared create function
+# (lib/atw/beads/create.py create_bead), with the label mvp:<MVP> and the metadata prd_path.
+# lib/atw/beads/epic_cli.py is the command. Prints the Epic as one JSON object on stdout.
+# The shared library needs jsonschema, which the python3 on PATH does not always have, so uv
+# supplies it.
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PYTHONPATH="$here/../lib${PYTHONPATH:+:$PYTHONPATH}" exec uv run --no-project --python 3.14 \
+  --with 'jsonschema>=4.18' python -P -m atw.beads.epic_cli "$@"
