@@ -69,6 +69,8 @@ from orchestrator.flows.build_workspace import (
     git_operation,
 )
 
+from atw.contracts import Handback  # isort: skip - the orchestrator package puts lib/ on sys.path
+
 if TYPE_CHECKING:
     from step_journal_contract import Journal, ValueArtifact
 
@@ -812,20 +814,19 @@ def merge_wait(run: StepRun) -> Completion:
     return Completion(artifacts=(value_artifact(MERGE, merge),), add=(StepGroup((following,)),))
 
 
-def waiting(context: RunContext, path: Path, journal: Journal, tools: Tools) -> dict[str, JsonValue] | None:
+def waiting(context: RunContext, journal: Journal, tools: Tools) -> Handback | None:
     """Give the build slot back while the release's pull request is open.
 
     Args:
         context: The dispatch context.
-        path: The Task's journal file.
         journal: The journal.
         tools: The command boundary.
 
     Returns:
-        The ``waiting-for-pull-request`` handback, with no failure, or None when the build goes on.
+        ``again`` with reason ``pull-request``, or None when the build goes on.
 
     """
-    return open_wait(context, path, journal, tools, OpenWait(MERGE_WAIT_STAGE, PULL_REQUEST, "release pull request"))
+    return open_wait(context, journal, tools, OpenWait(MERGE_WAIT_STAGE, PULL_REQUEST, "release pull request"))
 
 
 class OpenWait(NamedTuple):
@@ -841,22 +842,20 @@ class OpenWait(NamedTuple):
 
 def open_wait(
     context: RunContext,
-    path: Path,
     journal: Journal,
     tools: Tools,
     wait: OpenWait,
-) -> dict[str, JsonValue] | None:
+) -> Handback | None:
     """Give the build slot back while the journal's next step waits for a pull request GitHub reports open.
 
     Args:
         context: The dispatch context.
-        path: The Task's journal file.
         journal: The journal.
         tools: The command boundary.
         wait: The merge-wait step and the artifact that records the pull request.
 
     Returns:
-        The ``waiting-for-pull-request`` handback, with no failure, or None when the build goes on.
+        ``again`` with reason ``pull-request`` and the pull request's URL, or None when the build goes on.
 
     """
     following = step_journal.next_step(journal)
@@ -875,16 +874,13 @@ def open_wait(
     repository: Path = Path(check_type(json_object(context.args["bead"])["repoPath"], str))
     if viewed(tools, repository, url, wait.stage)["state"] != OPEN:
         return None
-    return {
-        "ok": False,
-        "stage": PULL_REQUEST_STAGE,
-        "beadId": context.bead,
-        "headline": f"{context.bead} waits for its {wait.what} {url} to merge",
-        "detailPath": str(path),
-        "sessions": json_object({"sessions": context.sessions})["sessions"],
-        "lifecycleDone": False,
-        "prUrl": url,
-    }
+    return Handback(
+        outcome="again",
+        stage=PULL_REQUEST_STAGE,
+        message=f"{context.bead} waits for its {wait.what} {url} to merge",
+        reason="pull-request",
+        prUrl=url,
+    )
 
 
 HANDLERS: Final = {

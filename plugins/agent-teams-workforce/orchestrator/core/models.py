@@ -85,7 +85,7 @@ class StaleInputError(StepError):
     planned no steps.
     """
 
-    def __init__(  # ruff: ignore[too-many-arguments] - The stale file, its errors and its check go with the writer.
+    def __init__(  # ruff: ignore[too-many-parameters] - The stale file, its errors and its check go with the writer.
         self,
         stage: str,
         writer: StepId,
@@ -141,7 +141,7 @@ class MalformedRequestError(StepError):
     ``check`` judges the corrected file (``journal_run.JournalRunner``).
     """
 
-    def __init__(  # ruff: ignore[too-many-arguments] - The writer, its session, the file, its errors and its check.
+    def __init__(  # ruff: ignore[too-many-parameters] - The writer, its session, the file, its errors and its check.
         self,
         stage: str,
         writer: StepId,

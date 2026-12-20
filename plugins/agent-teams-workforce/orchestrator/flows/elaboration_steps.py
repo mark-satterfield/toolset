@@ -94,7 +94,7 @@ def _written_story(story: dict[str, JsonValue], tasks: JsonValue) -> dict[str, J
 
 
 @script_step(SCORE)
-def score(run: StepRun) -> Completion:
+async def score(run: StepRun) -> Completion:
     """Score the Epic's Tasks.
 
     Returns:
@@ -106,7 +106,7 @@ def score(run: StepRun) -> Completion:
     def progress(detail: str) -> None:
         enter_phase(run.context, run.agents.emit, FINISH_PHASE, f"{TASK_SCORES_STAGE}: {detail}")
 
-    scores: TaskScores = lifecycle(
+    scores: TaskScores = await lifecycle(
         run.context,
         run.tools,
         FINISH_PHASE,
@@ -118,7 +118,7 @@ def score(run: StepRun) -> Completion:
 
 
 @script_step(DONE_RULE_STEP)
-def apply_done_rule(run: StepRun) -> Completion:
+async def apply_done_rule(run: StepRun) -> Completion:
     """Apply the done rule: every repository has its Story and its Tasks, and every Task is scored.
 
     A repository that lacks its Story or its Tasks, and a Task left unscored, are recorded as
@@ -132,10 +132,10 @@ def apply_done_rule(run: StepRun) -> Completion:
     """
     enter_phase(run.context, run.agents.emit, FINISH_PHASE, DONE_RULE_STEP)
     repo: Path = Path(check_type(run.context.args[KEYS.KEY_BEADS_REPO_PATH], str))
-    graph: beadgraph.Graph = run.tools.portfolio_read_async(FINISH_PHASE, beadgraph.load, beadgraph.bd_port(repo))
+    graph: beadgraph.Graph = await run.tools.beads(FINISH_PHASE, beadgraph.load, beadgraph.bd_port(repo))
     empty: list[str] = run.tools.portfolio_read(FINISH_PHASE, beadwrite.stories_without_tasks, graph, str(run.bead))
     for story_id in empty:
-        record_for_run(
+        await record_for_run(
             run,
             str(run.bead),
             kind="done-rule-carried",
@@ -151,7 +151,7 @@ def apply_done_rule(run: StepRun) -> Completion:
     lacking: list[JsonValue] = check_type(rule["repositories"], list[JsonValue])
     if lacking:
         incomplete: Failure = repository_failure(rows)
-        record_for_run(
+        await record_for_run(
             run,
             str(run.bead),
             kind="done-rule-carried",
@@ -159,7 +159,7 @@ def apply_done_rule(run: StepRun) -> Completion:
             evidence=(),
         )
     if unscored:
-        record_for_run(
+        await record_for_run(
             run,
             str(run.bead),
             kind="done-rule-carried",

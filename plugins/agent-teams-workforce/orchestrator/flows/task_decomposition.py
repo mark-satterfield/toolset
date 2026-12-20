@@ -38,7 +38,7 @@ from matrixstore import Matrix, matrix_path, read_matrix
 from matrixtasks import WorkBatch, tasks_of, work_batch
 from typeguard import CollectionCheckStrategy, check_type
 
-from orchestrator.core import step_journal
+from orchestrator.core import item_loop, step_journal
 from orchestrator.core.agents import CONTENT_FAILURES, strict_json
 from orchestrator.core.findings import record_for_run, record_skipped_cycles
 from orchestrator.core.handback_contract import OTHER_CAUSE
@@ -278,10 +278,12 @@ def _write_context(run: StepRun, held: Repository, story_id: str, existing: list
         run.tools.portfolio(TASK_CONTEXT, hierarchy.story_builds, span_files(run.inputs)),
     )
     matrix: Matrix = run.tools.portfolio_read(TASK_CONTEXT, read_matrix, matrix_path(None, os.environ))
-    graph: beadgraph.Graph = run.tools.portfolio_read_async(
-        TASK_CONTEXT,
-        beadgraph.load,
-        beadgraph.bd_port(control_repository()),
+    graph: beadgraph.Graph = item_loop.wait(
+        run.tools.beads(
+            TASK_CONTEXT,
+            beadgraph.load,
+            beadgraph.bd_port(control_repository()),
+        ),
     )
     story: StoryPlan = StoryPlan(str(run.bead), held.path, held.slug, held.frontend, matrix, every)
     stated: dict[str, JsonValue] = run.tools.portfolio(
@@ -328,12 +330,14 @@ def context(run: StepRun) -> Completion:
     control: Path = control_repository()
 
     def read() -> list[dict[str, JsonValue]]:
-        return run.tools.portfolio_read_async(
-            TASK_CONTEXT,
-            beadgraph.children,
-            beadgraph.bd_port(control),
-            story,
-            "task",
+        return item_loop.wait(
+            run.tools.beads(
+                TASK_CONTEXT,
+                beadgraph.children,
+                beadgraph.bd_port(control),
+                story,
+                "task",
+            ),
         )
 
     records: list[dict[str, JsonValue]] = run.tools.operation(TASK_CONTEXT, read) if story else []
@@ -828,7 +832,9 @@ def _carry_gaps(run: StepRun, planned: TaskPlan, name: str, tasks: Path) -> str:
 
     """
     detail: str = _gap_detail(planned, name)
-    record_for_run(run, str(run.bead), kind="task-decomposition-carried", detail=detail, evidence=(str(tasks),))
+    item_loop.wait(
+        record_for_run(run, str(run.bead), kind="task-decomposition-carried", detail=detail, evidence=(str(tasks),)),
+    )
     return detail
 
 
@@ -980,15 +986,17 @@ def _write_tasks(run: StepRun, stage: str, keys: list[str] | None) -> Completion
         writer: beadgraph.Writer = beadgraph.Writer(beadgraph.bd_port(control))
         refuse_ownership_drift(run, stage)
         return json_object(
-            run.tools.portfolio_async(
-                stage,
-                beadwrite.write_story_tasks,
-                writer,
-                run.bead,
-                files,
-                root=project_root(),
-                keys=keys,
-                packages_dir=_packages(run),
+            item_loop.wait(
+                run.tools.beads(
+                    stage,
+                    beadwrite.write_story_tasks,
+                    writer,
+                    run.bead,
+                    files,
+                    root=project_root(),
+                    keys=keys,
+                    packages_dir=_packages(run),
+                ),
             ),
         )
 
@@ -1044,7 +1052,7 @@ def write_task(run: StepRun) -> Completion:
 
 
 @script_step(TASK_RETIRE)
-def retire(run: StepRun) -> Completion:
+async def retire(run: StepRun) -> Completion:
     """Delete the Story's unstarted Task beads the plan no longer names, moving edges onto their replacements.
 
     Returns:
@@ -1059,12 +1067,12 @@ def retire(run: StepRun) -> Completion:
 
     writers: list[beadgraph.Writer] = []
 
-    def attempt() -> dict[str, JsonValue]:
-        graph: beadgraph.Graph = run.tools.portfolio_read_async(TASK_RETIRE, beadgraph.load, beadgraph.bd_port(control))
+    async def attempt() -> dict[str, JsonValue]:
+        graph: beadgraph.Graph = await run.tools.beads(TASK_RETIRE, beadgraph.load, beadgraph.bd_port(control))
         writer: beadgraph.Writer = beadgraph.Writer(beadgraph.bd_port(control), skip_cycles=True)
         writers.append(writer)
         return json_object(
-            run.tools.portfolio_async(
+            await run.tools.beads(
                 TASK_RETIRE,
                 beadwrite.retire_superseded_tasks,
                 graph,
@@ -1076,13 +1084,13 @@ def retire(run: StepRun) -> Completion:
             ),
         )
 
-    retired: dict[str, JsonValue] = run.tools.operation(TASK_RETIRE, attempt)
-    record_skipped_cycles(run, writers[-1].skipped_cycles)
+    retired: dict[str, JsonValue] = await run.tools.retried(TASK_RETIRE, attempt)
+    await record_skipped_cycles(run, writers[-1].skipped_cycles)
     return Completion(artifacts=(value_artifact(RETIRED, retired), value_artifact(TASK_WARNINGS, retired["warnings"])))
 
 
 @script_step(STORY_TASK_EDGES)
-def story_task_edges(run: StepRun) -> Completion:
+async def story_task_edges(run: StepRun) -> Completion:
     """Set the edges of the Story's Tasks at once, every Task bead of the Story being written.
 
     Returns:
@@ -1097,11 +1105,11 @@ def story_task_edges(run: StepRun) -> Completion:
 
     writers: list[beadgraph.Writer] = []
 
-    def attempt() -> dict[str, JsonValue]:
+    async def attempt() -> dict[str, JsonValue]:
         writer: beadgraph.Writer = beadgraph.Writer(beadgraph.bd_port(control), skip_cycles=True)
         writers.append(writer)
         return json_object(
-            run.tools.portfolio_async(
+            await run.tools.beads(
                 STORY_TASK_EDGES,
                 beadwrite.write_story_task_edges,
                 writer,
@@ -1112,8 +1120,8 @@ def story_task_edges(run: StepRun) -> Completion:
             ),
         )
 
-    written: dict[str, JsonValue] = run.tools.operation(STORY_TASK_EDGES, attempt)
-    record_skipped_cycles(run, writers[-1].skipped_cycles)
+    written: dict[str, JsonValue] = await run.tools.retried(STORY_TASK_EDGES, attempt)
+    await record_skipped_cycles(run, writers[-1].skipped_cycles)
     return Completion(
         artifacts=(
             value_artifact(TASK_EDGE_COUNTS, written["edges"]),

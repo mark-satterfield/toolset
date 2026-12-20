@@ -15,7 +15,7 @@ artifacts, every step the result plans, the record of each planned step, and the
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Coroutine, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal
@@ -448,7 +448,8 @@ class Completion:
         return any(group.where == UNDER_THIS for group in self.add)
 
 
-type ScriptHandler = Callable[[StepRun], Completion]
+type ScriptHandler = Callable[[StepRun], Completion] | Callable[[StepRun], Coroutine[object, object, Completion]]
+"""A step's code: a coroutine function, awaited on the item's loop, or a function run on a worker thread."""
 type AcceptFunction = Callable[[StepRun, Path], Completion]
 
 

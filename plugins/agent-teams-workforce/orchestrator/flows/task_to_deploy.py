@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Final, NoReturn
 from step_journal_contract import BEAD_TYPE_TASK, PIPELINE_BUILD, BeadId, Journal, Step, StepPlan, ValueArtifact
 from typeguard import check_type
 
-from orchestrator.core import pipeline_steps, step_journal
+from orchestrator.core import item_loop, pipeline_steps, step_journal
 from orchestrator.core.agents import AgentRunner
 from orchestrator.core.findings import record_for_run
 from orchestrator.core.handback_contract import OTHER_CAUSE
@@ -106,6 +106,8 @@ from orchestrator.flows.build_workspace import (
     git_operation,
     provision,
 )
+
+from atw.contracts import Handback  # isort: skip - the orchestrator package puts lib/ on sys.path
 
 if TYPE_CHECKING:
     from orchestrator.core.handback_contract import PackageRelease
@@ -594,13 +596,15 @@ def _install(run: StepRun) -> Completion | None:
         return None
     observation: dict[str, JsonValue] = {"source": "install", "setupPath": str(output), "result": document}
     if build_prerequisites.exhausted(run, "build:baseline"):
-        record_for_run(
-            run,
-            check_type(json_object(_object(run, "bead")["story"])["id"], str),
-            kind="prerequisite-carried",
-            detail="the repository's install task fails on inputs already diagnosed; the baseline is measured without "
-            "it",
-            evidence=(str(output),),
+        item_loop.wait(
+            record_for_run(
+                run,
+                check_type(json_object(_object(run, "bead")["story"])["id"], str),
+                kind="prerequisite-carried",
+                detail="the repository's install task fails on inputs already diagnosed; "
+                "the baseline is measured without it",
+                evidence=(str(output),),
+            ),
         )
         return None
     planned: Completion = build_prerequisites.diagnose(run, "build:baseline", observation)
@@ -1087,12 +1091,14 @@ def _legacy_upstream_review(run: StepRun, review: dict[str, JsonValue], again: s
         for step in accepted_steps(run)
         for artifact in step["artifacts"]
     ):
-        record_for_run(
-            run,
-            str(run.bead),
-            kind="contract-finding",
-            detail="the legacy upstream evidence was already reclassified; the implementation route stands",
-            evidence=tuple(str(json_object(row).get("evidence")) for row in missing),
+        item_loop.wait(
+            record_for_run(
+                run,
+                str(run.bead),
+                kind="contract-finding",
+                detail="the legacy upstream evidence was already reclassified; the implementation route stands",
+                evidence=tuple(str(json_object(row).get("evidence")) for row in missing),
+            ),
         )
         return None
     planned: Completion = reasoned(
@@ -1275,12 +1281,14 @@ def _review_ownership(run: StepRun, findings: list[JsonValue]) -> Completion | N
             for finding in findings
             if not json_object(finding).get("owner")
         ]
-        record_for_run(
-            run,
-            str(run.bead),
-            kind="contract-finding",
-            detail="code review named no owner for these findings; they are carried as the contract's",
-            evidence=tuple(unowned),
+        item_loop.wait(
+            record_for_run(
+                run,
+                str(run.bead),
+                kind="contract-finding",
+                detail="code review named no owner for these findings; they are carried as the contract's",
+                evidence=tuple(unowned),
+            ),
         )
         return None
     return Completion(
@@ -2373,7 +2381,7 @@ def _registry() -> Registry:
     return registry
 
 
-def run(context: RunContext) -> dict[str, JsonValue]:
+async def run(context: RunContext) -> Handback:
     """Run one Task's build: the steps its journal holds that are not done, then each up-front step it reaches.
 
     The journal records only the steps that ran and the steps a result added. A step not done
@@ -2386,7 +2394,8 @@ def run(context: RunContext) -> dict[str, JsonValue]:
         context: The driver's validated dispatch context.
 
     Returns:
-        The build handback assembled from journal evidence.
+        ``advanced`` once the Task's pull request has merged (and a release Task's release is
+        proved); ``again`` while it waits for a pull request or is held.
 
     Raises:
         TypeError: The context or journal arguments violate the shared contract.
@@ -2406,11 +2415,11 @@ def run(context: RunContext) -> dict[str, JsonValue]:
     require_handled(step_journal.read_journal(path), runner.registry)
     while True:
         journal = step_journal.read_journal(path)
-        held: dict[str, JsonValue] | None = _waiting(context, path, journal, tools)
+        held: Handback | None = _waiting(context, journal, tools)
         if held is not None:
             return held
-        ran: dict[str, JsonValue] | bool = _run_next(runner, context, path)
-        if isinstance(ran, dict):
+        ran: Handback | bool = await _run_next(runner)
+        if isinstance(ran, Handback):
             return ran
         if not ran and not _planned_next(path) and not _landing_planned(context, path):
             break
@@ -2436,28 +2445,22 @@ def _planned_next(path: Path) -> bool:
     return bool(added)
 
 
-def _waiting(
-    context: RunContext,
-    path: Path,
-    journal: Journal,
-    tools: Tools,
-) -> dict[str, JsonValue] | None:
+def _waiting(context: RunContext, journal: Journal, tools: Tools) -> Handback | None:
     """Give the build slot back while the journal's next step waits for a pull request.
 
     Returns:
         The handback of a wait for the Task's or its release's pull request; None when the next step can run.
 
     """
-    task: dict[str, JsonValue] | None = build_pull_request.waiting(context, path, journal, tools)
-    return task if task is not None else build_release.waiting(context, path, journal, tools)
+    task: Handback | None = build_pull_request.waiting(context, journal, tools)
+    return task if task is not None else build_release.waiting(context, journal, tools)
 
 
-def _built(context: RunContext, path: Path) -> dict[str, JsonValue]:
-    """Assemble the handback of a Task whose every step is done and whose pull request has merged.
+def _built(context: RunContext, path: Path) -> Handback:
+    """Name the outcome of a Task whose every step is done and whose pull request has merged.
 
     Returns:
-        The success with the Task's ``mergeCommit`` or ``mergeOutcome``; a release Task's carries the
-        proof of its release.
+        ``advanced``; the message names a release Task's published release and the review findings carried.
 
     Raises:
         StepError: The journal records no landing of the Task in the integration branch.
@@ -2468,12 +2471,6 @@ def _built(context: RunContext, path: Path) -> dict[str, JsonValue]:
         reason: str = f"{context.bead} has no merged pull request recorded by {build_pull_request.MERGE_WAIT_STAGE}"
         raise StepError(build_pull_request.MERGE_WAIT_STAGE, OTHER_CAUSE, (reason,))
     release: PackageRelease | None = release_proof.recorded(path.parent, context.bead)
-    artifacts: dict[str, JsonValue] = {
-        artifact["name"]: artifact["value"] if artifact["kind"] == "value" else artifact["path"]
-        for step in step_journal.steps_in_order(journal)
-        for artifact in step["artifacts"]
-        if step["status"] == "done"
-    }
     carried: list[JsonValue] = build_carried.collected(
         [step for step in step_journal.steps_in_order(journal) if step["status"] == "done"],
     )
@@ -2482,22 +2479,7 @@ def _built(context: RunContext, path: Path) -> dict[str, JsonValue]:
         headline += f"; {release['distribution']} {release['version']} is published and holds its code"
     if carried:
         headline += f"; {len(carried)} review finding(s) carried for their owners"
-    return {
-        "ok": True,
-        "stage": "committed",
-        "beadId": context.bead,
-        "headline": headline,
-        "carriedFindings": carried,
-        "detailPath": str(path),
-        "sessions": json_object({"sessions": context.sessions})["sessions"],
-        "worktree": artifacts.get("worktree"),
-        "branch": artifacts.get("branch"),
-        "commit": artifacts.get("commit"),
-        build_pull_request.MERGE_COMMIT: artifacts.get(build_pull_request.MERGE_COMMIT),
-        build_pull_request.OUTCOME: artifacts.get(build_pull_request.OUTCOME),
-        "suite": artifacts.get("finalRun"),
-        **({} if release is None else {"packageRelease": json_object(release)}),
-    }
+    return Handback(outcome="advanced", stage="committed", message=headline)
 
 
 def _landing_planned(context: RunContext, path: Path) -> bool:
@@ -2524,15 +2506,14 @@ def _landing_planned(context: RunContext, path: Path) -> bool:
     return True
 
 
-def _run_next(runner: JournalRunner, context: RunContext, path: Path) -> dict[str, JsonValue] | bool:
+async def _run_next(runner: JournalRunner) -> Handback | bool:
     """Run the journal's next step, or hand the Task back when the step cannot go on yet.
 
     Returns:
-        The handback of a Task that waits for other Tasks or is held until something changes, else
-        whether a step ran.
+        The handback of a Task that is held until something changes, else whether a step ran.
 
     """
     try:
-        return runner.run_next()
+        return await runner.run_next()
     except build_hooks.TaskHeldError as stopped:
-        return build_hooks.held_handback(context, path, stopped)
+        return build_hooks.held_handback(stopped)

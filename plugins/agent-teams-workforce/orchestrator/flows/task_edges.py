@@ -235,7 +235,7 @@ def mapper(run: StepRun) -> AgentLaunch:
 
 
 @script_step(EDGE_WRITE)
-def write(run: StepRun) -> Completion:
+async def write(run: StepRun) -> Completion:
     """Write every Task's edges to Tasks of the Epic's other Stories, and any edge within a Story beads lacks.
 
     The second covers a journal planned before the per-Story edge step existed, whose Task bead
@@ -260,13 +260,13 @@ def write(run: StepRun) -> Completion:
 
     writers: list[beadgraph.Writer] = []
 
-    def attempt() -> dict[str, JsonValue]:
-        graph: beadgraph.Graph = run.tools.portfolio_read_async(EDGE_WRITE, beadgraph.load, beadgraph.bd_port(repo))
+    async def attempt() -> dict[str, JsonValue]:
+        graph: beadgraph.Graph = await run.tools.beads(EDGE_WRITE, beadgraph.load, beadgraph.bd_port(repo))
         progress(f"read {len(graph.beads)} beads")
         writer: beadgraph.Writer = beadgraph.Writer(beadgraph.bd_port(repo), skip_cycles=True)
         writers.append(writer)
         return json_object(
-            run.tools.portfolio_async(
+            await run.tools.beads(
                 EDGE_WRITE,
                 beadwrite.write_all_task_edges,
                 graph,
@@ -277,8 +277,8 @@ def write(run: StepRun) -> Completion:
             ),
         )
 
-    written: dict[str, JsonValue] = run.tools.operation(EDGE_WRITE, attempt)
-    record_skipped_cycles(run, writers[-1].skipped_cycles)
+    written: dict[str, JsonValue] = await run.tools.retried(EDGE_WRITE, attempt)
+    await record_skipped_cycles(run, writers[-1].skipped_cycles)
     path: Path = run.context.work / "task-edges" / "all.json"
     write_json(path, written)
     warning: str

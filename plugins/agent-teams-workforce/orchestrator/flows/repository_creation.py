@@ -22,6 +22,7 @@ from matrixwrite import put
 from naming_command import NamingCommandError, check_repository
 from typeguard import CollectionCheckStrategy, check_type, typechecked
 
+from orchestrator.core import item_loop
 from orchestrator.core.agent_context import SessionSetupError
 from orchestrator.core.findings import record_for_run
 from orchestrator.core.handback import failure_for
@@ -428,7 +429,15 @@ def attempt_for(run: StepRun, matrix: Matrix, name: str, owner: str | None = Non
     if creation is not None and creation.error is not None:
         detail: str = " ".join(f"the creation of {name} failed: {creation.error}".split())
         evidence: tuple[str, ...] = (str(run.journal_path),)
-        record_for_run(run, owner or str(run.bead), kind="repository-creation-failed", detail=detail, evidence=evidence)
+        item_loop.wait(
+            record_for_run(
+                run,
+                owner or str(run.bead),
+                kind="repository-creation-failed",
+                detail=detail,
+                evidence=evidence,
+            ),
+        )
     return creation
 
 

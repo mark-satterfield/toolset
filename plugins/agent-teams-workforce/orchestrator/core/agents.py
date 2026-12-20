@@ -24,6 +24,8 @@ from types import MappingProxyType
 from typing import Final
 from uuid import UUID
 
+from orchestrator.core import item_loop
+
 from . import portfolio_bootstrap  # ruff: ignore[unused-import] - Imported for its sys.path setup.
 
 # isort: split
@@ -993,13 +995,15 @@ class AgentRunner:
         changes: list[str] = step.repair(step.output)
         if not changes:
             return failed
-        record_finding(
-            self.context.bead,
-            self.context.bead,
-            stage=step.stage,
-            kind="output-schema-carried",
-            detail=f"{step.output.name} repaired by its contract's repair: {'; '.join(changes)}",
-            evidence=(str(step.output),),
+        item_loop.wait(
+            record_finding(
+                self.context.bead,
+                self.context.bead,
+                stage=step.stage,
+                kind="output-schema-carried",
+                detail=f"{step.output.name} repaired by its contract's repair: {'; '.join(changes)}",
+                evidence=(str(step.output),),
+            ),
         )
         try:
             validate_output(step)

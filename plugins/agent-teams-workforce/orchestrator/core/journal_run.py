@@ -20,6 +20,11 @@ twice in one dispatch fails the step.
 A session is continued only when its agent definition and contracts are unchanged since it
 started (``AgentRunner.resumable``, by fingerprint); otherwise the step starts a new one.
 
+Every method that runs steps is a coroutine on the item's loop. A script step whose handler is a
+coroutine function is awaited there; a synchronous handler, an agent step's launch, its accept
+function and its session run on a worker thread (``asyncio.to_thread``) until they are coroutines
+too.
+
 Steps run in walk order. Consecutive sibling steps that each have an agent, have no child steps
 and whose inputs are all done run as concurrent sessions under the dispatch's session slots. The
 child containers of a container the registry names (``Registry.children_together``) run at the
@@ -55,22 +60,23 @@ agent's step. An agent step whose child steps are all done and whose last child 
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
+import inspect
 import json
-import sys
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Coroutine, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
-from typing import Final
+from typing import Final, TypeIs
 from uuid import uuid4
 
 from typeguard import CollectionCheckStrategy, check_type, typechecked
 
-from orchestrator.flows.elaboration_support import emit_event, parallel
+from orchestrator.flows.elaboration_support import emit_event, run_together
 
 from . import input_fingerprint, step_journal
 from .agents import CONTENT_FAILURES, AgentRunner, SessionNotResumedError, validate_output
@@ -881,6 +887,16 @@ def _reset_stale(
         step_journal.replan_step(journal, writer, moment)
 
 
+def _awaited_handler(handler: ScriptHandler) -> TypeIs[Callable[[StepRun], Coroutine[object, object, Completion]]]:
+    """Tell a coroutine-function handler, awaited on the loop, from one that runs on a worker thread.
+
+    Returns:
+        Whether the handler is a coroutine function.
+
+    """
+    return inspect.iscoroutinefunction(handler)
+
+
 class JournalRunner:
     """Runs the steps of one bead's journal, in order, from the first that is not done."""
 
@@ -920,7 +936,7 @@ class JournalRunner:
         return self.agents.context
 
     @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-    def run(self) -> None:
+    async def run(self) -> None:
         """Run every step that is not done, in order, until none is left.
 
         A step that fails raises what it raised, after the failure is recorded in the journal.
@@ -942,11 +958,11 @@ class JournalRunner:
             require_handled(step_journal.read_journal(self.path), self.registry)
         except UnregisteredStepError as error:
             raise StepError(error.stage, OTHER_CAUSE, error.evidence) from error
-        while self.run_next():
+        while await self.run_next():
             pass
 
     @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-    def run_within(self, container: StepId) -> None:
+    async def run_within(self, container: StepId) -> None:
         """Run the children of a driver-owned container without advancing its outer lane.
 
         Args:
@@ -962,23 +978,23 @@ class JournalRunner:
             msg = "journal"
             raise StepError(msg, OTHER_CAUSE, (message,))
         while True:
-            self._close_finished(within=container, keep_running=container)
+            await self._close_finished(within=container, keep_running=container)
             journal: Journal = step_journal.read_journal(self.path)
             leaf: Step | None = _open_leaf(step_journal.find_step(journal, container))
             if leaf is None:
                 return
-            self._run_group(journal, leaf["id"])
-            self._replan_stale()
+            await self._run_group(journal, leaf["id"])
+            await self._replan_stale()
 
     @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-    def run_next(self) -> bool:
+    async def run_next(self) -> bool:
         """Run the next step, or the next group of steps that run together.
 
         Returns:
             False when no step was left to run; True after a step or a group ran.
 
         """
-        self._close_finished()
+        await self._close_finished()
         journal: Journal = step_journal.read_journal(self.path)
         first: Step | None = step_journal.next_step(journal)
         if first is None:
@@ -986,25 +1002,24 @@ class JournalRunner:
         containers: list[StepId] = concurrent_containers(journal, first["id"], self.registry)
         try:
             if len(containers) > 1:
-                with contextlib.redirect_stdout(sys.stderr):
-                    parallel(self.context, [partial(self._run_container, container) for container in containers])
+                await run_together(self.context, [partial(self._run_container, container) for container in containers])
             else:
-                self._run_group(journal, first["id"])
+                await self._run_group(journal, first["id"])
         finally:
             # A failure of the re-plan keeps the round's own failure as its __context__.
-            self._replan_stale()
-        self._close_finished()
+            await self._replan_stale()
+        await self._close_finished()
         return True
 
-    def _run_group(self, journal: Journal, first: StepId) -> None:
+    async def _run_group(self, journal: Journal, first: StepId) -> None:
         """Run a step, or the steps that run together with it (:func:`concurrent_group`)."""
         group: list[StepId] = concurrent_group(journal, first)
         if len(group) == 1:
-            self._run_step(group[0])
-        else:
-            parallel(self.context, [partial(self._run_step, step_id) for step_id in group])
+            await self._run_step(group[0])
+            return
+        await run_together(self.context, [partial(self._run_step, step_id) for step_id in group])
 
-    def _run_container(self, container: StepId) -> None:
+    async def _run_container(self, container: StepId) -> None:
         """Run the steps of one container until none is left in it, one fails, or a file is stale.
 
         Each round closes the finished steps inside the container, then runs its first step
@@ -1013,14 +1028,14 @@ class JournalRunner:
         container of the group has ended (:meth:`_replan_stale`).
         """
         while not self.stale:
-            self._close_finished(within=container)
+            await self._close_finished(within=container)
             journal: Journal = step_journal.read_journal(self.path)
             leaf: Step | None = _open_leaf(step_journal.find_step(journal, container))
             if leaf is None:
                 return
-            self._run_group(journal, leaf["id"])
+            await self._run_group(journal, leaf["id"])
 
-    def _replan_stale(self) -> None:
+    async def _replan_stale(self) -> None:
         """Correct each stale file in place, or set back only what must run again.
 
         A stale file whose error names the file and its check (``StaleInputError.stale`` and
@@ -1045,7 +1060,8 @@ class JournalRunner:
         spans: list[StepId] = list(
             dict.fromkeys(stale.writer for stale in found if isinstance(stale, OwnershipChangedError)),
         )
-        rewrites: list[StepId] = self._uncorrected(
+        rewrites: list[StepId] = await asyncio.to_thread(
+            self._uncorrected,
             [stale for stale in found if not isinstance(stale, OwnershipChangedError)],
         )
         self.replanned.update([*spans, *rewrites])
@@ -1127,7 +1143,7 @@ class JournalRunner:
             return False
         return True
 
-    def _close_finished(self, within: StepId | None = None, *, keep_running: StepId | None = None) -> None:
+    async def _close_finished(self, within: StepId | None = None, *, keep_running: StepId | None = None) -> None:
         """Close every running step whose child steps are all done, the last in walk order first.
 
         With ``within``, only the steps at or below that step are closed: a container that runs
@@ -1156,7 +1172,7 @@ class JournalRunner:
                 )
             elif "agent" in step and finish is not None and "session" not in finish:
                 try:
-                    self._accept_finish(step_id, finish["id"])
+                    await asyncio.to_thread(self._accept_finish, step_id, finish["id"])
                 except Exception as exc:
                     self._record_failure(step_id, stage_of(finish), exc)
                     raise
@@ -1195,7 +1211,7 @@ class JournalRunner:
         )
         self._complete(step_id, launch.accept(run, launch.output))
 
-    def _run_step(self, step_id: StepId) -> None:
+    async def _run_step(self, step_id: StepId) -> None:
         """Run one step (:meth:`_attempt`), then report its wall time and tokens against its budgets (:meth:`_report`).
 
         The report follows whether the step ends or raises; what it raised continues to the caller.
@@ -1206,7 +1222,7 @@ class JournalRunner:
         began: float = time.monotonic()
         started: float = time.time()
         try:
-            self._attempt(journal, step)
+            await self._attempt(journal, step)
         finally:
             self._report(step, time.monotonic() - began, Window(started, time.time()), before)
 
@@ -1317,7 +1333,7 @@ class JournalRunner:
                 warning_note(stage_of(held), f"step {held['id']} ({held['description']}) {overrun}"),
             )
 
-    def _attempt(self, journal: Journal, step: Step) -> None:
+    async def _attempt(self, journal: Journal, step: Step) -> None:
         """Run one step and record its failure when it raises.
 
         A stale file the step finds is kept for :meth:`_replan_stale`, which has its writer correct
@@ -1343,7 +1359,7 @@ class JournalRunner:
         """
         step_id: StepId = step["id"]
         try:
-            self._perform(journal, step)
+            await self._perform(journal, step)
         except OwnershipChangedError as changed:
             if self._keep_ownership_change(changed):
                 return
@@ -1364,7 +1380,7 @@ class JournalRunner:
             if malformed.request in self.corrected:
                 self._record_failure(step_id, stage_of(step), malformed)
                 raise
-            self._correct_request(step_id, malformed)
+            await asyncio.to_thread(self._correct_request, step_id, malformed)
         except Exception as exc:
             self._record_failure(step_id, stage_of(step), exc)
             raise
@@ -1436,7 +1452,7 @@ class JournalRunner:
                 self._record_failure(step_id, malformed.stage, exc)
                 raise
 
-    def _perform(self, journal: Journal, step: Step) -> None:
+    async def _perform(self, journal: Journal, step: Step) -> None:
         """Run a step with the code its script key or its agent name selects.
 
         Raises:
@@ -1444,9 +1460,9 @@ class JournalRunner:
 
         """
         if "script" in step:
-            self._run_script(journal, step)
+            await self._run_script(journal, step)
         elif "agent" in step:
-            self._run_agent(journal, step)
+            await self._run_agent(journal, step)
         else:
             raise StepError(
                 stage_of(step),
@@ -1560,17 +1576,22 @@ class JournalRunner:
             lambda journal: apply_completion(journal, step_id, completion, step_journal.timestamp()),
         )
 
-    def _run_script(self, journal: Journal, step: Step) -> None:
-        """Run a script step: start it, call its handler, record what the handler returns."""
+    async def _run_script(self, journal: Journal, step: Step) -> None:
+        """Run a script step: start it, await or call its handler, record what the handler returns.
+
+        A handler that is a coroutine function is awaited on the loop; any other runs on a worker thread.
+        """
         handler: ScriptHandler = self.registry.script(step)
         inputs: StepInputs = _inputs(journal, step)
         saved: tuple[Artifact, ...] = tuple(step["artifacts"])
         running: Step = self._start(step["id"])
-        with contextlib.redirect_stdout(sys.stderr):
-            completion: Completion = handler(self._step_run(running, inputs, saved))
-        self._complete(step["id"], completion)
+        run: StepRun = self._step_run(running, inputs, saved)
+        completion: Completion = (
+            await handler(run) if _awaited_handler(handler) else await asyncio.to_thread(handler, run)
+        )
+        self._complete(step["id"], check_type(completion, Completion))
 
-    def _run_agent(self, journal: Journal, step: Step) -> None:
+    async def _run_agent(self, journal: Journal, step: Step) -> None:
         """Run an agent step: build its launch, start it with its session, run the session, record.
 
         A step that holds no session of its own conversation and whose output is already its
@@ -1587,13 +1608,13 @@ class JournalRunner:
         saved: tuple[Artifact, ...] = tuple(step["artifacts"])
         semantic: StepRun = self._agent_run(step, inputs, saved)
         builder: AgentBuilder = self.registry.agent(semantic.step)
-        launch: AgentLaunch = check_type(builder(semantic), AgentLaunch)
+        launch: AgentLaunch = check_type(await asyncio.to_thread(builder, semantic), AgentLaunch)
         held: str | None = _held_session(journal, step, launch)
         if held is not None and not self.agents.resumable(held):
             held = None
         if held is None and (_finished_output(step, launch) or self._inputs_unchanged(step, inputs, launch)):
             reused: StepRun = self._agent_run(self._start(step["id"], None, launch.keep), inputs, saved)
-            self._complete(step["id"], launch.accept(reused, launch.output))
+            self._complete(step["id"], await asyncio.to_thread(launch.accept, reused, launch.output))
             return
         session: str = held or str(uuid4())
         handed: list[tuple[str, Path]] = [
@@ -1617,15 +1638,23 @@ class JournalRunner:
             journal_step=step["id"],
             repair=launch.repair,
         )
-        self._session(request, labelled, session, launch, resume=held is not None, before=step)
+        await asyncio.to_thread(
+            partial(self._session, request, labelled, session, launch, resume=held is not None, before=step),
+        )
         after: Step = index_journal(step_journal.read_journal(self.path)).step(step["id"])
         if after["status"] != STATUS_DONE and not after["steps"]:
-            self._complete(step["id"], self._accepted(launch, self._agent_run(after, inputs, saved), inputs))
+            accepted: Completion = await asyncio.to_thread(
+                self._accepted,
+                launch,
+                self._agent_run(after, inputs, saved),
+                inputs,
+            )
+            self._complete(step["id"], accepted)
             return
         finish: Step | None = _done_finish(after)
         settled: bool = all(child["status"] == STATUS_DONE for child in after["steps"])
         if after["status"] == STATUS_RUNNING and settled and finish is not None:
-            self._accept_finish(step["id"], finish["id"])
+            await asyncio.to_thread(self._accept_finish, step["id"], finish["id"])
 
     def _input_fingerprints(
         self,
@@ -1716,7 +1745,7 @@ class JournalRunner:
         with self._handing:
             self._handed[step_id] = (len(labelled), size)
 
-    def _session(  # ruff: ignore[too-many-arguments] - The session, its launch and the step before it restarted.
+    def _session(  # ruff: ignore[too-many-parameters] - The session, its launch and the step before it restarted.
         self,
         request: AgentStep,
         labelled: list[tuple[str, Path]],
@@ -1847,7 +1876,7 @@ def _size(path: Path) -> int:
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def open_journal(  # ruff: ignore[too-many-arguments, too-many-positional-arguments] - One call names the journal and its services.
+def open_journal(  # ruff: ignore[too-many-parameters, too-many-positional-parameters] - One call names the journal and its services.
     directory: Path,
     bead: BeadId,
     bead_type: BeadType,

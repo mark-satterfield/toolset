@@ -1,18 +1,13 @@
-"""The item process's handback, from a flow's result document or from the failure that ended it.
+"""The item process's handback for a failure: the old failure record, or the exception that ended a flow.
 
-The flows still return the old result document (``ok``, ``prUrl``, ``hold``, ``failure``). Until
-they return outcomes themselves, this module maps that document onto the slim handback of
-``atw.contracts``:
+A flow returns its own outcome. A failure is mapped here:
 
-| Old result | Handback |
+| Failure | Handback |
 |---|---|
-| ``prUrl`` and not ``lifecycleDone`` | ``again``, reason ``pull-request`` |
-| ``hold`` | ``again``, reason ``backoff`` |
-| ``ok`` | ``advanced`` |
 | classification ``interrupted`` | ``again``, cause ``shutdown`` |
 | classification ``transient``, cause ``quota``, or ``api`` with a reset time | ``paused`` |
 | any other ``transient`` | ``again`` with its cause |
-| any other failure, or a refusal | ``failed`` |
+| any other failure | ``failed`` |
 """
 
 from __future__ import annotations
@@ -55,10 +50,6 @@ def _iso(moment: JsonValue) -> str | None:
     return datetime.fromtimestamp(moment, UTC).isoformat()
 
 
-def _waits_for_pull_request(result: Mapping[str, JsonValue]) -> bool:
-    return _text(result, "prUrl") is not None and result.get("lifecycleDone") is not True
-
-
 def from_failure(failure: Mapping[str, JsonValue], headline: str | None) -> Handback:
     """Map an old failure record onto a handback.
 
@@ -88,32 +79,6 @@ def from_failure(failure: Mapping[str, JsonValue], headline: str | None) -> Hand
             resetsAt=resets_at,
         )
     return Handback(outcome="again", stage=stage, cause=cause, message=headline, reason="backoff")
-
-
-def from_result(result: Mapping[str, JsonValue]) -> Handback:
-    """Map a flow's old result document onto a handback.
-
-    Args:
-        result: The document the flow returned.
-
-    Returns:
-        The handback, by the table in this module's docstring.
-
-    """
-    stage: str | None = _text(result, "stage")
-    headline: str | None = _text(result, "headline")
-    if _waits_for_pull_request(result):
-        url: str | None = _text(result, "prUrl")
-        return Handback(outcome="again", stage=stage, message=headline, reason="pull-request", prUrl=url)
-    if result.get("hold"):
-        return Handback(outcome="again", stage=stage, message=headline, reason="backoff")
-    if result.get("ok") is True:
-        return Handback(outcome="advanced", stage=stage)
-    failure: JsonValue = result.get("failure")
-    if isinstance(failure, dict):
-        return from_failure(failure, headline)
-    cause: str = REFUSAL_CAUSE if result.get("refusal") else OTHER_CAUSE
-    return Handback(outcome="failed", stage=stage, cause=cause, message=headline)
 
 
 def clean_up(context: RunContext) -> None:

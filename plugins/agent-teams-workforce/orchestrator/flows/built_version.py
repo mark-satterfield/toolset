@@ -691,7 +691,7 @@ def _remove(run: StepRun) -> Completion:
     )
 
 
-def run(context: RunContext) -> dict[str, JsonValue]:
+async def run(context: RunContext) -> dict[str, JsonValue]:
     """Run the Story's architecture reconciliation in its existing scoped journal.
 
     Returns:
@@ -717,7 +717,7 @@ def run(context: RunContext) -> dict[str, JsonValue]:
     lock = tool_locks.control_repo() / BUILT_VERSION_LOCK
     wait = tool_locks.seconds(LOCK_WAIT_ENV, LOCK_WAIT_SECONDS)
     with tool_locks.file_lock(lock, wait, f"built-version {context.bead}"):
-        runner = execute(context, args, "deploy:built-version", registry)
+        runner = await execute(context, args, "deploy:built-version", registry)
     results = recorded(
         runner,
         (

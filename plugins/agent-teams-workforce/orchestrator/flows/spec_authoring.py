@@ -1705,7 +1705,7 @@ def _task_steps(run: StepRun, held: Repository) -> StepGroup:
 
 
 @script_step(STORY_WRITE)
-def story_bead(run: StepRun) -> Completion:
+async def story_bead(run: StepRun) -> Completion:
     """Refresh the Story bead of one repository when it exists, and plan its Tasks.
 
     The Story is found by its elaboration key under the Epic. A Story bead is created only with
@@ -1722,8 +1722,8 @@ def story_bead(run: StepRun) -> Completion:
     files: hierarchy.StoryFiles = story_files(run.inputs)
     control: Path = control_repository()
 
-    def attempt() -> dict[str, JsonValue]:
-        records: list[dict[str, JsonValue]] = run.tools.portfolio_read_async(
+    async def attempt() -> dict[str, JsonValue]:
+        records: list[dict[str, JsonValue]] = await run.tools.beads(
             STORY_WRITE,
             beadgraph.children,
             beadgraph.bd_port(control),
@@ -1737,7 +1737,7 @@ def story_bead(run: StepRun) -> Completion:
         )
         if matching is not None:
             records.extend(
-                run.tools.portfolio_read_async(
+                await run.tools.beads(
                     STORY_WRITE,
                     beadgraph.children,
                     beadgraph.bd_port(control),
@@ -1752,7 +1752,7 @@ def story_bead(run: StepRun) -> Completion:
         )
         writer: beadgraph.Writer = beadgraph.Writer(beadgraph.bd_port(control))
         return json_object(
-            run.tools.portfolio_async(
+            await run.tools.beads(
                 STORY_WRITE,
                 beadwrite.write_story,
                 graph,
@@ -1763,7 +1763,7 @@ def story_bead(run: StepRun) -> Completion:
             ),
         )
 
-    written: dict[str, JsonValue] = run.tools.operation(STORY_WRITE, attempt)
+    written: dict[str, JsonValue] = await run.tools.retried(STORY_WRITE, attempt)
     bead: dict[str, JsonValue] = json_object(written["story"])
     identifier: str = check_type(bead["id"], str)
     story: dict[str, JsonValue] = {

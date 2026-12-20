@@ -34,6 +34,7 @@ from orchestrator.flows.build_workspace import Workspace, git_operation
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from atw.contracts import Handback
     from step_journal_contract import Journal, ValueArtifact
 
     from orchestrator.core.journal_steps import NewStep
@@ -324,21 +325,20 @@ def landed(journal: Journal) -> bool:
     )
 
 
-def waiting(context: RunContext, path: Path, journal: Journal, tools: Tools) -> dict[str, JsonValue] | None:
+def waiting(context: RunContext, journal: Journal, tools: Tools) -> Handback | None:
     """Give the build slot back while the Task's pull request is open.
 
     Args:
         context: The dispatch context.
-        path: The Task's journal file.
         journal: The journal.
         tools: The command boundary.
 
     Returns:
-        The ``waiting-for-pull-request`` handback, with no failure, or None when the build goes on.
+        ``again`` with reason ``pull-request``, or None when the build goes on.
 
     """
     wait: build_release.OpenWait = build_release.OpenWait(MERGE_WAIT_STAGE, PULL_REQUEST, "pull request")
-    return build_release.open_wait(context, path, journal, tools, wait)
+    return build_release.open_wait(context, journal, tools, wait)
 
 
 HANDLERS: Final = {STAGE: pull_request, MERGE_WAIT_STAGE: merge_wait}

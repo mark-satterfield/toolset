@@ -22,7 +22,7 @@ from architecture_work_contract import (
 from matrix_contract import KIND_DISAGREEMENT, REL_DISPUTES
 from matrixstore import read_matrix
 
-from orchestrator.core import step_journal
+from orchestrator.core import item_loop, step_journal
 from orchestrator.core.findings import record_for_run
 from orchestrator.core.journal_registry import agent_step
 from orchestrator.core.journal_steps import (
@@ -128,7 +128,9 @@ def lead(run: StepRun) -> AgentLaunch:
 
 def _carry(run: StepRun, detail: str, *evidence: str) -> None:
     """Record a routing problem as a finding for the Epic; the routing is accepted as it stands."""
-    record_for_run(run, str(run.bead), kind="architecture-check-carried", detail=detail, evidence=evidence)
+    item_loop.wait(
+        record_for_run(run, str(run.bead), kind="architecture-check-carried", detail=detail, evidence=evidence),
+    )
 
 
 def _disagreements(arch: Path, matter: UnsettledMatter) -> tuple[list[JsonValue], list[str]]:

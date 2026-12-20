@@ -46,7 +46,7 @@ from typing import TYPE_CHECKING, Final, NoReturn
 
 from typeguard import check_type
 
-from orchestrator.core import step_journal
+from orchestrator.core import item_loop, step_journal
 from orchestrator.core.findings import record_for_run
 from orchestrator.core.handback_contract import HELD_STAGE, OTHER_CAUSE
 from orchestrator.core.io import JsonValue, json_object
@@ -59,13 +59,14 @@ from orchestrator.flows.build_state import new_step as _new
 from orchestrator.flows.build_suite import declared_task, run_suite
 from orchestrator.flows.build_workspace import HOOK_CONFIGURATION, HookAutoFixedError, HookUnrunnableError
 
+from atw.contracts import Handback  # isort: skip - the orchestrator package puts lib/ on sys.path
+
 if TYPE_CHECKING:
     from finding_contract import FindingKind
     from step_journal_contract import Step, ValueArtifact
 
     from orchestrator.core.handback_contract import Hold, HoldInputs
     from orchestrator.core.journal_steps import NewStep
-    from orchestrator.core.models import RunContext
     from orchestrator.flows.build_workspace import HookConfigurationError, HookFailureError
 
 HOOK_REJECTION: Final = "commitHookRejection"
@@ -140,7 +141,9 @@ def hold(run: StepRun, finding: FindingKind, cause: StepError, headline: str, ch
     ``TaskHeldError`` always propagates from :func:`held`.
 
     """
-    record_for_run(run, str(run.bead), kind=finding, detail=headline, evidence=tuple(cause.evidence[-1:]))
+    item_loop.wait(
+        record_for_run(run, str(run.bead), kind=finding, detail=headline, evidence=tuple(cause.evidence[-1:])),
+    )
     held(run, cause, headline, changes)
 
 
@@ -491,21 +494,11 @@ def fix(run: StepRun) -> Completion:
     )
 
 
-def held_handback(context: RunContext, journal: Path, held: TaskHeldError) -> dict[str, JsonValue]:
+def held_handback(held: TaskHeldError) -> Handback:
     """State that the Task is held until what its hold names changes, with no failure.
 
     Returns:
-        The ``stopped-until-changed`` handback.
+        ``again`` with reason ``backoff`` (step 4a replaces holds with ``again`` outcomes and ``blocks`` edges).
 
     """
-    return {
-        "ok": False,
-        "stage": HELD_STAGE,
-        "beadId": context.bead,
-        "headline": held.headline,
-        "detailPath": str(journal),
-        "sessions": json_object({"sessions": context.sessions})["sessions"],
-        "lifecycleDone": False,
-        "hold": json_object(held.hold),
-        **({} if held.inputs is None else {"holdInputs": json_object(held.inputs)}),
-    }
+    return Handback(outcome="again", stage=HELD_STAGE, message=held.headline, reason="backoff")

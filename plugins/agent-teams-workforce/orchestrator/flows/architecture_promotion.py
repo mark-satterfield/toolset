@@ -32,7 +32,7 @@ from matrixwrite import approve
 from step_journal_contract import STATUS_DONE
 from vaultgit import commit_paths
 
-from orchestrator.core import step_journal
+from orchestrator.core import item_loop, step_journal
 from orchestrator.core.findings import record_for_run
 from orchestrator.core.io import write_json
 from orchestrator.core.journal_registry import script_step
@@ -268,12 +268,14 @@ def promote(run: StepRun) -> Completion:
     if made is not None:
         artifacts.append(value_artifact(VAULT_COMMIT, made))
     if promoted.not_effective:
-        record_for_run(
-            run,
-            str(run.bead),
-            kind="architecture-check-carried",
-            detail=f"the matrix does not show {len(promoted.not_effective)} promoted documents as effective; "
-            f"see {path}",
-            evidence=promoted.not_effective,
+        item_loop.wait(
+            record_for_run(
+                run,
+                str(run.bead),
+                kind="architecture-check-carried",
+                detail=f"the matrix does not show {len(promoted.not_effective)} promoted documents as effective; "
+                f"see {path}",
+                evidence=promoted.not_effective,
+            ),
         )
     return Completion(artifacts=tuple(artifacts))

@@ -89,7 +89,7 @@ from target_contract import (
 )
 from typeguard import CollectionCheckStrategy, check_type, typechecked
 
-from orchestrator.core import step_journal
+from orchestrator.core import item_loop, step_journal
 from orchestrator.core.agent_context import SessionSetupError
 from orchestrator.core.findings import record_for_run
 from orchestrator.core.handback_contract import OTHER_CAUSE
@@ -822,7 +822,7 @@ def _missing(run: StepRun, home: RepositoryStacks, built: list[str]) -> MissingR
                 else "it cannot be created and nothing is placed in it"
             )
         )
-        record_for_run(run, str(run.bead), kind="span-problem", detail=evidence, evidence=home.stacks)
+        item_loop.wait(record_for_run(run, str(run.bead), kind="span-problem", detail=evidence, evidence=home.stacks))
     if not home.apps:
         return None
     return {
@@ -869,12 +869,14 @@ def _ruling(
         known: str | None = existing_path(row)
         path: str | None = str(Path(known).resolve()) if known else None
         if path is not None and forbidden(Path(path), control, arch):
-            record_for_run(
-                run,
-                str(run.bead),
-                kind="span-problem",
-                detail=f"{name} at {path} may hold no product entry; nothing is placed in it",
-                evidence=(path,),
+            item_loop.wait(
+                record_for_run(
+                    run,
+                    str(run.bead),
+                    kind="span-problem",
+                    detail=f"{name} at {path} may hold no product entry; nothing is placed in it",
+                    evidence=(path,),
+                ),
             )
             continue
         missing: MissingRepo | None = None if path is not None else _missing(run, homes[name], built)
@@ -1149,17 +1151,21 @@ def _read_story_builds(run: StepRun) -> tuple[Matrix, list[DeltaItem], list[str]
     for problem in problems:
         named: re.Match[str] | None = EPIC_NAMED.search(problem)
         owner: str = str(run.bead) if named is None else named.group(1)
-        record_for_run(
-            run,
-            owner,
-            kind="span-problem",
-            detail=problem,
-            evidence=(str(read_context(run)["resultPath"]),),
+        item_loop.wait(
+            record_for_run(
+                run,
+                owner,
+                kind="span-problem",
+                detail=problem,
+                evidence=(str(read_context(run)["resultPath"]),),
+            ),
         )
-    graph: beadgraph.Graph = run.tools.portfolio_read_async(
-        SPAN,
-        beadgraph.load,
-        beadgraph.bd_port(control_repository()),
+    graph: beadgraph.Graph = item_loop.wait(
+        run.tools.beads(
+            SPAN,
+            beadgraph.load,
+            beadgraph.bd_port(control_repository()),
+        ),
     )
     tasks: list[TaskBead] = run.tools.portfolio_read(SPAN, tasks_of, graph)
     duplicates: list[str] = buildowner.mark_built_by(items, buildowner.builders(tasks), str(run.bead))

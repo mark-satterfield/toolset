@@ -14,7 +14,10 @@ from __future__ import annotations
 import tomllib
 from typing import TYPE_CHECKING, Final, NoReturn
 
-from orchestrator.core import portfolio_bootstrap  # ruff: ignore[unused-import] - Install shared contract paths.
+from orchestrator.core import (
+    item_loop,
+    portfolio_bootstrap,  # ruff: ignore[unused-import] - Install shared contract paths.
+)
 
 # isort: split
 import beadgraph
@@ -76,10 +79,12 @@ def _releasing(run: StepRun) -> dict[str, PackageRelease]:
         Each closed blocker that has a proof, and its proof.
 
     """
-    graph: beadgraph.Graph = run.tools.portfolio_read_async(
-        str(run.step["script"]),
-        beadgraph.load,
-        beadgraph.bd_port(control_repo()),
+    graph: beadgraph.Graph = item_loop.wait(
+        run.tools.beads(
+            str(run.step["script"]),
+            beadgraph.load,
+            beadgraph.bd_port(control_repo()),
+        ),
     )
     own: str = repository_of(graph, graph.beads[str(run.bead)])
     blockers: list[beadgraph.Bead] = [

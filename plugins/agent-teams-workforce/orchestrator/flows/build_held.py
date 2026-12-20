@@ -17,6 +17,7 @@ import beadgraph
 import gitutils
 from matrixstore import matrix_path, read_matrix
 
+from orchestrator.core import item_loop
 from orchestrator.core.findings import record_for_run
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.journal_steps import Completion, StepRun
@@ -71,7 +72,7 @@ def stop(
 
     """
     owner, kind, detail = finding
-    record_for_run(run, owner, kind=kind, detail=detail, evidence=tuple(evidence))
+    item_loop.wait(record_for_run(run, owner, kind=kind, detail=detail, evidence=tuple(evidence)))
     return _held_suite(run, again, {"again": again, HELD_PARAM: fingerprint})
 
 
@@ -147,11 +148,13 @@ def hold_if_same_inputs(run: StepRun, again: str, held: JsonValue, reason: str) 
 
     """
     tree: Path = workspace_of(run).tree
-    graph: beadgraph.Graph = run.tools.portfolio_read_async(
-        run.step["script"],
-        beadgraph.load,
-        beadgraph.bd_port(control_repo()),
-        with_description=True,
+    graph: beadgraph.Graph = item_loop.wait(
+        run.tools.beads(
+            run.step["script"],
+            beadgraph.load,
+            beadgraph.bd_port(control_repo()),
+            with_description=True,
+        ),
     )
     inputs: HoldInputs = build_waits.hold_inputs(graph, str(run.bead), tree)
     if build_prerequisite_round.problem_fingerprint(run, again)[0] != held:
@@ -185,11 +188,13 @@ def hold_for_repository(run: StepRun, repository: Path, task: str) -> None:
     if not repository_creation.unfinished(repository_creation.inventory_row(run.tools, repository.name)):
         return
     matrix: Matrix = run.tools.portfolio_read(stage, read_matrix, matrix_path(None, os.environ))
-    graph: beadgraph.Graph = run.tools.portfolio_read_async(
-        stage,
-        beadgraph.load,
-        beadgraph.bd_port(control_repo()),
-        with_description=True,
+    graph: beadgraph.Graph = item_loop.wait(
+        run.tools.beads(
+            stage,
+            beadgraph.load,
+            beadgraph.bd_port(control_repo()),
+            with_description=True,
+        ),
     )
     tree: Path = Path(gitutils.planned_path(str(repository), build_workspace.tree_name(repository, task), None))
     inputs: HoldInputs = build_waits.hold_inputs(graph, str(run.bead), tree)

@@ -504,7 +504,7 @@ def _shrank(first: StepError, second: StepError) -> bool:
     )
 
 
-def _executed(context: RunContext, args: dict[str, JsonValue], registry: Registry) -> JournalRunner:
+async def _executed(context: RunContext, args: dict[str, JsonValue], registry: Registry) -> JournalRunner:
     """Run the fix, and hand a failed measurement or commit back to the fixer once within this dispatch.
 
     Returns:
@@ -516,19 +516,19 @@ def _executed(context: RunContext, args: dict[str, JsonValue], registry: Registr
 
     """
     try:
-        return execute(context, args, "deploy:fix", registry)
+        return await execute(context, args, "deploy:fix", registry)
     except StepError as first:
         if _failed_at(args) not in RETRIED or not _attempt_again(args):
             raise
         try:
-            return execute(context, args, "deploy:fix", registry)
+            return await execute(context, args, "deploy:fix", registry)
         except StepError as second:
             if _shrank(first, second):
                 raise
             raise StepError(STALLED, OTHER_CAUSE, (str(first), str(second))) from second
 
 
-def run(context: RunContext) -> dict[str, JsonValue]:
+async def run(context: RunContext) -> dict[str, JsonValue]:
     """Run the existing deploy-fix child plan through the Python journal runner.
 
     Returns:
@@ -543,7 +543,7 @@ def run(context: RunContext) -> dict[str, JsonValue]:
     registry.script_step(VERIFY)(_verify)
     registry.script_step(COMMIT)(_commit)
     attach(registry, PLUGIN)
-    runner = _executed(context, args, registry)
+    runner = await _executed(context, args, registry)
     results = recorded(
         runner,
         ("fixResolution", "fixCause", "fixChangedFiles", "fixTestsPassed", "fixCommit", "fixOwner"),

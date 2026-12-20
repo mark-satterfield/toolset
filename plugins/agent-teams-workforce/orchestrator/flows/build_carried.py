@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Final
 
 from typeguard import check_type
 
+from orchestrator.core import item_loop
 from orchestrator.core.findings import record_for_run
 from orchestrator.core.io import JsonValue, json_object
 from orchestrator.core.journal_steps import value_artifact
@@ -125,7 +126,7 @@ def record_tooling(run: StepRun, subject: str, problem: str, evidence: Sequence[
 
     """
     detail: str = f"{repository_of(run)}: {subject}: {problem}"
-    record_for_run(run, str(run.bead), kind=TOOLING_FINDING, detail=detail, evidence=evidence)
+    item_loop.wait(record_for_run(run, str(run.bead), kind=TOOLING_FINDING, detail=detail, evidence=evidence))
     return detail
 
 

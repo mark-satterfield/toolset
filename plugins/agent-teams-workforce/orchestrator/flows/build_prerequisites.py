@@ -18,7 +18,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Final
 
-from orchestrator.core import portfolio_bootstrap  # ruff: ignore[unused-import] - Install shared contract paths.
+from orchestrator.core import (
+    item_loop,
+    portfolio_bootstrap,  # ruff: ignore[unused-import] - Install shared contract paths.
+)
 
 # isort: split
 import beadgraph
@@ -269,11 +272,13 @@ def _apply(run: StepRun, diagnosis: dict[str, JsonValue], again: str) -> Complet
         return build_repository_setup.start(again)
     if diagnosis["route"] == "environment":
         return _stopped(run, "the reported cause is in the environment, where no Task builds anything", evidence)
-    graph: beadgraph.Graph = run.tools.portfolio_read_async(
-        run.step["script"],
-        beadgraph.load,
-        beadgraph.bd_port(control_repo()),
-        with_description=True,
+    graph: beadgraph.Graph = item_loop.wait(
+        run.tools.beads(
+            run.step["script"],
+            beadgraph.load,
+            beadgraph.bd_port(control_repo()),
+            with_description=True,
+        ),
     )
     waited: dict[str, str] = _released_elsewhere(graph, str(run.bead), diagnosis)
     if waited:

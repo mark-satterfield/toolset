@@ -9,11 +9,13 @@ journal's artifacts, so it is the same whichever dispatch ran a step.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
 import sys
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Final, NotRequired, TypedDict
 
@@ -41,6 +43,7 @@ from orchestrator.core.handback_contract import (
 )
 from orchestrator.core.io import JsonValue, json_object, write_json
 from orchestrator.core.item_args import KEYS, ArgumentKeys
+from orchestrator.core.item_outcome import REFUSAL_CAUSE, from_failure
 from orchestrator.core.journal_registry import children_together, fills, script_step
 from orchestrator.core.journal_run import JournalRunner, open_journal
 from orchestrator.core.journal_steps import Completion, StepRun, file_artifact, value_artifact
@@ -97,6 +100,7 @@ from orchestrator.flows.repo_scoping import (
 
 # isort: split
 # step_journal puts the pipeline-contracts scripts directory on sys.path; the contract import follows it.
+from atw.contracts import Handback
 from step_journal_contract import (
     BEAD_TYPE_EPIC,
     PIPELINE_ELABORATION,
@@ -417,12 +421,12 @@ class _Elaboration:
             self.tools,
         )
 
-    def _elaborate(self) -> None:
+    async def _elaborate(self) -> None:
         """Run the journal's steps and report from the journal, whether the loop ended or a step failed."""
         loop: JournalRunner = self._journal()
         failure: JsonObject = {}
         try:
-            loop.run()
+            await loop.run()
         except Exception as exc:
             LOGGER.exception("Elaboration step failed")
             failure = failed(self.context.stage, exc, agent_started=_started(self.context))
@@ -430,9 +434,9 @@ class _Elaboration:
         self.state["done"] = reported["lifecycleDone"] is True
         self.result.update({**reported, **failure})
 
-    def _start_and_elaborate(self) -> None:
+    async def _start_and_elaborate(self) -> None:
         self.context.stage = LIFECYCLE_STAGE
-        start: elaborationcontracts.Started | elaborationcontracts.Refused = epic_judgment(
+        start: elaborationcontracts.Started | elaborationcontracts.Refused = await epic_judgment(
             self.context,
             self.tools,
             "start",
@@ -445,14 +449,16 @@ class _Elaboration:
                 headline="Epic lifecycle refused elaboration",
             )
             return
-        self._elaborate()
+        await self._elaborate()
 
     @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-    def execute(self, notes: list[JsonValue]) -> JsonObject:
+    async def execute(self, notes: list[JsonValue]) -> Handback:
         """Run one dispatch while retaining lifecycle and diagnostic records.
 
         Returns:
-            The recorded flow report.
+            The outcome: ``advanced`` once the Epic's elaboration is complete, ``failed`` with cause
+            ``refusal`` when the Epic may not be elaborated, the failure's outcome
+            (``item_outcome.from_failure``) when a step failed, else ``failed``.
 
         Raises:
             TypeError: An argument violates the declared input contract.
@@ -461,7 +467,7 @@ class _Elaboration:
         if not (isinstance(notes, list)):
             raise TypeError(_ARGUMENT_ERROR)
         try:
-            self._start_and_elaborate()
+            await self._start_and_elaborate()
         except Exception as exc:
             LOGGER.exception("Elaboration operation failed")
             self.result.update(failed(self.context.stage, exc, agent_started=_started(self.context)))
@@ -472,11 +478,30 @@ class _Elaboration:
             else "Epic elaboration incomplete",
         )
         self.result["lifecycleDone"] = self.state["done"]
-        return record(self.context, json_object(self.result), {}, notes)
+        return _outcome(record(self.context, json_object(self.result), {}, notes))
+
+
+def _outcome(result: JsonObject) -> Handback:
+    """Name the outcome of one dispatch from its recorded report.
+
+    Returns:
+        The handback ``execute`` documents.
+
+    """
+    stage: str | None = check_type(result.get("stage"), str | None)
+    headline: str | None = check_type(result.get("headline"), str | None)
+    failure: JsonValue = result.get("failure")
+    if result.get("refusal"):
+        return Handback(outcome="failed", stage=stage, cause=REFUSAL_CAUSE, message=headline)
+    if isinstance(failure, dict):
+        return from_failure(failure, headline)
+    if result.get("ok") is True and result.get("lifecycleDone") is True:
+        return Handback(outcome="advanced", stage=stage)
+    return Handback(outcome="failed", stage=stage, cause=OTHER_CAUSE, message=headline)
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def elaborate(context: RunContext, runner: AgentRunner, tools: Tools, notes: list[JsonValue]) -> JsonObject:
+async def elaborate(context: RunContext, runner: AgentRunner, tools: Tools, notes: list[JsonValue]) -> Handback:
     """Run one dispatch of an Epic's elaboration with the services given.
 
     Args:
@@ -486,18 +511,18 @@ def elaborate(context: RunContext, runner: AgentRunner, tools: Tools, notes: lis
         notes: The list the dispatch's note and verdict events are collected in.
 
     Returns:
-        The detailed internal report, assembled from the Epic's journal.
+        The dispatch's outcome.
 
     """
-    return _Elaboration(context, runner, tools).execute(notes)
+    return await _Elaboration(context, runner, tools).execute(notes)
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def run(context: RunContext) -> JsonObject:
+async def run(context: RunContext) -> Handback:
     """Start the Epic's elaboration for one dispatch and run the Epic's journal from where it stands.
 
     Returns:
-        The detailed internal report, projected to the wire contract by run.py.
+        The dispatch's outcome.
 
     Raises:
         TypeError: An argument violates the declared input contract.
@@ -509,14 +534,11 @@ def run(context: RunContext) -> JsonObject:
     dispatch: ArgumentKeys = KEYS
     args: dict[str, JsonValue] = context.args
     prd: dict[str, JsonValue] = json_object(args.get(dispatch.KEY_PRD, {}))
-    if (
-        not context.bead
-        or not args.get(dispatch.KEY_BEADS_REPO_PATH)
-        or not Path(check_type(prd.get(dispatch.PRD_PATH, ""), str)).is_file()
-    ):
+    readable: bool = await asyncio.to_thread(Path(check_type(prd.get(dispatch.PRD_PATH, ""), str)).is_file)
+    if not context.bead or not args.get(dispatch.KEY_BEADS_REPO_PATH) or not readable:
         stage: str = "input"
         raise StepError(stage, OTHER_CAUSE, ("Epic, beadsRepoPath and readable PRD path are required",))
-    context.work.mkdir(parents=True, exist_ok=True)
+    await asyncio.to_thread(partial(context.work.mkdir, parents=True, exist_ok=True))
     args[dispatch.KEY_ARCH_PATH] = args.get(dispatch.KEY_ARCH_PATH) or os.environ.get(ARCH_PATH_ENV, "")
     tools: Tools = Tools(context.work / "evidence")
     notes: list[JsonValue] = []
@@ -528,4 +550,4 @@ def run(context: RunContext) -> JsonObject:
         output(event, **facts)
 
     runner: AgentRunner = AgentRunner(context, emit=emit)
-    return elaborate(context, runner, tools, notes)
+    return await elaborate(context, runner, tools, notes)

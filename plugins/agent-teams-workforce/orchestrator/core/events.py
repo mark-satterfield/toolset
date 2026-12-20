@@ -17,6 +17,7 @@ lines too, so the terminal shows the eight-field format only.
 from __future__ import annotations
 
 import logging
+import sys
 import threading
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Final, Protocol, runtime_checkable
@@ -74,7 +75,7 @@ def emit(event: StepEvent | CostEvent | RateLimitEvent) -> None:
         _log.info("%s", event)
         return
     with _stream_lock():
-        emit_event(event)
+        emit_event(event, sys.__stdout__)
 
 
 def session_cost(result: dict[str, JsonValue] | None) -> None:

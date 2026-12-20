@@ -6,13 +6,12 @@ comment on the bead it is addressed to (laid out by ``atw.beads.comment``), and 
 line. A recommendation (the solutions architect's recommendation to create or update a specialist
 agent) becomes a comment on the Epic, once.
 
-A flow runs on a worker thread with no event loop, so each write runs its coroutine to completion
-with ``asyncio.run``.
+Every function is a coroutine over the beads port. Step code that still runs on a worker thread
+reaches them through ``item_loop.wait``.
 """
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Protocol
@@ -45,18 +44,18 @@ class RunningStep(Protocol):
         ...
 
 
-def _comment_once(bead: str, text: str) -> bool:
+async def _comment_once(bead: str, text: str) -> bool:
     """Add a comment to a bead in the control repository's beads unless it already holds it.
 
     Returns:
         True when the comment was added.
 
     """
-    return asyncio.run(add_once(BdCli(cwd=env.path(env.Var.CONTROL_REPO)), bead, text))
+    return await add_once(BdCli(cwd=env.path(env.Var.CONTROL_REPO)), bead, text)
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def record_finding(  # ruff: ignore[too-many-parameters] - One finding names each of its fields.
+async def record_finding(  # ruff: ignore[too-many-parameters] - One finding names each of its fields.
     owner: str,
     origin: str,
     *,
@@ -82,11 +81,11 @@ def record_finding(  # ruff: ignore[too-many-parameters] - One finding names eac
     folded: str = one_line(detail)
     text: str = finding_text(folded, stage=stage, origin="" if origin == owner else origin, evidence=evidence)
     _LOGGER.warning("finding for %s (%s): %s", owner, kind, folded)
-    return _comment_once(owner, finding_comment(kind, text))
+    return await _comment_once(owner, finding_comment(kind, text))
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def record_recommendation(bead: str, text: str) -> bool:
+async def record_recommendation(bead: str, text: str) -> bool:
     """Record a recommendation as a comment on a bead, once.
 
     Args:
@@ -97,10 +96,10 @@ def record_recommendation(bead: str, text: str) -> bool:
         True when the comment was added; False when the bead already held it.
 
     """
-    return _comment_once(bead, recommendation_comment(text))
+    return await _comment_once(bead, recommendation_comment(text))
 
 
-def record_for_run(
+async def record_for_run(
     run: RunningStep,
     owner: str,
     *,
@@ -122,10 +121,10 @@ def record_for_run(
 
     """
     stage: str = run.step.get("script") or run.step.get("agent") or run.step["description"]
-    return record_finding(owner, str(run.bead), stage=stage, kind=kind, detail=detail, evidence=evidence)
+    return await record_finding(owner, str(run.bead), stage=stage, kind=kind, detail=detail, evidence=evidence)
 
 
-def record_skipped_cycles(run: RunningStep, skipped: Sequence[SkippedCycle]) -> None:
+async def record_skipped_cycles(run: RunningStep, skipped: Sequence[SkippedCycle]) -> None:
     """Record, for the run's Epic, each ``blocks`` edge an edge write left out because it closes a cycle.
 
     Args:
@@ -135,7 +134,7 @@ def record_skipped_cycles(run: RunningStep, skipped: Sequence[SkippedCycle]) -> 
     """
     for edge in skipped:
         loop: str = " -> ".join(edge["cycle"])
-        record_for_run(
+        await record_for_run(
             run,
             str(run.bead),
             kind="dependency-cycle",

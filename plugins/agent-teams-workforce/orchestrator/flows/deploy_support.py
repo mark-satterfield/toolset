@@ -85,7 +85,7 @@ def addition(kind: str, params: dict[str, JsonValue] | None = None) -> NewStep:
     return NewStep(pipeline_steps.step_plan("deploy", kind, params), params or {})
 
 
-def execute(context: RunContext, args: dict[str, JsonValue], kind: str, registry: Registry) -> JournalRunner:
+async def execute(context: RunContext, args: dict[str, JsonValue], kind: str, registry: Registry) -> JournalRunner:
     """Run only the children of the Story step the driver dispatched.
 
     Returns:
@@ -114,7 +114,7 @@ def execute(context: RunContext, args: dict[str, JsonValue], kind: str, registry
             ),
         )
     runner = JournalRunner(path, AgentRunner(context), Tools(context.work / "evidence"), registry)
-    runner.run_within(identifier)
+    await runner.run_within(identifier)
     return runner
 
 

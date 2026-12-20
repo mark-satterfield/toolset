@@ -68,7 +68,7 @@ from review_log import problems as review_log_problems
 from step_journal_contract import STATUS_DONE
 from typeguard import CollectionCheckStrategy, TypeCheckError, check_type
 
-from orchestrator.core import step_journal
+from orchestrator.core import item_loop, step_journal
 from orchestrator.core.findings import record_for_run
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.io import JsonValue, json_object, write_json
@@ -710,7 +710,7 @@ def record_matrix_problem(run: StepRun, owner: str, problem: str) -> None:
         problem: The problem as ``atw-matrix check`` reports it.
 
     """
-    record_for_run(run, owner, kind="matrix-problem", detail=problem, evidence=(str(matrix_file()),))
+    item_loop.wait(record_for_run(run, owner, kind="matrix-problem", detail=problem, evidence=(str(matrix_file()),)))
 
 
 def _spent(run: StepRun, check: CheckResult, path: Path) -> CheckResult:

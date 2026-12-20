@@ -33,7 +33,7 @@ from matrix_contract import KIND_CONSTRAINT, KIND_DOCUMENT, Entry, EntryId, Matr
 from matrixstore import Matrix, make_id, matrix_path, name_key, read_matrix, slug
 from typeguard import CollectionCheckStrategy, check_type, typechecked
 
-from orchestrator.core import step_journal
+from orchestrator.core import item_loop, step_journal
 from orchestrator.core.agents import strict_json
 from orchestrator.core.findings import record_for_run
 from orchestrator.core.handback_contract import TRD_PHASE, verdict_event
@@ -390,14 +390,14 @@ def _mark_trd(context: RunContext, tools: Tools, output: Path) -> str:
     beads: Beads = beadgraph.bd_port(env_path(CONTROL_REPO_ENV))
 
     def mark() -> None:
-        epic: Bead = tools.portfolio_read_async(TRD_PHASE, beads.show, context.bead)
+        epic: Bead = item_loop.wait(tools.beads(TRD_PHASE, beads.show, context.bead))
         pairs: dict[str, str] = {
             KEY_ARTIFACT_TRD_PATH: relative,
             KEY_ARTIFACT_TRD_SHA256: digest,
         }
         if all(epic.meta(key) == value for key, value in pairs.items()):
             return
-        tools.portfolio_async(TRD_PHASE, beadgraph.write_metadata, beads, context.bead, pairs)
+        item_loop.wait(tools.beads(TRD_PHASE, beadgraph.write_metadata, beads, context.bead, pairs))
 
     tools.operation(TRD_PHASE, mark)
     return digest
@@ -544,7 +544,9 @@ def confirm(run: StepRun) -> Completion:
             return _correction(run, context, changes)
         statement: str
         for statement in (change["statement"] for change in changes):
-            record_for_run(run, str(run.bead), kind="trd-carried", detail=statement, evidence=(str(trd),))
+            item_loop.wait(
+                record_for_run(run, str(run.bead), kind="trd-carried", detail=statement, evidence=(str(trd),)),
+            )
             warnings.append(statement)
     digest: str = _mark_trd(run.context, run.tools, trd)
     _summary(

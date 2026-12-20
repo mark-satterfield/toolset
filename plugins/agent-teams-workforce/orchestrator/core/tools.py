@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import functools
 import json
 import logging
 import os
@@ -185,6 +184,35 @@ def retry_call[T](
     raise RuntimeError(message)
 
 
+async def retry_async[T](action: Callable[[], Coroutine[object, object, T]]) -> T:
+    """Retry measured transient errors with three total attempts, as :func:`retry_call` does, waiting on the loop.
+
+    Returns:
+        The action result.
+
+    Raises:
+        StepError: A non-retryable step failure occurred.
+        RetryExhaustedError: All transient attempts failed.
+        RuntimeError: The retry configuration allowed no attempts.
+
+    """
+    delay: float = 30.0
+    attempt: int
+    for attempt in range(_MAX_ATTEMPTS):
+        try:
+            return await action()
+        except StepError as exc:
+            if exc.cause not in RETRY_CAUSES:
+                raise
+            if attempt + 1 == _MAX_ATTEMPTS:
+                raise RetryExhaustedError(exc.stage, exc.cause, exc.evidence, resume_at=exc.resume_at) from exc
+            _LOG.warning("%s: %s; retry in %ss", exc.stage, exc.cause, delay)
+            await asyncio.sleep(delay)
+            delay *= 2
+    message: str = "retry attempt loop did not execute"
+    raise RuntimeError(message)
+
+
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
 def env_path(name: str) -> Path:
     """Resolve a required project path.
@@ -346,21 +374,6 @@ def _bd_cause(message: str) -> str:
     if bd_adapter.TIMED_OUT in message or bd_adapter.NEVER_REACHED.search(message):
         return BD_TIMEOUT_CAUSE
     return OTHER_CAUSE
-
-
-def _awaited[**Q, T](operation: Callable[Q, Coroutine[object, object, T]]) -> Callable[Q, T]:
-    """Wrap an async operation as a call that runs it to completion on its own event loop.
-
-    Returns:
-        The blocking call.
-
-    """
-
-    @functools.wraps(operation)
-    def run(*args: Q.args, **kwargs: Q.kwargs) -> T:
-        return asyncio.run(operation(*args, **kwargs))
-
-    return run
 
 
 class Tools:
@@ -621,7 +634,7 @@ class Tools:
         return self._call(stage, repr(operation), serialized)
 
     @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-    def portfolio_async(
+    async def beads(
         self,
         stage: str,
         operation: Callable[P, Coroutine[object, object, R]],
@@ -629,30 +642,28 @@ class Tools:
         *args: P.args,
         **kwargs: P.kwargs,
     ) -> R:
-        """Run an async portfolio operation to completion under the portfolio lock, as :meth:`portfolio` does.
+        """Await a beads operation over the async port, with its failure classified as :meth:`portfolio` classifies it.
+
+        No lock is taken: ``bd`` serializes its own writes, and a write that refreshes its inputs first
+        is retried whole through :meth:`retried`.
 
         Returns:
             The operation's result.
 
-        """
-        return self.portfolio(stage, _awaited(operation), *args, **kwargs)
-
-    @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-    def portfolio_read_async(
-        self,
-        stage: str,
-        operation: Callable[P, Coroutine[object, object, R]],
-        /,
-        *args: P.args,
-        **kwargs: P.kwargs,
-    ) -> R:
-        """Run an async read-only portfolio operation to completion, as :meth:`portfolio_read` does.
-
-        Returns:
-            The operation's result.
+        Raises:
+            StepError: The operation failed; content failures carry no code-defect cause.
+            TypeCheckError: A runtime contract failed.
 
         """
-        return self.portfolio_read(stage, _awaited(operation), *args, **kwargs)
+        try:
+            return await operation(*args, **kwargs)
+        except StepError, TypeCheckError:
+            raise
+        except Exception as exc:
+            failure: StepError = self._raised(stage, exc, {"operation": repr(operation)})
+            if _content_error(exc):
+                raise failure from None
+            raise failure from exc
 
     @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
     def portfolio_read(
@@ -809,6 +820,29 @@ class Tools:
                 raise failure from exc
 
         return retry_call(attempt)
+
+    async def retried[T](self, stage: str, action: Callable[[], Coroutine[object, object, T]]) -> T:
+        """Retry a whole async operation whose body refreshes its inputs before writing, as :meth:`operation` does.
+
+        A failure that is not a ``StepError`` is raised as one; a transient one is retried (:func:`retry_async`).
+
+        Returns:
+            The successful operation result.
+
+        """
+
+        async def attempt() -> T:
+            try:
+                return await action()
+            except StepError, TypeCheckError:
+                raise
+            except Exception as exc:
+                failure: StepError = self._raised(stage, exc, {})
+                if _content_error(exc):
+                    raise failure from None
+                raise failure from exc
+
+        return await retry_async(attempt)
 
     @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
     def polyrepo(

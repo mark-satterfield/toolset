@@ -81,7 +81,7 @@ from matrixwrite import apply_changes, apply_design_change, changed_since, link,
 from specialist_catalog import agent_names
 from vaultgit import commit_paths
 
-from orchestrator.core import step_journal
+from orchestrator.core import item_loop, step_journal
 from orchestrator.core.agents import check_files, strict_json
 from orchestrator.core.findings import record_for_run, record_recommendation
 from orchestrator.core.io import json_object
@@ -981,7 +981,9 @@ def _carry(run: StepRun, detail: str, *evidence: str) -> None:
     The step's output is accepted as it stands; the problem is an ``architecture-check-carried``
     finding (``core.findings``), never a failure of the Epic.
     """
-    record_for_run(run, str(run.bead), kind="architecture-check-carried", detail=detail, evidence=evidence)
+    item_loop.wait(
+        record_for_run(run, str(run.bead), kind="architecture-check-carried", detail=detail, evidence=evidence),
+    )
 
 
 @agent_step(ARCHITECT)
@@ -1049,7 +1051,7 @@ def architect(run: StepRun) -> AgentLaunch:
             else write_steps(arch, Path(context["helpersFolder"]), result)
         )
         for entry in result["specialistRecommendations"]:
-            record_recommendation(str(accepted.bead), _recommendation(entry))
+            item_loop.wait(record_recommendation(str(accepted.bead), _recommendation(entry)))
         return Completion(
             add=follows,
             artifacts=(

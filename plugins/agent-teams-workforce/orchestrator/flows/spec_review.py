@@ -44,6 +44,7 @@ from spec_review_contract import (
     validate_spec_ruling,
 )
 
+from orchestrator.core import item_loop
 from orchestrator.core.agents import check_files, strict_json
 from orchestrator.core.findings import record_for_run
 from orchestrator.core.handback_contract import OTHER_CAUSE
@@ -301,7 +302,7 @@ def _carry(run: StepRun, finding: Finding, review: Path) -> str:
         f"competitive spec review finding {finding['id']} ({finding['criterion']}) on the {finding['document']} "
         f"document at {finding['location']}: {finding['observation']} Suggested: {finding['correction']}"
     )
-    record_for_run(run, str(run.bead), kind="contract-finding", detail=detail, evidence=(str(review),))
+    item_loop.wait(record_for_run(run, str(run.bead), kind="contract-finding", detail=detail, evidence=(str(review),)))
     return finding["id"]
 
 

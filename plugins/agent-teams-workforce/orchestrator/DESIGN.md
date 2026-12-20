@@ -289,9 +289,17 @@ Subprocess, argv list, no shell, with a timeout, for executables: `bd` (through 
   cause is the `GraphError`'s own, and `other` for every other exception (section 6.1).
 - `Tools.portfolio` calls run one at a time under the process's portfolio lock (`_PORTFOLIO_LOCK`);
   `Tools.portfolio_read` calls take no lock, so a read never waits for another thread's write.
-  Both send stdout to stderr for the call through one counted diversion (`_StdoutDiversion`: the
-  first call to enter diverts it, the last to leave restores it), so nothing a module prints can
-  enter the event channel (section 4.1).
+  `run.py` sends stdout to stderr for the whole run; events and log lines go to the process's own
+  stdout, so nothing a module prints can enter the event channel (section 4.1).
+- A beads operation, a coroutine over the `atw.ports.Beads` port, is awaited through
+  `Tools.beads` (classified as `Tools.portfolio` classifies a failure, no lock: `bd` serializes its
+  own writes), and a whole operation that re-reads its inputs is retried through `Tools.retried`.
+- **One event loop.** `run.py` awaits the flow on the item process's loop; the journal runner's
+  methods are coroutines, steps that run together are tasks (`elaboration_support.run_together`, at
+  most `ATW_ORCH_SESSIONS` at once). A script step whose handler is a coroutine function is awaited
+  on the loop. A synchronous handler, an agent step's launch, accept function and session run on a
+  worker thread (`asyncio.to_thread`) until they are coroutines; such code reaches an async port
+  through `core/item_loop.py` `wait`, which runs the coroutine on the item's loop.
 - `run.py`'s top-level handler catches `BaseException` (section 6.7), so `SystemExit` or
   `KeyboardInterrupt` raised in a worker thread and re-raised by `future.result()` still produces a
   handback.
@@ -487,8 +495,9 @@ are `environment`; every other failure is `work`.
 
 The arguments the orchestrator reads are built in one place, `orchestrator/core/item_args.py`
 (`KEYS` names them, `item_arguments` builds them from the bead and the environment). The handback
-`run.py` writes is the slim one of `lib/atw/contracts.py`; `core/item_outcome.py` maps a flow's
-result document, or the failure that ended it, onto it.
+`run.py` writes is the slim one of `lib/atw/contracts.py`. Each flow returns its own outcome
+(`prd_to_spec.run`, `task_to_deploy.run`); `core/item_outcome.py` maps the failure that ended a flow
+onto one.
 
 ### 4.5 Cost attribution and the run unit (QUESTIONS 21)
 
@@ -782,8 +791,7 @@ defined once, in `core/handback_contract.py`.
 made at the call site, the `atw.ports.Beads` port's `bd` adapter (`lib/atw/adapters/bd.py`
 `BdCli`), which every `bd` call of the orchestrator and of the owner-run portfolio commands goes
 through (`beadgraph.bd_port`); `beadgraph.Writer` and the `beadwrite` package call it as
-coroutines, and an orchestrator step runs one with `Tools.portfolio_async` or
-`Tools.portfolio_read_async`:
+coroutines, and an orchestrator step awaits one through `Tools.beads` (section 2.2):
 
 - **Concurrent `bd` calls; no lock.** Every `bd` database of the pipeline is served by the shared
   `dolt sql-server` in server mode, which takes concurrent writers itself, so `bd` calls run

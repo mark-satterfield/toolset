@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import sys
 import time
 import traceback
-from collections.abc import Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from functools import partial
 from operator import itemgetter
@@ -203,10 +204,6 @@ def _dominance(context: RunContext, error: BaseException) -> tuple[bool, int]:
 def _parallel_results[T](context: RunContext, futures: list[Future[T]]) -> list[T]:
     """Collect each job's outcome as it ends, then raise the dominant failure or return the results.
 
-    A job's own failure dominates an interruption, so a stop that followed it never hides the real
-    cause; among failures of the same kind the more severe classification (``CLASS_ORDER``) wins,
-    and of equally dominant failures the earliest job's, in submission order.
-
     Returns:
         The results in submission order.
 
@@ -218,18 +215,74 @@ def _parallel_results[T](context: RunContext, futures: list[Future[T]]) -> list[
         error: BaseException | None = future.exception()
         if error is not None:
             failed.append((position[future], error))
-    errors: list[BaseException] = [error for _, error in sorted(failed, key=itemgetter(0))]
-    if errors:
-        dominant: BaseException = max(errors, key=partial(_dominance, context))
-        for error in errors:
-            if error is not dominant:
-                dominant.add_note("Concurrent phase failure:\n" + "".join(traceback.format_exception(error)))
-        raise dominant
+    _raise_dominant(context, [error for _, error in sorted(failed, key=itemgetter(0))])
     return [future.result() for future in futures]
 
 
+def _raise_dominant(context: RunContext, errors: Sequence[BaseException]) -> None:
+    """Raise the dominant failure of concurrent jobs, with the others as its notes; nothing when none failed.
+
+    A job's own failure dominates an interruption, so a stop that followed it never hides the real
+    cause; among failures of the same kind the more severe classification (``CLASS_ORDER``) wins,
+    and of equally dominant failures the earliest job's, in submission order.
+    """
+    if not errors:
+        return
+    dominant: BaseException = max(errors, key=partial(_dominance, context))
+    notes: list[str] = [
+        "Concurrent phase failure:\n" + "".join(traceback.format_exception(error))
+        for error in errors
+        if error is not dominant
+    ]
+    for note in notes:
+        dominant.add_note(note)
+    raise dominant
+
+
+async def run_together[T](context: RunContext, jobs: Sequence[Callable[[], Awaitable[T]]]) -> list[T]:
+    """Run independent coroutine jobs as tasks on the item's loop, at most ``ATW_ORCH_SESSIONS`` at once.
+
+    Every job runs to its end whatever a sibling did, and the dominant failure is raised after all
+    have ended (:func:`_raise_dominant`). An interruption runs the dispatch's cleanups before it is
+    raised. The time each job waited for its turn is recorded in the wait metrics (:func:`wait_meter`).
+
+    Args:
+        context: The run context.
+        jobs: The jobs, each a function that returns the coroutine to run.
+
+    Returns:
+        Job results in submission order.
+
+    Raises:
+        InterruptedError: The owner sent a termination signal.
+        KeyboardInterrupt: The owner interrupted the process.
+        SystemExit: The process requested immediate termination.
+
+    """
+    meter: WaitMeter = wait_meter(context.work)
+    turns: asyncio.Semaphore = asyncio.Semaphore(session_cap())
+
+    async def invoke(job: Callable[[], Awaitable[T]], queued: float) -> T:
+        async with turns:
+            meter.waited("job-queue", time.monotonic() - queued)
+            return await job()
+
+    outcomes: list[T | BaseException] = await asyncio.gather(
+        *(invoke(job, time.monotonic()) for job in jobs),
+        return_exceptions=True,
+    )
+    errors: list[BaseException] = [outcome for outcome in outcomes if isinstance(outcome, BaseException)]
+    try:
+        _raise_dominant(context, errors)
+    except InterruptedError, KeyboardInterrupt, SystemExit:
+        for cleanup in reversed(context.cleanup):
+            cleanup()
+        raise
+    return [outcome for outcome in outcomes if not isinstance(outcome, BaseException)]
+
+
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def lifecycle(  # ruff: ignore[non-pep695-generic-function] - Typeguard requires runtime ParamSpec identity on Python 3.14.
+async def lifecycle(  # ruff: ignore[non-pep695-generic-function] - Typeguard requires runtime ParamSpec identity on Python 3.14.
     context: RunContext,
     tools: Tools,
     stage: str,
@@ -257,18 +310,18 @@ def lifecycle(  # ruff: ignore[non-pep695-generic-function] - Typeguard requires
 
     dispatch: ArgumentKeys = KEYS
 
-    def attempt() -> R:
+    async def attempt() -> R:
         writer: beadgraph.Writer = beadgraph.Writer(
             beadgraph.bd_port(Path(check_type(context.args[dispatch.KEY_BEADS_REPO_PATH], str))),
         )
-        graph: beadgraph.Graph = tools.portfolio_read_async(stage, beadgraph.load, writer.beads)
-        return tools.portfolio_async(stage, operation, graph, writer, context.bead, *args, **kwargs)
+        graph: beadgraph.Graph = await tools.beads(stage, beadgraph.load, writer.beads)
+        return await tools.beads(stage, operation, graph, writer, context.bead, *args, **kwargs)
 
-    return tools.operation(stage, attempt)
+    return await tools.retried(stage, attempt)
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def epic_judgment(context: RunContext, tools: Tools, stage: str) -> Started | Refused:
+async def epic_judgment(context: RunContext, tools: Tools, stage: str) -> Started | Refused:
     """Judge whether the dispatch's Epic may be elaborated now, from the tracker graph.
 
     Returns:
@@ -277,14 +330,14 @@ def epic_judgment(context: RunContext, tools: Tools, stage: str) -> Started | Re
     """
     dispatch: ArgumentKeys = KEYS
 
-    def attempt() -> Started | Refused:
+    async def attempt() -> Started | Refused:
         writer: beadgraph.Writer = beadgraph.Writer(
             beadgraph.bd_port(Path(check_type(context.args[dispatch.KEY_BEADS_REPO_PATH], str))),
         )
-        graph: beadgraph.Graph = tools.portfolio_read_async(stage, beadgraph.load, writer.beads)
+        graph: beadgraph.Graph = await tools.beads(stage, beadgraph.load, writer.beads)
         return elaboration.start(graph, writer, context.bead)
 
-    return tools.operation(stage, attempt)
+    return await tools.retried(stage, attempt)
 
 
 def _repository_gap(row: dict[str, JsonValue]) -> dict[str, JsonValue] | None:

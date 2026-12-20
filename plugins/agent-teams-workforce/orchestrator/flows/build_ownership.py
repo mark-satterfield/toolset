@@ -30,7 +30,7 @@ from matrixtasks import TaskBead, tasks_of
 from target_contract import KEY_MATRIX_ID
 from typeguard import check_type
 
-from orchestrator.core import step_journal
+from orchestrator.core import item_loop, step_journal
 from orchestrator.core.agents import strict_json
 from orchestrator.core.findings import record_for_run
 from orchestrator.core.handback_contract import OTHER_CAUSE
@@ -71,12 +71,14 @@ def _race(run: StepRun, changed: OwnershipChangedError) -> None:
         _RAISED[changed.writer] = raised + 1
     if raised < OWNERSHIP_REPLANS:
         raise changed
-    record_for_run(
-        run,
-        str(run.bead),
-        kind="ownership-race",
-        detail="the ownership of the span's entries kept changing; the step continues with it as it stands",
-        evidence=changed.evidence,
+    item_loop.wait(
+        record_for_run(
+            run,
+            str(run.bead),
+            kind="ownership-race",
+            detail="the ownership of the span's entries kept changing; the step continues with it as it stands",
+            evidence=changed.evidence,
+        ),
     )
 
 
@@ -118,10 +120,12 @@ def refuse_ownership_drift(run: StepRun, stage: str) -> None:
 
     """
     items: dict[str, StoryBuild] = run.tools.portfolio_read(stage, hierarchy.story_builds, span_files(run.inputs))
-    graph: beadgraph.Graph = run.tools.portfolio_read_async(
-        stage,
-        beadgraph.load,
-        beadgraph.bd_port(control_repository()),
+    graph: beadgraph.Graph = item_loop.wait(
+        run.tools.beads(
+            stage,
+            beadgraph.load,
+            beadgraph.bd_port(control_repository()),
+        ),
     )
     tasks: list[TaskBead] = run.tools.portfolio_read(stage, tasks_of, graph)
     drifted: list[str] = buildowner.ownership_drift(list(items.values()), buildowner.builders(tasks), str(run.bead))

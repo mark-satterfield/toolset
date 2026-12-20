@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Final, NoReturn
 import beadgraph
 from driver_surface_types import PROJECT_ROOT_ENV
 
-from orchestrator.core import held_inputs
+from orchestrator.core import held_inputs, item_loop
 from orchestrator.core.findings import record_for_run
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.models import StepError
@@ -100,11 +100,13 @@ def roster_held(run: StepRun, selector: str, detail: str) -> NoReturn:
         TaskHeldError: Always.
 
     """
-    graph: beadgraph.Graph = run.tools.portfolio_read_async(
-        run.step["script"],
-        beadgraph.load,
-        beadgraph.bd_port(control_repo()),
-        with_description=True,
+    graph: beadgraph.Graph = item_loop.wait(
+        run.tools.beads(
+            run.step["script"],
+            beadgraph.load,
+            beadgraph.bd_port(control_repo()),
+            with_description=True,
+        ),
     )
     tree: Path = workspace_of(run).tree
     held: HoldInputs = hold_inputs(graph, str(run.bead), tree)
@@ -119,7 +121,7 @@ def roster_held(run: StepRun, selector: str, detail: str) -> NoReturn:
         f"{run.bead} is stopped until the agent roster changes: {selector} selected no specialist after it was "
         f"asked to select at least one, so no agent in {ROSTER} covers {detail}"
     )
-    record_for_run(run, str(run.bead), kind="roster-finding", detail=headline, evidence=(str(ROSTER),))
+    item_loop.wait(record_for_run(run, str(run.bead), kind="roster-finding", detail=headline, evidence=(str(ROSTER),)))
     raise build_hooks.TaskHeldError(
         headline,
         StepError(run.step["script"], OTHER_CAUSE, (headline,)),
@@ -144,11 +146,13 @@ def parameters_held(run: StepRun, headline: str, parameters: ParameterHold) -> N
         TaskHeldError: Always.
 
     """
-    graph: beadgraph.Graph = run.tools.portfolio_read_async(
-        run.step["script"],
-        beadgraph.load,
-        beadgraph.bd_port(control_repo()),
-        with_description=True,
+    graph: beadgraph.Graph = item_loop.wait(
+        run.tools.beads(
+            run.step["script"],
+            beadgraph.load,
+            beadgraph.bd_port(control_repo()),
+            with_description=True,
+        ),
     )
     tree: Path = workspace_of(run).tree
     held: HoldInputs = hold_inputs(graph, str(run.bead), tree)

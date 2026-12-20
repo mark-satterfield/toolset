@@ -30,6 +30,7 @@ from matrixsync import RequirementRead, parse_requirements
 from matrixtraverse import stack_type
 from typeguard import check_type
 
+from orchestrator.core import item_loop
 from orchestrator.core.agents import strict_json
 from orchestrator.core.findings import record_for_run
 from orchestrator.core.io import JsonValue, json_object, write_json
@@ -396,12 +397,15 @@ def context(run: StepRun) -> Completion:
         return Completion()
     path: str | None = tests_repository(objects(inventory(run.tools)["repos"]))
     if path is None:
-        record_for_run(
-            run,
-            str(run.bead),
-            kind="span-problem",
-            detail=f"no system test repository (type {TESTS_TYPE!r}) is present, so the Epic has no system test Story",
-            evidence=(str(_prd(run)),),
+        item_loop.wait(
+            record_for_run(
+                run,
+                str(run.bead),
+                kind="span-problem",
+                detail=f"no system test repository (type {TESTS_TYPE!r}) is present, "
+                "so the Epic has no system test Story",
+                evidence=(str(_prd(run)),),
+            ),
         )
         return Completion()
     slug: str = check_type(hierarchy.repo_slugs([path]), dict[str, str])[path]

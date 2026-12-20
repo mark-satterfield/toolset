@@ -17,7 +17,10 @@ import hashlib
 import json
 from typing import TYPE_CHECKING, Final
 
-from orchestrator.core import portfolio_bootstrap  # ruff: ignore[unused-import] - Install shared contract paths.
+from orchestrator.core import (
+    item_loop,
+    portfolio_bootstrap,  # ruff: ignore[unused-import] - Install shared contract paths.
+)
 
 # isort: split
 import beadgraph
@@ -89,11 +92,13 @@ def problem_fingerprint(
         run.step["script"],
         ["hash-files", "--tree", str(workspace_of(run).tree)],
     )
-    graph: beadgraph.Graph = run.tools.portfolio_read_async(
-        run.step["script"],
-        beadgraph.load,
-        beadgraph.bd_port(control_repo()),
-        with_description=True,
+    graph: beadgraph.Graph = item_loop.wait(
+        run.tools.beads(
+            run.step["script"],
+            beadgraph.load,
+            beadgraph.bd_port(control_repo()),
+            with_description=True,
+        ),
     )
     inputs: str = held_inputs.task_inputs(graph, str(run.bead), env_path(PROJECT_ROOT_ENV))
     failing: list[str] = [] if again == BASELINE else failure_ids(failed or latest_suite(run))[1]
@@ -136,10 +141,12 @@ def story_of(run: StepRun) -> str:
         The Task's parent, or the Task itself when the tracker names none.
 
     """
-    graph: beadgraph.Graph = run.tools.portfolio_read_async(
-        run.step["script"],
-        beadgraph.load,
-        beadgraph.bd_port(control_repo()),
+    graph: beadgraph.Graph = item_loop.wait(
+        run.tools.beads(
+            run.step["script"],
+            beadgraph.load,
+            beadgraph.bd_port(control_repo()),
+        ),
     )
     held: beadgraph.Bead | None = graph.beads.get(str(run.bead))
     return str(run.bead) if held is None or held.parent is None else held.parent
@@ -233,7 +240,7 @@ def hand_off(
     owner, kind, detail = finding
     stated: str = f"{detail}; the diagnosis changed nothing the failing tests depend on, so the suite is not rerun"
     diagnosis: str = str(latest(run, "prerequisiteDiagnosis"))
-    record_for_run(run, owner, kind=kind, detail=stated, evidence=(*evidence, diagnosis))
+    item_loop.wait(record_for_run(run, owner, kind=kind, detail=stated, evidence=(*evidence, diagnosis)))
     handed: tuple[ValueArtifact, ...] = (value_artifact(HANDOFF, fingerprint),)
     if again in {BASELINE, build_reported.PLAN_CODE}:
         return Completion(artifacts=handed, add=continuation(run, again).add)

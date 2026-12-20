@@ -35,7 +35,7 @@ from matrixstore import ID_SEPARATOR, make_id, matrix_path
 from matrixsync import folder_index, program_output, vault_root
 from step_journal_contract import STATUS_DONE
 
-from orchestrator.core import step_journal
+from orchestrator.core import item_loop, step_journal
 from orchestrator.core.agents import strict_json
 from orchestrator.core.findings import record_for_run
 from orchestrator.core.handback_contract import OTHER_CAUSE
@@ -453,12 +453,14 @@ def read_result(run: StepRun, context: ArchitectureContext) -> ArchitectureResul
     path: Path = Path(context["resultPath"])
     renamed: list[str] = repair_architecture_result(path)
     if renamed:
-        record_for_run(
-            run,
-            str(run.bead),
-            kind="output-schema-carried",
-            detail=f"{path.name} repaired: {'; '.join(renamed)}",
-            evidence=(str(path),),
+        item_loop.wait(
+            record_for_run(
+                run,
+                str(run.bead),
+                kind="output-schema-carried",
+                detail=f"{path.name} repaired: {'; '.join(renamed)}",
+                evidence=(str(path),),
+            ),
         )
     writer: Step | None = None
     step: Step
