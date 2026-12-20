@@ -14,7 +14,7 @@
     judge-input          the items one level judges, and its judging sessions
     record               write judged values with their fingerprints
     score                recompute every WSJF and write what changed
-    elaboration-start    set one Epic's status to `in_progress` when it may be elaborated
+    elaboration-start    whether one Epic may be elaborated now; writes no status
     arch-approve         set `lifecycle_state: effective` on the architecture files an
                          integration changed or created that its conformance review covered;
                          a file the review does not name stays as it is; then brings the
@@ -746,7 +746,7 @@ def _configure_command_13(sub: _Subcommands, common: argparse.ArgumentParser) ->
     """Register one command family and its arguments."""
     est: argparse.ArgumentParser = sub.add_parser(
         "elaboration-start",
-        help="whether one Epic may be elaborated now; when it may, set its status to in_progress",
+        help="whether one Epic may be elaborated now; writes no status",
         parents=[common],
     )
     est.add_argument("--epic", required=True, help="the Epic to elaborate")
@@ -2135,7 +2135,7 @@ async def _dispatch_record(context: _GraphCommand) -> JsonObject:
     return json_object({**head, **result})
 
 
-async def _dispatch_elaboration_start(context: _GraphCommand) -> JsonObject:
+def _dispatch_elaboration_start(context: _GraphCommand) -> JsonObject:
     """Execute the elaboration-start command selected by the CLI.
 
     Returns:
@@ -2152,7 +2152,7 @@ async def _dispatch_elaboration_start(context: _GraphCommand) -> JsonObject:
     graph = context.graph
     return json_object({
         **head,
-        **await start(graph, writer, _required_text(args.epic)),
+        **start(graph, writer, _required_text(args.epic)),
     })
 
 
@@ -2184,6 +2184,7 @@ _GRAPH_READS: dict[str, Callable[[_GraphCommand], JsonObject]] = {
     "judge-input": _dispatch_judge_input,
     "snapshot": _dispatch_snapshot,
     "validate": _dispatch_validate,
+    "elaboration-start": _dispatch_elaboration_start,
 }
 
 _GRAPH_COMMANDS: dict[str, Callable[[_GraphCommand], Coroutine[object, object, JsonObject]]] = {
@@ -2192,7 +2193,6 @@ _GRAPH_COMMANDS: dict[str, Callable[[_GraphCommand], Coroutine[object, object, J
     "apply-edges": _dispatch_apply_edges,
     "withdraw-edge": _dispatch_withdraw_edge,
     "record": _dispatch_record,
-    "elaboration-start": _dispatch_elaboration_start,
 }
 
 

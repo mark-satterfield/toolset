@@ -296,8 +296,8 @@ Subprocess, argv list, no shell, with a timeout, for executables: `bd` (through 
   handback.
 - Every subprocess the tools layer starts has a timeout.
 
-The scoring step calls `elaboration.score_epic_tasks` and the marking step `elaboration.mark_elaborated`
-(section 11.6).
+The scoring step calls `elaboration.score_epic_tasks`. No step writes the Epic's status: the SDLC
+process sets it `done` when it settles the item's `advanced` outcome (section 11.6).
 
 ### 2.3 Briefs carry facts only
 
@@ -1258,7 +1258,8 @@ elaboration is done.
   `elaboration.score_epic_tasks`, which calls `scoring.score_tasks` for the Tasks under the Epic:
   RR-OE counts over every open Task's edges, walked only from those Tasks, and no Epic is computed
   or written. Step `elaboration.done_rule` reads the Tasks it left unscored, and step
-  `elaboration.finish` sets the Epic's status to `done` with `elaboration.mark_elaborated`.
+  `elaboration.finish` records that the elaboration is complete; the SDLC process sets the Epic
+  `done` when it settles the item's `advanced` outcome.
 - **Long script steps report progress.** The edge write and the scoring emit a
   `phase` event as each real stage ends, so the driver's idle limit tells a hung run from a working
   one; no timer emits regardless of progress.

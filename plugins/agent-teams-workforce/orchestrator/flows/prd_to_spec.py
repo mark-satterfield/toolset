@@ -20,7 +20,6 @@ from typing import Final, NotRequired, TypedDict
 # The driver-surface and matrix contracts are generated into their skills, their one definitions.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "pipeline-contracts" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "artifact-handoff" / "scripts"))
-import elaboration
 import elaborationcontracts
 from driver_surface_types import ARCH_PATH_ENV, CONTROL_REPO_ENV, PRD_DIR_ENV
 from elaborationcontracts import Refused, Started
@@ -86,8 +85,8 @@ from orchestrator.flows.elaboration_result import journal_result
 from orchestrator.flows.elaboration_support import (
     ARCHITECTURE_PHASE,
     enter_phase,
+    epic_judgment,
     failed,
-    lifecycle,
     record,
 )
 from orchestrator.flows.repo_scoping import (
@@ -433,11 +432,10 @@ class _Elaboration:
 
     def _start_and_elaborate(self) -> None:
         self.context.stage = LIFECYCLE_STAGE
-        start: elaborationcontracts.Started | elaborationcontracts.Refused = lifecycle(
+        start: elaborationcontracts.Started | elaborationcontracts.Refused = epic_judgment(
             self.context,
             self.tools,
             "start",
-            elaboration.start,
         )
         self.state["start"] = start
         if not start["ok"]:

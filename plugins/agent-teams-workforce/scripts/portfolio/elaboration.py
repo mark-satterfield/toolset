@@ -13,15 +13,18 @@ At the START, one Epic is judged, and the first condition that fails is the refu
 * it is an Epic whose status is `ready` or `in_progress` (`not-an-open-epic`).
 
 Which Epic is elaborated next, and whether it is scored and its upstream Epics are elaborated,
-is decided by keeper selection before any door arrives here, so it is not judged again. When the
-conditions hold, the Epic's status is set to `in_progress`.
+is decided by the SDLC process's elaboration lane before any door arrives here, so it is not
+judged again. The lane's claim has already set the Epic `in_progress`; nothing here writes a
+status.
 
 At the FINISH, after the Tasks are written:
 
 * `score_epic_tasks`, `prd-to-spec`'s score step, scores the Tasks beneath the Epic with value
   inherited from it and RR-OE counted over every Task edge, across Stories; the Epic's own score
-  is the owner's `wsjf-scoring` run's;
-* `mark_elaborated` sets the Epic's status to `done`, scoring nothing again.
+  is the owner's `wsjf-scoring` run's.
+
+The Epic becomes `done` when the SDLC process settles the item's `advanced` outcome; the plugin
+never writes a status.
 """
 
 from __future__ import annotations
@@ -35,7 +38,7 @@ from bead_metadata import (
     KEY_WSJF_TC,
     KEY_WSJF_UBV,
 )
-from beadgraph import EPIC_DONE, EPIC_ELABORABLE, EPIC_IN_PROGRESS, Bead, Graph, Writer
+from beadgraph import EPIC_DONE, EPIC_ELABORABLE, Bead, Graph, Writer
 from contracts import JsonValue
 from elaborationcontracts import EpicValue, Refusal, Refused, Started
 from scoring import score_tasks
@@ -109,12 +112,12 @@ def _epic_value(epic: Bead) -> EpicValue:
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-async def start(graph: Graph, writer: Writer, epic_id: str) -> Started | Refused:
-    """Judge whether an Epic may be elaborated now and, when it may, set its status to in_progress.
+def start(graph: Graph, writer: Writer, epic_id: str) -> Started | Refused:
+    """Judge whether an Epic may be elaborated now.
 
     Args:
         graph: The tracker graph.
-        writer: The tracker writer; a dry-run writer records the write instead.
+        writer: The tracker writer; its dry-run flag and planned writes are reported.
         epic_id: The Epic.
 
     Returns:
@@ -140,7 +143,6 @@ async def start(graph: Graph, writer: Writer, epic_id: str) -> Started | Refused
             f"{epic_id} is not an Epic whose status is {' or '.join(sorted(EPIC_ELABORABLE))} in this tracker",
             epic,
         )
-    await writer.status(epic.id, EPIC_IN_PROGRESS)
     return {
         "ok": True,
         "refusal": None,
@@ -178,34 +180,3 @@ async def score_epic_tasks(
         raise TypeError(_ARGUMENT_ERROR)
     epic: Bead = graph.beads[epic_id]
     return await score_tasks(graph, writer, {b.id for b in graph.descendants(epic.id) if b.kind == "task"}, progress)
-
-
-@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-async def mark_elaborated(graph: Graph, writer: Writer, epic_id: str) -> dict[str, str]:
-    """Set the Epic's status to done without scoring it again.
-
-    The pipeline's score step has scored the Epic's Tasks and its done rule has checked that
-    every repository has its Story and Tasks and that no Task is unscored, so this only sets
-    the status.
-
-    Args:
-        graph: The tracker graph.
-        writer: The tracker writer; a dry-run writer records the write instead.
-        epic_id: The Epic.
-
-    Returns:
-        The Epic and the status written.
-
-    Raises:
-        TypeError: An argument violates the declared input contract.
-
-    """
-    if (
-        not (isinstance(graph, Graph))
-        or not (isinstance(writer, Writer))
-        or not (isinstance(epic_id, str))
-        or epic_id not in graph.beads
-    ):
-        raise TypeError(_ARGUMENT_ERROR)
-    await writer.status(epic_id, EPIC_DONE)
-    return {"epic": epic_id, "status": EPIC_DONE}

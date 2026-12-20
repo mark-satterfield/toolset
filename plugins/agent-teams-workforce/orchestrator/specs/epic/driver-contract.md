@@ -100,11 +100,9 @@ loads it through `beadmeta.py`). This file names those constants and never resta
 - A PRD file must resolve for the Epic (`workitems.find_prd`), or the Epic is not selected.
 - The Epic's beads status is the one record of its elaboration; the statuses are defined in the
   blueprint's [requirements/pipelines.md](../../../blueprint/requirements/pipelines.md), "Statuses,
-  and the owner's acceptance". The orchestrator sets `in_progress` (`elaboration.start`) and `done`
-  (`elaboration.mark_elaborated`, in the journal step that finishes the elaboration; see
-  `<orch>/specs/epic/prd-to-spec.md`). `bd` refuses a done-category status while the Epic has open
-  children, so the `done` write is `bd update <id> --status done --force`, which sets no closed time
-  and changes no child. The owner sets `ready`, with `bd update <id> --status ready`.
+  and the owner's acceptance". The orchestrator writes no status: the SDLC process's claim sets
+  `in_progress`, and its settling of the item's `advanced` outcome sets `done`. The owner sets
+  `ready`, with `bd update <id> --status ready`.
 
 ## 3. What the driver sends
 

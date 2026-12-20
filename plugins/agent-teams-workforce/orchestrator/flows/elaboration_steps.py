@@ -171,15 +171,15 @@ def apply_done_rule(run: StepRun) -> Completion:
 
 @script_step(MARK_DONE)
 def mark_done(run: StepRun) -> Completion:
-    """Set the Epic's status to done.
+    """Record that the Epic's elaboration is complete.
 
     The score step scored the Tasks and the done rule checked them, so nothing is scored again
-    here.
+    here. The plugin writes no status: the SDLC process sets the Epic ``done`` when it settles
+    the item's ``advanced`` outcome.
 
     Returns:
         The record that the Epic's lifecycle is done.
 
     """
     enter_phase(run.context, run.agents.emit, FINISH_PHASE, MARK_DONE)
-    lifecycle(run.context, run.tools, FINISH_PHASE, elaboration.mark_elaborated)
     return Completion(artifacts=(value_artifact(LIFECYCLE_DONE, True),))

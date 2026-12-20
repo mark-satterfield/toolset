@@ -16,6 +16,8 @@ from typing import Concatenate, ParamSpec, TypeVar
 # The driver surface is defined once, in the pipeline-contracts skill.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "pipeline-contracts" / "scripts"))
 import beadgraph
+import elaboration
+from elaborationcontracts import Refused, Started
 from typeguard import CollectionCheckStrategy, check_type, typechecked
 
 from orchestrator.core.driver_contracts import DispatchArguments, dispatch_arguments
@@ -261,6 +263,26 @@ def lifecycle(  # ruff: ignore[non-pep695-generic-function] - Typeguard requires
         )
         graph: beadgraph.Graph = tools.portfolio_read_async(stage, beadgraph.load, writer.beads)
         return tools.portfolio_async(stage, operation, graph, writer, context.bead, *args, **kwargs)
+
+    return tools.operation(stage, attempt)
+
+
+@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
+def epic_judgment(context: RunContext, tools: Tools, stage: str) -> Started | Refused:
+    """Judge whether the dispatch's Epic may be elaborated now, from the tracker graph.
+
+    Returns:
+        ``elaboration.start``'s result: ``ok`` with the Epic's values, or a named refusal.
+
+    """
+    dispatch: DispatchArguments = dispatch_arguments()
+
+    def attempt() -> Started | Refused:
+        writer: beadgraph.Writer = beadgraph.Writer(
+            beadgraph.bd_port(Path(check_type(context.args[dispatch.KEY_BEADS_REPO_PATH], str))),
+        )
+        graph: beadgraph.Graph = tools.portfolio_read_async(stage, beadgraph.load, writer.beads)
+        return elaboration.start(graph, writer, context.bead)
 
     return tools.operation(stage, attempt)
 
