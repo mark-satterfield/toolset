@@ -30,14 +30,24 @@ P9.  A review covers the content this Epic adds or changes and the content in it
      no Epic's elaboration has approved yet (no matrix approved flag; the effective baseline
      included, as the effective-architecture skill, Lifecycle, the baseline and iteration,
      says). Content an earlier Epic approved is reference: it is reported only when an
-     unapproved item cannot be correct unless an approved statement is wrong. A re-check
-     covers only the corrected items.
+     unapproved item cannot be correct unless an approved statement is wrong, or when it
+     breaks criterion P11, P12, P13 or P14. A re-check covers only the corrected items.
 P10. No architecture decision is made by instinct. Every AWS resource the design defines is
      reviewed with the AWS tools (the AWS MCP servers and the aws-core skills) against AWS
      best practice and security best practice, the design has a Well-Architected review, and
      every decision between two or more options states the options considered and the reason
      for the choice; each is recorded in the Epic's review log, to the
      log-architecture-review skill's schema.
+P11. A contract lives only in the repository of the service that owns it. No repository
+     holds a copy of another service's contract or data.
+P12. An entity whose content an industry standard describes is shaped from it: the content
+     conforms to the standard's schema of the release the record states, is kept whole and
+     not split into SkillSpoke fields, and its code types are generated from that schema,
+     never written by hand.
+P13. Every list of values lives in the Type Vault, and no repository holds a file of such
+     values. The code that uses a value enforces it.
+P14. Where SkillSpoke owns both ends of a contract, agreement is proved by tests before a
+     release. No runtime check, CI or build gate, pin or hash guards against a mismatch.
 
 ## Architecture and design: arc42 and the detailed architecture
 

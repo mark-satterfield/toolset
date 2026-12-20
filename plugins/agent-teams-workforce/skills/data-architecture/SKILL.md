@@ -12,6 +12,11 @@ model names entities, attributes and relationships, never tables, keys, indexes 
 Each section below gives the decision, the method and the checks. A design fact belongs in the
 architecture only when it is a decision; a check that fails is a finding to fix in the design.
 
+## The project's data architecture
+
+Before designing, read the project's system data model, which the project's data skill names.
+Extend it and never design a parallel model. Write a needed change as a change to that model.
+
 ## 1. Conceptual and logical data models
 
 **Decision.** The entities the requirements name, what each one means, its identity, its
@@ -35,6 +40,11 @@ attributes and its relationships with their cardinality and optionality.
 6. Mark each attribute's type at the logical level (text, number, money with currency,
    timestamp with time zone, enumeration with its values, identifier of another entity) and
    whether it is required.
+7. When an industry standard describes the entity's content and the project adopts it, the
+   entity is shaped from the standard: its content conforms to the standard's schema of a stated
+   release and is kept whole, and the entity's own attributes sit beside it. Types are generated
+   from the standard's schema. Facts the project keeps about one item of the content are a
+   separate entity that points at the item.
 
 **Checks.**
 
@@ -46,6 +56,7 @@ attributes and its relationships with their cardinality and optionality.
 - Time is explicit: an attribute whose value changes and whose history matters is modelled as a
   history (effective-from and effective-to, or an append-only event), not overwritten.
 - Money carries its currency; a quantity carries its unit; a timestamp carries its time zone.
+- No hand-written type duplicates a standard's schema.
 
 ## 2. Ownership and the system of record
 
@@ -56,9 +67,9 @@ its authoritative copy, and every copy elsewhere with how it is kept current.
 
 1. The owner is the domain whose rules create and change the entity. Other domains may hold
    copies (read models, caches, projections, analytics), never a second writable original.
-2. Each entity has exactly one system of record. A copy states its source, the mechanism that
-   keeps it current (the owner's events, a change data capture stream, a scheduled export) and
-   its allowed staleness.
+2. Each entity has exactly one system of record. A copy is made only as a projection derived
+   from the owner's events; it states its source, the mechanism that keeps it current and its
+   allowed staleness. A copy is not made to avoid calling the owner.
 3. Other domains reach the entity through the owner's interface: its API or its events. No
    domain reads or writes another domain's store directly.
 4. When two domains both seem to create the same entity, split it: each owns the part its rules
@@ -99,13 +110,22 @@ producer to which consumer, how often, and what each consumer derives from it.
 countries, currencies, statuses) and which is master data (core shared entities such as a
 person or an organisation), and who owns each.
 
-**Method.** Give each reference list one owner and one versioned source; consumers take a copy
-and refresh it. For master data, choose the owning domain and the identifier every other domain
+**Method.** Give each reference list one owner and one source. Consumers read it from that
+source at run time through the owner's interface or client library and keep no copy. A list that
+people maintain lives in the project's managed value store when the project has one. For master data, choose the owning domain and the identifier every other domain
 uses for the same real-world thing; record how duplicates are matched and merged.
 
-**Checks.** No domain keeps its own diverging copy of a reference list; every master entity has
+**Checks.** No domain keeps a copy of a reference list; every master entity has
 one identifier used across domains; a merge of two records says what happens to references to
 the record that disappears.
+
+## Choosing the store
+
+Decide each entity's store from how the system reads it, relates it to other data and changes
+it: relational rows for data changed and queried by attributes and committed with related rows,
+a document for content read and written whole under a schema, a graph store for relationships
+followed to an unknown depth or analysed by graph algorithms, a combination when the parts
+differ. Record the reason. No store is a default.
 
 ## 5. Classification and retention classes
 
@@ -159,7 +179,9 @@ owner, the version and the compatibility rule.
 
 **Method.** The producer owns the contract. Changes are backward compatible (add optional
 attributes; never remove, rename or change the meaning or type of one) within a version; a
-breaking change is a new version that runs beside the old one until consumers move.
+breaking change is a new version that runs beside the old one until consumers move. The
+contract lives only in the producer's repository. Consumers do not vendor, pin or hash it.
+Compatibility is proven by testing before a release.
 
 **Checks.** Every cross-domain flow has a contract with an owner and a version; every attribute
 in it has a meaning and a classification; no consumer depends on an attribute the contract does

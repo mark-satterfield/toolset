@@ -90,12 +90,32 @@
     {
       "id": "P9",
       "level": "all",
-      "text": "A review covers the content this Epic adds or changes and the content in its reach that no Epic's elaboration has approved yet (no matrix approved flag; the effective baseline included, as the effective-architecture skill, Lifecycle, the baseline and iteration, says). Content an earlier Epic approved is reference: it is reported only when an unapproved item cannot be correct unless an approved statement is wrong. A re-check covers only the corrected items."
+      "text": "A review covers the content this Epic adds or changes and the content in its reach that no Epic's elaboration has approved yet (no matrix approved flag; the effective baseline included, as the effective-architecture skill, Lifecycle, the baseline and iteration, says). Content an earlier Epic approved is reference: it is reported only when an unapproved item cannot be correct unless an approved statement is wrong, or when it breaks criterion P11, P12, P13 or P14. A re-check covers only the corrected items."
     },
     {
       "id": "P10",
       "level": "all",
       "text": "No architecture decision is made by instinct. Every AWS resource the design defines is reviewed with the AWS tools (the AWS MCP servers and the aws-core skills) against AWS best practice and security best practice, the design has a Well-Architected review, and every decision between two or more options states the options considered and the reason for the choice; each is recorded in the Epic's review log, to the log-architecture-review skill's schema."
+    },
+    {
+      "id": "P11",
+      "level": "all",
+      "text": "A contract lives only in the repository of the service that owns it. No repository holds a copy of another service's contract or data."
+    },
+    {
+      "id": "P12",
+      "level": "all",
+      "text": "An entity whose content an industry standard describes is shaped from it: the content conforms to the standard's schema of the release the record states, is kept whole and not split into SkillSpoke fields, and its code types are generated from that schema, never written by hand."
+    },
+    {
+      "id": "P13",
+      "level": "all",
+      "text": "Every list of values lives in the Type Vault, and no repository holds a file of such values. The code that uses a value enforces it."
+    },
+    {
+      "id": "P14",
+      "level": "all",
+      "text": "Where SkillSpoke owns both ends of a contract, agreement is proved by tests before a release. No runtime check, CI or build gate, pin or hash guards against a mismatch."
     },
     {
       "id": "A1",

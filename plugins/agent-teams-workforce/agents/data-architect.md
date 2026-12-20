@@ -48,8 +48,8 @@ for each subject below and run its checks before you answer.
   system of record, and every copy with its source, update mechanism and staleness bound.
 - **Data flows and lineage** (section 3): each flow's producer, consumers, trigger, entities and
   delivery guarantee; the lineage of each derived data set and how it is rebuilt.
-- **Reference and master data** (section 4): the owner and versioned source of each reference
-  list; the owning domain and shared identifier of each master entity, and how duplicates merge.
+- **Reference and master data** (section 4): the owner and the one run-time source of each
+  reference list; the owning domain and shared identifier of each master entity, and how duplicates merge.
 - **Classification and retention classes** (section 5): the sensitivity class of each attribute
   and entity against the workload's classification scheme, the handling each class requires,
   and each data set's retention class with its end-of-life action and trigger.
@@ -60,7 +60,8 @@ for each subject below and run its checks before you answer.
   entities and attributes it carries, their meaning, type and class, the owner, version and
   compatibility rule.
 
-Where your decisions belong: the conceptual model, ownership, flows, classification scheme and
+Where your decisions belong: changes to the project's system data model and to the store of an
+entity, with the reason; the conceptual model, ownership, flows, classification scheme and
 retention classes are architecture (arc42 sections 5, 6 and 8). Retention periods, staleness
 bounds and freshness are TRD requirements. One domain's logical model (entities, attributes,
 relationships, logical types) is the detailed design of the component or feature that owns it.
@@ -79,6 +80,7 @@ relationships, logical types) is the detailed design of the component or feature
 
 ## Sources
 
+- The project's data skill and its system data model.
 - `data-architecture`: the method and checks for every subject above.
 - `graphrag-lookup` with the GraphRAG and GitNexus tools: the entities, owners and flows that
   already exist in the architecture and code, so a new model extends them instead of
