@@ -426,14 +426,13 @@ def attempt_for(run: StepRun, matrix: Matrix, name: str, owner: str | None = Non
     creation: Creation | None = create(run.tools, matrix, name)
     if creation is not None and creation.error is not None:
         detail: str = " ".join(f"the creation of {name} failed: {creation.error}".split())
-        evidence: tuple[str, ...] = (str(run.journal_path),)
         item_loop.wait(
             record_for_run(
                 run,
                 owner or str(run.bead),
                 kind="repository-creation-failed",
                 detail=detail,
-                evidence=evidence,
+                evidence=(),
             ),
         )
     return creation

@@ -8,7 +8,7 @@ description: The one place for the pipeline contracts agents and code share outs
 Five contracts live here. Each is defined once, in this skill's `schemas/`; agents read this file
 and the schema, and code loads the generated module or reads the definition through one loader.
 Nothing outside this skill restates a variable name, a denied tool, a composite id, a phase id or
-title, a role set, a progress marker, a field of the step journal, a journal change line, a step
+title, a role set, a progress marker, a field of the step journal, a step
 kind of the build and deploy pipelines or a finding kind.
 This skill also documents the one public rule of the plugin the driver runs, the build's
 tooling-path rule (below); its definition is code, not a schema.
@@ -17,8 +17,8 @@ tooling-path rule (below); its definition is code, not a schema.
 |---|---|---|---|---|
 | Driver surface and environment | [schemas/driver-surface.schema.json](schemas/driver-surface.schema.json) | `scripts/driver_surface_types.py` | `scripts/generate_types.py` | `scripts/check_generated.py` |
 | Composite names and phases | [schemas/composites.json](schemas/composites.json) under [schemas/composites.schema.json](schemas/composites.schema.json) | `scripts/composites_contract.py`, `scripts/shared-blocks/composite-phases.js` (plugin root) | `scripts/generate_composites.py` | `scripts/check_composites_contract.py` |
-| Step journal (one file per bead: its steps, each with its status, its session, its inputs and its artifacts), and the journal change a workflow script reports on its log (`definitions/journalChange`) | [schemas/step-journal.schema.json](schemas/step-journal.schema.json) | `scripts/step_journal_contract.py` | `scripts/generate_step_journal_contract.py` | the same script with `--check` |
-| Build and deploy steps (every step kind, what it records and reads, which steps its result adds, and the steps planned up front) | [schemas/pipeline-steps.json](schemas/pipeline-steps.json) under [schemas/pipeline-steps.schema.json](schemas/pipeline-steps.schema.json) | none: `orchestrator/core/pipeline_steps.py` reads and validates the file, and `scripts/shared-blocks.mjs` copies it into the `step-journal` shared block | none | `node scripts/shared-blocks.mjs --check` for the shared block |
+| Step journal (one file per bead: its steps, each with its status, its session, its inputs and its artifacts) | [schemas/step-journal.schema.json](schemas/step-journal.schema.json) | `scripts/step_journal_contract.py` | `scripts/generate_step_journal_contract.py` | the same script with `--check` |
+| Build and deploy steps (every step kind, what it records and reads, which steps its result adds, and the steps planned up front) | [schemas/pipeline-steps.json](schemas/pipeline-steps.json) under [schemas/pipeline-steps.schema.json](schemas/pipeline-steps.schema.json) | none: `orchestrator/core/pipeline_steps.py` reads and validates the file | none | none |
 | Finding kinds (the kinds of problem a check records without stopping, each the `finding:<kind>` prefix of a comment on the bead it concerns) | `scripts/finding_contract.py` (hand-written) | none | none | none |
 
 The SDLC process (`sdlc.py`) and the item process it starts (`orchestrator/run.py`) share two
@@ -70,19 +70,6 @@ deploy plans no pull request step of its own.
   up-front step is an outermost step of a plan kind no step records planning), `coming` lists the
   up-front steps still to reach for the dashboard's count, and `retired_steps` names the steps not
   done whose kind the definition no longer has, which the build takes out.
-- Workflow scripts: the `step-journal` shared block (`scripts/shared-blocks/step-journal.js`) holds a
-  copy of the journal, runs its steps from the next one with a table from step kind to function,
-  and reports each change as a log line.
-
-## Journal changes a workflow script reports
-
-A workflow script cannot write a file. It reports each change to the journal as one log line:
-`x-changePrefix` followed by a `journalChange` object (`run`, `n`, `op`, `step`, and `artifacts`,
-`add` or `failure` by `op`). An object longer than `x-changeChunk` characters is written as
-`x-changePartPrefix` lines, each `<n> <i>/<k> <text>`. The driver hands every log line of the
-session to `orchestrator/core/journal_lines.py` (`ChangeReader.feed`), which applies each change
-once, in the order of `n`: a change of another run or one already applied changes nothing, and a
-change that skips a number is refused.
 
 Change a contract by editing its schema or `composites.json`, then run its generator. Each check exits
 1 when a generated file differs from what its source generates.

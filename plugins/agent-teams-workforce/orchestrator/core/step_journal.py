@@ -16,8 +16,7 @@ current one on read (:data:`JOURNAL_MIGRATIONS`).
 This module is the only reader and writer of a step journal file: every change is one
 read-modify-write under an exclusive lock (:func:`update_journal`), written to a temporary file
 in the journal's directory and moved into place, and every document read or written is
-validated: a read of the exact bytes (by content digest) this process already validated or wrote
-reuses that check and still decodes a fresh journal (:func:`read_snapshot`). Nobody edits the
+validated. Nobody edits the
 JSON by hand; an agent session or a workflow runs the command (:func:`main`, one sub-command per
 operation, one JSON object on stdout).
 
@@ -26,10 +25,8 @@ The step journal is not the supervisor's run log (``ledger.jsonl``).
 
 import argparse
 import fcntl
-import hashlib
 import json
 import os
-import re
 import sys
 import tempfile
 import threading
@@ -40,19 +37,15 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Final, TypedDict, TypeIs
+from typing import Final, TypedDict
 
 from typeguard import CollectionCheckStrategy, typechecked
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "pipeline-contracts" / "scripts"))
 from step_journal_contract import (
     ARTIFACT_KINDS,
-    BEAD_ID_PATTERN,
     BEAD_TYPES,
-    CHANGE_PART_PREFIX,
-    CHANGE_PREFIX,
     FORMAT_VERSION,
-    JOURNAL_SUFFIX,
     LOCK_SUFFIX,
     PIPELINES,
     PLANNED_FOR_PREFIX,
@@ -79,7 +72,6 @@ from step_journal_contract import (
     schema_problems,
     validate_artifact,
     validate_journal,
-    validate_journal_change,
     validate_step_plan,
     validate_step_plans,
 )
@@ -89,15 +81,6 @@ DEFAULT_LOCK_WAIT: Final = 60.0
 """Seconds a change waits for another process's change to the same journal to finish."""
 LOCK_POLL: Final = 0.05
 STDIN_MARK: Final = "-"
-WORKFLOW_RUNS_DIRECTORY: Final = "workflow-runs"
-"""The directory of a control repository that holds saved run data, under ``.claude``."""
-JOURNALS_DIRECTORY: Final = "step-journals"
-"""The one directory, inside the workflow runs directory, that holds every bead's step journal."""
-CHANGES_DIRECTORY: Final = "changes"
-"""The directory, beside the journals, that holds the changes each run of a workflow saved as it went."""
-CHANGES_SUFFIX: Final = ".jsonl"
-RUN_PATTERN: Final = re.compile(r"^[A-Za-z0-9._-]+$")
-"""A run name the driver gives a workflow run; it names that run's change log file."""
 EXIT_OK: Final = 0
 EXIT_REFUSED: Final = 1
 AGENT_PREFIX: Final = "agent-teams-workforce:"
@@ -214,13 +197,6 @@ class ValidationResult(TypedDict):
     invalid: list[InvalidJournal]
 
 
-class RecordResult(TypedDict):
-    """What ``record`` prints: the change log the lines were added to and how many were added."""
-
-    log: str
-    recorded: int
-
-
 class ReadResult(TypedDict):
     """What ``read`` prints: the whole journal, for a workflow script that runs its steps."""
 
@@ -237,7 +213,6 @@ type CommandResult = (
     | InputsResult
     | Invalidation
     | ValidationResult
-    | RecordResult
     | ReadResult
 )
 
@@ -254,8 +229,7 @@ class Outcome:
 class JournalIO:
     """The journal file I/O one thread has done since it started.
 
-    ``validated`` counts the reads that ran the full schema and consistency check; a read of the
-    exact bytes a check already accepted in this process (:func:`read_snapshot`) skips it.
+    ``validated`` counts the reads that ran the full schema and consistency check: every read.
     """
 
     reads: int = 0
@@ -287,32 +261,11 @@ class _ThreadIO(threading.local):
         self.counted: JournalIO = JournalIO()
 
 
-class _Revisions:
-    """The content digests of journal revisions this process has validated, one per file.
-
-    A digest is recorded after a read passed the full check and after a write, whose journal was
-    checked before it was put in place. Only the latest revision of each file is kept.
-    """
+class _Counters:
+    """The process's per-thread journal I/O counters."""
 
     def __init__(self) -> None:
-        self._lock: threading.Lock = threading.Lock()
-        self._validated: dict[Path, str] = {}
         self.io: _ThreadIO = _ThreadIO()
-
-    def accepted(self, path: Path, revision: str) -> bool:
-        """Tell whether these exact bytes of the file passed the check before.
-
-        Returns:
-            True when ``revision`` is the recorded digest of ``path``.
-
-        """
-        with self._lock:
-            return self._validated.get(path) == revision
-
-    def record(self, path: Path, revision: str) -> None:
-        """Remember the digest of a checked revision of a file."""
-        with self._lock:
-            self._validated[path] = revision
 
     def count(self, change: JournalIO) -> None:
         """Add I/O to the current thread's counters."""
@@ -326,21 +279,8 @@ class _Revisions:
         )
 
 
-_REVISIONS: Final = _Revisions()
-"""The process's record of validated journal revisions and its per-thread I/O counters."""
-
-
-@dataclass(frozen=True, slots=True)
-class JournalSnapshot:
-    """One revision of a journal file as read: its path, the digest of its bytes and the journal.
-
-    The journal is a fresh decoding owned by the reader; ``revision`` names the exact bytes it was
-    decoded from, so a view derived from it can be keyed by revision.
-    """
-
-    path: Path
-    revision: str
-    journal: Journal
+_COUNTERS: Final = _Counters()
+"""The process's per-thread journal I/O counters."""
 
 
 def journal_io() -> JournalIO:
@@ -350,17 +290,7 @@ def journal_io() -> JournalIO:
         Reads, bytes read, fully checked reads, writes and bytes written so far.
 
     """
-    return _REVISIONS.io.counted
-
-
-def revision_of(content: bytes) -> str:
-    """Name a revision of a journal by the digest of its bytes.
-
-    Returns:
-        The hexadecimal BLAKE2b digest.
-
-    """
-    return hashlib.blake2b(content, digest_size=20).hexdigest()
+    return _COUNTERS.io.counted
 
 
 class StepRefusedError(StepJournalError):
@@ -1449,164 +1379,6 @@ def _invalidated(
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def journal_path(directory: Path, bead: BeadId) -> Path:
-    """Name the journal file of a bead inside a directory the caller chose.
-
-    Args:
-        directory: The directory that holds step journals.
-        bead: The bead id.
-
-    Returns:
-        The file named for the bead with the contract's journal suffix, inside ``directory``.
-
-    Raises:
-        StepJournalError: The bead id is not one the contract allows.
-
-    """
-    if BEAD_ID_PATTERN.search(bead) is None:
-        message: str = f"the bead id {bead!r} does not match {BEAD_ID_PATTERN.pattern}"
-        raise StepJournalError(message)
-    return directory / f"{bead}{JOURNAL_SUFFIX}"
-
-
-@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def journals_directory(location: Path) -> Path:
-    """Name the one directory that holds the step journal of every bead.
-
-    This is the only place that names it: the orchestrator and the driver both call it, and
-    :func:`journal_path` names a bead's file inside it.
-
-    Args:
-        location: An Epic work directory (``<workflow runs>/artifacts/<bead>``), or the workflow
-            runs directory itself.
-
-    Returns:
-        ``<workflow runs>/step-journals``.
-
-    Raises:
-        StepJournalError: ``location`` is neither of the two.
-
-    """
-    if location.name == WORKFLOW_RUNS_DIRECTORY:
-        return location / JOURNALS_DIRECTORY
-    runs: Path = location.parent.parent
-    if runs.name == WORKFLOW_RUNS_DIRECTORY:
-        return runs / JOURNALS_DIRECTORY
-    message: str = (
-        f"{location} is neither an Epic work directory under {WORKFLOW_RUNS_DIRECTORY} nor that directory, "
-        "so it does not say where step journals are held"
-    )
-    raise StepJournalError(message)
-
-
-@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def change_log_path(journal: Path, run: str) -> Path:
-    """Name the file that holds the changes one run of a workflow saved for a journal as it went.
-
-    A workflow reports each change to the journal on its log, and the harness keeps those log
-    messages only in the record it writes when the workflow ends. A workflow also saves its changes
-    in this file while it runs (``record``), so the changes of a run stopped before it ended can
-    still be applied. This is the only place that names the file.
-
-    Args:
-        journal: The journal file.
-        run: The name the driver gave the run.
-
-    Returns:
-        ``<journals directory>/changes/<journal file name>.<run>.jsonl``.
-
-    Raises:
-        StepJournalError: ``run`` is not a run name.
-
-    """
-    if RUN_PATTERN.search(run) is None:
-        message: str = f"the run name {run!r} does not match {RUN_PATTERN.pattern}"
-        raise StepJournalError(message)
-    return journal.parent / CHANGES_DIRECTORY / f"{journal.name}.{run}{CHANGES_SUFFIX}"
-
-
-def _check_change_line(line: str, run: str) -> None:
-    """Refuse a line that is not a journal change log line of ``run``.
-
-    Raises:
-        StepJournalError: The line carries neither change prefix, or it is a whole change that is
-            not valid or belongs to another run.
-
-    """
-    if line.startswith(CHANGE_PREFIX):
-        change = validate_journal_change(_decode(line[len(CHANGE_PREFIX) :], "a journal change"), "a journal change")
-        if change["run"] != run:
-            message: str = f"the journal change belongs to run {change['run']!r}, not {run!r}"
-            raise StepJournalError(message)
-        return
-    if not line.startswith(CHANGE_PART_PREFIX):
-        message = f"a line to record starts with neither {CHANGE_PREFIX!r} nor {CHANGE_PART_PREFIX!r}"
-        raise StepJournalError(message)
-
-
-@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def record_changes(journal: Path, run: str, lines: Sequence[str]) -> Path:
-    """Add the change log lines a workflow run reported to that run's change log, in order.
-
-    The journal itself is not touched: the driver applies the changes, each once. A ``run`` that
-    is not a run name, or a line that is not a change log line of it, raises ``StepJournalError``.
-
-    Args:
-        journal: The journal file the changes are for.
-        run: The name the driver gave the run.
-        lines: The log lines, each a whole change or one part of one, as the workflow logged them.
-
-    Returns:
-        The change log file.
-
-    """
-    for line in lines:
-        _check_change_line(line, run)
-    log: Path = change_log_path(journal, run)
-    log.parent.mkdir(parents=True, exist_ok=True)
-    with log.open("a", encoding="utf-8") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
-        try:
-            handle.write("".join(json.dumps(line, ensure_ascii=False) + "\n" for line in lines))
-            handle.flush()
-            os.fsync(handle.fileno())
-        finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
-    return log
-
-
-@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def recorded_changes(journal: Path, run: str) -> list[str]:
-    """Read the change log lines one workflow run saved for a journal, in the order it saved them.
-
-    Args:
-        journal: The journal file.
-        run: The name the driver gave the run.
-
-    Returns:
-        The lines; empty when the run saved none.
-
-    Raises:
-        StepJournalError: ``run`` is not a run name, or the change log cannot be read or holds a
-            line that is not a JSON string.
-
-    """
-    log: Path = change_log_path(journal, run)
-    if not log.exists():
-        return []
-    found: list[str] = []
-    for number, raw in enumerate(_read_text(log).splitlines(), start=1):
-        if not raw.strip():
-            continue
-        value: JsonValue = _decode(raw, f"line {number} of {log}")
-        if not isinstance(value, str):
-            message: str = f"line {number} of {log} is not a JSON string"
-            raise StepJournalError(message)
-        found.append(value)
-    return found
-
-
-@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
 def steps_in_order(journal: Journal) -> list[Step]:
     """List every step of a journal in walk order.
 
@@ -1717,78 +1489,12 @@ def _read_text(path: Path) -> str:
         raise StepJournalError(message) from error
 
 
-def _read_bytes(path: Path) -> bytes:
-    """Read a journal file's bytes.
-
-    Returns:
-        The file's content.
-
-    Raises:
-        StepJournalError: The file is missing or unreadable.
-
-    """
-    try:
-        return path.read_bytes()
-    except OSError as error:
-        message: str = f"cannot read the step journal {path}: {error}"
-        raise StepJournalError(message) from error
-
-
-def _checked_before(decoded: object, path: Path, revision: str) -> TypeIs[Journal]:
-    """Tell whether a decoding comes from bytes this process already checked in full.
-
-    The check is deterministic for the same bytes, so the same revision needs it once.
-
-    Returns:
-        True when ``revision`` is the checked revision of ``path`` and ``decoded`` is an object.
-
-    """
-    return isinstance(decoded, dict) and _REVISIONS.accepted(path, revision)
-
-
-def read_snapshot(path: Path) -> JournalSnapshot:
-    """Read and validate a journal file, with the digest of the revision read.
+def read_journal(path: Path) -> Journal:
+    """Read and validate a journal file.
 
     A read takes no lock: a write replaces the file in one move, so a reader sees the journal
-    before the change or after it. Every read decodes a fresh journal from the file; bytes that
-    passed the schema and the four rules the schema cannot state earlier in this process are not
-    checked again. A file written in an older format is brought to the current one first
-    (:func:`migrated_journal`). A file that does not satisfy them raises ``StepJournalError``.
-
-    Args:
-        path: The journal file.
-
-    Returns:
-        The revision's digest and the validated journal, each step's agent named as
-        :func:`agent_name` names it.
-
-    Raises:
-        TypeError: ``path`` is not a path.
-        StepJournalError: The file is missing, unreadable or not JSON.
-
-    """
-    message: str
-    if not isinstance(path, Path):
-        message = f"a step journal is read from a Path, not {type(path).__name__}"
-        raise TypeError(message)
-    content: bytes = _read_bytes(path)
-    revision: str = revision_of(content)
-    try:
-        decoded: object = migrated_journal(json.loads(content.decode("utf-8")), str(path))
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        message = f"the step journal {path} is not JSON: {error}"
-        raise StepJournalError(message) from error
-    if _checked_before(decoded, path, revision):
-        _REVISIONS.count(JournalIO(reads=1, bytes_read=len(content)))
-        return JournalSnapshot(path, revision, _plain_agents(decoded))
-    journal: Journal = checked_journal(validate_journal(decoded, str(path)), str(path))
-    _REVISIONS.record(path, revision)
-    _REVISIONS.count(JournalIO(reads=1, bytes_read=len(content), validated=1))
-    return JournalSnapshot(path, revision, _plain_agents(journal))
-
-
-def read_journal(path: Path) -> Journal:
-    """Read and validate a journal file (:func:`read_snapshot`).
+    before the change or after it. A file written in an older format is brought to the current one
+    first (:func:`migrated_journal`).
 
     Args:
         path: The journal file.
@@ -1796,8 +1502,24 @@ def read_journal(path: Path) -> Journal:
     Returns:
         The validated journal, each step's agent named as :func:`agent_name` names it.
 
+    Raises:
+        TypeError: ``path`` is not a path.
+        StepJournalError: The file is missing, unreadable, not JSON, or does not conform.
+
     """
-    return read_snapshot(path).journal
+    message: str
+    if not isinstance(path, Path):
+        message = f"a step journal is read from a Path, not {type(path).__name__}"
+        raise TypeError(message)
+    text: str = _read_text(path)
+    try:
+        decoded: object = migrated_journal(json.loads(text), str(path))
+    except json.JSONDecodeError as error:
+        message = f"the step journal {path} is not JSON: {error}"
+        raise StepJournalError(message) from error
+    journal: Journal = checked_journal(validate_journal(decoded, str(path)), str(path))
+    _COUNTERS.count(JournalIO(reads=1, bytes_read=len(text.encode("utf-8")), validated=1))
+    return _plain_agents(journal)
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
@@ -1860,8 +1582,7 @@ def _write_journal(path: Path, journal: Journal) -> None:
         scratch.unlink(missing_ok=True)
         message = f"cannot write the step journal {path}: {error}"
         raise StepJournalError(message) from error
-    _REVISIONS.record(path, revision_of(content))
-    _REVISIONS.count(JournalIO(writes=1, bytes_written=len(content)))
+    _COUNTERS.count(JournalIO(writes=1, bytes_written=len(content)))
 
 
 @contextmanager
@@ -2061,24 +1782,10 @@ def _journal_argument(args: argparse.Namespace) -> Path:
     """Resolve the journal file the command line names.
 
     Returns:
-        ``--journal``, or the file of ``--bead`` inside ``--dir``.
-
-    Raises:
-        StepJournalError: Neither ``--journal`` nor ``--dir`` with ``--bead`` was given, or both.
+        ``--journal``.
 
     """
-    journal: str | None = _option(args, "journal")
-    directory: str | None = _option(args, "dir")
-    message: str
-    if journal is not None and directory is not None:
-        message = "give --journal or --dir, not both"
-        raise StepJournalError(message)
-    if journal is not None:
-        return Path(journal)
-    if directory is None:
-        message = "give the journal file with --journal, or its directory and bead with --dir and --bead"
-        raise StepJournalError(message)
-    return journal_path(Path(directory), BeadId(_required(args, "bead")))
+    return Path(_required(args, "journal"))
 
 
 def _wait_argument(args: argparse.Namespace) -> float:
@@ -2376,39 +2083,6 @@ def _run_invalidate(args: argparse.Namespace) -> Outcome:
     return Outcome(result)
 
 
-def _validate_paths(args: argparse.Namespace) -> list[Path]:
-    """Resolve the journal files ``validate`` checks.
-
-    Returns:
-        Every ``--journal`` given, then the file of ``--bead`` inside ``--dir`` or, without
-        ``--bead``, every journal file directly inside ``--dir``, in path order.
-
-    Raises:
-        StepJournalError: No journal was named, ``--bead`` was given without ``--dir``, or
-            ``--dir`` is not a directory.
-
-    """
-    journals: list[Path] = [Path(str(journal)) for journal in (getattr(args, "journal", None) or [])]
-    directory: str | None = _option(args, "dir")
-    bead: str | None = _option(args, "bead")
-    message: str
-    if bead is not None and directory is None:
-        message = "--bead names a journal inside --dir; give --dir too"
-        raise StepJournalError(message)
-    if directory is None:
-        if not journals:
-            message = "give one or more journal files with --journal, or their directory with --dir"
-            raise StepJournalError(message)
-        return journals
-    folder: Path = Path(directory)
-    if bead is not None:
-        return [*journals, journal_path(folder, BeadId(bead))]
-    if not folder.is_dir():
-        message = f"--dir {folder} is not a directory"
-        raise StepJournalError(message)
-    return [*journals, *sorted(folder.glob(f"*{JOURNAL_SUFFIX}"))]
-
-
 def _journal_problems(path: Path) -> list[str]:
     """Describe every way one journal file fails the contract, an unreadable file included.
 
@@ -2433,25 +2107,13 @@ def _run_validate(args: argparse.Namespace) -> Outcome:
         conform with its problems; the status is the refusal status when any does not conform.
 
     """
-    paths: list[Path] = _validate_paths(args)
+    paths: list[Path] = [Path(str(journal)) for journal in args.journal]
     checked: list[tuple[Path, list[str]]] = [(path, _journal_problems(path)) for path in paths]
     invalid: list[InvalidJournal] = [
         InvalidJournal(journal=str(path), problems=problems) for path, problems in checked if problems
     ]
     result: ValidationResult = ValidationResult(valid=not invalid, checked=len(paths), invalid=invalid)
     return Outcome(result, EXIT_REFUSED if invalid else EXIT_OK)
-
-
-def _run_record(args: argparse.Namespace) -> Outcome:
-    """Run ``record``.
-
-    Returns:
-        The change log file and the number of lines added to it.
-
-    """
-    lines: list[str] = [str(line) for line in (getattr(args, "line", None) or [])]
-    log: Path = record_changes(_journal_argument(args), _required(args, "run"), lines)
-    return Outcome({"log": str(log), "recorded": len(lines)})
 
 
 def _run_read(args: argparse.Namespace) -> Outcome:
@@ -2477,7 +2139,6 @@ _COMMANDS: Final[dict[str, Callable[[argparse.Namespace], Outcome]]] = {
     "inputs": _run_inputs,
     "invalidate": _run_invalidate,
     "validate": _run_validate,
-    "record": _run_record,
     "read": _run_read,
 }
 
@@ -2490,9 +2151,7 @@ def _parser() -> argparse.ArgumentParser:
 
     """
     where: argparse.ArgumentParser = argparse.ArgumentParser(add_help=False)
-    where.add_argument("--journal", help="the journal file")
-    where.add_argument("--dir", help="the directory that holds step journals; used with --bead")
-    where.add_argument("--bead", help="the bead id; with --dir it names the journal file")
+    where.add_argument("--journal", required=True, help="the journal file")
     where.add_argument("--lock-wait", type=float, default=DEFAULT_LOCK_WAIT, help="seconds to wait for the lock")
     step: argparse.ArgumentParser = argparse.ArgumentParser(add_help=False)
     step.add_argument("--step", required=True, help="the id of the step")
@@ -2506,6 +2165,7 @@ def _parser() -> argparse.ArgumentParser:
         parents=[where],
         help="create the journal of a bead",
     )
+    create.add_argument("--bead", required=True, help="the bead id")
     create.add_argument("--bead-type", required=True, choices=BEAD_TYPES)
     create.add_argument("--pipeline", required=True, choices=PIPELINES)
     create.add_argument("--steps-json", help="the outermost steps, a JSON array of step plans")
@@ -2552,19 +2212,7 @@ def _parser() -> argparse.ArgumentParser:
         "validate",
         help="check journal files against the contract in one process",
     )
-    validate.add_argument("--journal", action="append", help="a journal file; repeatable")
-    validate.add_argument(
-        "--dir",
-        help=f"a directory: with --bead its journal for that bead, otherwise every *{JOURNAL_SUFFIX} in it",
-    )
-    validate.add_argument("--bead", help="the bead id; with --dir it names one journal file")
-    record: argparse.ArgumentParser = commands.add_parser(
-        "record",
-        parents=[where],
-        help="save the change log lines a workflow run reported, beside the journal, for the driver to apply",
-    )
-    record.add_argument("--run", required=True, help="the name the driver gave the run")
-    record.add_argument("--line", action="append", help="one change log line, as the workflow logged it; repeatable")
+    validate.add_argument("--journal", action="append", required=True, help="a journal file; repeatable")
     commands.add_parser("read", parents=[where], help="print the whole journal")
     return parser
 

@@ -56,8 +56,7 @@ def view_of(run: StepRun) -> AcceptedView:
         run: The current step.
 
     Returns:
-        The view: the latest accepted artifact of each name with its producer, built once per
-        journal revision and step.
+        The view: the latest accepted artifact of each name with its producer.
 
     Raises:
         TypeError: The run is invalid.
@@ -212,7 +211,7 @@ def _accepted_facts(run: StepRun, view: AcceptedView, role: Role) -> dict[str, J
     Returns:
         Pointers to the requirements, the workspace, every other latest accepted artifact, the
         role's own previous result, the artifacts accepted since the role last ran, and the
-        unresolved findings; with the journal revision and step they were resolved for.
+        unresolved findings; with the step they were resolved for.
 
     """
     latest_artifacts: tuple[AcceptedArtifact, ...] = view.artifacts()
@@ -228,7 +227,6 @@ def _accepted_facts(run: StepRun, view: AcceptedView, role: Role) -> dict[str, J
     ]
     previous: AcceptedArtifact | None = _previous_result(view, role, since)
     return {
-        "journalRevision": view.revision,
         "viewStep": view.step,
         "acceptedSteps": len(view.boundary),
         "requirements": [_pointer(by_name[name], spill, inline=True) for name in REQUIREMENT_NAMES if name in by_name],

@@ -975,19 +975,5 @@
       "rules": []
     }
   ],
-  "readers": [
-    {
-      "reader": "scripts/shared-blocks/step-journal.js",
-      "variables": {
-        "journal": "skills/pipeline-contracts/schemas/step-journal.schema.json#",
-        "raw": "skills/pipeline-contracts/schemas/step-journal.schema.json#/definitions/step",
-        "held": "skills/pipeline-contracts/schemas/step-journal.schema.json#/definitions/artifact"
-      },
-      "tolerate": [],
-      "between": [
-        "const copyStep",
-        "let changes = 0"
-      ]
-    }
-  ]
+  "readers": []
 }

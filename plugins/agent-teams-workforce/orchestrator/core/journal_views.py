@@ -1,9 +1,8 @@
-"""Immutable read views of one revision of a step journal.
+"""Immutable read views of a step journal as read once.
 
 A step reads the journal many times while it runs: to find itself, its inputs, its ancestors and
 the artifacts earlier steps accepted. Each of those walks the whole step tree. The views here are
-built once from one revision (``step_journal.read_snapshot``) and answer those questions by
-index:
+built once from one read and answer those questions by index:
 
 - :class:`JournalIndex`: every step by id, its parent, its walk position and the steps below it.
 - :class:`AcceptedView`: what one step may treat as accepted. Done steps before it in walk order
@@ -11,20 +10,16 @@ index:
   planned steps are not. The latest artifact of each name among them is indexed with the step that
   produced it.
 
-A view is keyed by the journal file, the digest of the revision it was built from and the step it
-was built for, so a journal change (a new revision) never serves an older view. Values handed out
-are copies: a caller that changes one changes nothing another caller sees. Nothing here writes a
+Values handed out are copies: a caller that changes one changes nothing another caller sees. Nothing here writes a
 journal; every change still goes through ``step_journal.update_journal``.
 """
 
 from __future__ import annotations
 
 import copy
-import threading
-from collections import OrderedDict
 from dataclasses import dataclass, replace
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING
 
 from . import step_journal
 
@@ -46,9 +41,6 @@ from step_journal_contract import (
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping, Sequence
     from pathlib import Path
-
-VIEW_CACHE_SIZE: Final = 64
-"""How many accepted views a process keeps; each is keyed by journal, revision and step."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -227,7 +219,6 @@ class AcceptedView:
     """
 
     journal: Path
-    revision: str
     step: StepId
     boundary: tuple[StepId, ...]
     _by_name: Mapping[str, AcceptedArtifact]
@@ -378,27 +369,27 @@ def _accepted_artifact(step: Step, artifact: Artifact) -> AcceptedArtifact:
     )
 
 
-def build_accepted_view(snapshot: step_journal.JournalSnapshot, step_id: StepId) -> AcceptedView:
-    """Build the accepted view of one step from one journal revision.
+def build_accepted_view(path: Path, journal: Journal, step_id: StepId) -> AcceptedView:
+    """Build the accepted view of one step from the journal as read.
 
-    A revision with no step ``step_id`` raises ``StepRefusedError``.
+    A journal with no step ``step_id`` raises ``StepRefusedError``.
 
     Args:
-        snapshot: The revision, as ``step_journal.read_snapshot`` read it.
+        path: The journal file.
+        journal: The journal, as read from it.
         step_id: The viewing step.
 
     Returns:
         The view.
 
     """
-    index: JournalIndex = index_journal(snapshot.journal)
+    index: JournalIndex = index_journal(journal)
     ancestors: frozenset[StepId] = frozenset(index.ancestors(step_id))
     accepted: tuple[Step, ...] = tuple(
         copy.deepcopy(step) for step in index.before(step_id) if _is_accepted(step, ancestors)
     )
     return AcceptedView(
-        journal=snapshot.path,
-        revision=snapshot.revision,
+        journal=path,
         step=step_id,
         boundary=tuple(step["id"] for step in accepted),
         _by_name=MappingProxyType(_latest(accepted)),
@@ -406,43 +397,8 @@ def build_accepted_view(snapshot: step_journal.JournalSnapshot, step_id: StepId)
     )
 
 
-class _ViewCache:
-    """The accepted views built in this process, keyed by journal file, revision and step."""
-
-    def __init__(self) -> None:
-        self._lock: threading.Lock = threading.Lock()
-        self._views: OrderedDict[tuple[Path, str, StepId], AcceptedView] = OrderedDict()
-
-    def view(self, journal: Path, step_id: StepId) -> AcceptedView:
-        """Read the journal's current revision and return the step's view of it.
-
-        Returns:
-            The cached view of that exact revision, or one built from it now.
-
-        """
-        snapshot: step_journal.JournalSnapshot = step_journal.read_snapshot(journal)
-        key: tuple[Path, str, StepId] = (journal, snapshot.revision, step_id)
-        with self._lock:
-            held: AcceptedView | None = self._views.get(key)
-            if held is not None:
-                self._views.move_to_end(key)
-                return held
-        built: AcceptedView = build_accepted_view(snapshot, step_id)
-        with self._lock:
-            self._views[key] = built
-            while len(self._views) > VIEW_CACHE_SIZE:
-                self._views.popitem(last=False)
-        return built
-
-
-_VIEWS: Final = _ViewCache()
-"""The process's accepted views; disposable, rebuilt from the journal on any miss."""
-
-
 def accepted_view(journal: Path, step_id: StepId) -> AcceptedView:
-    """Return a step's accepted view of the journal's current revision.
-
-    The journal is read on every call; a view is reused only for the same bytes and step.
+    """Return a step's accepted view of the journal as it stands now.
 
     Args:
         journal: The journal file.
@@ -452,4 +408,4 @@ def accepted_view(journal: Path, step_id: StepId) -> AcceptedView:
         The view.
 
     """
-    return _VIEWS.view(journal, step_id)
+    return build_accepted_view(journal, step_journal.read_journal(journal), step_id)
