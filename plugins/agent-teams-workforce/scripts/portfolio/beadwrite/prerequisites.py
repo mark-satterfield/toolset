@@ -9,6 +9,7 @@ import portfolio_path  # ruff: ignore[unused-import] - Puts the plugin's contrac
 
 # isort: split
 import hierarchy
+from atw.beads.model import BeadChange
 from beadcontracts import (
     OrphanedPrerequisite,
     RepointedPrerequisite,
@@ -204,7 +205,7 @@ def _restored_rows(
     return restored
 
 
-def _repoint_prerequisites(
+async def _repoint_prerequisites(
     graph: Graph,
     writer: Writer,
     successors: Mapping[str, list[str]],
@@ -246,7 +247,7 @@ def _repoint_prerequisites(
             for producer in retired
             for target in _or_removed(successors[producer])
         )
-        write_declaration(writer, consumer.id, declaration, kept)
+        await write_declaration(writer, consumer.id, declaration, kept)
     return moved
 
 
@@ -260,7 +261,7 @@ def _or_removed(targets: list[str]) -> list[str | None]:
     return [*targets] if targets else [None]
 
 
-def write_declaration(
+async def write_declaration(
     writer: Writer,
     bead_id: str,
     declaration: dict[str, JsonValue],
@@ -276,12 +277,12 @@ def write_declaration(
 
     """
     if not rows:
-        writer.bd(["update", bead_id, "--unset-metadata", KEY_BUILD_PREREQUISITES])
+        await writer.update(bead_id, BeadChange(unset_metadata=(KEY_BUILD_PREREQUISITES,)))
         return
-    writer.metadata(bead_id, {KEY_BUILD_PREREQUISITES: json_text({**declaration, hierarchy.PRODUCERS: rows})})
+    await writer.metadata(bead_id, {KEY_BUILD_PREREQUISITES: json_text({**declaration, hierarchy.PRODUCERS: rows})})
 
 
-def rewrite_prerequisites(
+async def rewrite_prerequisites(
     graph: Graph,
     writer: Writer,
     story: Bead,
@@ -303,7 +304,7 @@ def rewrite_prerequisites(
     """
     stored: list[OrphanedPrerequisite] = held_prerequisites(story)
     held: list[OrphanedPrerequisite] = [entry for entry in stored if _open_task(graph, entry["consumer"])]
-    prerequisites: list[RepointedPrerequisite] = _repoint_prerequisites(
+    prerequisites: list[RepointedPrerequisite] = await _repoint_prerequisites(
         graph,
         writer,
         {bead.id: _builders(entries, cited_ids(bead.metadata.get(KEY_BUILDS_ENTRIES))) for bead in retired},
@@ -315,5 +316,5 @@ def rewrite_prerequisites(
         for target in _or_removed(_builders(entries, entry["buildsEntries"]))
     )
     if stored:
-        writer.bd(["update", story.id, "--unset-metadata", KEY_STORY_REPLACED_PREREQUISITES])
+        await writer.update(story.id, BeadChange(unset_metadata=(KEY_STORY_REPLACED_PREREQUISITES,)))
     return prerequisites

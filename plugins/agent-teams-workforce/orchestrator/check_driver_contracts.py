@@ -438,6 +438,7 @@ def check_contracts(control_root: Path, plugin_root: Path) -> int:
     environment["MYPYPATH"] = os.pathsep.join(
         (
             str(drivers),
+            str(plugin_root / "lib"),
             str(plugin_root),
             str(plugin_root / "scripts" / "portfolio"),
             str(beads_scripts),

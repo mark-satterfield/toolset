@@ -14,6 +14,7 @@ stores nothing. It answers three questions, each one ``atw-matrix`` command:
 - :func:`affected` (``affected --id``): the open Tasks a change to an entry affects.
 """
 
+import asyncio
 import json
 import sys
 from collections.abc import Collection, Mapping, Sequence
@@ -29,6 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "beads-c
 import beadgraph
 import beads_contract
 import buildowner
+from atw.adapters.bd import BdError
 from bead_metadata import BUILD_LIFECYCLE_KEYS, KEY_BUILDS_ENTRIES
 from contracts import BuiltBy
 from matrix_contract import (
@@ -341,8 +343,8 @@ def _load(control: Path | None) -> beadgraph.Graph:
 
     """
     try:
-        return beadgraph.load(control)
-    except beadgraph.GraphError as error:
+        return asyncio.run(beadgraph.load(beadgraph.bd_port(control)))
+    except (beadgraph.GraphError, BdError) as error:
         message: str = f"cannot read the Task beads: {error}"
         raise MatrixError(message) from error
 

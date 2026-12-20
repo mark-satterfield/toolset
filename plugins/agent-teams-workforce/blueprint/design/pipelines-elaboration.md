@@ -775,7 +775,7 @@ Decisions in this diagram, each for one reason:
   `usedAsBuilt` (the Epic adds nothing to it; then no Task cites it), and every Task that cites or
   requires it is blocked by the owner's Tasks. A Task records what it builds under
   `builds_entries`. Two Epics elaborated at once cannot both claim an entry: each Task bead is
-  written under the ownership lock after a fresh ownership check, and a change of owner runs the
+  written right after a fresh ownership check, and a change of owner runs the
   span step again alone (`OwnershipChangedError`): it keeps the repository containers it planned
   for the repositories the span still places, drops those it no longer places with their steps
   and records, keys every Story `S<n>` by its repository's place in the span, and sets back only

@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 BD: Final = "bd"
-READ_COMMANDS: Final[frozenset[str]] = frozenset({"list", "ready", "show"})
+READ_COMMANDS: Final[frozenset[str]] = frozenset({"list", "ready", "show", "sql"})
 CONTENTION: Final[re.Pattern[str]] = re.compile(
     r"migration lock unavailable|database is locked(?! to writes)|another process holds the exclusive lock|"
     r"serialization failure|try restarting transaction|lock wait timeout exceeded|deadlock found|"
@@ -47,6 +47,7 @@ NEVER_RETRIED: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 ATTEMPTS: Final = 6
+TIMED_OUT: Final = "timed out"
 BASE_DELAY: Final = 2.0
 DELAY_CAP: Final = 30.0
 GUARD_FAILED_EXIT: Final = 13
@@ -113,8 +114,9 @@ class BdCli:
                 break
             await _backoff(attempt)
             result = await self._once(argv, ok_codes, stdin)
-        if result.returncode not in ok_codes:
-            message: str = f"{' '.join(argv)} exited {result.returncode}: {result.stderr.strip()}"
+        if result.returncode not in ok_codes or result.timed_out:
+            ended: str = TIMED_OUT if result.timed_out else f"exited {result.returncode}"
+            message: str = f"{' '.join(argv)} {ended}: {result.stderr.strip()}"
             raise BdError(message)
         return result
 
@@ -154,6 +156,9 @@ class BdCli:
         exclude_labels: Sequence[str] = (),
         has_metadata_key: str | None = None,
         metadata_fields: Mapping[str, str] | None = None,
+        ids: Sequence[str] = (),
+        include_closed: bool = False,
+        brief: bool = False,
     ) -> builtins.list[Bead]:
         """List the beads (``bd list``) matching the filters, unlimited.
 
@@ -162,6 +167,9 @@ class BdCli:
 
         """
         arguments: builtins.list[str] = ["list", "--limit", "0", "--json"]
+        arguments += ["--id", ",".join(ids)] if ids else []
+        arguments += ["--all"] if include_closed else []
+        arguments += ["--brief"] if brief else []
         arguments += ["--type", type] if type else []
         arguments += ["--status", status] if status else []
         arguments += ["--parent", parent] if parent else []
@@ -171,6 +179,27 @@ class BdCli:
         fields: Mapping[str, str] = metadata_fields or {}
         arguments += [part for key, value in fields.items() for part in ("--metadata-field", f"{key}={value}")]
         return await self._beads(arguments)
+
+    async def sql(self, query: str) -> builtins.list[Mapping[str, object]]:
+        """Run one read-only SQL query (``bd sql --readonly --json``).
+
+        Returns:
+            The rows.
+
+        Raises:
+            BdError: bd printed something other than a list of rows.
+
+        """
+        result: CommandResult = await self._run(["sql", "--readonly", "--json", query])
+        rows: object = json.loads(result.stdout or "[]")
+        if not isinstance(rows, builtins.list):
+            message: str = f"bd sql {query!r} printed no list of rows"
+            raise BdError(message)
+        objects: builtins.list[dict[object, object]] = [row for row in rows if isinstance(row, dict)]
+        if len(objects) != len(rows):
+            message = f"bd sql {query!r} printed a row that is not an object"
+            raise BdError(message)
+        return [{str(key): value for key, value in row.items()} for row in objects]
 
     async def show(self, bead_id: str) -> Bead:
         """Read one bead.
@@ -200,6 +229,8 @@ class BdCli:
         arguments += ["--parent", spec.parent, "--no-inherit-labels"] if spec.parent else []
         arguments += ["--labels", ",".join(spec.labels)] if spec.labels else []
         arguments += ["--metadata", json.dumps(dict(spec.metadata))] if spec.metadata else []
+        arguments += ["--acceptance", spec.acceptance] if spec.acceptance else []
+        arguments += ["--notes", spec.notes] if spec.notes else []
         return (await self._beads(arguments))[0]
 
     async def claim(self, bead_id: str, *, actor: str) -> bool:
@@ -237,13 +268,24 @@ class BdCli:
         await self._run(["comments", "add", bead_id, text])
 
     async def add_edges(self, edges: Sequence[Edge]) -> None:
-        """Add dependency edges in one ``bd dep add --file`` call."""
+        """Add dependency edges in one ``bd dep add --file`` transaction.
+
+        The per-edge check is skipped; bd still checks the whole graph once before it commits and
+        refuses the transaction when an edge closes a cycle.
+        """
         if not edges:
             return
         lines: str = "".join(
             json.dumps({"from": edge.from_id, "to": edge.to_id, "type": edge.type}) + "\n" for edge in edges
         )
-        await self._run(["dep", "add", "--file", "-"], stdin=lines.encode())
+        await self._run(["dep", "add", "--file", "-", "--no-cycle-check"], stdin=lines.encode())
+
+    async def remove_edges(self, edges: Sequence[Edge]) -> None:
+        """Remove dependency edges in one ``bd batch`` transaction."""
+        if not edges:
+            return
+        lines: str = "".join(f"dep remove {edge.from_id} {edge.to_id}\n" for edge in edges)
+        await self._run(["batch"], stdin=lines.encode())
 
     async def delete(self, bead_id: str) -> None:
         """Delete a bead (``bd delete --force``)."""

@@ -8,6 +8,7 @@ from typing import Final
 import portfolio_path  # ruff: ignore[unused-import] - Puts the plugin's contract modules on the path first.
 
 # isort: split
+from atw.beads.model import BeadChange
 from beadgraph import (
     Bead,
     Graph,
@@ -93,7 +94,7 @@ def _same(stored: JsonValue, wanted: str) -> bool:
     return same_value(stored, wanted) or str(stored).lower() == wanted.lower()
 
 
-def refresh_bead(
+async def refresh_bead(
     writer: Writer,
     bead: Bead,
     title: str,
@@ -113,17 +114,20 @@ def refresh_bead(
         True when anything was written.
 
     """
-    key: str
-    value: str
-    args: list[str] = []
-    if normalized(title) != normalized(bead.title) or normalized(text) != normalized(bead.description):
-        args += ["--title", title, "--description", text]
-    for key, value in metadata.items():
-        if not _same(bead.metadata.get(key), value):
-            args += ["--set-metadata", f"{key}={value}"]
-    if not args:
+    reworded: bool = normalized(title) != normalized(bead.title) or normalized(text) != normalized(bead.description)
+    changed: dict[str, str] = {
+        key: value for key, value in metadata.items() if not _same(bead.metadata.get(key), value)
+    }
+    if not reworded and not changed:
         return False
-    writer.bd(["update", bead.id, *args])
+    await writer.update(
+        bead.id,
+        BeadChange(
+            title=title if reworded else None,
+            description=text if reworded else None,
+            set_metadata=changed,
+        ),
+    )
     return True
 
 

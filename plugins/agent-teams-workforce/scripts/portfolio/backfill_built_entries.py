@@ -25,6 +25,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import asyncio
 import dataclasses
 import json
 import sys
@@ -42,6 +43,8 @@ from matrixtasks import TaskBead, tasks_of
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
+
+    from atw.ports import Beads
 
 
 JOURNALS: Final = "step-journals"
@@ -217,7 +220,7 @@ def duplicates(tasks: Sequence[TaskBead]) -> list[Duplicate]:
     return rows
 
 
-def apply_backfill(rows: Sequence[Backfill], statuses: Mapping[str, str], control: Path | None) -> list[str]:
+async def apply_backfill(rows: Sequence[Backfill], statuses: Mapping[str, str], beads: Beads) -> list[str]:
     """Write ``builds_entries`` onto each open or blocked Task the backfill planned.
 
     Returns:
@@ -228,7 +231,7 @@ def apply_backfill(rows: Sequence[Backfill], statuses: Mapping[str, str], contro
     for row in rows:
         if statuses.get(row["task"]) not in WRITABLE:
             continue
-        beadgraph.write_metadata(row["task"], {KEY_BUILDS_ENTRIES: json.dumps(row["entries"])}, control)
+        await beadgraph.write_metadata(beads, row["task"], {KEY_BUILDS_ENTRIES: json.dumps(row["entries"])})
         written.append(row["task"])
     return written
 
@@ -256,7 +259,8 @@ def main(argv: list[str] | None = None) -> int:
 
     """
     args: argparse.Namespace = _arguments(argv)
-    graph: beadgraph.Graph = beadgraph.load(args.control)
+    port: Beads = beadgraph.bd_port(args.control)
+    graph: beadgraph.Graph = asyncio.run(beadgraph.load(port))
     tasks: list[TaskBead] = tasks_of(graph)
     rows: list[Backfill] = plan_backfill(graph, tasks, args.runs)
     statuses: dict[str, str] = {task.id: task.status for task in tasks}
@@ -268,7 +272,7 @@ def main(argv: list[str] | None = None) -> int:
         writable: list[Backfill] = [row for row in rows if statuses.get(row["task"]) in WRITABLE]
         out = {"command": COMMAND_PLAN, "planned": writable, "applied": False}
         if args.apply:
-            out["written"] = apply_backfill(writable, statuses, args.control)
+            out["written"] = asyncio.run(apply_backfill(writable, statuses, port))
             out["applied"] = True
     sys.stdout.write(json.dumps(out, indent=2) + "\n")
     return 0

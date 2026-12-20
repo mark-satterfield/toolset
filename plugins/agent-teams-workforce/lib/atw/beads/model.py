@@ -130,6 +130,8 @@ class Bead:
     metadata: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     created_at: str = ""
     description: str = ""
+    record: Mapping[str, object] = field(default_factory=lambda: MappingProxyType({}), compare=False, repr=False)
+    """The whole object ``bd`` printed, for a reader that needs a field this class does not name (a fingerprint)."""
 
     @classmethod
     def from_json(cls, raw: object) -> Bead:
@@ -160,6 +162,7 @@ class Bead:
             metadata=_metadata(fields),
             created_at=_text(fields, "created_at", required=False),
             description=_text(fields, "description", required=False),
+            record=MappingProxyType(fields),
         )
 
     def meta(self, key: str) -> str:
@@ -182,6 +185,10 @@ class BeadChange:
     status: str | None = None
     assignee: str | None = None
     parent: str | None = None
+    title: str | None = None
+    description: str | None = None
+    force: bool = False
+    """Let a status of the done category stand while the bead has open children (``bd update --force``)."""
     set_metadata: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     unset_metadata: tuple[str, ...] = ()
     add_labels: tuple[str, ...] = ()
@@ -201,6 +208,12 @@ class BeadChange:
             flags += ["--assignee", self.assignee]
         if self.parent is not None:
             flags += ["--parent", self.parent]
+        if self.title is not None:
+            flags += ["--title", self.title]
+        if self.description is not None:
+            flags += ["--description", self.description]
+        if self.force:
+            flags.append("--force")
         flags += [
             part for key, value in sorted(self.set_metadata.items()) for part in ("--set-metadata", f"{key}={value}")
         ]
@@ -220,6 +233,8 @@ class BeadSpec:
     parent: str | None
     labels: Sequence[str] = ()
     metadata: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+    acceptance: str = ""
+    notes: str = ""
 
 
 @dataclass(frozen=True)

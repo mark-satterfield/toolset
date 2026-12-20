@@ -145,7 +145,7 @@ def _same(stored: str | None, fresh: str) -> bool:
         return False
 
 
-def _write(bead: Bead, pairs: dict[str, str], writer: Writer) -> bool:
+async def _write(bead: Bead, pairs: dict[str, str], writer: Writer) -> bool:
     """Write metadata onto a bead unless every non-volatile value is already there.
 
     Args:
@@ -159,7 +159,7 @@ def _write(bead: Bead, pairs: dict[str, str], writer: Writer) -> bool:
     """
     changed: bool = any(not _same(bead.metadata.get(k), v) for k, v in pairs.items() if k not in VOLATILE_KEYS)
     if changed:
-        writer.metadata(bead.id, pairs)
+        await writer.metadata(bead.id, pairs)
     return changed
 
 
@@ -633,7 +633,7 @@ def _judged_pairs(graph: Graph, level: str, bead: Bead, one: JsonObject) -> dict
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def record(
+async def record(
     graph: Graph,
     the_plan: Plan,
     judgments: dict[str, list[JsonObject]],
@@ -711,12 +711,12 @@ def record(
             pending.append(
                 (bead, {JUDGED_HASH_KEY: stamp} | judged if stamp else judged),
             )
-    written: list[str] = [bead.id for bead, pairs in pending if _write(bead, pairs, writer)]
+    written: list[str] = [bead.id for bead, pairs in pending if await _write(bead, pairs, writer)]
     adopted: list[str] = []
     for bead_id in the_plan.get("adopt", []):
         bead = graph.beads.get(bead_id)
         if bead is not None and prints.get(bead_id):
-            writer.metadata(bead_id, {JUDGED_HASH_KEY: prints[bead_id]})
+            await writer.metadata(bead_id, {JUDGED_HASH_KEY: prints[bead_id]})
             adopted.append(bead_id)
     return {
         "dryRun": writer.dry_run,
@@ -902,7 +902,7 @@ def _task_items(graph: Graph, tasks: list[Bead]) -> list[Item]:
     return items
 
 
-def _apply(graph: Graph, result: RubricResult, writer: Writer) -> list[Applied]:
+async def _apply(graph: Graph, result: RubricResult, writer: Writer) -> list[Applied]:
     """Write every scored item whose values changed.
 
     Args:
@@ -931,7 +931,7 @@ def _apply(graph: Graph, result: RubricResult, writer: Writer) -> list[Applied]:
                 "jobSize": scored["jobSize"],
                 "sizeSource": scored["sizeSource"],
                 "sizeOutsideRange": scored.get("sizeOutsideRange"),
-                "written": _write(bead, computed, writer),
+                "written": await _write(bead, computed, writer),
             },
         )
     return rows
@@ -942,7 +942,7 @@ def _silent(_detail: str) -> None:
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def score_tasks(
+async def score_tasks(
     graph: Graph,
     writer: Writer,
     wanted: set[str],
@@ -975,7 +975,7 @@ def score_tasks(
         item["reaches"] = rubric.reachable_count(str(item["id"]), successors)
     progress(f"counted what {len(items)} of {len(tasks)} open Tasks reach")
     outcome: RubricResult = rubric.score({"items": items}, "task")
-    rows: list[Applied] = _apply(graph, outcome, writer)
+    rows: list[Applied] = await _apply(graph, outcome, writer)
     progress(f"wrote the scores that changed of {len(rows)} Tasks")
     return {
         "tasks": rows,
@@ -989,7 +989,7 @@ def score_tasks(
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def score(graph: Graph, writer: Writer) -> ScoreResult:
+async def score(graph: Graph, writer: Writer) -> ScoreResult:
     """Recompute every open Epic's and every open Task's WSJF, and write what changed.
 
     The edge lists handed to the rubric are the whole graph at each level, so a level
@@ -1022,8 +1022,8 @@ def score(graph: Graph, writer: Writer) -> ScoreResult:
         {"edges": _edges(tasks), "items": _task_items(graph, tasks)},
         "task",
     )
-    epic_rows: list[scoringcontracts.Applied] = _apply(graph, epic_result, writer)
-    task_rows: list[scoringcontracts.Applied] = _apply(graph, task_result, writer)
+    epic_rows: list[scoringcontracts.Applied] = await _apply(graph, epic_result, writer)
+    task_rows: list[scoringcontracts.Applied] = await _apply(graph, task_result, writer)
     unscored: list[LevelUnscored] = []
     for level, outcome in (("epic", epic_result), ("task", task_result)):
         unscored.extend(

@@ -1723,10 +1723,10 @@ def story_bead(run: StepRun) -> Completion:
     control: Path = control_repository()
 
     def attempt() -> dict[str, JsonValue]:
-        records: list[dict[str, JsonValue]] = run.tools.portfolio_read(
+        records: list[dict[str, JsonValue]] = run.tools.portfolio_read_async(
             STORY_WRITE,
             beadgraph.children,
-            control,
+            beadgraph.bd_port(control),
             run.bead,
             "story",
         )
@@ -1736,15 +1736,23 @@ def story_bead(run: StepRun) -> Completion:
             None,
         )
         if matching is not None:
-            records.extend(run.tools.portfolio_read(STORY_WRITE, beadgraph.children, control, matching.id, "task"))
+            records.extend(
+                run.tools.portfolio_read_async(
+                    STORY_WRITE,
+                    beadgraph.children,
+                    beadgraph.bd_port(control),
+                    matching.id,
+                    "task",
+                ),
+            )
         graph: beadgraph.Graph = beadgraph.Graph(
             beads={str(record["id"]): beadgraph.bead_of(record) for record in records},
             source="bd list --parent",
             records=records,
         )
-        writer: beadgraph.Writer = run.tools.portfolio(STORY_WRITE, beadgraph.Writer, control)
+        writer: beadgraph.Writer = beadgraph.Writer(beadgraph.bd_port(control))
         return json_object(
-            run.tools.portfolio(
+            run.tools.portfolio_async(
                 STORY_WRITE,
                 beadwrite.write_story,
                 graph,

@@ -109,7 +109,7 @@ def _epic_value(epic: Bead) -> EpicValue:
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def start(graph: Graph, writer: Writer, epic_id: str) -> Started | Refused:
+async def start(graph: Graph, writer: Writer, epic_id: str) -> Started | Refused:
     """Judge whether an Epic may be elaborated now and, when it may, set its status to in_progress.
 
     Args:
@@ -140,7 +140,7 @@ def start(graph: Graph, writer: Writer, epic_id: str) -> Started | Refused:
             f"{epic_id} is not an Epic whose status is {' or '.join(sorted(EPIC_ELABORABLE))} in this tracker",
             epic,
         )
-    writer.status(epic.id, EPIC_IN_PROGRESS)
+    await writer.status(epic.id, EPIC_IN_PROGRESS)
     return {
         "ok": True,
         "refusal": None,
@@ -152,7 +152,7 @@ def start(graph: Graph, writer: Writer, epic_id: str) -> Started | Refused:
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def score_epic_tasks(
+async def score_epic_tasks(
     graph: Graph,
     writer: Writer,
     epic_id: str,
@@ -177,11 +177,11 @@ def score_epic_tasks(
     if not (isinstance(graph, Graph)) or not (isinstance(writer, Writer)) or not (isinstance(epic_id, str)):
         raise TypeError(_ARGUMENT_ERROR)
     epic: Bead = graph.beads[epic_id]
-    return score_tasks(graph, writer, {b.id for b in graph.descendants(epic.id) if b.kind == "task"}, progress)
+    return await score_tasks(graph, writer, {b.id for b in graph.descendants(epic.id) if b.kind == "task"}, progress)
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def mark_elaborated(graph: Graph, writer: Writer, epic_id: str) -> dict[str, str]:
+async def mark_elaborated(graph: Graph, writer: Writer, epic_id: str) -> dict[str, str]:
     """Set the Epic's status to done without scoring it again.
 
     The pipeline's score step has scored the Epic's Tasks and its done rule has checked that
@@ -207,5 +207,5 @@ def mark_elaborated(graph: Graph, writer: Writer, epic_id: str) -> dict[str, str
         or epic_id not in graph.beads
     ):
         raise TypeError(_ARGUMENT_ERROR)
-    writer.status(epic_id, EPIC_DONE)
+    await writer.status(epic_id, EPIC_DONE)
     return {"epic": epic_id, "status": EPIC_DONE}

@@ -8,8 +8,8 @@ again, and on any change raises ``OwnershipChangedError`` naming the span step: 
 runs again, keeping the repository containers it planned, and sets back only the containers
 whose placed items changed (``repo_scoping.span``). The same holds when the architect's result
 came to name other elements for the Stories than the span read: ``ScopeChangedError``. A Task bead
-write makes the check and the write under one lock (``tool_locks.ownership_lock``), so the second
-of two racing Epics sees the first one's claim.
+write makes the check just before it writes; no lock is taken, so two Epics that write at the same
+moment can both claim an entry, and the next check of either Epic finds the change.
 
 Two Epics can keep racing. Once a dispatch has raised ``OWNERSHIP_REPLANS`` such changes for one
 span step, a further change is recorded as an ``ownership-race`` finding for the Epic and the step
@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import os
 import threading
-from contextlib import contextmanager
 from typing import TYPE_CHECKING, Final
 
 import beadgraph
@@ -37,7 +36,6 @@ from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.io import JsonValue, json_object
 from orchestrator.core.models import OWNERSHIP_REPLANS, OwnershipChangedError, ScopeChangedError, StepError
 from orchestrator.core.step_findings import record_for_run
-from orchestrator.core.tool_locks import ownership_lock
 from orchestrator.flows.architecture_files import read_context, read_result
 from orchestrator.flows.elaboration_files import ARTIFACT_ELEMENTS, control_repository, span_files
 from orchestrator.flows.repo_scoping import can_build, story_build_entries
@@ -46,7 +44,6 @@ from orchestrator.flows.repo_scoping import can_build, story_build_entries
 from step_journal_contract import KIND_VALUE
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
     from pathlib import Path
 
     from architecture_work_contract import ArchitectureResult
@@ -121,7 +118,11 @@ def refuse_ownership_drift(run: StepRun, stage: str) -> None:
 
     """
     items: dict[str, StoryBuild] = run.tools.portfolio_read(stage, hierarchy.story_builds, span_files(run.inputs))
-    graph: beadgraph.Graph = run.tools.portfolio_read(stage, beadgraph.load, control_repository())
+    graph: beadgraph.Graph = run.tools.portfolio_read_async(
+        stage,
+        beadgraph.load,
+        beadgraph.bd_port(control_repository()),
+    )
     tasks: list[TaskBead] = run.tools.portfolio_read(stage, tasks_of, graph)
     drifted: list[str] = buildowner.ownership_drift(list(items.values()), buildowner.builders(tasks), str(run.bead))
     if drifted:
@@ -163,20 +164,3 @@ def refuse_scope_drift(run: StepRun, stage: str) -> None:
         ),
     )
     _race(run, ScopeChangedError(stage, span_writer(run), evidence))
-
-
-@contextmanager
-def owned_write(run: StepRun, stage: str) -> Generator[None]:
-    """Hold the ownership lock, check the span's ``builtBy``, and let the caller write its Task bead under it.
-
-    Args:
-        run: The Task bead write step.
-        stage: Its script key.
-
-    Yields:
-        Control while the lock is held and nothing drifted.
-
-    """
-    with ownership_lock(f"{stage} {run.bead} {run.step['id']}"):
-        refuse_ownership_drift(run, stage)
-        yield

@@ -57,7 +57,7 @@ from orchestrator.core.journal_steps import (
 from orchestrator.core.models import OutputValidator, StaleInputError, StepError
 from orchestrator.core.step_findings import record_for_run, record_skipped_cycles
 from orchestrator.flows.architecture_files import ARTIFACT_TRD
-from orchestrator.flows.build_ownership import owned_write, refuse_ownership_drift
+from orchestrator.flows.build_ownership import refuse_ownership_drift
 from orchestrator.flows.elaboration_files import (
     ARTIFACT_ELEMENTS,
     ARTIFACT_SPAN,
@@ -278,7 +278,11 @@ def _write_context(run: StepRun, held: Repository, story_id: str, existing: list
         run.tools.portfolio(TASK_CONTEXT, hierarchy.story_builds, span_files(run.inputs)),
     )
     matrix: Matrix = run.tools.portfolio_read(TASK_CONTEXT, read_matrix, matrix_path(None, os.environ))
-    graph: beadgraph.Graph = run.tools.portfolio_read(TASK_CONTEXT, beadgraph.load, control_repository())
+    graph: beadgraph.Graph = run.tools.portfolio_read_async(
+        TASK_CONTEXT,
+        beadgraph.load,
+        beadgraph.bd_port(control_repository()),
+    )
     story: StoryPlan = StoryPlan(str(run.bead), held.path, held.slug, held.frontend, matrix, every)
     stated: dict[str, JsonValue] = run.tools.portfolio(
         TASK_CONTEXT,
@@ -290,7 +294,7 @@ def _write_context(run: StepRun, held: Repository, story_id: str, existing: list
     )
     if not run.inputs.has(ARTIFACT_TESTS_SPAN):
         # shortcut: two Epics elaborating the same repository at once can each add a remediation Task;
-        # upgrade by taking the ownership lock (build_ownership.owned_write) around this read and the Task write.
+        # upgrade when the rewrite's shared elaboration steps write remediation Tasks once per repository.
         stated["remediation"] = remediation(graph, Path(held.path).name, story_id)
     return write_contract(task_context_path(run.context.work, held.slug), stated, TASK_CONTEXT_SCHEMA)
 
@@ -324,7 +328,13 @@ def context(run: StepRun) -> Completion:
     control: Path = control_repository()
 
     def read() -> list[dict[str, JsonValue]]:
-        return run.tools.portfolio_read(TASK_CONTEXT, beadgraph.children, control, story, "task")
+        return run.tools.portfolio_read_async(
+            TASK_CONTEXT,
+            beadgraph.children,
+            beadgraph.bd_port(control),
+            story,
+            "task",
+        )
 
     records: list[dict[str, JsonValue]] = run.tools.operation(TASK_CONTEXT, read) if story else []
     existing: list[JsonValue] = [
@@ -948,12 +958,12 @@ def _write_tasks(run: StepRun, stage: str, keys: list[str] | None) -> Completion
 
     Each Task is found by its elaboration key under the Story, so a second run of the step
     refreshes the Tasks it wrote and creates no other. The Tasks file is checked against its
-    current contract first (:func:`refuse_stale_tasks`). The Task beads are written under the
-    ownership lock, after one fresh read of beads finds that no other Epic came to own an entry
-    the span planned for this Epic; otherwise nothing is written and the span runs again
-    (``build_ownership.owned_write``). The Tasks the Story lacks are created in one transaction
-    (``beadwrite.write_story_tasks``), with the Story bead when it does not exist yet; the step
-    that creates the Story creates its journal. With no Task to write, no Story is created.
+    current contract first (:func:`refuse_stale_tasks`). The Task beads are written after one fresh
+    read of beads finds that no other Epic came to own an entry the span planned for this Epic;
+    otherwise nothing is written and the span runs again (``build_ownership.refuse_ownership_drift``).
+    The Tasks the Story lacks are created through ``create_bead`` (``beadwrite.write_story_tasks``),
+    the Story bead first when it does not exist yet; the step that creates the Story creates its
+    journal. With no Task to write, no Story is created.
 
     Returns:
         One value ``task`` per Task, as the dispatch reports it, the Story the Tasks are under
@@ -967,20 +977,20 @@ def _write_tasks(run: StepRun, stage: str, keys: list[str] | None) -> Completion
     control: Path = control_repository()
 
     def attempt() -> dict[str, JsonValue]:
-        writer: beadgraph.Writer = run.tools.portfolio(stage, beadgraph.Writer, control)
-        with owned_write(run, stage):
-            return json_object(
-                run.tools.portfolio(
-                    stage,
-                    beadwrite.write_story_tasks,
-                    writer,
-                    run.bead,
-                    files,
-                    root=project_root(),
-                    keys=keys,
-                    packages_dir=_packages(run),
-                ),
-            )
+        writer: beadgraph.Writer = beadgraph.Writer(beadgraph.bd_port(control))
+        refuse_ownership_drift(run, stage)
+        return json_object(
+            run.tools.portfolio_async(
+                stage,
+                beadwrite.write_story_tasks,
+                writer,
+                run.bead,
+                files,
+                root=project_root(),
+                keys=keys,
+                packages_dir=_packages(run),
+            ),
+        )
 
     written: dict[str, JsonValue] = run.tools.operation(stage, attempt)
     tasks: list[dict[str, JsonValue]] = objects(written["tasks"])
@@ -1050,11 +1060,11 @@ def retire(run: StepRun) -> Completion:
     writers: list[beadgraph.Writer] = []
 
     def attempt() -> dict[str, JsonValue]:
-        graph: beadgraph.Graph = run.tools.portfolio_read(TASK_RETIRE, beadgraph.load, control)
-        writer: beadgraph.Writer = run.tools.portfolio(TASK_RETIRE, beadgraph.Writer, control, skip_cycles=True)
+        graph: beadgraph.Graph = run.tools.portfolio_read_async(TASK_RETIRE, beadgraph.load, beadgraph.bd_port(control))
+        writer: beadgraph.Writer = beadgraph.Writer(beadgraph.bd_port(control), skip_cycles=True)
         writers.append(writer)
         return json_object(
-            run.tools.portfolio(
+            run.tools.portfolio_async(
                 TASK_RETIRE,
                 beadwrite.retire_superseded_tasks,
                 graph,
@@ -1088,10 +1098,10 @@ def story_task_edges(run: StepRun) -> Completion:
     writers: list[beadgraph.Writer] = []
 
     def attempt() -> dict[str, JsonValue]:
-        writer: beadgraph.Writer = run.tools.portfolio(STORY_TASK_EDGES, beadgraph.Writer, control, skip_cycles=True)
+        writer: beadgraph.Writer = beadgraph.Writer(beadgraph.bd_port(control), skip_cycles=True)
         writers.append(writer)
         return json_object(
-            run.tools.portfolio(
+            run.tools.portfolio_async(
                 STORY_TASK_EDGES,
                 beadwrite.write_story_task_edges,
                 writer,

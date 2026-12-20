@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal, Protocol
 
 if TYPE_CHECKING:
+    import builtins
     from collections.abc import AsyncIterator, Mapping, Sequence
     from contextlib import AbstractAsyncContextManager
     from pathlib import Path
@@ -44,8 +45,15 @@ class Beads(Protocol):
         exclude_labels: Sequence[str] = (),
         has_metadata_key: str | None = None,
         metadata_fields: Mapping[str, str] | None = None,
+        ids: Sequence[str] = (),
+        include_closed: bool = False,
+        brief: bool = False,
     ) -> list[Bead]:
-        """Return the beads (``bd list``) matching the filters."""
+        """Return the beads (``bd list``) matching the filters; ``brief`` leaves out the free-form text."""
+        ...
+
+    async def sql(self, query: str) -> builtins.list[Mapping[str, object]]:
+        """Return the rows of one read-only SQL query."""
         ...
 
     async def show(self, bead_id: str) -> Bead:
@@ -70,6 +78,10 @@ class Beads(Protocol):
 
     async def add_edges(self, edges: Sequence[Edge]) -> None:
         """Add dependency edges in one call, with bd's cycle check."""
+        ...
+
+    async def remove_edges(self, edges: Sequence[Edge]) -> None:
+        """Remove dependency edges in one transaction."""
         ...
 
     async def delete(self, bead_id: str) -> None:

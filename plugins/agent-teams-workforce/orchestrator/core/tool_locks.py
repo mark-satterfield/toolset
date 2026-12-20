@@ -8,7 +8,6 @@ import time
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Final
 
 from . import portfolio_bootstrap  # ruff: ignore[unused-import] -- sets sys.path
 
@@ -96,55 +95,3 @@ def file_lock(path: Path, wait: float, holder: str | None = None) -> Generator[N
             if holder is not None:
                 handle.truncate(0)
             fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-
-
-#: The lock file of the blocking-edge write, under the control repository.
-EDGE_LOCK: Final[str] = "ops/sdlc-automation/state/bd-edges.lock"
-
-#: Seconds an edge-lock waiter allows beyond the holder's two `bd` calls.
-EDGE_LOCK_MARGIN: Final[float] = 30.0
-
-
-@contextmanager
-@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def edge_lock(command: str) -> Generator[None]:
-    """Hold the one lock the pipeline's `bd` calls take: around a blocking-edge write.
-
-    The holder reads every blocking edge, checks in Python that no new edge closes a cycle and
-    adds the edges. Two processes doing that at once could each add an edge that is safe alone
-    and close a cycle together, so that read, check and write run one process at a time. Every
-    other `bd` call runs unlocked: the shared Dolt server takes concurrent writers itself. The
-    holder makes two `bd` calls, each bounded by `ATW_BD_TIMEOUT`, so a waiter waits longer than
-    both. The lock file names the holder (`<pid> <command>`) while it is held.
-
-    Yields:
-        Control while the lock is held.
-
-    """
-    wait: float = 2 * seconds("ATW_BD_TIMEOUT", 180) + EDGE_LOCK_MARGIN
-    with file_lock(control_repo() / EDGE_LOCK, wait, command):
-        yield
-
-
-#: The lock file of a Task bead write that claims matrix entries for its Epic, under the control repository.
-OWNERSHIP_LOCK: Final[str] = "ops/sdlc-automation/state/bd-ownership.lock"
-
-
-@contextmanager
-@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def ownership_lock(command: str) -> Generator[None]:
-    """Hold the lock around a Task bead write that claims matrix entries (``builds_entries``).
-
-    The holder reads every Task, checks that no other Epic came to own an entry its Epic planned
-    to build, and writes the Task bead. Two Epics elaborated at once could each find an entry
-    unowned and both claim it, so that read, check and write run one process at a time. The
-    holder makes a read of every bead and the `bd` calls of one Task write, each bounded by
-    `ATW_BD_TIMEOUT`; a waiter allows several of them. The lock file names the holder.
-
-    Yields:
-        Control while the lock is held.
-
-    """
-    wait: float = 4 * seconds("ATW_BD_TIMEOUT", 180) + EDGE_LOCK_MARGIN
-    with file_lock(control_repo() / OWNERSHIP_LOCK, wait, command):
-        yield

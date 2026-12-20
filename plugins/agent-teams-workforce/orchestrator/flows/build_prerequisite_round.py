@@ -89,10 +89,10 @@ def problem_fingerprint(
         run.step["script"],
         ["hash-files", "--tree", str(workspace_of(run).tree)],
     )
-    graph: beadgraph.Graph = run.tools.portfolio_read(
+    graph: beadgraph.Graph = run.tools.portfolio_read_async(
         run.step["script"],
         beadgraph.load,
-        control_repo(),
+        beadgraph.bd_port(control_repo()),
         with_description=True,
     )
     inputs: str = held_inputs.task_inputs(graph, str(run.bead), env_path(PROJECT_ROOT_ENV))
@@ -136,7 +136,11 @@ def story_of(run: StepRun) -> str:
         The Task's parent, or the Task itself when the tracker names none.
 
     """
-    graph: beadgraph.Graph = run.tools.portfolio_read(run.step["script"], beadgraph.load, control_repo())
+    graph: beadgraph.Graph = run.tools.portfolio_read_async(
+        run.step["script"],
+        beadgraph.load,
+        beadgraph.bd_port(control_repo()),
+    )
     held: beadgraph.Bead | None = graph.beads.get(str(run.bead))
     return str(run.bead) if held is None or held.parent is None else held.parent
 

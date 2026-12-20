@@ -28,3 +28,7 @@ if _ARTIFACT_HANDOFF not in sys.path:
 _RESOURCE_NAMING: str = str(Path(__file__).resolve().parents[2] / "skills" / "resource-naming" / "scripts")
 if _RESOURCE_NAMING not in sys.path:
     sys.path.insert(0, _RESOURCE_NAMING)
+
+_SHARED_LIBRARY: str = str(Path(__file__).resolve().parents[2] / "lib")
+if _SHARED_LIBRARY not in sys.path:
+    sys.path.insert(0, _SHARED_LIBRARY)

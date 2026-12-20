@@ -269,10 +269,10 @@ def _apply(run: StepRun, diagnosis: dict[str, JsonValue], again: str) -> Complet
         return build_repository_setup.start(again)
     if diagnosis["route"] == "environment":
         return _stopped(run, "the reported cause is in the environment, where no Task builds anything", evidence)
-    graph: beadgraph.Graph = run.tools.portfolio_read(
+    graph: beadgraph.Graph = run.tools.portfolio_read_async(
         run.step["script"],
         beadgraph.load,
-        control_repo(),
+        beadgraph.bd_port(control_repo()),
         with_description=True,
     )
     waited: dict[str, str] = _released_elsewhere(graph, str(run.bead), diagnosis)

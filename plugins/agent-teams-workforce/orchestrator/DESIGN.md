@@ -268,8 +268,8 @@ The dispatch result (the handback, section 4.4) is assembled from the journal's 
 **Decision.** In-process import for every `scripts/portfolio/` module the flow uses (`matrixstore`,
 `matrixsync`, `matrixreview`, `matrixquery`, `beadgraph`, `beadwrite`,
 `hierarchy`, `elaboration`, `cdsbundles`, `specui`, `archstate`).
-Subprocess, argv list, no shell, with a timeout, for executables: `bd` (through
-`beadgraph.run_bd`), `git`, `gh`, `uv run <plugin>/skills/polyrepo-repo/scripts/polyrepo.py <cmd>
+Subprocess, argv list, no shell, with a timeout, for executables: `bd` (through the
+`atw.ports.Beads` port, `atw.adapters.bd.BdCli`, that `beadgraph.bd_port` makes), `git`, `gh`, `uv run <plugin>/skills/polyrepo-repo/scripts/polyrepo.py <cmd>
 --json`, `cdk` (`core/tools.py` `Tools.command`, `git`, `polyrepo`, `cdk`).
 
 **Reasons.**
@@ -757,8 +757,8 @@ alias (section 0). The Fable allowance is handled per step, from structured fact
 | Agent session: ended by a `SIGTERM` the runner did not send (exit status 143 or -15, no `result` event, no usage wall, no timeout, no cancellation), as the driver sends when another dispatch hits the usage wall | the `rate_limit_event` of one tool-less `haiku` prompt the runner then runs (`SessionProcesses.account_wall`, which reads `wall_probe_result`, the probe the driver also runs through `orchestrator/wall_probe.py` while a quota hold stands), saved beside the stream as `.stream.wall-probe.jsonl` | `quota` with `failure.resumeAt` = `breaker.exhausted_reset(info)` when that event is rejected; otherwise `other` |
 | Agent session: no valid output file after the corrective resumes | the parse or schema exception | `other` |
 | Agent session: its schema file cannot be read or applied | the exception of the schema load or of the validation machinery | `other`, classified `pipeline-code-defect` |
-| `bd` call: the call outlived its timeout | `subprocess.TimeoutExpired` (timeout `ATW_BD_TIMEOUT`, default 180 s) | `bd-timeout` |
-| `bd` call: a lock was not acquired in time | the lock acquisition's own result (section 6.2) | `contention` |
+| `bd` call: the call outlived its timeout | the `bd` adapter's error names it timed out (timeout `ATW_BD_TIMEOUT`, default 180 s) | `bd-timeout` |
+| `bd` call: the server stayed too busy through every retry | the `bd` adapter's error (`atw.adapters.bd.CONTENTION`, section 6.2) | `contention` |
 | `bd` call: any other non-zero exit | the exit status | `other` |
 | git: the index lock is held | the failing subcommand's exit is non-zero and the file `git rev-parse --git-path index.lock` names exists | `contention` |
 | git push rejected because the branch moved | after the failed push, `git fetch` then `git merge-base --is-ancestor <remote>/<branch> HEAD` exits 1 | `contention`, after a pull with rebase |
@@ -777,63 +777,36 @@ defined once, in `core/handback_contract.py`.
 
 **Decision.** `bd` reports no structured lock or server code: its JSON error object carries only
 `error`, `hint` and `schema_version` and it exits 1 for every error (section 0). So the facts are
-made at the call site, `beadgraph.run_bd`, which every `bd` call of the orchestrator and of the
-owner-run portfolio commands goes through:
+made at the call site, the `atw.ports.Beads` port's `bd` adapter (`lib/atw/adapters/bd.py`
+`BdCli`), which every `bd` call of the orchestrator and of the owner-run portfolio commands goes
+through (`beadgraph.bd_port`); `beadgraph.Writer` and the `beadwrite` package call it as
+coroutines, and an orchestrator step runs one with `Tools.portfolio_async` or
+`Tools.portfolio_read_async`:
 
-- **Concurrent `bd` calls; one lock around the edge write.** Every `bd` database of the pipeline
-  is served by the shared `dolt sql-server` in server mode (each repository's
-  `.beads/metadata.json` names `dolt_mode: server`), which takes concurrent writers itself, so
-  `bd` calls run concurrently and take no lock of the pipeline's. A conflict the server reports
-  (a lock wait or a transaction another client committed first) rolls the command back, so the
-  command is made again (`contention`, below). The one lock is the edge lock
-  (`core/tool_locks.py` `edge_lock`), an exclusive `fcntl.flock` on
-  `<driver>/state/bd-edges.lock`, held around `beadgraph.Writer.add_blocks`: its read of every
-  blocking edge, its cycle check and its edge write. Two processes that each added an edge safe
-  alone could close a cycle together, so that read, check and write run one process at a time.
-  While it holds the lock, a process writes `<pid> bd dep add <bead>` into the file, so a waiter
-  that times out names the holder. Every `blocks` edge the pipeline writes goes through
-  `add_blocks`, `edgeset.py` apply-edges included. Nothing else the pipeline writes reads first
-  and writes on what it read across processes: a bead's children are found and created under
-  their keys only by the one process that elaborates its Epic, and a metadata write merges its
-  keys inside the one `bd update`, so concurrent writes of different keys to one bead all land.
-  `bd create --parent` reads the parent's highest child number and inserts the next; a create
-  under the same parent committed in between makes it fail with `already exists`, nothing
-  created, and that failure is `contention` too. The central beads lock the Linear sync and the
-  fleet sync take (`<control>/ops/lib/central-beads-lock.sh`) keeps those two from running
-  together; the pipeline does not take it. Both syncs make ordinary `bd` writes (`bd create`,
-  `bd update`, the import of `bd repo sync`), the kind the server takes concurrently; no `bd` of
-  this installation pushes after a write (`dolt.auto-push` is not set), and the passive JSONL
-  export (`export.auto`) is written to a temporary file and renamed.
-- **Cycle check here, not in `bd`.** A bead's blocking edges are added in one
-  `bd dep add --file - --no-cycle-check` request after `beadgraph.Writer.add_blocks` has checked,
-  over every `blocks` and `parent-child` edge read in one query, that none closes a cycle. An
-  edge that would close one refuses the whole write, except for a writer made with
-  `skip_cycles`, which every elaboration edge step uses: it leaves that one edge out, writes the
-  others and keeps the edge with the loop it would close in `skipped_cycles`, and the step records
-  each as a `dependency-cycle` finding for its Epic (`core/findings.py`
-  `record_skipped_cycles`), so the Epic goes on. Before that, the Task-edge step's output check
-  refuses a mapper edge that closes a cycle with the same-Story or closure edges and names the
-  loop, so the mapper withdraws it; the dependent Task's build does what it needs of an edge the
-  Task-edge write still leaves out itself. `bd`'s
-  own per-edge check is a recursive query that outgrows the database client's read timeout once the graph is dense,
-  and only the bulk `--file` form skips it: a positional `bd dep add` runs it whatever its flags.
-- **The workspace gate is a wait, not a failure.** While a `bd` maintenance operation (the
-  `bd -C <repo> bootstrap --yes` that `polyrepo create` runs) holds the shared server's workspace
-  gate, `bd` refuses every other command before running it (`beads_contract.MAINTENANCE_GATE`,
-  on stdout or stderr). `beadgraph.run_bd` waits inside the call, through the pauses of
-  `beads_contract.MAINTENANCE_BACKOFF`, and runs the command again, so the step does not fail;
-  each pause names the holder (`beads_contract.gate_holder`: its `bd` subcommand, its `-C`
-  repository and its pid). Only a gate held for the whole backoff fails the call with
-  `contention`, naming the holder, and that is retried as section 6.3 says.
-- **`contention`** = the edge lock not acquired within its wait (twice `ATW_BD_TIMEOUT` plus 30 s,
-  longer than its holder's two `bd` calls), `bd` reporting a lock or transaction conflict on the
-  server (`beads_contract.LOCK_CONTENTION`), or `bd create --parent` finding its child id taken.
-- **`bd-timeout`** = `subprocess.TimeoutExpired` on the `bd` call.
-- **`other`** = any other non-zero exit, with the command and `bd`'s output in the failure's
-  evidence.
-
-`beadgraph.run_bd` reads `bd`'s output only for the workspace gate, the conflicts and the connection failures named above;
-a `GraphError` carries one of the three causes above.
+- **Concurrent `bd` calls; no lock.** Every `bd` database of the pipeline is served by the shared
+  `dolt sql-server` in server mode, which takes concurrent writers itself, so `bd` calls run
+  concurrently and take no lock of the pipeline's. A call the server was too busy for (a lock
+  wait, a transaction another client committed first, a maintenance operation holding the
+  workspace gate) or that never reached the server is made again after a backoff
+  (`BdCli._run`, `retryable`); a write is made again only when the error proves it never
+  reached the server. A bead's children are created only through `atw.beads.create.create_bead`,
+  keyed by `elab_key`, so a rerun finds what an earlier call created.
+- **Cycle check here, and once more in `bd`.** `beadgraph.Writer.write_blocks` checks, over every
+  `blocks` and `parent-child` edge read in one query, that no new edge closes a cycle, then adds
+  the edges in one `bd dep add --file - --no-cycle-check` transaction. `bd` still checks the whole
+  graph once before it commits that transaction, so two writers that each add an edge safe alone
+  cannot close a cycle together. An edge the Python check finds would close one refuses the whole
+  write, except for a writer made with `skip_cycles`, which every elaboration edge step uses: it
+  leaves that one edge out, writes the others and keeps the edge with the loop it would close in
+  `skipped_cycles`, and the step records each as a `dependency-cycle` finding for its Epic
+  (`core/findings.py` `record_skipped_cycles`), so the Epic goes on. Before that, the Task-edge
+  step's output check refuses a mapper edge that closes a cycle with the same-Story or closure
+  edges and names the loop, so the mapper withdraws it.
+- **`contention`** = a `bd` call that the server stayed too busy for through every retry
+  (`atw.adapters.bd.CONTENTION`, `Tools._raised`).
+- **`bd-timeout`** = a `bd` call that timed out, or never reached the server, through every retry
+  (`core/tools.py` `_bd_cause`).
+- **`other`** = any other failure, with the command and `bd`'s output in the failure's evidence.
 
 ### 6.3 Retry policy
 
@@ -967,8 +940,8 @@ at the same time, at most `ATW_ORCH_SESSIONS` of them (`journal_run.concurrent_c
 runs its own steps in walk order and closes only its own finished steps, and a stale file is
 replanned once every container of the group has ended. Imported portfolio calls that may write
 stay serialized under the portfolio lock, and read-only tracker and matrix reads run without it
-(section 2.2); journal changes are serialized by the journal lock, and blocking-edge writes by
-the edge lock (section 6.2).
+(section 2.2); journal changes are serialized by the journal lock, and `bd` itself guards
+blocking-edge writes against a cycle (section 6.2).
 
 **The cap.** At most `ATW_ORCH_SESSIONS` agent sessions at once per run (default 4). Steps beyond
 the cap wait. The account-wide number is this cap times the driver's `--elaboration-concurrency`;
@@ -977,7 +950,7 @@ the owner sets both.
 ### 7.2 `bd` writes
 
 Concurrent, as section 6.2 sets out: the shared Dolt server takes the orchestrators', the driver's
-and the syncs' writers at once, and only `beadgraph.Writer.add_blocks` takes a lock, the edge lock.
+and the syncs' writers at once, and no `bd` write takes a lock.
 
 ### 7.3 The section 2 guard across runs (QUESTIONS 4)
 

@@ -6,7 +6,7 @@ import logging
 import sys
 import time
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from functools import partial
 from operator import itemgetter
@@ -231,7 +231,7 @@ def lifecycle(  # ruff: ignore[non-pep695-generic-function] - Typeguard requires
     context: RunContext,
     tools: Tools,
     stage: str,
-    operation: Callable[Concatenate[beadgraph.Graph, beadgraph.Writer, str, P], R],
+    operation: Callable[Concatenate[beadgraph.Graph, beadgraph.Writer, str, P], Coroutine[object, object, R]],
     /,
     *args: P.args,
     **kwargs: P.kwargs,
@@ -256,10 +256,11 @@ def lifecycle(  # ruff: ignore[non-pep695-generic-function] - Typeguard requires
     dispatch: DispatchArguments = dispatch_arguments()
 
     def attempt() -> R:
-        repo: Path = Path(check_type(context.args[dispatch.KEY_BEADS_REPO_PATH], str))
-        graph: beadgraph.Graph = tools.portfolio_read(stage, beadgraph.load, repo)
-        writer: beadgraph.Writer = tools.portfolio(stage, beadgraph.Writer, repo)
-        return tools.portfolio(stage, operation, graph, writer, context.bead, *args, **kwargs)
+        writer: beadgraph.Writer = beadgraph.Writer(
+            beadgraph.bd_port(Path(check_type(context.args[dispatch.KEY_BEADS_REPO_PATH], str))),
+        )
+        graph: beadgraph.Graph = tools.portfolio_read_async(stage, beadgraph.load, writer.beads)
+        return tools.portfolio_async(stage, operation, graph, writer, context.bead, *args, **kwargs)
 
     return tools.operation(stage, attempt)
 

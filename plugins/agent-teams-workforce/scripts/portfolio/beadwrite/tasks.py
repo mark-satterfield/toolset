@@ -10,8 +10,10 @@ from typing import Unpack
 import portfolio_path  # ruff: ignore[unused-import] - Puts the plugin's contract modules on the path first.
 
 # isort: split
-import beadgraph
 import hierarchy
+from atw.beads.create import create_bead
+from atw.beads.model import Bead as PortBead
+from atw.beads.model import BeadChange, BeadSpec
 from beadcontracts import (
     StoryTasksOptions,
     StoryTasksWrite,
@@ -30,15 +32,8 @@ from hierarchy import (
     HierarchyError,
     StoryFiles,
     Task,
-    built_producer_stories,
-    drop_cross_repository_built,
-    keep_same_repository_overlaps,
-    overlap_tasks,
-    published_producer_stories,
     read_story,
-    str_list,
     take_warnings,
-    wait_for_releases,
 )
 from scoring import JUDGED_HASH_KEY
 from typeguard import CollectionCheckStrategy, check_type, typechecked
@@ -46,7 +41,6 @@ from typeguard import CollectionCheckStrategy, check_type, typechecked
 # isort: split
 from bead_metadata import (
     KEY_ELAB_KEY,
-    KEY_RELEASES_PACKAGE,
     KEY_REPO_PATH,
 )
 
@@ -59,54 +53,14 @@ from beadwrite.common import (
     refresh_bead,
     task_started,
 )
+from beadwrite.foreign import drop_foreign_built
 from beadwrite.matching import match_tasks
 from beadwrite.plan import PreparedPlan, prepared_plan
 from beadwrite.task_text import judged_hash, task_metadata, task_text
 
 
-def drop_foreign_built(repo: Path | None, tasks: list[Task]) -> None:
-    """Settle the Tasks' blockers in other Epics from the tracker's repository paths.
-
-    A ``built`` prerequisite on another repository's Story is left out, each overlapping Task in
-    the Task's own repository becomes a blocker, and a ``published`` prerequisite waits for the
-    Task that releases the producer Story's package.
-
-    Args:
-        repo: The central repository, or None for the `CONTROL_REPO_ENV` repository.
-        tasks: The Tasks about to be written, changed in place.
-
-    """
-    stories: dict[str, Bead] = beadgraph.listed(repo, built_producer_stories(tasks))
-    drop_cross_repository_built(tasks, {bead.id: bead.metadata.get(KEY_REPO_PATH, "") for bead in stories.values()})
-    overlapping: dict[str, Bead] = beadgraph.listed(repo, overlap_tasks(tasks))
-    keep_same_repository_overlaps(
-        tasks,
-        {bead.id: bead.metadata.get(KEY_REPO_PATH, "") for bead in overlapping.values()},
-    )
-    wait_for_releases(tasks, _release_tasks(repo, published_producer_stories(tasks)))
-
-
-def _release_tasks(repo: Path | None, stories: list[str]) -> dict[str, str]:
-    """Find the Task of each Story that releases its package, an open one before a closed one.
-
-    Returns:
-        Story -> its release Task, for each Story that has one.
-
-    """
-    found: dict[str, str] = {}
-    for story in stories:
-        releases: list[Bead] = [
-            bead
-            for record in beadgraph.children(repo, story, "task")
-            if (bead := beadgraph.bead_of(record)).metadata.get(KEY_RELEASES_PACKAGE)
-        ]
-        if releases:
-            found[story] = min(releases, key=lambda bead: (bead.closed, bead.id)).id
-    return found
-
-
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def write_task(
+async def write_task(
     writer: Writer,
     epic_id: str,
     files: StoryFiles,
@@ -128,7 +82,7 @@ def write_task(
     if not (isinstance(writer, Writer)) or not (isinstance(epic_id, str)) or not (isinstance(files, StoryFiles)):
         raise TypeError(ARGUMENT_ERROR)
     check_type(options, TaskWriteOptions, collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-    written: StoryTasksWrite = _StoryTaskWriter(
+    written: StoryTasksWrite = await _StoryTaskWriter(
         writer,
         epic_id,
         files,
@@ -157,7 +111,7 @@ def write_task(
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def write_story_tasks(
+async def write_story_tasks(
     writer: Writer,
     epic_id: str,
     files: StoryFiles,
@@ -165,15 +119,16 @@ def write_story_tasks(
 ) -> StoryTasksWrite:
     """Write a Story's Task beads at once from its saved Tasks file; their edges are written apart.
 
-    One plan read, one read of the Story and of its Task beads, then every Task the Story lacks in
-    one `bd create --graph` transaction. A Story bead that does not exist yet is created in that
-    same transaction, with its Tasks as its children, so a Story never exists without a Task; when
-    there is no Task to create, no Story is created and the result's ``story`` is empty. Each Task
-    is found by its elaboration key among the Story's Task beads: one that exists is refreshed where
-    it differs (one `bd update` each), or left as it is once building has started, and is never
-    created a second time, so a rerun creates nothing. A created Task carries the Story's labels, as
-    `bd create --parent` gives a child its parent's. `write_story_task_edges` sets the edges once
-    every Task of the Story is written.
+    One plan read, one read of the Story and of its Task beads, then every Task the Story lacks is
+    created through `create_bead`, under its Story. A Story bead that does not exist yet is created
+    first, and only when it has a Task to create, so a Story never exists without a Task; when there
+    is no Task to create, no Story is created and the result's ``story`` is empty. `create_bead` is
+    keyed by the elaboration key, so a rerun after a failure part way creates only what is missing.
+    Each Task is found by its elaboration key among the Story's Task beads: one that exists is
+    refreshed where it differs (one `bd update` each), or left as it is once building has started.
+    A created bead carries no label of its parent's; a Task of the infrastructure vocabulary carries
+    the `infrastructure` label. `write_story_task_edges` sets the edges once every Task of the Story
+    is written.
 
     Returns:
         Each Task's identity and content action, in build order, and the warnings.
@@ -185,39 +140,7 @@ def write_story_tasks(
     if not (isinstance(writer, Writer)) or not (isinstance(epic_id, str)) or not (isinstance(files, StoryFiles)):
         raise TypeError(ARGUMENT_ERROR)
     check_type(options, StoryTasksOptions, collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-    return _StoryTaskWriter(writer, epic_id, files, options).execute()
-
-
-def _graph_node(task: Task, text: str, metadata: dict[str, str], parent: str, inherited: list[str]) -> JsonObject:
-    """Return the `bd create --graph` node that writes one Task as `bd create --parent` would.
-
-    Args:
-        task: The Task.
-        text: Its description.
-        metadata: Its metadata.
-        parent: Its Story bead, or the Story's elaboration key (``story:<slug>``) when the same
-            transaction creates the Story.
-        inherited: The Story's labels, which `bd create --parent` gives a child.
-
-    Returns:
-        The node, keyed by the Task's elaboration key.
-
-    """
-    labels: list[str] = list(dict.fromkeys([*inherited, *([INFRASTRUCTURE_LABEL] if task.infrastructure else [])]))
-    node: JsonObject = {
-        "key": task.elab_key or task.key,
-        "title": task.title,
-        "type": "task",
-        "description": text,
-        "notes": f"{KEY_REPO_PATH}: {task.repo_path}",
-        "metadata": dict(metadata),
-    }
-    node["parent_key" if parent.startswith("story:") else "parent_id"] = parent
-    if task.acceptance:
-        node["acceptance_criteria"] = "\n".join(task.acceptance)
-    if labels:
-        node["labels"] = list(labels)
-    return node
+    return await _StoryTaskWriter(writer, epic_id, files, options).execute()
 
 
 def _written(task: Task, bead_id: str, action: str) -> WrittenTask:
@@ -247,7 +170,6 @@ class _StoryTaskWriter:
     options: StoryTasksOptions
     root: Path | None
     story_id: str
-    story_labels: list[str]
     priority: dict[str, JsonValue]
     beads: list[Bead]
     keyed: dict[str, Bead]
@@ -290,34 +212,31 @@ class _StoryTaskWriter:
             raise HierarchyError(msg)
         return [by_key[key] for key in keys]
 
-    def _read_story(self) -> None:
-        """Read the Story bead, its labels and its Task beads.
+    async def _read_story(self) -> None:
+        """Read the Story bead and its Task beads.
 
-        A Story that does not exist yet has an empty id, the Epic's labels (the labels `bd create
-        --parent` would give it) and no Task bead; :meth:`execute` creates it with its Tasks.
+        A Story that does not exist yet has an empty id and no Task bead; :meth:`execute` creates it
+        before its first Task.
         """
-        records: list[JsonObject] = children(self.writer.repo, self.epic_id, "story")
-        by_id: dict[str, JsonObject] = {str(r["id"]): r for r in records}
+        records: list[JsonObject] = await children(self.writer.beads, self.epic_id, "story")
         story: Bead | None = by_elab_key(sorted((bead_of(r) for r in records), key=lambda b: b.id)).get(
             f"story:{self.files.slug}",
         )
         if story is None:
             self.story_id = ""
-            self.story_labels = beadgraph.labels_of(self.writer.repo, self.epic_id)
             self.priority = {}
             self.keyed = {}
             self.beads = []
             return
         self.story_id = story.id
-        self.story_labels = str_list(by_id[story.id].get("labels") or [])
-        tasks: list[JsonObject] = children(self.writer.repo, self.story_id, "task")
+        tasks: list[JsonObject] = await children(self.writer.beads, self.story_id, "task")
         self.priority = {str(r["id"]): r.get("priority") for r in tasks}
         beads: list[Bead] = sorted((bead_of(r) for r in tasks), key=lambda b: b.id)
         self.keyed = by_elab_key(beads)
         self.beads = beads
 
-    def execute(self) -> StoryTasksWrite:
-        """Prepare the chosen Tasks, create the missing ones at once, and refresh the rest.
+    async def execute(self) -> StoryTasksWrite:
+        """Prepare the chosen Tasks, create the missing ones, and refresh the rest.
 
         Returns:
             Each chosen Task's identity and content action, in build order, and the warnings.
@@ -326,12 +245,12 @@ class _StoryTaskWriter:
         take_warnings()
         prepared: PreparedPlan = prepared_plan(self.files, self.root, self.options.get("packages_dir"))
         tasks: list[Task] = copy.deepcopy(list(prepared.tasks))
-        drop_foreign_built(self.writer.repo, tasks)
+        await drop_foreign_built(self.writer.beads, tasks)
         chosen: list[Task] = self._chosen(tasks)
-        self._read_story()
+        await self._read_story()
         self.matched, _ = match_tasks(tasks, self.beads, self.files.slug, prepared.items)
         warnings: list[str] = take_warnings()
-        nodes: list[JsonObject] = []
+        missing: list[tuple[Task, str, dict[str, str]]] = []
         done: dict[str, WrittenTask] = {}
         for task in chosen:
             bead: Bead | None = (
@@ -346,22 +265,20 @@ class _StoryTaskWriter:
                     self.priority.get(bead.id) if bead else DEFAULT_PRIORITY,
                 )
             if bead is None:
-                parent: str = self.story_id or f"story:{self.files.slug}"
-                nodes.append(_graph_node(task, text, meta, parent, self.story_labels))
+                missing.append((task, text, meta))
             else:
-                done[task.key] = _written(task, bead.id, self._existing(task, bead, text, meta))
-        story_node: JsonObject | None = self._story_node() if nodes and not self.story_id else None
-        ids: dict[str, str] = self.writer.create_many([story_node, *nodes] if story_node else nodes)
-        if story_node is not None:
-            self.story_id = ids[str(story_node["key"])]
-        written: list[WrittenTask] = [
-            done.get(task.key) or _written(task, ids[task.elab_key or task.key], "created") for task in chosen
-        ]
+                done[task.key] = _written(task, bead.id, await self._existing(task, bead, text, meta))
+        story_created: bool = bool(missing) and not self.story_id
+        if story_created:
+            self.story_id = await self._create_story()
+        for task, text, meta in missing:
+            done[task.key] = _written(task, await self._create_task(task, text, meta), "created")
+        written: list[WrittenTask] = [done[task.key] for task in chosen]
         counts: Counter[str] = Counter(task["action"] for task in written)
         return {
             "ok": True,
             "story": self.story_id,
-            "storyCreated": story_node is not None,
+            "storyCreated": story_created,
             "tasks": written,
             "warnings": warnings,
             "dryRun": self.writer.dry_run,
@@ -375,33 +292,73 @@ class _StoryTaskWriter:
             },
         }
 
-    def _story_node(self) -> JsonObject:
-        """Return the `bd create --graph` node of the Story, created in the transaction that creates its Tasks.
-
-        The node carries what the Story document gives it and the Epic's labels; each Task node of
-        the same transaction names it as its parent (``parent_key``).
+    async def _create_story(self) -> str:
+        """Create the Story bead from its Story document.
 
         Returns:
-            The node, keyed by the Story's elaboration key.
+            Its id.
 
         """
         story: hierarchy.Story = read_story(self.files, self.root)
-        node: JsonObject = {
-            "key": story.metadata[KEY_ELAB_KEY],
-            "title": story.title,
-            "type": "story",
-            "description": story.description,
-            "parent_id": self.epic_id,
-            "notes": f"{KEY_REPO_PATH}: {self.files.repo}",
-            "metadata": dict(story.metadata),
-        }
-        if story.acceptance:
-            node["acceptance_criteria"] = "\n".join(story.acceptance)
-        if self.story_labels:
-            node["labels"] = list(self.story_labels)
-        return node
+        return await self._create(
+            BeadSpec(
+                kind="story",
+                title=story.title,
+                description=story.description,
+                parent=self.epic_id,
+                metadata=dict(story.metadata),
+                acceptance="\n".join(story.acceptance),
+                notes=f"{KEY_REPO_PATH}: {self.files.repo}",
+            ),
+            story.metadata[KEY_ELAB_KEY],
+        )
 
-    def _existing(self, task: Task, bead: Bead, text: str, meta: dict[str, str]) -> str:
+    async def _create_task(self, task: Task, text: str, metadata: dict[str, str]) -> str:
+        """Create one Task bead under the Story.
+
+        Returns:
+            Its id.
+
+        """
+        return await self._create(
+            BeadSpec(
+                kind="task",
+                title=task.title,
+                description=text,
+                parent=self.story_id,
+                labels=(INFRASTRUCTURE_LABEL,) if task.infrastructure else (),
+                metadata=metadata,
+                acceptance="\n".join(task.acceptance),
+                notes=f"{KEY_REPO_PATH}: {task.repo_path}",
+            ),
+            task.elab_key or task.key,
+        )
+
+    async def _create(self, spec: BeadSpec, key: str) -> str:
+        """Create a bead through `create_bead`, or record it in a dry run under its key.
+
+        Returns:
+            The bead's id; in a dry run, its key.
+
+        """
+        if self.writer.dry_run:
+            self.writer.planned.append({"op": "create", "id": key, "args": [spec.kind, spec.parent or "", spec.title]})
+            return key
+        created: PortBead = await create_bead(
+            self.writer.beads,
+            kind=spec.kind,
+            parent=spec.parent,
+            key=key,
+            title=spec.title,
+            description=spec.description,
+            labels=spec.labels,
+            metadata=spec.metadata,
+            acceptance=spec.acceptance,
+            notes=spec.notes,
+        )
+        return created.id
+
+    async def _existing(self, task: Task, bead: Bead, text: str, meta: dict[str, str]) -> str:
         """Retain or refresh a Task that has a bead.
 
         Returns:
@@ -422,7 +379,7 @@ class _StoryTaskWriter:
             return "unchanged"
         if task_started(bead):
             return "unchanged-started"
-        action: str = "updated" if refresh_bead(self.writer, bead, task.title, text, meta) else "unchanged"
+        action: str = "updated" if await refresh_bead(self.writer, bead, task.title, text, meta) else "unchanged"
         if task.infrastructure:
-            self.writer.bd(["label", "add", bead.id, INFRASTRUCTURE_LABEL])
+            await self.writer.update(bead.id, BeadChange(add_labels=(INFRASTRUCTURE_LABEL,)))
         return action

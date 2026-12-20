@@ -33,9 +33,9 @@ from typeguard import CollectionCheckStrategy, typechecked
 
 # isort: split
 from beadwrite.common import ARGUMENT_ERROR, by_elab_key, task_started
+from beadwrite.foreign import drop_foreign_built
 from beadwrite.matching import match_tasks
 from beadwrite.plan import plan_tasks
-from beadwrite.tasks import drop_foreign_built
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -138,7 +138,7 @@ def story_edge_changes(  # ruff: ignore[too-many-parameters] - the caller's fact
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def write_story_task_edges(
+async def write_story_task_edges(
     writer: Writer,
     epic_id: str,
     files: StoryFiles,
@@ -148,8 +148,8 @@ def write_story_task_edges(
 ) -> StoryEdgeWrite:
     """Set the edges of a Story's Tasks at once, after every Task bead of the Story is written.
 
-    One read of the Story's Task beads, one `bd dep add --file -` request, one read of every edge and
-    one cycle check, under one hold of the edge lock. Run again, it finds nothing left to change.
+    One read of the Story's Task beads, one read of every edge and one cycle check, then one
+    transaction that removes edges and one that adds them. Run again, it finds nothing left to change.
 
     Args:
         writer: The tracker writer; a dry-run writer records the writes instead.
@@ -178,9 +178,9 @@ def write_story_task_edges(
     msg: str
     take_warnings()
     tasks: list[Task] = plan_tasks(files, root, packages_dir)
-    drop_foreign_built(writer.repo, tasks)
+    await drop_foreign_built(writer.beads, tasks)
     story: Bead | None = by_elab_key(
-        sorted((bead_of(r) for r in children(writer.repo, epic_id, "story")), key=lambda b: b.id),
+        sorted((bead_of(r) for r in await children(writer.beads, epic_id, "story")), key=lambda b: b.id),
     ).get(f"story:{files.slug}")
     if story is None and not tasks:
         nothing: EdgeCounts = {"added": 0, "removed": 0, "standing": 0}
@@ -197,7 +197,10 @@ def write_story_task_edges(
     if story is None:
         msg = f"{epic_id} has no Story story:{files.slug}: its Story is written with its Tasks"
         raise HierarchyError(msg)
-    beads: list[Bead] = sorted((bead_of(r) for r in children(writer.repo, story.id, "task")), key=lambda b: b.id)
+    beads: list[Bead] = sorted(
+        (bead_of(r) for r in await children(writer.beads, story.id, "task")),
+        key=lambda b: b.id,
+    )
     matched: dict[str, Bead]
     matched, _ = match_tasks(tasks, beads, files.slug, story_builds(files.scope))
     external: list[str] = sorted({bead_id for task in tasks for bead_id in task.blocked_by_external})
@@ -206,13 +209,13 @@ def write_story_task_edges(
         tasks,
         beads,
         matched,
-        beadgraph.existing(writer.repo, external),
-        waits=beadgraph.blocking_edges(writer.repo) if any(task.owner_blockers for task in tasks) else {},
+        await beadgraph.existing(writer.beads, external),
+        waits=await beadgraph.blocking_edges(writer.beads) if any(task.owner_blockers for task in tasks) else {},
     )
     if changes.missing:
         msg = f"{', '.join(dict.fromkeys(changes.missing))} are not written under {story.id}"
         raise HierarchyError(msg)
-    writer.write_blocks(changes.added, changes.removed)
+    await writer.write_blocks(changes.added, changes.removed)
     counts: EdgeCounts = changes.counts()
     warnings: list[str] = [*take_warnings(), *changes.warnings]
     return {
@@ -225,48 +228,3 @@ def write_story_task_edges(
         "planned": writer.planned,
         "summary": {**counts, "warnings": len(warnings)},
     }
-
-
-@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def new_task_blockers(
-    repo: Path | None,
-    story_id: str,
-    files: StoryFiles,
-    *,
-    root: Path | None,
-    keys: list[str],
-) -> dict[str, list[str]]:
-    """Read the blockers that Tasks added to a Story lack; no other Task is looked at.
-
-    Args:
-        repo: The central repository, or None for the `CONTROL_REPO_ENV` repository.
-        story_id: The Story bead.
-        files: The Story's saved files, with the added Tasks.
-        root: The project root spec references are recorded relative to.
-        keys: The local keys of the added Tasks, each written as a bead.
-
-    Returns:
-        The blockers each added Task's bead lacks. A Task that has started lacks none.
-
-    Raises:
-        HierarchyError: An added Task, or a Task of the Story it depends on, has no bead.
-
-    """
-    tasks: list[Task] = plan_tasks(files, root)
-    drop_foreign_built(repo, tasks)
-    added: list[Task] = [task for task in tasks if task.key in keys]
-    beads: list[Bead] = sorted((bead_of(r) for r in children(repo, story_id, "task")), key=lambda b: b.id)
-    keyed: dict[str, Bead] = by_elab_key(beads)
-    external: list[str] = sorted({bead_id for task in added for bead_id in task.blocked_by_external})
-    changes: StoryEdges = story_edge_changes(
-        story_id,
-        added,
-        beads,
-        {task.key: keyed[task.elab_key] for task in tasks if task.elab_key in keyed},
-        beadgraph.existing(repo, external),
-        waits={},
-    )
-    if changes.missing:
-        msg: str = f"{', '.join(dict.fromkeys(changes.missing))} are not written under {story_id}"
-        raise HierarchyError(msg)
-    return changes.added

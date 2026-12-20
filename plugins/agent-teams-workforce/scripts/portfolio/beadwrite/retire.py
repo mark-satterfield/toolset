@@ -41,7 +41,7 @@ from beadwrite.prerequisites import replacements_of, rewrite_prerequisites
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def retire_superseded_tasks(  # ruff: ignore[too-many-parameters] - the caller's facts, one each
+async def retire_superseded_tasks(  # ruff: ignore[too-many-parameters] - the caller's facts, one each
     graph: Graph,
     writer: Writer,
     epic_id: str,
@@ -144,8 +144,8 @@ def retire_superseded_tasks(  # ruff: ignore[too-many-parameters] - the caller's
             repointed.extend(
                 {"dependent": dependent.id, "deleted": blocker, "replacement": target} for target in targets
             )
-    writer.write_blocks({bead_id: list(added) for bead_id, added in additions.items()})
-    prerequisites: list[RepointedPrerequisite] = rewrite_prerequisites(
+    await writer.write_blocks({bead_id: list(added) for bead_id, added in additions.items()})
+    prerequisites: list[RepointedPrerequisite] = await rewrite_prerequisites(
         graph,
         writer,
         story,
@@ -163,7 +163,7 @@ def retire_superseded_tasks(  # ruff: ignore[too-many-parameters] - the caller's
         if bead.id in cited
     ]
     if deleted:
-        writer.bd(["delete", *(entry["id"] for entry in deleted), "--force"])
+        await writer.delete([entry["id"] for entry in deleted])
     return {
         "ok": True,
         "story": story.id,

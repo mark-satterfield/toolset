@@ -23,6 +23,7 @@ document entry's ``lifecycle`` only mirrors that line. Git is the only program r
 read through ``beadgraph``.
 """
 
+import asyncio
 import hashlib
 import re
 import shutil
@@ -38,6 +39,7 @@ from typeguard import CollectionCheckStrategy, typechecked
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "artifact-handoff" / "scripts"))
 import beadgraph
+from atw.adapters.bd import BdError
 from matrix_contract import (
     AUTHORITY_SIDE,
     KIND_COMPONENT,
@@ -968,8 +970,8 @@ def read_epics(control: Path | None = None, bead: str | None = None) -> list[Epi
     """
     message: str
     try:
-        graph: beadgraph.Graph = beadgraph.load(control)
-    except beadgraph.GraphError as error:
+        graph: beadgraph.Graph = asyncio.run(beadgraph.load(beadgraph.bd_port(control)))
+    except (beadgraph.GraphError, BdError) as error:
         message = f"cannot read the Epic beads: {error}"
         raise MatrixError(message) from error
     stems: dict[str, tuple[str, ...]] = {}

@@ -76,7 +76,11 @@ def _releasing(run: StepRun) -> dict[str, PackageRelease]:
         Each closed blocker that has a proof, and its proof.
 
     """
-    graph: beadgraph.Graph = run.tools.portfolio_read(str(run.step["script"]), beadgraph.load, control_repo())
+    graph: beadgraph.Graph = run.tools.portfolio_read_async(
+        str(run.step["script"]),
+        beadgraph.load,
+        beadgraph.bd_port(control_repo()),
+    )
     own: str = repository_of(graph, graph.beads[str(run.bead)])
     blockers: list[beadgraph.Bead] = [
         graph.beads[blocker] for blocker in sorted(graph.beads[str(run.bead)].blockers) if blocker in graph.beads

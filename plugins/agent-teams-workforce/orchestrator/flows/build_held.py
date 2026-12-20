@@ -147,10 +147,10 @@ def hold_if_same_inputs(run: StepRun, again: str, held: JsonValue, reason: str) 
 
     """
     tree: Path = workspace_of(run).tree
-    graph: beadgraph.Graph = run.tools.portfolio_read(
+    graph: beadgraph.Graph = run.tools.portfolio_read_async(
         run.step["script"],
         beadgraph.load,
-        control_repo(),
+        beadgraph.bd_port(control_repo()),
         with_description=True,
     )
     inputs: HoldInputs = build_waits.hold_inputs(graph, str(run.bead), tree)
@@ -185,7 +185,12 @@ def hold_for_repository(run: StepRun, repository: Path, task: str) -> None:
     if not repository_creation.unfinished(repository_creation.inventory_row(run.tools, repository.name)):
         return
     matrix: Matrix = run.tools.portfolio_read(stage, read_matrix, matrix_path(None, os.environ))
-    graph: beadgraph.Graph = run.tools.portfolio_read(stage, beadgraph.load, control_repo(), with_description=True)
+    graph: beadgraph.Graph = run.tools.portfolio_read_async(
+        stage,
+        beadgraph.load,
+        beadgraph.bd_port(control_repo()),
+        with_description=True,
+    )
     tree: Path = Path(gitutils.planned_path(str(repository), build_workspace.tree_name(repository, task), None))
     inputs: HoldInputs = build_waits.hold_inputs(graph, str(run.bead), tree)
     creation: repository_creation.Creation | None = repository_creation.attempt_for(run, matrix, repository.name)

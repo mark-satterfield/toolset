@@ -77,6 +77,7 @@ command-line digest guard are relay.py's; this module imports them and restates 
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import os
 import sys
@@ -104,6 +105,7 @@ from archstate import (
 )
 from archstate import states as arch_states
 from assesscontext import assess_context, prd_paths, task_context
+from atw.adapters.bd import BdError
 from bead_metadata import (
     KEY_ELAB_KEY,
     KEY_SEQ_ASSESSED_AT,
@@ -138,7 +140,7 @@ from hierarchy import HierarchyError, SpanFiles, SpanStories, StoryFiles, repo_s
 from jsonschema import ValidationError
 from matrixstore import Matrix, matrix_path, read_matrix, update_matrix
 from matrixsync import DocumentsSynced, sync_documents, vault_root
-from matrixtasks import read_tasks
+from matrixtasks import tasks_of
 from reconfacts import ReconError, recon_facts
 from scoring import ScoringError, judge_input, plan, record, score
 from scoringcontracts import Plan
@@ -153,7 +155,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "pipelin
 from driver_surface_types import PRD_DIR_ENV
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Coroutine
 
 SCHEMAS: Final[Path] = Path(__file__).resolve().parents[2] / "skills" / "artifact-handoff" / "schemas"
 """The artifact-handoff contract files."""
@@ -1789,7 +1791,7 @@ def _dispatch_cds_bundles(args: _CommandOptions, head: JsonObject) -> JsonObject
     return json_object(head | listing | {"summary": {"bundles": len(check_type(listing["bundles"], list[JsonValue]))}})
 
 
-def _dispatch_replace_tasks(args: _CommandOptions, head: JsonObject, writer: Writer) -> JsonObject:
+async def _dispatch_replace_tasks(args: _CommandOptions, head: JsonObject, writer: Writer) -> JsonObject:
     """Execute the replace-tasks command selected by the CLI.
 
     Returns:
@@ -1798,7 +1800,7 @@ def _dispatch_replace_tasks(args: _CommandOptions, head: JsonObject, writer: Wri
     """
     return json_object({
         **head,
-        **replace_tasks(
+        **await replace_tasks(
             writer,
             _required_text(args.epic),
             slug=_required_text(args.slug),
@@ -1807,7 +1809,7 @@ def _dispatch_replace_tasks(args: _CommandOptions, head: JsonObject, writer: Wri
     })
 
 
-def _dispatch_write_task(args: _CommandOptions, head: JsonObject, writer: Writer) -> JsonObject:
+async def _dispatch_write_task(args: _CommandOptions, head: JsonObject, writer: Writer) -> JsonObject:
     """Execute the write-task command selected by the CLI.
 
     Returns:
@@ -1816,7 +1818,7 @@ def _dispatch_write_task(args: _CommandOptions, head: JsonObject, writer: Writer
     """
     return json_object({
         **head,
-        **write_task(
+        **await write_task(
             writer,
             _required_text(args.epic),
             _story_files(_required_path(args.dir), _required_text(args.slug), _required_text(args.repo)),
@@ -1827,7 +1829,7 @@ def _dispatch_write_task(args: _CommandOptions, head: JsonObject, writer: Writer
     })
 
 
-def _dispatch_write_story(context: _GraphCommand) -> JsonObject:
+async def _dispatch_write_story(context: _GraphCommand) -> JsonObject:
     """Execute the write-story command selected by the CLI.
 
     Returns:
@@ -1844,7 +1846,7 @@ def _dispatch_write_story(context: _GraphCommand) -> JsonObject:
     graph = context.graph
     return json_object({
         **head,
-        **write_story(
+        **await write_story(
             graph,
             writer,
             _required_text(args.epic),
@@ -1854,7 +1856,7 @@ def _dispatch_write_story(context: _GraphCommand) -> JsonObject:
     })
 
 
-def _dispatch_write_all_task_edges(context: _GraphCommand) -> JsonObject:
+async def _dispatch_write_all_task_edges(context: _GraphCommand) -> JsonObject:
     """Execute the write-all-task-edges command selected by the CLI.
 
     Returns:
@@ -1871,7 +1873,7 @@ def _dispatch_write_all_task_edges(context: _GraphCommand) -> JsonObject:
     graph = context.graph
     return json_object({
         **head,
-        **write_all_task_edges(
+        **await write_all_task_edges(
             graph,
             writer,
             _required_text(args.epic),
@@ -1920,7 +1922,7 @@ def _dispatch_assess_context(context: _GraphCommand) -> JsonObject:
     graph = context.graph
     matrix: Matrix = _matrix()
     if args.task is not None:
-        task: JsonObject = json_object({**head, **task_context(graph, matrix, read_tasks(args.directory), args.task)})
+        task: JsonObject = json_object({**head, **task_context(graph, matrix, tasks_of(graph), args.task)})
         return _contract_checked(task, ASSESSMENT_SCHEMA, "TaskContext")
     epic: JsonObject = json_object({**head, **assess_context(graph, matrix, _required_text(args.epic), _vault())})
     return _contract_checked(epic, ASSESSMENT_SCHEMA, "EpicContext")
@@ -2020,7 +2022,7 @@ def _dispatch_validate(context: _GraphCommand) -> JsonObject:
     return json_object(head | report | {"summary": {"ok": report["ok"], "edges": report["edgeCount"]}})
 
 
-def _dispatch_apply_edges(context: _GraphCommand) -> JsonObject:
+async def _dispatch_apply_edges(context: _GraphCommand) -> JsonObject:
     """Execute the apply-edges command selected by the CLI.
 
     Returns:
@@ -2046,7 +2048,7 @@ def _dispatch_apply_edges(context: _GraphCommand) -> JsonObject:
     proposal = owned_edges(graph) if args.owned else read_edges(_required_path(args.edges))
     withdrawn = [] if args.owned else read_withdrawn(_required_path(args.edges))
     result: JsonObject = json_object(
-        apply_edges(graph, proposal, writer, ApplyScope(seen, item, withdrawn, level)),
+        await apply_edges(graph, proposal, writer, ApplyScope(seen, item, withdrawn, level)),
     )
     summary: JsonObject = {
         key: result.get(key)
@@ -2070,7 +2072,7 @@ def _dispatch_apply_edges(context: _GraphCommand) -> JsonObject:
     return json_object(head | result | {"summary": summary})
 
 
-def _dispatch_withdraw_edge(context: _GraphCommand) -> JsonObject:
+async def _dispatch_withdraw_edge(context: _GraphCommand) -> JsonObject:
     """Execute the withdraw-edge command selected by the CLI.
 
     Returns:
@@ -2087,7 +2089,7 @@ def _dispatch_withdraw_edge(context: _GraphCommand) -> JsonObject:
     graph = context.graph
     return json_object({
         **head,
-        **withdraw_edge(
+        **await withdraw_edge(
             graph,
             Edge(_required_text(args.blocker), _required_text(args.blocked), _required_text(args.reason)),
             writer,
@@ -2097,7 +2099,7 @@ def _dispatch_withdraw_edge(context: _GraphCommand) -> JsonObject:
     })
 
 
-def _dispatch_record(context: _GraphCommand) -> JsonObject:
+async def _dispatch_record(context: _GraphCommand) -> JsonObject:
     """Execute the record command selected by the CLI.
 
     Returns:
@@ -2119,7 +2121,7 @@ def _dispatch_record(context: _GraphCommand) -> JsonObject:
         "task": _dir_entries(args.tasks_dir, "scores", unreadable),
     }
     result: JsonObject = json_object(
-        record(
+        await record(
             graph,
             _read_plan(_required_path(args.plan)),
             judgments,
@@ -2133,7 +2135,7 @@ def _dispatch_record(context: _GraphCommand) -> JsonObject:
     return json_object({**head, **result})
 
 
-def _dispatch_elaboration_start(context: _GraphCommand) -> JsonObject:
+async def _dispatch_elaboration_start(context: _GraphCommand) -> JsonObject:
     """Execute the elaboration-start command selected by the CLI.
 
     Returns:
@@ -2150,7 +2152,7 @@ def _dispatch_elaboration_start(context: _GraphCommand) -> JsonObject:
     graph = context.graph
     return json_object({
         **head,
-        **start(graph, writer, _required_text(args.epic)),
+        **await start(graph, writer, _required_text(args.epic)),
     })
 
 
@@ -2170,20 +2172,23 @@ _EARLY_COMMANDS: dict[str, Callable[[_CommandOptions, JsonObject], JsonObject]] 
     "cds-bundles": _dispatch_cds_bundles,
 }
 
-_WRITE_COMMANDS: dict[str, Callable[[_CommandOptions, JsonObject, Writer], JsonObject]] = {
+_WRITE_COMMANDS: dict[str, Callable[[_CommandOptions, JsonObject, Writer], Coroutine[object, object, JsonObject]]] = {
     "replace-tasks": _dispatch_replace_tasks,
     "write-task": _dispatch_write_task,
 }
 
-_GRAPH_COMMANDS: dict[str, Callable[[_GraphCommand], JsonObject]] = {
-    "write-story": _dispatch_write_story,
-    "write-all-task-edges": _dispatch_write_all_task_edges,
+_GRAPH_READS: dict[str, Callable[[_GraphCommand], JsonObject]] = {
     "assess-plan": _dispatch_assess_plan,
     "assess-context": _dispatch_assess_context,
     "score-plan": _dispatch_score_plan,
     "judge-input": _dispatch_judge_input,
     "snapshot": _dispatch_snapshot,
     "validate": _dispatch_validate,
+}
+
+_GRAPH_COMMANDS: dict[str, Callable[[_GraphCommand], Coroutine[object, object, JsonObject]]] = {
+    "write-story": _dispatch_write_story,
+    "write-all-task-edges": _dispatch_write_all_task_edges,
     "apply-edges": _dispatch_apply_edges,
     "withdraw-edge": _dispatch_withdraw_edge,
     "record": _dispatch_record,
@@ -2191,7 +2196,7 @@ _GRAPH_COMMANDS: dict[str, Callable[[_GraphCommand], JsonObject]] = {
 }
 
 
-def run(args: _CommandOptions) -> JsonObject:
+async def run(args: _CommandOptions) -> JsonObject:
     """Dispatch one parsed command while loading only its required dependencies.
 
     Returns:
@@ -2210,9 +2215,9 @@ def run(args: _CommandOptions) -> JsonObject:
     head: JsonObject = {"command": command}
     if command in _EARLY_COMMANDS:
         return _EARLY_COMMANDS[command](args, head)
-    writer: Writer = Writer(args.directory, dry_run=args.dry_run)
+    writer: Writer = Writer(beadgraph.bd_port(args.directory), dry_run=args.dry_run)
     if command in _WRITE_COMMANDS:
-        return _WRITE_COMMANDS[command](args, head, writer)
+        return await _WRITE_COMMANDS[command](args, head, writer)
     descriptions: bool = (
         command
         in {
@@ -2223,16 +2228,19 @@ def run(args: _CommandOptions) -> JsonObject:
         }
         or args.with_description
     )
-    graph: Graph = beadgraph.load(args.directory, with_description=descriptions)
+    graph: Graph = await beadgraph.load(writer.beads, with_description=descriptions)
     head = json_object({"source": graph.source, "warnings": graph.warnings, "command": command})
     if command in {"validate", "apply-edges"} and args.edges and bool(args.epic) == bool(args.task):
         msg = "an edge proposal covers exactly one Epic or one Task: pass --epic or --task"
         raise SequencingError(msg)
     level: str = "task" if args.task else "epic"
     item: str | None = args.task if level == "task" else args.epic
+    context: _GraphCommand = _GraphCommand(args, head, writer, graph, level, item)
+    if command in _GRAPH_READS:
+        return _GRAPH_READS[command](context)
     if command in _GRAPH_COMMANDS:
-        return _GRAPH_COMMANDS[command](_GraphCommand(args, head, writer, graph, level, item))
-    return json_object(head | score(graph, writer))
+        return await _GRAPH_COMMANDS[command](context)
+    return json_object(head | await score(graph, writer))
 
 
 def _read_relay(relay_file: Path | None) -> int:
@@ -2289,11 +2297,12 @@ def main(argv: list[str] | None = None) -> int:
         return _read_relay(relay_file)
     status = 0
     try:
-        payload = run(args)
+        payload = asyncio.run(run(args))
     except (
         SequencingError,
         ScoringError,
         GraphError,
+        BdError,
         HierarchyError,
         SpecUiError,
         ReconError,

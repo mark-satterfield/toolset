@@ -46,6 +46,7 @@ standing Epic-to-Epic edges (``--apply``, and the report's comparison with them)
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import os
 import sys
@@ -57,7 +58,7 @@ import portfolio_path  # ruff: ignore[unused-import] - puts the beads-contract a
 
 # isort: split
 import beadgraph
-from contracts import json_object
+from atw.beads.model import Edge
 from epicorderanalysis import (
     Analysis,
     Check,
@@ -78,6 +79,7 @@ from matrixstore import Matrix, matrix_path, read_matrix
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable, Mapping
 
+    from atw.ports import Beads
     from contracts import JsonObject, JsonValue
 
 TITLE_PREFIX: Final = "Feature PRD: "
@@ -87,7 +89,6 @@ PRD_FOLDER: Final = "prds"
 """The folder that holds a release's PRDs; its parent folder is named for the release."""
 EPIC_EDGE_TYPES: Final = (beadgraph.TRACKS, beadgraph.BLOCKS)
 """The dependency types the pipeline reads as an Epic's prerequisites; ``--apply`` removes both between Epics."""
-LIST_EPICS: Final = ("list", "--type", "epic", "--all", "--json", "-n", "0", "--brief", "--readonly")
 
 
 def raw_edges(decided: Iterable[SharedItem]) -> dict[Pair, tuple[EntryId, ...]]:
@@ -307,21 +308,15 @@ def in_release(items: Iterable[SharedItem], epics: Collection[str]) -> tuple[lis
     return kept, foreign
 
 
-def _epic_beads(repo: Path | None) -> list[beadgraph.Bead]:
-    """List every Epic bead, closed ones included, with its dependencies, in one read-only ``bd`` call.
+async def _epic_beads(beads: Beads) -> list[beadgraph.Bead]:
+    """List every Epic bead, closed ones included, with its dependencies, from one read of the tracker.
 
     Returns:
         The Epic beads.
 
-    Raises:
-        beadgraph.GraphError: ``bd`` failed or did not return an array.
-
     """
-    payload: object = json.loads(beadgraph.run_bd(list(LIST_EPICS), repo))
-    if not isinstance(payload, list):
-        message: str = "`bd list --type epic --json` did not return an array"
-        raise beadgraph.GraphError(message)
-    return [beadgraph.bead_of(json_object(record)) for record in payload]
+    graph: beadgraph.Graph = await beadgraph.load(beads)
+    return graph.of_kind("epic")
 
 
 def standing_edges(beads: Iterable[beadgraph.Bead]) -> tuple[StandingEdge, ...]:
@@ -435,7 +430,7 @@ def summary(analysis: Analysis) -> JsonObject:
     }
 
 
-def replace_edges(
+async def replace_edges(
     result: Order,
     standing: tuple[StandingEdge, ...],
     in_beads: Collection[str],
@@ -460,10 +455,8 @@ def replace_edges(
     refusal: str = f"the matrix holds Epics beads does not: {', '.join(absent)}; nothing is written" if absent else ""
     if refusal and not writer.dry_run:
         raise ValueError(refusal)
-    for edge in standing:
-        writer.bd(["dep", "remove", edge.blocked, edge.blocker])
-    for blocker, blocked in result.edges:
-        writer.bd(["dep", "add", blocked, blocker, "--type", beadgraph.TRACKS])
+    await writer.remove_edges([Edge(edge.blocked, edge.blocker) for edge in standing])
+    await writer.add_edges([Edge(blocked, blocker, beadgraph.TRACKS) for blocker, blocked in result.edges])
     return {
         "dryRun": writer.dry_run,
         "refused": refusal,
@@ -513,18 +506,29 @@ def main(argv: list[str] | None = None) -> int:
 
     """
     args = _arguments(argv)
+    sys.stdout.write(json.dumps(asyncio.run(_run(args)), indent=2) + "\n")
+    return 0
+
+
+async def _run(args: argparse.Namespace) -> JsonObject:
+    """Compute the edges, write the report, and replace the Epic-to-Epic edges when asked.
+
+    Returns:
+        The summary, with what was applied.
+
+    """
     matrix: Matrix = read_matrix(matrix_path(args.matrix, os.environ))
-    beads: list[beadgraph.Bead] | None = _epic_beads(args.repo) if args.apply or args.report is not None else None
-    standing: tuple[StandingEdge, ...] | None = None if beads is None else standing_edges(beads)
+    port: Beads = beadgraph.bd_port(args.repo)
+    epics: list[beadgraph.Bead] | None = await _epic_beads(port) if args.apply or args.report is not None else None
+    standing: tuple[StandingEdge, ...] | None = None if epics is None else standing_edges(epics)
     analysis: Analysis = analyse(matrix, args.release, args.expect, standing)
     if args.report is not None:
         args.report.write_text(render(analysis), encoding="utf-8")
     out: JsonObject = summary(analysis)
-    if args.apply and beads is not None and standing is not None:
-        writer = beadgraph.Writer(args.repo, dry_run=args.dry_run)
-        out["apply"] = replace_edges(analysis.order, standing, {bead.id for bead in beads}, writer)
-    sys.stdout.write(json.dumps(out, indent=2) + "\n")
-    return 0
+    if args.apply and epics is not None and standing is not None:
+        writer = beadgraph.Writer(port, dry_run=args.dry_run)
+        out["apply"] = await replace_edges(analysis.order, standing, {bead.id for bead in epics}, writer)
+    return out
 
 
 if __name__ == "__main__":

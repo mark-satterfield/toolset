@@ -34,12 +34,11 @@ The tracker is the one the `CONTROL_REPO_ENV` variable names.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import dataclasses
-import functools
 import json
 import re
 import sys
-import time
 from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
@@ -57,7 +56,9 @@ from beadwrite import task_started
 from hierarchy import redundant_edges
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Mapping
+
+    from atw.ports import Beads
 
 type Edge = tuple[str, str]
 """``(dependent, blocker)``: the dependent Task waits for the blocker."""
@@ -78,8 +79,6 @@ STAGE_BUILT: Final = "built"
 PRODUCERS: Final = "producers"
 #: Edge removals sent in one `bd batch` transaction.
 CHUNK: Final = 500
-#: The pauses before each retry of a write `bd` refused for a lock or a timeout, in seconds.
-BACKOFF: Final[tuple[int, ...]] = (10, 20, 40)
 
 
 class Removal(TypedDict):
@@ -379,41 +378,19 @@ def stripped_prerequisites(graph: beadgraph.Graph, chosen: Mapping[Edge, str]) -
     }
 
 
-def _retried[T](action: Callable[[], T], what: str) -> T:
-    """Run one write, again after each pause in BACKOFF when `bd` reports a lock or a timeout.
-
-    Returns:
-        What the write returns.
-
-    Raises:
-        beadgraph.GraphError: The write failed for another cause, or every retry failed.
-
-    """
-    for pause in (*BACKOFF, None):
-        try:
-            return action()
-        except beadgraph.GraphError as error:
-            if pause is None or error.cause not in beadgraph.RETRIED_CAUSES:
-                raise
-            sys.stderr.write(f"[edgeprune] {what}: {error.cause}; retrying in {pause}s\n")
-            time.sleep(pause)
-    unreached: str = f"{what} was never run"
-    raise beadgraph.GraphError(unreached)
-
-
-def _remove_standing(writer: beadgraph.Writer, edges: list[Edge]) -> None:
-    standing: dict[str, set[str]] = beadgraph.blocking_edges(writer.repo)
-    writer.write_blocks(
+async def _remove_standing(writer: beadgraph.Writer, edges: list[Edge]) -> None:
+    standing: dict[str, set[str]] = await beadgraph.blocking_edges(writer.beads)
+    await writer.write_blocks(
         {},
         [(dependent, blocker) for dependent, blocker in edges if blocker in standing.get(dependent, set())],
     )
 
 
-def remove_edges(writer: beadgraph.Writer, edges: list[Edge]) -> None:
+async def remove_edges(writer: beadgraph.Writer, edges: list[Edge]) -> None:
     """Remove edges in `bd batch` transactions of CHUNK edges, skipping any already gone.
 
-    Each chunk rereads the standing edges first, so a retry after a write that committed but
-    reported a timeout removes only what is left.
+    Each chunk rereads the standing edges first, so a rerun after a write that committed but
+    reported a failure removes only what is left.
 
     Args:
         writer: The tracker writer.
@@ -422,17 +399,22 @@ def remove_edges(writer: beadgraph.Writer, edges: list[Edge]) -> None:
     """
     for start in range(0, len(edges), CHUNK):
         chunk: list[Edge] = edges[start : start + CHUNK]
-
-        _retried(
-            functools.partial(_remove_standing, writer, chunk),
-            f"removing edges {start + 1}-{start + len(chunk)} of {len(edges)}",
-        )
+        await _remove_standing(writer, chunk)
         sys.stderr.write(f"[edgeprune] removed {start + len(chunk)} of {len(edges)} edges\n")
 
 
-def _write_metadata(writer: beadgraph.Writer, writes: list[tuple[str, dict[str, str]]]) -> None:
-    for bead_id, pairs in writes:
-        _retried(functools.partial(writer.metadata, bead_id, pairs), f"metadata of {bead_id}")
+async def _apply(writer: beadgraph.Writer, chosen: list[Edge], prerequisites: dict[str, str]) -> None:
+    """Remove the chosen edges, then write each Task's stripped ``build_prerequisites``.
+
+    Args:
+        writer: The tracker writer.
+        chosen: The edges to remove.
+        prerequisites: Each Task -> its declaration with the removed edges' rows taken off.
+
+    """
+    await remove_edges(writer, chosen)
+    for task, value in prerequisites.items():
+        await writer.metadata(task, {KEY_BUILD_PREREQUISITES: value})
 
 
 def _record(
@@ -499,7 +481,8 @@ def main(argv: list[str] | None = None) -> int:
 
     """
     args: argparse.Namespace = _arguments(argv)
-    graph: beadgraph.Graph = beadgraph.load(None, with_description=True)
+    port: Beads = beadgraph.bd_port()
+    graph: beadgraph.Graph = asyncio.run(beadgraph.load(port, with_description=True))
     rows: dict[Edge, str] = {
         (task.id, str(row.get("task"))): str(row.get("requiredStage"))
         for task in graph.of_kind("task")
@@ -519,9 +502,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     if not args.apply:
         return 0
-    writer: beadgraph.Writer = beadgraph.Writer(None)
-    remove_edges(writer, sorted(chosen))
-    _write_metadata(writer, [(task, {KEY_BUILD_PREREQUISITES: value}) for task, value in prerequisites.items()])
+    asyncio.run(_apply(beadgraph.Writer(port), sorted(chosen), prerequisites))
     return 0
 
 

@@ -261,12 +261,12 @@ def write(run: StepRun) -> Completion:
     writers: list[beadgraph.Writer] = []
 
     def attempt() -> dict[str, JsonValue]:
-        graph: beadgraph.Graph = run.tools.portfolio_read(EDGE_WRITE, beadgraph.load, repo)
+        graph: beadgraph.Graph = run.tools.portfolio_read_async(EDGE_WRITE, beadgraph.load, beadgraph.bd_port(repo))
         progress(f"read {len(graph.beads)} beads")
-        writer: beadgraph.Writer = run.tools.portfolio(EDGE_WRITE, beadgraph.Writer, repo, skip_cycles=True)
+        writer: beadgraph.Writer = beadgraph.Writer(beadgraph.bd_port(repo), skip_cycles=True)
         writers.append(writer)
         return json_object(
-            run.tools.portfolio(
+            run.tools.portfolio_async(
                 EDGE_WRITE,
                 beadwrite.write_all_task_edges,
                 graph,

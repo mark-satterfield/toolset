@@ -100,10 +100,10 @@ def roster_held(run: StepRun, selector: str, detail: str) -> NoReturn:
         TaskHeldError: Always.
 
     """
-    graph: beadgraph.Graph = run.tools.portfolio_read(
+    graph: beadgraph.Graph = run.tools.portfolio_read_async(
         run.step["script"],
         beadgraph.load,
-        control_repo(),
+        beadgraph.bd_port(control_repo()),
         with_description=True,
     )
     tree: Path = workspace_of(run).tree
@@ -144,10 +144,10 @@ def parameters_held(run: StepRun, headline: str, parameters: ParameterHold) -> N
         TaskHeldError: Always.
 
     """
-    graph: beadgraph.Graph = run.tools.portfolio_read(
+    graph: beadgraph.Graph = run.tools.portfolio_read_async(
         run.step["script"],
         beadgraph.load,
-        control_repo(),
+        beadgraph.bd_port(control_repo()),
         with_description=True,
     )
     tree: Path = workspace_of(run).tree

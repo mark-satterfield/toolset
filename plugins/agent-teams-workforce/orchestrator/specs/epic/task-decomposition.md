@@ -18,7 +18,7 @@ document and the Story; the span step hands over the span and the elements.
 | 3 | Plan the Task beads | script `beadwrite.plan_story_tasks` | `tasks`, `story document`, the spec documents, `span`, `elements` | `tasks-<slug>.gaps.json` (`task-gaps.schema.json`) when the plan has a gap | a plan with a gap: file `task gaps`, value `gaps before the correction`, and steps 4 and 5 planned; otherwise value `task plan` and steps 6 to 9 planned |
 | 4 | Correct what the repository builds that no Task cites, and the unsized Tasks | agent `task-decomposer`, continuing the session of step 2 | the inputs of step 2, `tasks`, `task gaps` | `tasks-<slug>.correction.json`, checked by `tasks-correction.schema.json` and for titles that repeat a saved Task's or each other | file `task correction` |
 | 5 | Plan the Task beads with the correction | script `beadwrite.plan_story_tasks` | as step 3, and `task correction` | the correction merged into `tasks-<slug>.json` | value `task plan`, and steps 6 to 9 planned; a plan that still has a gap fails the step |
-| 6 | Write the Story's Task beads | script `beadwrite.write_story_tasks`, one step per Story; a journal planned with one step per Task runs `beadwrite.write_task`, which writes that one Task | `tasks`, `story document`, the spec documents, `span`, `elements` | the Task beads with no edges, every Task the Story lacks in one `bd create --graph` transaction, a changed one by `bd update`; the Story bead in that same transaction when it does not exist yet (its Tasks name it by `parent_key`), and its journal; no Story when there is no Task; each Task's journal | one value `task` per Task, value `written story` (the Story's id, empty when there is none), value `task warnings` |
+| 6 | Write the Story's Task beads | script `beadwrite.write_story_tasks`, one step per Story; a journal planned with one step per Task runs `beadwrite.write_task`, which writes that one Task | `tasks`, `story document`, the spec documents, `span`, `elements` | the Task beads with no edges, every Task the Story lacks created through `create_bead` under its Story, a changed one by `bd update`; the Story bead first when it does not exist yet, and its journal; no Story when there is no Task; each Task's journal | one value `task` per Task, value `written story` (the Story's id, empty when there is none), value `task warnings` |
 | 7 | Retire the Task beads the plan no longer names | script `beadwrite.retire_superseded_tasks` | as step 6; the bead tracker | bead edges, consumers' `build_prerequisites` rows and deletions | value `tasks retired`, value `task warnings` |
 | 8 | Set the edges between the Tasks of the Story, at once | script `beadwrite.write_story_task_edges` | as step 6; the bead tracker | one `bd dep add --file -` request, and one `bd batch` of the edges dropped | value `task edge counts`, value `task warnings` |
 | 9 | Record the Tasks written | script `task_decomposition.record` | `story`, `task plan`, every `task`, `task edge counts` and `task warnings` | `tasks-<slug>.written.json` | file `tasks written`, value `tasks result` |
@@ -105,11 +105,11 @@ invalidation. It writes no edge. The Task records the entries it builds under `b
 cited items no other Epic builds) and the entries it only adds to under `adds_to_entries`; its
 description then gains an "Adds to" line naming them and the Tasks it waits for.
 
-Two Epics elaborated at once must not both claim an entry. The write holds the ownership lock
-(`tool_locks.ownership_lock`), reads every Task again and runs `buildowner.ownership_drift` over
-every item of the Epic; only when no item's owner Epic differs from the `builtBy` the span recorded
-does it write the Task bead, still under the lock, so the next writer sees the claim. Otherwise it
-writes nothing and raises `OwnershipChangedError` naming the span step: the span and every step
+Two Epics elaborated at once must not both claim an entry. Just before it writes, the step reads
+every Task again and runs `buildowner.ownership_drift` over every item of the Epic; only when no
+item's owner Epic differs from the `builtBy` the span recorded does it write the Task bead. No lock
+is taken, so two Epics writing at the same moment can both claim an entry; the next check of either
+finds the change. Otherwise it writes nothing and raises `OwnershipChangedError` naming the span step: the span and every step
 after it run again, up to three times in one dispatch, after which the change is recorded as an
 `ownership-race` finding and the write goes on with the ownership as it stands.
 
@@ -123,8 +123,8 @@ out with a warning. An edge between Tasks of the Story that the saved Tasks no l
 removed, and a Task whose build has started is left as it is. An edge the other way between a
 Task and another Epic's Task it waits for as the builder of an entry (`owner_blockers`) is removed
 in the same request, so the owner edge closes no cycle. It compares with what beads holds, so
-it is safe to run again. One read of the edges, one cycle check and one request happen under one
-hold of the edge lock. An edge that would close a dependency cycle is left out and every other
+it is safe to run again. One read of the edges and one cycle check come before the write, and `bd`
+checks the whole graph once more before it commits the added edges. An edge that would close a dependency cycle is left out and every other
 edge is written; the step records each edge left out as a `dependency-cycle` finding for the
 Epic, naming the edge and the full loop as bead ids, and the step does not fail.
 

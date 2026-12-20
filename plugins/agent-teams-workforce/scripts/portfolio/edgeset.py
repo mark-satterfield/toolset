@@ -54,6 +54,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, NotRequired, TypedDict
 
 import beadgraph
+from atw.beads.model import Edge as BeadEdge
 from bead_metadata import (
     KEY_ELAB_KEY,
     KEY_SEQ_ASSESSED_AT,
@@ -1027,7 +1028,7 @@ def _withdrawal_records(
     return out
 
 
-def withdraw_edge(
+async def withdraw_edge(
     graph: Graph,
     withdrawal: Edge,
     writer: Writer,
@@ -1083,8 +1084,8 @@ def withdraw_edge(
         "withdrawnBy": withdrawn_by,
         "withdrawnAt": now_iso(),
     }
-    writer.bd(["dep", "remove", blocked, blocker])
-    writer.metadata(
+    await writer.remove_edges([BeadEdge(blocked, blocker)])
+    await writer.metadata(
         blocked,
         {
             KEY_SEQ_OWNED_BLOCKERS: join_ids(set(bead.owned_blockers) - {blocker}),
@@ -1131,12 +1132,12 @@ class ApplyScope:
     level: str = "epic"
 
 
-def _write_plan(writer: Writer, plan: EdgePlan, ahead: dict[str, dict[str, str]], edge_type: str) -> None:
+async def _write_plan(writer: Writer, plan: EdgePlan, ahead: dict[str, dict[str, str]], edge_type: str) -> None:
     """Write the ownership-first records, then the conversions, adds and withdrawals of a plan.
 
     A converted edge is removed under its old type, then added with the plan's new edges. `blocks`
-    edges are added through `Writer.add_blocks`, one request per dependent bead, which checks them
-    for a cycle under the edge lock; `tracks` edges are added one `bd dep add` each.
+    edges are added through `Writer.write_blocks`, which checks them for a cycle first; `tracks`
+    edges are added in one transaction.
 
     Args:
         writer: The tracker writer.
@@ -1146,27 +1147,23 @@ def _write_plan(writer: Writer, plan: EdgePlan, ahead: dict[str, dict[str, str]]
 
     """
     for bead_id, pairs in ahead.items():
-        writer.metadata(bead_id, pairs)
-    for converted in plan["convert"]:
-        writer.bd(["dep", "remove", converted["blocked"], converted["blocker"]])
+        await writer.metadata(bead_id, pairs)
+    await writer.remove_edges([BeadEdge(converted["blocked"], converted["blocker"]) for converted in plan["convert"]])
     added: list[PlannedEdge] = [
         *plan["add"],
-        *({"blocked": c["blocked"], "blocker": c["blocker"]} for c in plan["convert"]),
+        *(PlannedEdge(blocked=c["blocked"], blocker=c["blocker"]) for c in plan["convert"]),
     ]
     if edge_type == beadgraph.BLOCKS:
         blockers: dict[str, list[str]] = {}
         for entry in added:
             blockers.setdefault(entry["blocked"], []).append(entry["blocker"])
-        for blocked, ids in blockers.items():
-            writer.add_blocks(blocked, ids)
+        await writer.write_blocks(blockers)
     else:
-        for entry in added:
-            writer.bd(["dep", "add", entry["blocked"], entry["blocker"], "--type", edge_type])
-    for entry in plan["remove"]:
-        writer.bd(["dep", "remove", entry["blocked"], entry["blocker"]])
+        await writer.add_edges([BeadEdge(entry["blocked"], entry["blocker"], edge_type) for entry in added])
+    await writer.remove_edges([BeadEdge(entry["blocked"], entry["blocker"]) for entry in plan["remove"]])
 
 
-def _record_assessed(graph: Graph, writer: Writer, scope: ApplyScope) -> list[str]:
+async def _record_assessed(graph: Graph, writer: Writer, scope: ApplyScope) -> list[str]:
     """Record the fingerprint each assessed item was assessed at, and when.
 
     Args:
@@ -1190,12 +1187,12 @@ def _record_assessed(graph: Graph, writer: Writer, scope: ApplyScope) -> list[st
         pairs: dict[str, str] = {KEY_SEQ_CONTENT_HASH: current}
         if scope.item is not None:
             pairs[KEY_SEQ_ASSESSED_AT] = now_iso()
-        writer.metadata(bead.id, pairs)
+        await writer.metadata(bead.id, pairs)
         recorded.append(bead.id)
     return recorded
 
 
-def apply_edges(
+async def apply_edges(
     graph: Graph,
     edges: list[Edge],
     writer: Writer,
@@ -1245,16 +1242,16 @@ def apply_edges(
     for bead_id, value in withdrawals.items():
         pending.setdefault(bead_id, {})[KEY_SEQ_EDGE_WITHDRAWN] = value
     ahead: dict[str, dict[str, str]] = _owned_after_adds(graph, plan)
-    _write_plan(writer, plan, ahead, LEVEL_TYPES[level])
+    await _write_plan(writer, plan, ahead, LEVEL_TYPES[level])
     for bead_id, pairs in plan["metadata"].items():
         written: str | None = ahead.get(bead_id, {}).get(KEY_SEQ_OWNED_BLOCKERS)
         if written != pairs[KEY_SEQ_OWNED_BLOCKERS]:
             final: dict[str, str] = dict(pairs)
             final.update(pending.pop(bead_id, {}))
-            writer.metadata(bead_id, final)
+            await writer.metadata(bead_id, final)
     for bead_id, values in sorted(pending.items()):
-        writer.metadata(bead_id, values)
-    recorded: list[str] = _record_assessed(graph, writer, scope)
+        await writer.metadata(bead_id, values)
+    recorded: list[str] = await _record_assessed(graph, writer, scope)
     return {
         "applied": not writer.dry_run,
         "dryRun": writer.dry_run,

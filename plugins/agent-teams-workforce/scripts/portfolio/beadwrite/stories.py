@@ -33,7 +33,14 @@ from beadwrite.common import ARGUMENT_ERROR, children_of, refresh_bead, story_of
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def write_story(graph: Graph, writer: Writer, epic_id: str, files: StoryFiles, *, root: Path | None) -> StoryWrite:
+async def write_story(
+    graph: Graph,
+    writer: Writer,
+    epic_id: str,
+    files: StoryFiles,
+    *,
+    root: Path | None,
+) -> StoryWrite:
     """Refresh one repository's Story under the Epic from its saved Story document, when it exists.
 
     The Story is found by its elaboration key `story:<slug>` among the Epic's Stories: one that
@@ -73,7 +80,7 @@ def write_story(graph: Graph, writer: Writer, epic_id: str, files: StoryFiles, *
         action: str = "unwritten"
     else:
         story_id = bead.id
-        wrote: bool = not bead.closed and refresh_bead(
+        wrote: bool = not bead.closed and await refresh_bead(
             writer,
             bead,
             story.title,

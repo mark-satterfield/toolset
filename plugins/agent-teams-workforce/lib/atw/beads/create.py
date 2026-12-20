@@ -32,6 +32,8 @@ async def create_bead(  # ruff: ignore[too-many-parameters] - every keyword is o
     description: str,
     labels: Sequence[str] = (),
     metadata: Mapping[str, str] = NO_METADATA,
+    acceptance: str = "",
+    notes: str = "",
 ) -> Bead:
     """Create a bead, or return the one an earlier call created with the same key.
 
@@ -44,6 +46,8 @@ async def create_bead(  # ruff: ignore[too-many-parameters] - every keyword is o
         description: The description.
         labels: The bead's own labels; nothing is inherited.
         metadata: Metadata to set; ``elab_key`` is added.
+        acceptance: The acceptance criteria, empty for none.
+        notes: The notes, empty for none.
 
     Returns:
         The created bead, or the existing one with that key.
@@ -62,6 +66,7 @@ async def create_bead(  # ruff: ignore[too-many-parameters] - every keyword is o
         type=kind if parent is None else None,
         parent=parent,
         metadata_fields={KEY_ELAB_KEY: key},
+        include_closed=True,
     )
     if existing:
         return existing[0]
@@ -72,5 +77,7 @@ async def create_bead(  # ruff: ignore[too-many-parameters] - every keyword is o
         parent=parent,
         labels=tuple(labels),
         metadata=MappingProxyType({**metadata, KEY_ELAB_KEY: key}),
+        acceptance=acceptance,
+        notes=notes,
     )
     return await beads.create(spec)

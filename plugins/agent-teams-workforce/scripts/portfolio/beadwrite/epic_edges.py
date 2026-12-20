@@ -177,7 +177,7 @@ def _cross_story_changes(plan: EdgePlan, held: _EpicTasks, elab: dict[str, str],
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def write_all_task_edges(
+async def write_all_task_edges(
     graph: Graph,
     writer: Writer,
     epic_id: str,
@@ -224,7 +224,7 @@ def write_all_task_edges(
     for bead_id, blockers in cross.added.items():
         added.setdefault(bead_id, []).extend(blockers)
     removed: list[tuple[str, str]] = [*within.removed, *cross.removed]
-    writer.write_blocks(added, removed)
+    await writer.write_blocks(added, removed)
     progress(f"wrote the edges of {len(added)} Tasks")
     warnings: list[str] = list(dict.fromkeys([*plan["warnings"], *cross.warnings, *within.warnings]))
     totals: EdgeCounts = {

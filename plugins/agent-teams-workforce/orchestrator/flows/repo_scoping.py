@@ -1156,7 +1156,11 @@ def _read_story_builds(run: StepRun) -> tuple[Matrix, list[DeltaItem], list[str]
             detail=problem,
             evidence=(str(read_context(run)["resultPath"]),),
         )
-    graph: beadgraph.Graph = run.tools.portfolio_read(SPAN, beadgraph.load, control_repository())
+    graph: beadgraph.Graph = run.tools.portfolio_read_async(
+        SPAN,
+        beadgraph.load,
+        beadgraph.bd_port(control_repository()),
+    )
     tasks: list[TaskBead] = run.tools.portfolio_read(SPAN, tasks_of, graph)
     duplicates: list[str] = buildowner.mark_built_by(items, buildowner.builders(tasks), str(run.bead))
     run.tools.portfolio(SPAN, _record_repository_names, items)

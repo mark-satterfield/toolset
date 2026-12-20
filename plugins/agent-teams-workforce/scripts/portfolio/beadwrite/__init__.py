@@ -4,11 +4,14 @@ Each command writes one Story, a Story's Tasks, or edges. It reads the documents
 it by path (`StoryFiles`, `SpanStories`) and is keyed by the durable elaboration key: a Story or
 Task no bead under its parent carries is created, an open one that carries it is updated where it
 differs, and any other is left as it is. The plans (`plan_story_tasks`, `plan_task_edges`) read the
-saved documents only and run no `bd` command. A rerun repairs a write that failed part-way,
-because every write is keyed.
+saved documents only and run no `bd` command. Every write is a coroutine over the `atw.ports.Beads`
+port that the `beadgraph.Writer` it is handed carries; a bead is created only through
+`atw.beads.create.create_bead`. A rerun repairs a write that failed part-way, because every
+write is keyed.
 
 The package's modules: `common` (shared helpers), `task_text` (a Task's text and metadata), `plan`
-(the Story's Task plan), `correction`, `matching`, `stories`, `tasks`, `replace`, `edges`,
+(the Story's Task plan), `correction`, `matching`, `stories`, `tasks`, `foreign` (blockers in
+other Epics), `replace`, `edges`,
 `span`, `closure`, `edge_plan`, `epic_edges`, `prerequisites` and `retire`. This module names
 the commands callers use.
 """

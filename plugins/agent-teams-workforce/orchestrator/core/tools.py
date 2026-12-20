@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
+import functools
 import json
 import logging
 import os
@@ -14,7 +16,7 @@ import threading
 import time
 import traceback
 import uuid
-from collections.abc import Callable, Generator, Mapping, Sequence
+from collections.abc import Callable, Coroutine, Generator, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -25,9 +27,11 @@ from . import portfolio_bootstrap  # ruff: ignore[unused-import] - Imported for 
 # isort: split
 import beadgraph
 import portfolio_path  # ruff: ignore[unused-import] - Puts the artifact-handoff contract modules on the path first.
+from atw.adapters import bd as bd_adapter
+from atw.adapters.bd import BdError
 from beads_contract import ContractError
 from contracts import JsonInput, JsonObject, json_value
-from driver_surface_types import ARCH_PATH_ENV, CONTROL_REPO_ENV
+from driver_surface_types import ARCH_PATH_ENV
 from hierarchy import HierarchyError
 from matrix_contract import MatrixError
 from matrixstore import MatrixLockTimeoutError
@@ -329,6 +333,36 @@ def _content_error(exc: Exception) -> bool:
     return False
 
 
+def _bd_cause(message: str) -> str:
+    """Classify a `bd` call that failed through every retry of the adapter.
+
+    Returns:
+        ``contention`` when the server stayed busy, ``bd-timeout`` when the call timed out or never
+        reached the server, else ``other``.
+
+    """
+    if bd_adapter.CONTENTION.search(message):
+        return CONTENTION_CAUSE
+    if bd_adapter.TIMED_OUT in message or bd_adapter.NEVER_REACHED.search(message):
+        return BD_TIMEOUT_CAUSE
+    return OTHER_CAUSE
+
+
+def _awaited[**Q, T](operation: Callable[Q, Coroutine[object, object, T]]) -> Callable[Q, T]:
+    """Wrap an async operation as a call that runs it to completion on its own event loop.
+
+    Returns:
+        The blocking call.
+
+    """
+
+    @functools.wraps(operation)
+    def run(*args: Q.args, **kwargs: Q.kwargs) -> T:
+        return asyncio.run(operation(*args, **kwargs))
+
+    return run
+
+
 class Tools:
     """One run's deterministic tool boundary and private operation evidence directory."""
 
@@ -458,7 +492,8 @@ class Tools:
     def _raised(self, stage: str, exc: Exception, facts: Mapping[str, JsonInput]) -> StepError:
         """Turn an exception a portfolio call raised into the step failure that records it.
 
-        A matrix lock held by another process is contention; a beads graph error keeps its cause.
+        A matrix lock held by another process is contention; a beads graph error keeps its cause; a
+        `bd` call that failed through every retry is classified by :func:`_bd_cause`.
 
         Returns:
             The failure, its evidence holding the facts and the exception's traceback.
@@ -469,6 +504,8 @@ class Tools:
             cause = CONTENTION_CAUSE
         elif isinstance(exc, beadgraph.GraphError):
             cause = exc.cause
+        elif isinstance(exc, BdError):
+            cause = _bd_cause(str(exc))
         return self.failure(stage, cause, {**facts, "traceback": traceback.format_exc()})
 
     @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
@@ -584,6 +621,40 @@ class Tools:
         return self._call(stage, repr(operation), serialized)
 
     @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
+    def portfolio_async(
+        self,
+        stage: str,
+        operation: Callable[P, Coroutine[object, object, R]],
+        /,
+        *args: P.args,
+        **kwargs: P.kwargs,
+    ) -> R:
+        """Run an async portfolio operation to completion under the portfolio lock, as :meth:`portfolio` does.
+
+        Returns:
+            The operation's result.
+
+        """
+        return self.portfolio(stage, _awaited(operation), *args, **kwargs)
+
+    @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
+    def portfolio_read_async(
+        self,
+        stage: str,
+        operation: Callable[P, Coroutine[object, object, R]],
+        /,
+        *args: P.args,
+        **kwargs: P.kwargs,
+    ) -> R:
+        """Run an async read-only portfolio operation to completion, as :meth:`portfolio_read` does.
+
+        Returns:
+            The operation's result.
+
+        """
+        return self.portfolio_read(stage, _awaited(operation), *args, **kwargs)
+
+    @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
     def portfolio_read(
         self,
         stage: str,
@@ -633,35 +704,6 @@ class Tools:
             if _content_error(exc):
                 raise failure from None
             raise failure from exc
-
-    @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-    def bd(self, args: list[str], *, stage: str, stdin: str | None = None) -> str:
-        """Make one bd attempt within the caller's keyed operation.
-
-        Returns:
-            The validated command output.
-
-        Raises:
-            TypeError: An argument violates the declared input contract.
-
-        """
-        if (
-            not (isinstance(args, list))
-            or not (isinstance(stage, str))
-            or not (isinstance(stdin, str) or stdin is None)
-        ):
-            argument_error: str = "bd: arguments do not satisfy the declared input contract"
-            raise TypeError(argument_error)
-        return check_type(
-            self.portfolio(
-                stage,
-                beadgraph.run_bd,
-                args,
-                env_path(CONTROL_REPO_ENV),
-                stdin,
-            ),
-            str,
-        )
 
     @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
     def git(

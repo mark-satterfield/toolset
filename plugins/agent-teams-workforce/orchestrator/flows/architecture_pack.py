@@ -31,7 +31,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final, TypedDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "artifact-handoff" / "scripts"))
-import beadgraph
 import buildowner
 from contracts import BuiltBy
 from matrix_contract import (
@@ -45,7 +44,7 @@ from matrix_contract import (
 from matrixheadings import heading_ref
 from matrixquery import epic_view
 from matrixstore import read_matrix
-from matrixtasks import tasks_of
+from matrixtasks import read_tasks
 from matrixtraverse import constraints_for, epic_id, reach_rows
 
 from orchestrator.core.io import JsonValue, json_object, write_json
@@ -264,7 +263,7 @@ def matrix_part(bead: str, control: Path | None = None) -> MatrixPart:
     matrix: Matrix = read_matrix(matrix_file())
     epic: EntryId = epic_id(bead)
     rows: list[ReachRow] = reach_rows(matrix, epic)
-    owners: buildowner.BuilderIndex = buildowner.builders(tasks_of(beadgraph.load(control)))
+    owners: buildowner.BuilderIndex = buildowner.builders(read_tasks(control))
     reach: list[PackRow] = [
         {
             "id": row.id,

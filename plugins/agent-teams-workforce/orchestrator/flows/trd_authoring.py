@@ -12,7 +12,6 @@ found, then itself again. Nothing is recorded in the matrix.
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import re
 import sys
@@ -24,7 +23,6 @@ from typing import TYPE_CHECKING, Final
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "pipeline-contracts" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "artifact-handoff" / "scripts"))
 import beadgraph
-import beads_contract
 import strictschema
 import yaml
 from architecture_work_contract import TRD_MODE_UPDATE, validate_trd_request
@@ -65,6 +63,8 @@ from orchestrator.flows.elaboration_support import TRD_AUTHORING_PHASE, emit_eve
 
 if TYPE_CHECKING:
     from architecture_work_contract import TrdChange, TrdRequest
+    from atw.beads.model import Bead
+    from atw.ports import Beads
     from step_journal_contract import Step, StepPlan
 
     from orchestrator.core.models import RunContext
@@ -387,19 +387,17 @@ def _mark_trd(context: RunContext, tools: Tools, output: Path) -> str:
     """
     digest: str = hashlib.sha256(output.read_bytes()).hexdigest()
     relative: str = str(output.resolve().relative_to(env_path(PROJECT_ROOT_ENV)))
-    control: Path = env_path(CONTROL_REPO_ENV)
+    beads: Beads = beadgraph.bd_port(env_path(CONTROL_REPO_ENV))
 
     def mark() -> None:
-        raw: object = json.loads(tools.bd(["show", context.bead, "--json"], stage=TRD_PHASE))
-        bead: dict[str, JsonValue] = json_object(raw[0] if isinstance(raw, list) else raw)
-        metadata: dict[str, JsonValue] = json_object(beads_contract.metadata_of(bead))
+        epic: Bead = tools.portfolio_read_async(TRD_PHASE, beads.show, context.bead)
         pairs: dict[str, str] = {
             KEY_ARTIFACT_TRD_PATH: relative,
             KEY_ARTIFACT_TRD_SHA256: digest,
         }
-        if all(metadata.get(key) == value for key, value in pairs.items()):
+        if all(epic.meta(key) == value for key, value in pairs.items()):
             return
-        tools.portfolio(TRD_PHASE, beadgraph.write_metadata, context.bead, pairs, control)
+        tools.portfolio_async(TRD_PHASE, beadgraph.write_metadata, beads, context.bead, pairs)
 
     tools.operation(TRD_PHASE, mark)
     return digest

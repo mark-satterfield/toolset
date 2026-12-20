@@ -42,7 +42,7 @@ if TYPE_CHECKING:
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def replace_tasks(writer: Writer, epic_id: str, *, slug: str, reason: str) -> TaskReplacement:
+async def replace_tasks(writer: Writer, epic_id: str, *, slug: str, reason: str) -> TaskReplacement:
     """Delete a Story's unstarted Task beads, before its Tasks are decomposed again.
 
     Runs only when something upstream of the Story's Tasks changed. A Task elaboration wrote
@@ -80,7 +80,7 @@ def replace_tasks(writer: Writer, epic_id: str, *, slug: str, reason: str) -> Ta
         raise TypeError(ARGUMENT_ERROR)
     stories: dict[str, beadgraph.Bead] = by_elab_key(
         sorted(
-            (bead_of(r) for r in children(writer.repo, epic_id, "story")),
+            (bead_of(r) for r in await children(writer.beads, epic_id, "story")),
             key=lambda b: b.id,
         ),
     )
@@ -90,7 +90,7 @@ def replace_tasks(writer: Writer, epic_id: str, *, slug: str, reason: str) -> Ta
     built: dict[str, list[str]] = {}
     orphaned: list[OrphanedPrerequisite] = []
     if story is not None:
-        records: list[contracts.JsonObject] = children(writer.repo, story.id, "task")
+        records: list[contracts.JsonObject] = await children(writer.beads, story.id, "task")
         for b in sorted((bead_of(r) for r in records), key=lambda b: b.id):
             key: str = str(b.metadata.get(KEY_ELAB_KEY) or "")
             facts: ReplacedTask = {"id": b.id, "title": b.title, "elabKey": key, "status": b.status}
@@ -102,8 +102,8 @@ def replace_tasks(writer: Writer, epic_id: str, *, slug: str, reason: str) -> Ta
                 deleted.append(facts)
                 built[b.id] = cited_ids(b.metadata.get(KEY_BUILDS_ENTRIES))
         if deleted:
-            orphaned = _hold_orphaned_prerequisites(writer, story, built)
-            writer.bd(["delete", *(d["id"] for d in deleted), "--force"])
+            orphaned = await _hold_orphaned_prerequisites(writer, story, built)
+            await writer.delete([d["id"] for d in deleted])
     return {
         "ok": True,
         "story": story.id if story is not None else None,
@@ -117,7 +117,7 @@ def replace_tasks(writer: Writer, epic_id: str, *, slug: str, reason: str) -> Ta
     }
 
 
-def _hold_orphaned_prerequisites(
+async def _hold_orphaned_prerequisites(
     writer: Writer,
     story: Bead,
     built: Mapping[str, list[str]],
@@ -136,7 +136,7 @@ def _hold_orphaned_prerequisites(
         The rows taken, in consumer id order.
 
     """
-    graph: Graph = beadgraph.load(writer.repo)
+    graph: Graph = await beadgraph.load(writer.beads)
     consumers: list[tuple[Bead, dict[str, JsonValue], list[dict[str, JsonValue]]]] = [
         (bead, declaration_of(bead), declared_rows(declaration_of(bead)))
         for bead in sorted(graph.beads.values(), key=lambda bead: bead.id)
@@ -154,11 +154,11 @@ def _hold_orphaned_prerequisites(
         {"consumer": entry["consumer"], "row": entry["row"], "buildsEntries": list(entry["buildsEntries"])}
         for entry in [*held_prerequisites(graph.beads.get(story.id, story)), *orphaned]
     ]
-    writer.metadata(
+    await writer.metadata(
         story.id,
         {KEY_STORY_REPLACED_PREREQUISITES: json_text(list({json_text(entry): entry for entry in stored}.values()))},
     )
     taken: set[str] = {entry["consumer"] for entry in orphaned}
     for bead, declaration, rows in (consumer for consumer in consumers if consumer[0].id in taken):
-        write_declaration(writer, bead.id, declaration, [row for row in rows if row_producer(row) not in built])
+        await write_declaration(writer, bead.id, declaration, [row for row in rows if row_producer(row) not in built])
     return orphaned
