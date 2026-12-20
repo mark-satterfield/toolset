@@ -141,7 +141,7 @@ A `<workDir>` or `<artifacts.dir>` row belongs to an owner-run workflow and is n
 | `<work>/closure-edges.json` | closure-edges | python | task-dependency-mapper | artifact-handoff `schemas/closure-edges.schema.json` | closure-edges |
 | `<work>/task-deps-inputs.json` | task-dependency-listing | python | task-dependency-mapper | artifact-handoff `schemas/task-dependency-listing.schema.json` | task-dependency-listing |
 | `<work>/task-deps.json` | task-deps | task-dependency-mapper | python | artifact-handoff `schemas/task-deps.schema.json` | task-deps (`task_deps_contract.TaskDeps`) |
-| `<work>/task-edges/all.json` | task-edges | python | python | none | `<plugin>/scripts/portfolio/beadwrite.py` `AllEdgeWrite` |
+| `<work>/task-edges/all.json` | task-edges | python | python | none | `<plugin>/scripts/portfolio/beadwrite/epic_edges.py` `write_all_task_edges` |
 | the handback (`run.py --handback`, and handbacks the driver builds) | handback | python | python | none | `<plugin>/orchestrator/core/handback_contract.py` `HandbackDocument` |
 | `<work>/run.json` | run-manifest | python | python | none | `<plugin>/orchestrator/core/manifest.py` `RunManifest` |
 | `<control>/ops/sdlc-automation/state/ledger.jsonl` (events appended) | events | python | python | none | `<control>/ops/sdlc-automation/ledgerevents.py` |

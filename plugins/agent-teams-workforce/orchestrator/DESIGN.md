@@ -57,7 +57,7 @@ Facts about Claude Code were taken from tools on 2026-10-09, not from memory:
 - The driver code read for this design: `dispatch.py`, `headless.py`, `headlessenv.py`,
   `ledger.py`, `failurecause.py`, `breaker.py`, `runcost.py`, `pluginversion.py`, `mcpconfig.py`,
   `fablerecovery.py`, `fablewall.py`, `handbackio.py`, `artifactio.py`, `workitems.py`,
-  `beadsio.py`; in the plugin `scripts/portfolio/beadgraph.py`, `beadwrite.py`, `archstate.py`, and
+  `beadsio.py`; in the plugin `scripts/portfolio/beadgraph.py`, `beadwrite/`, `archstate.py`, and
   `skills/polyrepo-repo/scripts/polyrepo.py`; `<control>/ops/lib/central-beads-lock.sh`;
   `<config>/settings.json`; `<control>/.claude/settings.json`.
 - Read-only checks run for this design:

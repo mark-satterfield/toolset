@@ -1,6 +1,6 @@
 # Task decomposition: one repository's Tasks
 
-Code: `orchestrator/flows/task_decomposition.py`, `scripts/portfolio/beadwrite.py`,
+Code: `orchestrator/flows/task_decomposition.py`, `scripts/portfolio/beadwrite/`,
 `scripts/portfolio/hierarchy.py`.
 
 Under the outermost step "Tasks" each Story bead write plans one container for its repository,

@@ -111,7 +111,7 @@ The PRD and portfolio workflows run their commands and accept agent files throug
 | closure edges: `<work>/closure-edges.json` | step `beadwrite.closure_task_edges` | `task-dependency-mapper`; step `beadwrite.write_all_task_edges` | `closure-edges.schema.json` |
 | task dependency listing: `<work>/task-deps-inputs.json` | step `task_edges.listing` | `task-dependency-mapper` | `task-dependency-listing.schema.json` |
 | task dependencies: `<work>/task-deps.json` | `task-dependency-mapper` | step `beadwrite.write_all_task_edges` | `task-deps.schema.json` |
-| Task edges written: `<work>/task-edges/all.json` | step `beadwrite.write_all_task_edges` | none: evidence | `scripts/portfolio/beadwrite.py` `AllEdgeWrite` |
+| Task edges written: `<work>/task-edges/all.json` | step `beadwrite.write_all_task_edges` | none: evidence | `scripts/portfolio/beadwrite/epic_edges.py` `write_all_task_edges` |
 
 ## PRD and portfolio workflows
 
