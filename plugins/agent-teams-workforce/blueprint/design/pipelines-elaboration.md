@@ -647,8 +647,6 @@ Notes on the diagram:
   its build writes the tests and checks that they load and are collected, and never runs them.
   No Story is planned when the PRD states no requirement and no Story depends on another, nor when
   no system test repository is present, which is a `span-problem` finding of the Epic.
-  `orchestrator/add_system_tests_step.py` adds the step to the journal of an Epic written before it
-  that has not finished its Tasks.
 - An elaboration writes one Spec and one Story per repository.
 - One Spec and one Story per repository, and Tasks under each Story, are stated by
   [requirements/pipelines.md](../requirements/pipelines.md) and the vault's `docs/sdlc/sdlc.md`.
@@ -784,9 +782,7 @@ Decisions in this diagram, each for one reason:
   for the repositories the span still places, drops those it no longer places with their steps
   and records, keys every Story `S<n>` by its repository's place in the span, and sets back only
   the kept containers whose placed items or Story key changed, whose steps then correct their
-  files in place. `backfill_built_entries.py` gives Tasks
-  written before this rule their `builds_entries` and reports the entries two Epics already
-  build, for the owner's cleanup.
+  files in place.
 - The first Story that touches a repository whose legacy code is not remediated gets one
   remediation Task there, and every other Task of that Story in the repository depends on it,
   because the repositories hold legacy code the effective architecture has not been checked

@@ -44,7 +44,7 @@ from orchestrator.core.findings import record_for_run, record_skipped_cycles
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.io import JsonValue, json_object, write_json
 from orchestrator.core.item_args import KEYS
-from orchestrator.core.journal_registry import agent_step, needs_params, script_step
+from orchestrator.core.journal_registry import agent_step, script_step
 from orchestrator.core.journal_steps import (
     AgentLaunch,
     Completion,
@@ -292,9 +292,6 @@ def _write_context(run: StepRun, held: Repository, story_id: str, existing: list
         # upgrade when the rewrite's shared elaboration steps write remediation Tasks once per repository.
         stated["remediation"] = remediation(graph, Path(held.path).name, story_id)
     return write_contract(task_context_path(run.context.work, held.slug), stated, TASK_CONTEXT_SCHEMA)
-
-
-needs_params(TASK_CONTEXT, TASK_WRITE)
 
 
 @script_step(TASK_CONTEXT)

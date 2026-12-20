@@ -10,8 +10,7 @@ The journal's shape, its vocabularies and the step plans are defined once, in
 ``skills/pipeline-contracts/schemas/step-journal.schema.json``; every type, value and schema
 check used here comes from ``step_journal_contract``, the module generated from that schema.
 This module adds the behaviour, the four rules a JSON Schema cannot state
-(:func:`consistency_problems`), the rules that need the current plugin's knowledge of its steps
-(:class:`StepCode`), and the migration table that brings a file written in an older format to the
+(:func:`consistency_problems`) and the migration table that brings a file written in an older format to the
 current one on read (:data:`JOURNAL_MIGRATIONS`).
 
 This module is the only reader and writer of a step journal file: every change is one
@@ -41,7 +40,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Final, Protocol, TypedDict, TypeIs
+from typing import Final, TypedDict, TypeIs
 
 from typeguard import CollectionCheckStrategy, typechecked
 
@@ -54,7 +53,6 @@ from step_journal_contract import (
     CHANGE_PREFIX,
     FORMAT_VERSION,
     JOURNAL_SUFFIX,
-    KIND_VALUE,
     LOCK_SUFFIX,
     PIPELINES,
     PLANNED_FOR_PREFIX,
@@ -122,42 +120,6 @@ type JournalMigration = Callable[[dict[str, object]], dict[str, object]]
 
 JOURNAL_MIGRATIONS: Final[dict[int, JournalMigration]] = {0: _state_format}
 """For each older format, the change that brings a decoded journal of it to the next format."""
-
-
-class StepCode(Protocol):
-    """What the current plugin knows of the steps a journal's pipeline runs.
-
-    The rules :func:`consistency_problems` checks with it need the plugin's flows, which this
-    module does not import; the preflight command hands it in.
-    """
-
-    def known(self, step: Step) -> bool:
-        """Tell whether the plugin runs the step's script key or agent, or drops it as removed.
-
-        Returns:
-            True when the step's key or agent has code, or is registered as removed.
-
-        """
-        ...
-
-    def required_params(self, step: Step) -> tuple[str, ...] | None:
-        """Name the parameters the step's code needs from the step that planned it.
-
-        Returns:
-            The parameter names, empty when only the record itself is needed; None when the
-            step's code reads no parameters it cannot do without.
-
-        """
-        ...
-
-    def plans_child_containers(self, container: str) -> bool:
-        """Tell whether every child container of a container is planned by another step's result.
-
-        Returns:
-            True for a container whose child containers a step's result always plans and records.
-
-        """
-        ...
 
 
 class InputArtifacts(TypedDict):
@@ -511,136 +473,15 @@ def _structure_problems(step: Step, known: set[StepId]) -> list[str]:
     return problems
 
 
-def _unknown_code(step: Step, code: StepCode) -> list[str]:
-    """Name a step not done whose script key or agent the current plugin has no code for.
-
-    Returns:
-        One sentence, or none.
-
-    """
-    if step["status"] == STATUS_DONE or not _performs(step) or code.known(step):
-        return []
-    named: str = step.get("script") or step.get("agent") or ""
-    return [
-        (
-            f"step {step['id']} ({step['description']}) is {step['status']} and names {named!r}, "
-            "which the current plugin registers no code for"
-        ),
-    ]
-
-
-def _orphaned_containers(steps: Sequence[Step], code: StepCode) -> list[str]:
-    """Name each child container, not done, of a planned-children container that no step records planning.
-
-    Returns:
-        One sentence per such container: the step that planned it is no longer in the journal.
-
-    """
-    planned: set[StepId] = {named for step in steps for named in planned_by(step)}
-    return [
-        f"step {child['id']} ({child['description']}) under {parent['description']!r} is {child['status']}, "
-        "but no step of the journal records planning it: the step that planned it is gone"
-        for parent in steps
-        if not _performs(parent) and code.plans_child_containers(parent["description"])
-        for child in parent["steps"]
-        if not _performs(child) and child["status"] != STATUS_DONE and child["id"] not in planned
-    ]
-
-
-def _record_value(artifact: Artifact, record: str) -> list[JsonValue]:
-    """Read the value of an artifact when it is the value artifact of this name.
-
-    Returns:
-        The value as the one item, or nothing.
-
-    """
-    if artifact["kind"] != KIND_VALUE or artifact["name"] != record:
-        return []
-    return [artifact["value"]]
-
-
-def _handed_params(step: Step, by_id: dict[StepId, Step]) -> list[JsonValue]:
-    """Read the parameter records for a step among the artifacts its inputs hand it.
-
-    Returns:
-        The value of every ``for <step id>`` value artifact held by an input step or a step below it.
-
-    """
-    record: str = planned_for_name(step["id"])
-    return [
-        value
-        for named in step.get("inputs", [])
-        if named in by_id
-        for below in _walk([by_id[named]])
-        for artifact in below["artifacts"]
-        for value in _record_value(artifact, record)
-    ]
-
-
-def _missing_params(step: Step, by_id: dict[StepId, Step], code: StepCode) -> list[str]:
-    """Name a step not done whose code needs parameters its inputs do not hand it.
-
-    Returns:
-        One sentence, or none.
-
-    """
-    required: tuple[str, ...] | None = code.required_params(step)
-    if step["status"] == STATUS_DONE or required is None:
-        return []
-    handed: list[JsonValue] = _handed_params(step, by_id)
-    held: JsonValue = handed[-1] if handed else None
-    if not isinstance(held, dict):
-        return [
-            (
-                f"step {step['id']} ({step['description']}) is {step['status']} and its code reads the parameters "
-                f"the step that planned it handed it, but no input hands it the record {planned_for_name(step['id'])!r}"
-            ),
-        ]
-    absent: list[str] = [name for name in required if name not in held]
-    if not absent:
-        return []
-    return [
-        (
-            f"step {step['id']} ({step['description']}) is {step['status']} and its parameters lack "
-            f"{', '.join(absent)}, which its code needs"
-        ),
-    ]
-
-
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def code_problems(journal: Journal, code: StepCode) -> list[str]:
-    """Check the rules of a journal that need the current plugin's knowledge of its steps.
-
-    Args:
-        journal: A journal that satisfies the schema.
-        code: What the current plugin knows of the steps of the journal's pipeline.
-
-    Returns:
-        One sentence per step not done whose script key or agent has no code, per child container
-        not done whose planner is gone, and per step not done whose code needs parameters no input
-        hands it; empty when the journal is consistent with the plugin.
-
-    """
-    steps: list[Step] = list(_walk(journal["steps"]))
-    by_id: dict[StepId, Step] = {step["id"]: step for step in steps}
-    return [
-        *(problem for step in steps for problem in _unknown_code(step, code)),
-        *_orphaned_containers(steps, code),
-        *(problem for step in steps for problem in _missing_params(step, by_id, code)),
-    ]
-
-
-@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def consistency_problems(journal: Journal, code: StepCode | None = None) -> list[str]:
+def consistency_problems(journal: Journal) -> list[str]:
     """Check the four rules of the step journal that its JSON Schema cannot state.
 
     Every step id is unique; every input names a step of the journal; a done step has no child
-    step that is not done; and a planned step with an agent or a script holds no child step. With
-    ``code`` the rules of :func:`code_problems` are checked too.
+    step that is not done; and a planned step with an agent or a script holds no child step.
 
     Args:
         journal: A journal that satisfies the schema.
-        code: What the current plugin knows of the journal's steps; None checks the four rules only.
 
     Returns:
         One sentence per problem found; empty when the journal is consistent.
@@ -648,13 +489,10 @@ def consistency_problems(journal: Journal, code: StepCode | None = None) -> list
     """
     steps: list[Step] = list(_walk(journal["steps"]))
     known: set[StepId] = {step["id"] for step in steps}
-    problems: list[str] = [
+    return [
         *_repeated_ids(steps),
         *(problem for step in steps for problem in _structure_problems(step, known)),
     ]
-    if code is None:
-        return problems
-    return [*problems, *code_problems(journal, code)]
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
@@ -1963,13 +1801,11 @@ def read_journal(path: Path) -> Journal:
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def file_problems(path: Path, code: StepCode | None = None) -> list[str]:
+def file_problems(path: Path) -> list[str]:
     """Describe every way a journal file fails the contract, after bringing it to the current format.
 
     Args:
         path: The journal file.
-        code: What the current plugin knows of the journal's steps; None checks the rules a
-            journal alone states.
 
     Returns:
         The format's problem when no migration reaches the current format, the schema's problems
@@ -1992,7 +1828,7 @@ def file_problems(path: Path, code: StepCode | None = None) -> list[str]:
         return [str(error)]
     if not is_journal(current):
         return schema_problems(current)
-    return consistency_problems(current, code)
+    return consistency_problems(current)
 
 
 def _write_journal(path: Path, journal: Journal) -> None:

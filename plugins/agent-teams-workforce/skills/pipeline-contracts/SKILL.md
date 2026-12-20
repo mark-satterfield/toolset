@@ -44,19 +44,14 @@ A journal file and an Epic run record (`artifacts/<bead>/run.json`) each name th
 written in (`formatVersion`). A reader brings a file in an older format, or with none (format 0),
 to the current one through the file's migration table (`step_journal.JOURNAL_MIGRATIONS`,
 `manifest.RUN_MIGRATIONS`) before it validates it; a change to what either file holds adds the
-next format and its migration there. The preflight command `atw-preflight --runs
-<control repository>/.claude/workflow-runs` (plugin `bin/`, `orchestrator/preflight.py`) reads every step journal, journal change log and run record
-with the current validators and the journal rules that need the plugin's code
-(`step_journal.code_problems`), writes nothing, and exits 1 naming each file and defect; the
-keeper runs it before it launches a supervisor.
+next format and its migration there.
 
 ## The build and deploy steps
 
 A Task's journal lists the steps of the build pipeline and a Story's the steps of the deploy
 pipeline. Each such step carries its kind (for example `build:green-check`) as its `script` text.
 `pipeline-steps.json` defines every kind: its description and purpose, what runs it (the driver or
-a workflow script), the parameters the step that adds it always hands it (`params`, which the
-preflight requires) and those it hands only in some cases (`optionalParams`), the artifacts it
+a workflow script), the parameters the step that adds it always hands it (`params`) and those it hands only in some cases (`optionalParams`), the artifacts it
 records and reads, the steps its result adds, the rule by
 which it declines to add another correction, and what it waits for. `plan` lists the kinds planned
 up front; `inner` lists the child steps a workflow script plans under a step it performs.
@@ -74,8 +69,7 @@ deploy plans no pull request step of its own.
   plan once no step is left to run (the kind after the furthest up-front kind the journal holds; an
   up-front step is an outermost step of a plan kind no step records planning), `coming` lists the
   up-front steps still to reach for the dashboard's count, and `retired_steps` names the steps not
-  done whose kind the definition no longer has, which the build takes out and the preflight does
-  not report.
+  done whose kind the definition no longer has, which the build takes out.
 - Workflow scripts: the `step-journal` shared block (`scripts/shared-blocks/step-journal.js`) holds a
   copy of the journal, runs its steps from the next one with a table from step kind to function,
   and reports each change as a log line.
