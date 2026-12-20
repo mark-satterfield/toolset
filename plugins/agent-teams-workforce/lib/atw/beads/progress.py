@@ -4,12 +4,17 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import Protocol
 
 from atw.beads.model import KEY_RUN_PROGRESS, Bead, BeadChange
 
-if TYPE_CHECKING:
-    from atw.ports import Beads
+
+class BeadUpdates(Protocol):
+    """The one call that records progress: every :class:`atw.ports.Beads` has it."""
+
+    async def update(self, bead_id: str, change: BeadChange, *, if_assignee: str | None = None) -> bool:
+        """Apply a change; False when ``if_assignee`` no longer held and nothing was written."""
+        ...
 
 
 class ProgressFormatError(ValueError):
@@ -92,7 +97,7 @@ def read_progress(bead: Bead, flow: str) -> Progress:
     return recorded
 
 
-async def write_progress(beads: Beads, bead_id: str, progress: Progress) -> None:
+async def write_progress(beads: BeadUpdates, bead_id: str, progress: Progress) -> None:
     """Write ``run_progress`` in one ``bd update``.
 
     Args:
