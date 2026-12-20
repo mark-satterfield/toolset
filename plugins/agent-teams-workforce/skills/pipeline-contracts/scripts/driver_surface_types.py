@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
 #: SHA-256 of the schema text this module was generated from.
-SCHEMA_SHA256: Final[str] = "465a8d5a19c223f7b907fd7120d9625334f44fd5ec3db06840cb0a958bb61285"
+SCHEMA_SHA256: Final[str] = "beddbae7457a6daf42d312cc5ce270f6ede7bcad435de7ed88c5a78ac50b5433"
 #: The schema this module was generated from.
 SCHEMA_PATH: Final[Path] = Path(__file__).resolve().parent.parent / "schemas" / "driver-surface.schema.json"
 
@@ -113,12 +113,14 @@ GIT_COMMIT_TIMEOUT_ENV: Final[str] = "ATW_GIT_COMMIT_TIMEOUT"
 #: Time limit of one git commit, whose hooks may run checks. A positive finite number of seconds; a
 #: non-finite or non-positive value is refused.
 GIT_COMMIT_TIMEOUT_DEFAULT: Final[str] = "600"
-#: Time limit of creating one repository; the repository-creation lock waits twice as long. A positive
-#: finite number of seconds; a non-finite or non-positive value is refused.
+#: Time limit of creating one repository (polyrepo create's own environment setup alone may take 1800
+#: s); the repository-creation lock waits twice as long. A positive finite number of seconds; a non-
+#: finite or non-positive value is refused.
 REPO_CREATE_TIMEOUT_ENV: Final[str] = "ATW_REPO_CREATE_TIMEOUT"
-#: Time limit of creating one repository; the repository-creation lock waits twice as long. A positive
-#: finite number of seconds; a non-finite or non-positive value is refused.
-REPO_CREATE_TIMEOUT_DEFAULT: Final[str] = "300"
+#: Time limit of creating one repository (polyrepo create's own environment setup alone may take 1800
+#: s); the repository-creation lock waits twice as long. A positive finite number of seconds; a non-
+#: finite or non-positive value is refused.
+REPO_CREATE_TIMEOUT_DEFAULT: Final[str] = "3600"
 #: Longest wait for the matrix write lock and the architecture constraints guard. A positive finite
 #: number of seconds; a non-finite or non-positive value is refused.
 ARCH_LOCK_WAIT_ENV: Final[str] = "ATW_ARCH_LOCK_WAIT"
@@ -136,7 +138,7 @@ GIT_LOCK_WAIT_DEFAULT: Final[str] = "120"
 BUILT_VERSION_LOCK_WAIT_ENV: Final[str] = "ATW_BUILT_VERSION_LOCK_WAIT"
 #: Longest wait for the built-version lock of one Story's architecture correction. A positive finite
 #: number of seconds; a non-finite or non-positive value is refused.
-BUILT_VERSION_LOCK_WAIT_DEFAULT: Final[str] = "600"
+BUILT_VERSION_LOCK_WAIT_DEFAULT: Final[str] = "3600"
 #: The role atw-matrix writes with; the SDLC process sets the operator role.
 MATRIX_ROLE_ENV: Final[str] = "ATW_MATRIX_ROLE"
 #: The controller runtime's bin directory first, de-duplicated.

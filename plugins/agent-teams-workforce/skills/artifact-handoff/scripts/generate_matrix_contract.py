@@ -62,7 +62,6 @@ ROOT_STRINGS: Final[tuple[tuple[str, str], ...]] = (
     ("LOCK_SUFFIX", "x-lockSuffix"),
     ("TASK_ELEMENTS_KEY", "x-taskElementsKey"),
 )
-DEFAULT_PATH_KEY: Final[str] = "x-defaultMatrixPath"
 ENTRY_KINDS_KEY: Final[str] = "entryKinds"
 RELATIONSHIP_KINDS_KEY: Final[str] = "relationshipKinds"
 COMMANDS_KEY: Final[str] = "commands"
@@ -782,13 +781,11 @@ def _fixed_lines(schema: Mapping[str, JsonValue], registry: Mapping[str, JsonVal
     if isinstance(version, bool) or not isinstance(version, int):
         message: str = "matrix schema: properties/version/const is not an integer"
         raise SchemaShapeError(message)
-    parts: list[str] = [json.dumps(part) for part in _strings(schema.get(DEFAULT_PATH_KEY), DEFAULT_PATH_KEY)]
     return [
         f"VERSION: Final[Literal[{version}]] = {version}",
         f'ENTRY_ID_PATTERN: Final[re.Pattern[str]] = re.compile(r"{pattern}")',
         f'KIND_NAME_PATTERN: Final[re.Pattern[str]] = re.compile(r"{kind_pattern}")',
         *[f"{constant}: Final = {json.dumps(_text(schema.get(key), key))}" for constant, key in ROOT_STRINGS],
-        _wrapped("DEFAULT_MATRIX_PARTS: Final[tuple[str, ...]] = ", "(", parts, ")"),
         f"OPERATOR_ROLE: Final[Role] = ROLE_{_upper_snake(_text(registry.get(OPERATOR_KEY), OPERATOR_KEY))}",
         f"HOME_RELATIONSHIP: Final[RelationshipKind] = REL_{_upper_snake(_text(registry.get(HOME_KEY), HOME_KEY))}",
         f"STACK_KIND: Final[EntryKind] = KIND_{_upper_snake(_text(registry.get(STACK_KEY), STACK_KEY))}",

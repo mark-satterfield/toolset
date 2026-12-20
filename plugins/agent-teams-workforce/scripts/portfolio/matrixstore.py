@@ -1,9 +1,9 @@
 """The matrix file: where it is, how it is locked, read and written, and the matrix it holds in memory.
 
-The matrix is one JSON file (``ops/sdlc-automation/matrix.json`` in the control repository unless
-the caller or the environment names another). It holds entries by id and relationships, each
-stored once for each side that states it. Every entry and every relationship carries its side:
-the architecture side, which is the authority, or the repository side, which is a hint. The
+The matrix is one JSON file: the one the caller names, else ``ATW_MATRIX``. It holds entries by id
+and relationships, each stored once for each side that states it. Every entry and every
+relationship carries its side: the architecture side, which is the authority, or the repository
+side, which is a hint. The
 generic shape of the file is ``skills/artifact-handoff/schemas/matrix.schema.json``
 and the kinds of entry and relationship are declared in ``matrix-kinds.json`` beside it (the kinds
 registry); every type, value and check of either comes from ``matrix_contract``, the module
@@ -35,12 +35,9 @@ from typing import Final, NamedTuple, TypeGuard
 from typeguard import CollectionCheckStrategy, typechecked
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "artifact-handoff" / "scripts"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "pipeline-contracts" / "scripts"))
-from driver_surface_types import CONTROL_REPO_ENV
 from matrix_contract import (
     AUTHORITY_SIDE,
     COMMAND_RULES,
-    DEFAULT_MATRIX_PARTS,
     ENTRY_ID_PATTERN,
     ENTRY_RULES,
     HOME_RELATIONSHIP,
@@ -1348,12 +1345,10 @@ def matrix_path(explicit: str | None, environ: Mapping[str, str]) -> Path:
         environ: The process environment.
 
     Returns:
-        The caller's path; else the path in the matrix variable; else the default place under
-        the control repository the driver's variable, or the project's, names.
+        The caller's path; else the path in the matrix variable.
 
     Raises:
-        MatrixError: No path was given and the environment names neither a matrix nor a control
-            repository.
+        MatrixError: No path was given and the environment names no matrix.
 
     """
     if explicit:
@@ -1361,11 +1356,8 @@ def matrix_path(explicit: str | None, environ: Mapping[str, str]) -> Path:
     stated: str = environ.get(MATRIX_ENV, "").strip()
     if stated:
         return Path(stated).expanduser()
-    control: str = environ.get(CONTROL_REPO_ENV, "").strip()
-    if not control:
-        message: str = f"give --matrix, or set {MATRIX_ENV} or {CONTROL_REPO_ENV}"
-        raise MatrixError(message)
-    return Path(control).expanduser().joinpath(*DEFAULT_MATRIX_PARTS)
+    message: str = f"give --matrix, or set {MATRIX_ENV}"
+    raise MatrixError(message)
 
 
 def one_per_stack(

@@ -13,8 +13,6 @@ from typeguard import CollectionCheckStrategy, check_type, typechecked
 
 type JsonValue = bool | int | float | str | list[JsonValue] | dict[str, JsonValue] | None
 
-WORK_DIRECTORY_PARTS: Final[tuple[str, ...]] = (".claude", "workflow-runs", "artifacts")
-"""Where, inside the control repository, the work directory of every Epic is held."""
 SAFE_KEY_LENGTH: Final = 120
 TEMPORARY_SUFFIX: Final = ".tmp"
 """The suffix of a file being written in place of another, before it replaces it."""
@@ -33,15 +31,15 @@ def safe_key(identifier: str) -> str:
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def work_directory(control: Path, bead: str) -> Path:
+def work_directory(root: Path, bead: str) -> Path:
     """Name the work directory of one Epic.
 
     Args:
-        control: The control repository.
+        root: The folder of every Epic's work directory (``ATW_WORK_ROOT``).
         bead: The Epic.
 
     Returns:
-        ``<control>/.claude/workflow-runs/artifacts/<bead>``, the bead made safe as a path segment.
+        ``<root>/<bead>``, the bead made safe as a path segment.
 
     Raises:
         ValueError: The bead leaves no safe name.
@@ -51,7 +49,7 @@ def work_directory(control: Path, bead: str) -> Path:
     if not name:
         message: str = f"the bead id {bead!r} names no work directory"
         raise ValueError(message)
-    return control.joinpath(*WORK_DIRECTORY_PARTS, name)
+    return root / name
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)

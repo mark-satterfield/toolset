@@ -16,8 +16,7 @@
 # the command; the file's shape is skills/artifact-handoff/schemas/matrix.schema.json, and the
 # kinds, and which role may run which sub-command, are
 # skills/artifact-handoff/schemas/matrix-kinds.json. The role is the value of ATW_MATRIX_ROLE.
-# Give the matrix file with --matrix, or set ATW_MATRIX, or set ATW_CONTROL_REPO and the file is
-# ops/sdlc-automation/matrix.json under it. Prints one JSON object on stdout. The command needs
+# Give the matrix file with --matrix, or set ATW_MATRIX. Prints one JSON object on stdout. The command needs
 # typeguard, jsonschema and PyYAML (scripts/requirements.txt), which the python3 on PATH does not
 # always have, so uv supplies them. Python runs optimized (-O), so the @typechecked decorators are
 # skipped at run time; they check in development, where the modules run without -O.

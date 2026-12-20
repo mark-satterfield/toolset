@@ -166,7 +166,6 @@ ROLE_ENV: Final = "ATW_MATRIX_ROLE"
 LOCK_DIRECTORY: Final = "state"
 LOCK_SUFFIX: Final = ".lock"
 TASK_ELEMENTS_KEY: Final = "matrix_elements"
-DEFAULT_MATRIX_PARTS: Final[tuple[str, ...]] = ("ops", "sdlc-automation", "matrix.json")
 OPERATOR_ROLE: Final[Role] = ROLE_OPERATOR
 HOME_RELATIONSHIP: Final[RelationshipKind] = REL_HOME_IN
 STACK_KIND: Final[EntryKind] = KIND_STACK

@@ -29,9 +29,11 @@ from orchestrator.core.handback import failure_for
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.io import JsonValue, json_object
 from orchestrator.core.models import StepError
-from orchestrator.core.tool_locks import file_lock, seconds
+from orchestrator.core.tool_locks import file_lock
 from orchestrator.core.tools import Tools, env_path
 from orchestrator.flows.elaboration_support import REPO_SCOPING_PHASE
+
+from atw import env  # isort: skip - the orchestrator package puts lib/ on sys.path
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -39,9 +41,6 @@ if TYPE_CHECKING:
     from orchestrator.core.journal_steps import StepRun
 
 CREATION_STAGE: Final = "repo-creation"
-CREATE_TIMEOUT_ENV: Final = "ATW_REPO_CREATE_TIMEOUT"
-CREATE_TIMEOUT: Final = 3600.0
-"""Seconds ``polyrepo create`` may take: its own environment setup alone may take 1800."""
 CREATE_LOCK_PREFIX: Final = "repo-create-"
 """The lock file of a repository's creation, beside the matrix's lock, is this prefix and the name."""
 PRESENT_WHERE: Final[tuple[str, ...]] = ("disk", "github", "manifest")
@@ -298,7 +297,7 @@ def _create(name: str, tools: Tools, stacks: Sequence[EntryId], app: str) -> Mad
     result = tools.polyrepo(
         ["create", name, "--space", app],
         stage=CREATION_STAGE,
-        timeout=seconds(CREATE_TIMEOUT_ENV, CREATE_TIMEOUT),
+        timeout=env.seconds(env.Var.REPO_CREATE_TIMEOUT),
         retry=False,
         check=False,
     )
@@ -403,7 +402,7 @@ def create(tools: Tools, matrix: Matrix, name: str) -> Creation | None:
     if not stacks:
         return None
     key: str = min(str(stack.attributes[ATTR_REPOSITORY]) for stack in stacks)
-    with file_lock(_creation_lock(key), seconds(CREATE_TIMEOUT_ENV, CREATE_TIMEOUT) * 2):
+    with file_lock(_creation_lock(key), env.seconds(env.Var.REPO_CREATE_TIMEOUT) * 2):
         try:
             return Creation(_ensure(key, tools, stacks), None)
         except StepError as exc:

@@ -26,6 +26,7 @@ from . import portfolio_bootstrap  # ruff: ignore[unused-import] - Imported for 
 # isort: split
 import beadgraph
 import portfolio_path  # ruff: ignore[unused-import] - Puts the artifact-handoff contract modules on the path first.
+from atw import env
 from atw.adapters import bd as bd_adapter
 from atw.adapters.bd import BdError
 from beads_contract import ContractError
@@ -44,7 +45,6 @@ from .handback_contract import (
     TOOL_TIMEOUT_CAUSE,
 )
 from .models import RetryExhaustedError, StepError, wait_meter
-from .tool_locks import seconds
 
 RETRY_CAUSES: frozenset[str] = frozenset({CONTENTION_CAUSE, BD_TIMEOUT_CAUSE, TOOL_TIMEOUT_CAUSE, NETWORK_CAUSE})
 CONTENT_ERRORS: tuple[type[Exception], ...] = (HierarchyError, MatrixError, ContractError, json.JSONDecodeError)
@@ -750,7 +750,7 @@ class Tools:
                 ["git", *args],
                 stage=stage,
                 cwd=repo,
-                timeout=seconds("ATW_GIT_TIMEOUT", 120),
+                timeout=env.seconds(env.Var.GIT_TIMEOUT),
                 check=False,
             )
             if not result.exit:
@@ -767,7 +767,7 @@ class Tools:
                     ["git", "fetch", remote],
                     stage=stage,
                     cwd=repo,
-                    timeout=seconds("ATW_GIT_TIMEOUT", 120),
+                    timeout=env.seconds(env.Var.GIT_TIMEOUT),
                 )
                 ancestor: CommandResult = self.command(
                     [

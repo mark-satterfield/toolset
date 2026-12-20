@@ -5,9 +5,8 @@ features, constraints, architecture documents, services, components, infrastruct
 packages, layers and disagreements, each carrying the side it came from (architecture or
 repository) and, where set, the approved and verified flags. Its shape is
 ``skills/artifact-handoff/schemas/matrix.schema.json`` and its kinds are
-``skills/artifact-handoff/schemas/matrix-kinds.json``; the file is
-``ops/sdlc-automation/matrix.json`` in the control repository unless ``--matrix`` or the matrix
-variable names another.
+``skills/artifact-handoff/schemas/matrix-kinds.json``; the file is the one ``--matrix`` names, else
+``ATW_MATRIX``.
 
 Every sub-command prints one JSON object on stdout. This module holds the reads, which answer
 from the file and change nothing (``epic``, ``find``, ``node``, ``deps``, ``stacks``,

@@ -8,14 +8,14 @@ from pathlib import Path
 from typing import Final
 
 import declaredtasks
-from driver_surface_types import SUITE_TIMEOUT_DEFAULT, SUITE_TIMEOUT_ENV
 
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.io import JsonValue, json_object, write_json
 from orchestrator.core.models import StepError
-from orchestrator.core.tool_locks import seconds
 from orchestrator.core.tools import CommandResult, Tools
 from orchestrator.flows import build_findings
+
+from atw import env  # isort: skip - the orchestrator package puts lib/ on sys.path
 
 TAIL_LINES: Final = 120
 FAILURE_LINE: Final = re.compile(r"^(?:FAILED|ERROR)\s+(\S+?)(?:\s+-\s+.*)?$")
@@ -161,7 +161,7 @@ def run_suite(tools: Tools, tree: Path, command: str, evidence: Path, stage: str
         ["/bin/sh", "-c", command],
         stage=stage,
         cwd=tree,
-        timeout=seconds(SUITE_TIMEOUT_ENV, float(SUITE_TIMEOUT_DEFAULT)),
+        timeout=env.seconds(env.Var.SUITE_TIMEOUT),
         check=False,
     )
     write_json(evidence, json_object(result.to_json()))

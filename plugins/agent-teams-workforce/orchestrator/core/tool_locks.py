@@ -12,8 +12,9 @@ from pathlib import Path
 from . import portfolio_bootstrap  # ruff: ignore[unused-import] -- sets sys.path
 
 # isort: split
-from driver_surface_types import CONTROL_REPO_ENV
 from typeguard import CollectionCheckStrategy, typechecked
+
+from atw import env  # isort: skip - portfolio_bootstrap above puts lib/ on sys.path
 
 #: The characters of a holder's command kept in the lock file.
 HOLDER_KEPT = 200
@@ -24,39 +25,14 @@ class LockTimeoutError(TimeoutError):
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def seconds(name: str, default: float) -> float:
-    """Resolve a positive timeout from the process environment.
-
-    Returns:
-        The configured timeout in seconds.
-
-    Raises:
-        ValueError: The timeout is not positive and finite.
-
-    """
-    value = float(os.environ.get(name, default))
-    message = f"{name} must be positive and finite"
-    if not 0 < value < float("inf"):
-        raise ValueError(message)
-    return value
-
-
-@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
 def control_repo() -> Path:
     """Resolve the shared control repository for all lock clients.
 
     Returns:
-        The configured repository path.
-
-    Raises:
-        ValueError: The control repository variable is missing.
+        The repository ``ATW_CONTROL_REPO`` names.
 
     """
-    value: str = os.environ.get(CONTROL_REPO_ENV, "").strip()
-    message: str = f"{CONTROL_REPO_ENV} is required"
-    if not value:
-        raise ValueError(message)
-    return Path(value).expanduser().resolve()
+    return env.path(env.Var.CONTROL_REPO).expanduser().resolve()
 
 
 @contextmanager

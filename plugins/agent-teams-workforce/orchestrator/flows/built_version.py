@@ -16,7 +16,7 @@ from step_journal_contract import StepId
 from typeguard import check_type
 from vaultgit import commit_paths
 
-from orchestrator.core import step_journal, tool_locks
+from orchestrator.core import step_journal
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.io import JsonValue, json_object, write_json
 from orchestrator.core.journal_registry import Registry
@@ -36,6 +36,8 @@ from orchestrator.flows.deploy_support import (
     recorded,
 )
 
+from atw import locks  # isort: skip - the orchestrator package puts lib/ on sys.path
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -46,15 +48,6 @@ MATRIX_QUERIES: Final = "matrixQueries"
 
 CONCURRENT_WRITES: Final = "concurrentWrites"
 """The value artifact naming measured architecture changes that this Story's agents did not write."""
-
-BUILT_VERSION_LOCK: Final = "ops/sdlc-automation/state/built-version.lock"
-"""The lock file, under the control repository, that lets one Story's built-version write built/ at a time."""
-
-LOCK_WAIT_ENV: Final = "ATW_BUILT_VERSION_LOCK_WAIT"
-"""The environment variable bounding the seconds a built-version run waits for another to finish."""
-
-LOCK_WAIT_SECONDS: Final = 3600.0
-"""The default wait for the built-version lock."""
 
 REPORTED_KEYS: Final = ("changedFiles", "createdFiles", "deletedFiles")
 """The file lists an architecture maintainer reports."""
@@ -714,9 +707,7 @@ async def run(context: RunContext) -> dict[str, JsonValue]:
     for key, handler in handlers.items():
         registry.script_step(key)(handler)
     attach(registry, PLUGIN)
-    lock = tool_locks.control_repo() / BUILT_VERSION_LOCK
-    wait = tool_locks.seconds(LOCK_WAIT_ENV, LOCK_WAIT_SECONDS)
-    with tool_locks.file_lock(lock, wait, f"built-version {context.bead}"):
+    async with locks.built_version_lock():
         runner = await execute(context, args, "deploy:built-version", registry)
     results = recorded(
         runner,

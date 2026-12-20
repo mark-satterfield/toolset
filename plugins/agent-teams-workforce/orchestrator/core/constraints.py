@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 if TYPE_CHECKING:
     import contracts
@@ -24,8 +24,13 @@ from typeguard import CollectionCheckStrategy, TypeCheckError, check_type, typec
 from .handback_contract import CONTENTION_CAUSE, OTHER_CAUSE
 from .io import JsonValue, json_object, write_json
 from .models import StepError
-from .tool_locks import LockTimeoutError, control_repo, file_lock, seconds
+from .tool_locks import LockTimeoutError, file_lock
 from .tools import Tools
+
+from atw import env  # isort: skip - the orchestrator package puts lib/ on sys.path
+
+SECTION2_GUARD: Final = "section2-guard"
+"""The folder, in ``ATW_STATE_DIR``, of the guard that keeps agents from writing section 2."""
 
 
 class Section2Guard:
@@ -46,7 +51,7 @@ class Section2Guard:
         self.tools: Tools = tools
         self.stop: Callable[[], None] = stop
         key: str = hashlib.sha256(str(self.arch).encode()).hexdigest()[:16]
-        self.root: Path = control_repo() / "ops/sdlc-automation/state/section2-guard" / key
+        self.root: Path = env.path(env.Var.STATE_DIR) / SECTION2_GUARD / key
         self.live: Path = self.root / "live"
         self.live.mkdir(parents=True, exist_ok=True)
 
@@ -179,7 +184,7 @@ class Section2Guard:
             raise TypeError(argument_error)
         stage: str = "constraints-written"
         marker: Path = self.live / session_id
-        wait: float = seconds("ATW_ARCH_LOCK_WAIT", 120)
+        wait: float = env.seconds(env.Var.ARCH_LOCK_WAIT)
         try:
             yield from self._guarded_session(marker, wait)
         except LockTimeoutError as exc:

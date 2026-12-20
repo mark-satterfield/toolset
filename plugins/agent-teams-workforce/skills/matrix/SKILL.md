@@ -16,7 +16,7 @@ allowed-tools: [Bash, Read]
 
 # The matrix
 
-The matrix is one JSON file (`ops/sdlc-automation/matrix.json` in the control repository) that
+The matrix is one JSON file (the one `ATW_MATRIX` names, or `--matrix`) that
 records how Epics, their requirements, features, constraints, arc42 documents, services,
 components, infrastructure, events, stacks, packages, layers and repositories relate, so that no
 step scans documents or code to find out. It is read and written **only** through

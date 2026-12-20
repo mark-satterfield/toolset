@@ -23,10 +23,10 @@ from typeguard import CollectionCheckStrategy, check_type, typechecked
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "pipeline-contracts" / "scripts"))
 from composites_contract import PRD_TO_SPEC
-from driver_surface_types import CONTROL_REPO_ENV, DRIVER_DIR_PARTS
 from orchestrator.core.driver_contracts import driver_module
 from orchestrator.core.io import JsonValue, json_object
-from orchestrator.core.tools import env_path
+
+from atw import env  # isort: skip - the orchestrator package puts lib/ on sys.path
 
 type CostRecord = dict[str, JsonValue]
 
@@ -104,7 +104,7 @@ def load_records(day: str) -> list[CostRecord]:
     read_sidecar: Callable[[Path], object] = check_type(costsidecar.read_sidecar, Callable[[Path], object])
     suffix: str = check_type(costsidecar.COST_SUFFIX, str)
     flow: str = PRD_TO_SPEC
-    runs: Path = env_path(CONTROL_REPO_ENV).joinpath(*DRIVER_DIR_PARTS, "state", "runs")
+    runs: Path = env.path(env.Var.STATE_DIR) / "runs"
     records: list[CostRecord] = []
     path: Path
     for path in sorted(runs.glob(f"*-{flow}-{day}T*{suffix}")):
