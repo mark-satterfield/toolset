@@ -37,9 +37,9 @@ from step_journal_contract import STATUS_DONE
 
 from orchestrator.core import step_journal
 from orchestrator.core.agents import strict_json
-from orchestrator.core.driver_contracts import DispatchArguments, dispatch_arguments
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.io import json_object, write_json
+from orchestrator.core.item_args import KEYS, ArgumentKeys
 from orchestrator.core.journal_steps import is_finish_of
 from orchestrator.core.models import PipelineDefectError, StaleInputError, StepError
 from orchestrator.core.step_findings import record_for_run
@@ -370,7 +370,7 @@ def _rewritten_context(run: StepRun, held: object) -> ArchitectureContext:
         The context (:func:`new_context`).
 
     """
-    dispatch: DispatchArguments = dispatch_arguments()
+    dispatch: ArgumentKeys = KEYS
     args: dict[str, JsonValue] = run.context.args
     prd: Path = Path(check_type(json_object(args[dispatch.KEY_PRD])[dispatch.PRD_PATH], str)).resolve()
     arch: Path = Path(check_type(args[dispatch.KEY_ARCH_PATH], str)).resolve()

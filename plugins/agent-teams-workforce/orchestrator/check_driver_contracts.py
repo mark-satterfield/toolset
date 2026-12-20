@@ -25,23 +25,12 @@ from driver_surface_types import CONTROL_REPO_ENV, DRIVER_DIR_PARTS
 from finding_contract import FINDING_KINDS, FINDING_SOURCES
 from typeguard import CollectionCheckStrategy, check_type, typechecked
 
-PROBE: str = """from collections.abc import Callable, Mapping
-from pathlib import Path
-import dispatchargs
-import findingrecord
+PROBE: str = """import findingrecord
 import storydeploy
 import finding_contract
 import handbackcontract
 from orchestrator.core import handback_contract
 from orchestrator.core.driver_contracts import StoryDeploy
-
-arguments_parser: Callable[[object, str], dispatchargs.TransportArguments] = dispatchargs.parse_arguments
-consumer_parser: Callable[[object, str], Mapping[str, object]] = arguments_parser
-arguments_builder: Callable[[Mapping[str, object], float | None, str], dispatchargs.TransportArguments] = (
-    dispatchargs.build_arguments
-)
-arguments_command: Callable[[str, Path, str, str, Path], list[str]] = dispatchargs.command
-orchestrated_flows: Callable[[], frozenset[str]] = dispatchargs.orchestrated_flows
 
 deploy_surface: StoryDeploy = storydeploy
 handback_module: handbackcontract.HandbackModule = handback_contract
@@ -384,7 +373,6 @@ def check_contracts(control_root: Path, plugin_root: Path) -> int:
             "findingrecord",
             "storydeploy",
             "handbackcontract",
-            "dispatchargs",
             "orchestrated",
             "workitems",
         )
@@ -446,7 +434,6 @@ def check_contracts(control_root: Path, plugin_root: Path) -> int:
         command.extend((
             str(probe),
             str(plugin_root / "orchestrator"),
-            str(drivers / "dispatchargs.py"),
             str(drivers / "findingrecord.py"),
             str(drivers / "handbackcontract.py"),
             str(drivers / "orchestrated.py"),

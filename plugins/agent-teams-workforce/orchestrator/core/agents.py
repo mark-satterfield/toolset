@@ -54,8 +54,7 @@ from .agent_process import (
     subagent_transcripts,
 )
 from .constraints import Section2Guard
-from .driver_contracts import DispatchArguments, dispatch_arguments
-from .events import EventSink, EventWriter
+from .events import EventSink, ItemEventSink, session_cost
 from .findings import finding, record_finding
 from .handback_contract import (
     ACCOUNT_CAUSES,
@@ -75,6 +74,7 @@ from .handback_contract import (
     session_event,
 )
 from .io import JsonValue, json_object, safe_key, write_json
+from .item_args import KEYS, ArgumentKeys
 from .manifest import RUN_MANIFEST_FILE, record_session
 from .models import (
     WAIT_METRICS_FOLDER,
@@ -605,14 +605,14 @@ class AgentRunner:
         """Bind dispatch state and the session executable."""
         self.context = context
         self.plugin = plugin or Path(__file__).resolve().parents[2]
-        self.emit = emit or EventWriter()
+        self.emit = emit or ItemEventSink()
         self.executable = shutil.which(executable) or executable
         self.processes = SessionProcesses()
         context.cleanup.append(self.processes.stop_all)
         self._lock = threading.Lock()
         self._version_checked = False
         self._recorded: dict[tuple[str, tuple[str, ...]], frozenset[str]] | None = None
-        self.dispatch: DispatchArguments = dispatch_arguments()
+        self.dispatch: ArgumentKeys = KEYS
         self.context.model_policy.setdefault(
             "fable_until",
             float(check_type(context.args.get(self.dispatch.KEY_FABLE_UNTIL) or 0, int | float)),
@@ -1097,6 +1097,7 @@ class AgentRunner:
                     row.update({"endedAt": time.time(), "exit": facts["exit"] if facts else None, "cause": cause})
                     record_session(self.context, row)
                     emit_session(self.emit, row, SESSION_ENDED)
+                    session_cost(facts["result"] if facts else None)
 
     @staticmethod
     def _cause(facts: SessionFacts) -> str | None:

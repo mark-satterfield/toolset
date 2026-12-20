@@ -40,9 +40,9 @@ from typeguard import CollectionCheckStrategy, check_type
 
 from orchestrator.core import step_journal
 from orchestrator.core.agents import CONTENT_FAILURES, strict_json
-from orchestrator.core.driver_contracts import dispatch_arguments
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.io import JsonValue, json_object, write_json
+from orchestrator.core.item_args import KEYS
 from orchestrator.core.journal_changes import create_child_journal
 from orchestrator.core.journal_registry import agent_step, needs_params, script_step
 from orchestrator.core.journal_steps import (
@@ -156,7 +156,7 @@ def _packages(run: StepRun) -> str | None:
         The directory the dispatch's design system names, or None.
 
     """
-    return check_type(design_system(run).get(dispatch_arguments().DS_PACKAGES_DIR), str | None)
+    return check_type(design_system(run).get(KEYS.DS_PACKAGES_DIR), str | None)
 
 
 def task_facts(bead: beadgraph.Bead) -> dict[str, JsonValue]:

@@ -284,6 +284,9 @@ dependency, and `bd ready` releases it.
   | Phase | Step | Message`), written by the log writer on the main loop. The terminal shows the
   same records from its own level. An item's failure on the bead names its place in this log
   (`run_failure_log`).
+- **The item process's arguments**: `run.py` reads them from the bead, its Story and Epic, and the
+  `ATW_*` environment (`orchestrator/core/item_args.py`); the SDLC process passes only the flow, the
+  bead and the handback path.
 - **Scratch**: `state/scratch/<bead>/`, the item's handback and temporary files, removed when the
   item settles.
 - The matrix and the vault are read and written only by the item processes.

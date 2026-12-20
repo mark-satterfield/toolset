@@ -83,8 +83,8 @@ from vaultgit import commit_paths
 
 from orchestrator.core import step_journal
 from orchestrator.core.agents import check_files, strict_json
-from orchestrator.core.driver_contracts import dispatch_arguments
 from orchestrator.core.io import json_object
+from orchestrator.core.item_args import KEYS
 from orchestrator.core.journal_registry import agent_step, any_agent_step, plan_under
 from orchestrator.core.journal_steps import (
     UNDER_CONTAINER,
@@ -396,7 +396,7 @@ def _held(matrix: Matrix, stated: str, what: str, problems: list[str]) -> EntryI
     return named
 
 
-def _link(  # ruff: ignore[too-many-arguments, too-many-positional-arguments] - The parts of one relationship.
+def _link(  # ruff: ignore[too-many-parameters, too-many-positional-parameters] - The parts of one relationship.
     matrix: Matrix,
     kind: RelationshipKind,
     start: EntryId,
@@ -938,7 +938,7 @@ def _owner_bundles(run: StepRun) -> Path:
         artifact kind and slug names a screen the owner has already mocked.
 
     """
-    packages: JsonValue = design_system(run).get(dispatch_arguments().DS_PACKAGES_DIR)
+    packages: JsonValue = design_system(run).get(KEYS.DS_PACKAGES_DIR)
     listed: dict[str, JsonValue] = json_object(
         run.tools.portfolio(UI_BUNDLES, cdsbundles.list_bundles, packages if isinstance(packages, str) else None),
     )
@@ -1216,7 +1216,7 @@ def specialist(run: StepRun) -> AgentLaunch:
     )
 
 
-def _constraint(  # ruff: ignore[too-many-arguments, too-many-positional-arguments] - The parts of one constraint.
+def _constraint(  # ruff: ignore[too-many-parameters, too-many-positional-parameters] - The parts of one constraint.
     matrix: Matrix,
     name: str,
     rule: Mapping[str, JsonValue],

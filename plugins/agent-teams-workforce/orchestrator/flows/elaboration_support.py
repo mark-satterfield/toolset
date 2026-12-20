@@ -20,7 +20,6 @@ import elaboration
 from elaborationcontracts import Refused, Started
 from typeguard import CollectionCheckStrategy, check_type, typechecked
 
-from orchestrator.core.driver_contracts import DispatchArguments, dispatch_arguments
 from orchestrator.core.events import EventSink
 from orchestrator.core.handback import failure_for
 from orchestrator.core.handback_contract import (
@@ -45,6 +44,7 @@ from orchestrator.core.handback_contract import (
     phase_event,
 )
 from orchestrator.core.io import JsonValue, json_object
+from orchestrator.core.item_args import KEYS, ArgumentKeys
 from orchestrator.core.manifest import manifest_path, record_run
 from orchestrator.core.models import RunContext, WaitMeter, session_cap, wait_meter
 from orchestrator.core.tools import Tools
@@ -255,7 +255,7 @@ def lifecycle(  # ruff: ignore[non-pep695-generic-function] - Typeguard requires
     ):
         raise TypeError(_ARGUMENT_ERROR)
 
-    dispatch: DispatchArguments = dispatch_arguments()
+    dispatch: ArgumentKeys = KEYS
 
     def attempt() -> R:
         writer: beadgraph.Writer = beadgraph.Writer(
@@ -275,7 +275,7 @@ def epic_judgment(context: RunContext, tools: Tools, stage: str) -> Started | Re
         ``elaboration.start``'s result: ``ok`` with the Epic's values, or a named refusal.
 
     """
-    dispatch: DispatchArguments = dispatch_arguments()
+    dispatch: ArgumentKeys = KEYS
 
     def attempt() -> Started | Refused:
         writer: beadgraph.Writer = beadgraph.Writer(
@@ -441,7 +441,7 @@ def record(
         or not (isinstance(notes, list))
     ):
         raise TypeError(_ARGUMENT_ERROR)
-    dispatch: DispatchArguments = dispatch_arguments()
+    dispatch: ArgumentKeys = KEYS
     path: Path = manifest_path(context.work)
     result.update(json_object({"beadId": context.bead, "detailPath": str(path), "sessions": context.sessions}))
     prd: dict[str, JsonValue] = json_object(context.args.get(dispatch.KEY_PRD, {}))

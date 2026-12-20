@@ -69,9 +69,10 @@ Facts about Claude Code were taken from tools on 2026-10-09, not from memory:
 ## 1. Where it lives (S02 item 1)
 
 **Decision.** The orchestrator is a Python package in the plugin, `<orch>/`, with `run.py` as its
-entry point. `supervisor.py` stays the driver: it selects work and starts the orchestrator as a
-child process per dispatch, with the command line `ops/sdlc-automation/dispatchargs.command` builds
-(the one place that defines the `run.py` options and the scratch file names).
+entry point. The SDLC process (`sdlc.py`) selects work and starts the orchestrator as the item
+process of each claimed bead: `run.py <flow> --bead <id> --handback <path>`. There is no arguments
+file: `core/item_args.py` builds the arguments the flow reads from the bead, its Story and Epic, and
+the `ATW_*` environment.
 
 `<python>` is the driver's own interpreter (`sys.executable`), so the orchestrator imports the same
 installed `jsonschema` and `yaml` the portfolio scripts use; no `uv`, no new dependency.
@@ -393,8 +394,9 @@ The driver captures stdout to the run's `.out` file and routes each event to its
 
 The event names, their fields, the session states and the note kinds are defined in one place,
 `orchestrator/core/handback_contract.py` (`EventName`, `OrchestratorEvent` and its member
-TypedDicts, `validate_event`, and the event builders). `core/events.py` `EventWriter` validates
-each event before it writes the line. The driver loads the contract through
+TypedDicts, `validate_event`, and the event builders). `core/events.py` `ItemEventSink` maps each
+of these events onto the item event contract of `lib/atw/contracts.py` (`step`, `cost`,
+`rate-limit`) or onto a log line through `atw.log`, and that is what the item process writes. The driver loads the contract through
 `ops/sdlc-automation/handbackcontract.py`, validates every line with `validate_event`, and branches
 on the `Wire` event values. How the driver routes each event:
 
@@ -483,10 +485,10 @@ The driver sets the failure origin from the handback's structured failure
 (`<driver>/pluginhandback.py`): a cause of `api` or `quota`, and the classification `interrupted`,
 are `environment`; every other failure is `work`.
 
-The dispatch arguments the orchestrator reads, the scratch file names and the `run.py` command line
-are defined in one place, `ops/sdlc-automation/dispatchargs.py` (`DispatchArguments`,
-`build_arguments`, `parse_arguments`, `command`); the plugin reads them through
-`orchestrator/core/driver_contracts.py`.
+The arguments the orchestrator reads are built in one place, `orchestrator/core/item_args.py`
+(`KEYS` names them, `item_arguments` builds them from the bead and the environment). The handback
+`run.py` writes is the slim one of `lib/atw/contracts.py`; `core/item_outcome.py` maps a flow's
+result document, or the failure that ended it, onto it.
 
 ### 4.5 Cost attribution and the run unit (QUESTIONS 21)
 
@@ -1025,11 +1027,10 @@ Epic's status `in_progress` (`prd-to-spec.md`, and section 6.7).
 
 ## 9. What the driver does for the elaboration lane
 
-`<driver>/orchestrated.py` starts `run.py` in its own process group with the command line
-`dispatchargs.command` builds and the arguments file `dispatchargs.build_arguments` writes,
-translates its events (section 4.1), and reads the handback file. `lane.py` selects the Epic,
-builds its arguments with `workitems.elaboration_args`, and adds the execution identity. The arguments name the Epic, its PRD and where things are; they say nothing
-about which steps are done.
+The SDLC process's `item_runner.py` starts `run.py prd-to-spec --bead <Epic> --handback <path>` in
+its own process group, reads its events (section 4.1), and reads the handback file. `run.py` builds
+the arguments itself (`core/item_args.py`): the Epic, its PRD from the Epic's `prd_path`, and where
+things are. They say nothing about which steps are done.
 
 **The dispatch timeout is an idle timeout.** The driver kills the orchestrator's group only when it
 has written no event line (any of section 4.1, the heartbeat included) for `ATW_ORCH_IDLE` seconds

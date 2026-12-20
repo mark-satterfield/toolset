@@ -31,9 +31,9 @@ from task_deps_contract import TaskDepsError, empty_task_deps, parse_task_deps
 from typeguard import check_type
 
 from orchestrator.core.agents import strict_json
-from orchestrator.core.driver_contracts import dispatch_arguments
 from orchestrator.core.handback_contract import OTHER_CAUSE, warning_note
 from orchestrator.core.io import JsonValue, json_object, write_json
+from orchestrator.core.item_args import KEYS
 from orchestrator.core.journal_registry import agent_step, script_step
 from orchestrator.core.journal_steps import (
     AgentLaunch,
@@ -253,7 +253,7 @@ def write(run: StepRun) -> Completion:
         parse_task_deps(accepted)
     except TaskDepsError as exc:
         raise run.tools.failure(EDGE_WRITE, OTHER_CAUSE, {"taskDeps": str(mapped), "error": str(exc)}) from None
-    repo: Path = Path(check_type(run.context.args[dispatch_arguments().KEY_BEADS_REPO_PATH], str))
+    repo: Path = Path(check_type(run.context.args[KEYS.KEY_BEADS_REPO_PATH], str))
 
     def progress(detail: str) -> None:
         enter_phase(run.context, run.agents.emit, TASK_EDGES_PHASE, f"{EDGE_WRITE}: {detail}")

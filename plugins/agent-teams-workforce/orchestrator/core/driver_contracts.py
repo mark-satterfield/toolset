@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-import functools
 import importlib
 import os
 import sys
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
 from typing import Protocol, runtime_checkable
@@ -35,45 +33,6 @@ class StoryDeploy(Protocol):
 
 class DriverOperationError(RuntimeError):
     """A driver operation the plugin called failed in its own work."""
-
-
-@dataclass(frozen=True, slots=True)
-class DispatchArguments:
-    """Control dispatchargs values: the orchestrator command line and its dispatch-arguments file.
-
-    Built from the dispatchargs module by ``dispatch_arguments()``, which checks every value's
-    type, so annotated locals and parameters hold a concrete class rather than a module.
-    """
-
-    FLOW_PRD_TO_SPEC: str
-    OPT_BEAD: str
-    OPT_ARGS: str
-    OPT_HANDBACK: str
-    ARGUMENTS_FILE: str
-    HANDBACK_FILE: str
-    KEY_PRD: str
-    KEY_EPIC: str
-    KEY_BEADS_REPO_PATH: str
-    KEY_ARCH_PATH: str
-    KEY_TRD_PATH: str
-    KEY_DESIGN_SYSTEM: str
-    KEY_EXECUTION_ID: str
-    KEY_FABLE_UNTIL: str
-    ARGUMENT_KEYS: frozenset[str]
-    PRD_ID: str
-    PRD_TITLE: str
-    PRD_PATH: str
-    EPIC_KEY: str
-    EPIC_ID: str
-    EPIC_TYPE: str
-    EPIC_TITLE: str
-    EPIC_PRD_REF: str
-    EPIC_TYPE_VALUE: str
-    DS_PACKAGES_DIR: str
-    DS_MOCKS_DIR: str
-    DS_SHELLS_DIR: str
-    parse_arguments: Callable[[object, str], Mapping[str, object]]
-    command: Callable[[str, Path, str, str, Path], list[str]]
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
@@ -140,78 +99,3 @@ def _attribute(module: ModuleType, name: str) -> object:
         raise TypeError(message)
     value: object = getattr(module, name)
     return value
-
-
-def _text(module: ModuleType, name: str) -> str:
-    """Read one text contract name, checking its type.
-
-    Returns:
-        The validated text value.
-
-    """
-    return check_type(_attribute(module, name), str)
-
-
-def _names(module: ModuleType, name: str) -> frozenset[str]:
-    """Read one frozen name-set contract value, checking every member.
-
-    Returns:
-        The validated set of names.
-
-    """
-    return check_type(
-        _attribute(module, name),
-        frozenset[str],
-        collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS,
-    )
-
-
-@functools.cache
-def dispatch_arguments() -> DispatchArguments:
-    """Return the producer's dispatch-arguments values, checking every name's type.
-
-    A missing name raises ``TypeError``; a name of the wrong type raises typeguard's
-    ``TypeCheckError``.
-
-    Returns:
-        The control repository's dispatchargs values as a frozen ``DispatchArguments``.
-
-    """
-    module: ModuleType = driver_module("dispatchargs")
-    return DispatchArguments(
-        FLOW_PRD_TO_SPEC=_text(module, "FLOW_PRD_TO_SPEC"),
-        OPT_BEAD=_text(module, "OPT_BEAD"),
-        OPT_ARGS=_text(module, "OPT_ARGS"),
-        OPT_HANDBACK=_text(module, "OPT_HANDBACK"),
-        ARGUMENTS_FILE=_text(module, "ARGUMENTS_FILE"),
-        HANDBACK_FILE=_text(module, "HANDBACK_FILE"),
-        KEY_PRD=_text(module, "KEY_PRD"),
-        KEY_EPIC=_text(module, "KEY_EPIC"),
-        KEY_BEADS_REPO_PATH=_text(module, "KEY_BEADS_REPO_PATH"),
-        KEY_ARCH_PATH=_text(module, "KEY_ARCH_PATH"),
-        KEY_TRD_PATH=_text(module, "KEY_TRD_PATH"),
-        KEY_DESIGN_SYSTEM=_text(module, "KEY_DESIGN_SYSTEM"),
-        KEY_EXECUTION_ID=_text(module, "KEY_EXECUTION_ID"),
-        KEY_FABLE_UNTIL=_text(module, "KEY_FABLE_UNTIL"),
-        ARGUMENT_KEYS=_names(module, "ARGUMENT_KEYS"),
-        PRD_ID=_text(module, "PRD_ID"),
-        PRD_TITLE=_text(module, "PRD_TITLE"),
-        PRD_PATH=_text(module, "PRD_PATH"),
-        EPIC_KEY=_text(module, "EPIC_KEY"),
-        EPIC_ID=_text(module, "EPIC_ID"),
-        EPIC_TYPE=_text(module, "EPIC_TYPE"),
-        EPIC_TITLE=_text(module, "EPIC_TITLE"),
-        EPIC_PRD_REF=_text(module, "EPIC_PRD_REF"),
-        EPIC_TYPE_VALUE=_text(module, "EPIC_TYPE_VALUE"),
-        DS_PACKAGES_DIR=_text(module, "DS_PACKAGES_DIR"),
-        DS_MOCKS_DIR=_text(module, "DS_MOCKS_DIR"),
-        DS_SHELLS_DIR=_text(module, "DS_SHELLS_DIR"),
-        parse_arguments=check_type(
-            _attribute(module, "parse_arguments"),
-            Callable[[object, str], Mapping[str, object]],
-        ),
-        command=check_type(
-            _attribute(module, "command"),
-            Callable[[str, Path, str, str, Path], list[str]],
-        ),
-    )

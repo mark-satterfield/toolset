@@ -91,9 +91,9 @@ from typeguard import CollectionCheckStrategy, check_type, typechecked
 
 from orchestrator.core import step_journal
 from orchestrator.core.agent_context import SessionSetupError
-from orchestrator.core.driver_contracts import dispatch_arguments
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.io import JsonValue, json_object, write_json
+from orchestrator.core.item_args import KEYS
 from orchestrator.core.journal_registry import script_step
 from orchestrator.core.journal_steps import Completion, NewStep, StepGroup, StepRun, file_artifact, value_artifact
 from orchestrator.core.models import StepError
@@ -854,7 +854,7 @@ def _ruling(
     """
     live: dict[str, dict[str, JsonValue]] = {check_type(repo["name"], str).casefold(): repo for repo in repositories}
     control: Path = env_path(CONTROL_REPO_ENV)
-    arch: Path = Path(check_type(run.context.args[dispatch_arguments().KEY_ARCH_PATH], str)).resolve()
+    arch: Path = Path(check_type(run.context.args[KEYS.KEY_ARCH_PATH], str)).resolve()
     grouped: dict[str, list[str]] = {}
     for item in items:
         grouped.setdefault(check_type(item.get("repository"), str), []).append(item["id"])

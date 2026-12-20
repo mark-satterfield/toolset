@@ -13,7 +13,6 @@ from typeguard import CollectionCheckStrategy, check_type, typechecked
 
 from orchestrator.core import step_journal
 from orchestrator.core.agents import strict_json
-from orchestrator.core.driver_contracts import DispatchArguments, dispatch_arguments
 from orchestrator.core.handback_contract import (
     PASSED_PHASE,
     SPEC_PHASE_PREFIX,
@@ -22,6 +21,7 @@ from orchestrator.core.handback_contract import (
     ToolingRecommendation,
 )
 from orchestrator.core.io import JsonValue, json_object
+from orchestrator.core.item_args import KEYS, ArgumentKeys
 from orchestrator.core.journal_steps import stage_of
 from orchestrator.core.models import RunContext
 from orchestrator.flows.architecture_files import ARTIFACT_SPECIALIST_RECOMMENDATIONS, ARTIFACT_TRD, CONFIRM_TRD
@@ -112,7 +112,7 @@ def journal_result(journal: Journal, context: RunContext) -> JsonObject:
         update a specialist agent, which ask nothing of a person.
 
     """
-    dispatch: DispatchArguments = dispatch_arguments()
+    dispatch: ArgumentKeys = KEYS
     stories: list[JsonValue] = _values(journal, STORY)
     tasks: list[JsonValue] = _values(journal, TASK)
     report: ArtifactReport = {"dir": str(context.work), "epicId": context.bead, "phases": {}, "filing": {}}

@@ -15,8 +15,8 @@ import beadwrite
 import elaboration
 from typeguard import check_type
 
-from orchestrator.core.driver_contracts import dispatch_arguments
 from orchestrator.core.io import JsonValue, json_object
+from orchestrator.core.item_args import KEYS
 from orchestrator.core.journal_registry import removed, script_step
 from orchestrator.core.journal_steps import Completion, StepRun, value_artifact
 from orchestrator.core.step_findings import record_for_run
@@ -131,7 +131,7 @@ def apply_done_rule(run: StepRun) -> Completion:
 
     """
     enter_phase(run.context, run.agents.emit, FINISH_PHASE, DONE_RULE_STEP)
-    repo: Path = Path(check_type(run.context.args[dispatch_arguments().KEY_BEADS_REPO_PATH], str))
+    repo: Path = Path(check_type(run.context.args[KEYS.KEY_BEADS_REPO_PATH], str))
     graph: beadgraph.Graph = run.tools.portfolio_read_async(FINISH_PHASE, beadgraph.load, beadgraph.bd_port(repo))
     empty: list[str] = run.tools.portfolio_read(FINISH_PHASE, beadwrite.stories_without_tasks, graph, str(run.bead))
     for story_id in empty:

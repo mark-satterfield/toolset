@@ -65,9 +65,9 @@ from typeguard import check_type
 
 from orchestrator.core import step_journal
 from orchestrator.core.agents import check_files, strict_json
-from orchestrator.core.driver_contracts import DispatchArguments, dispatch_arguments
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.io import JsonValue, json_object, write_json
+from orchestrator.core.item_args import KEYS, ArgumentKeys
 from orchestrator.core.journal_changes import create_child_journal
 from orchestrator.core.journal_registry import agent_step, needs_params, script_step
 from orchestrator.core.journal_steps import (
@@ -425,7 +425,7 @@ def architecture_root(run: StepRun) -> Path:
         The path the dispatch arguments give.
 
     """
-    return Path(check_type(run.context.args[dispatch_arguments().KEY_ARCH_PATH], str)).resolve()
+    return Path(check_type(run.context.args[KEYS.KEY_ARCH_PATH], str)).resolve()
 
 
 def design_system(run: StepRun) -> dict[str, JsonValue]:
@@ -435,7 +435,7 @@ def design_system(run: StepRun) -> dict[str, JsonValue]:
         The dispatch's design system argument; empty when it gives none.
 
     """
-    return json_object(run.context.args.get(dispatch_arguments().KEY_DESIGN_SYSTEM) or {})
+    return json_object(run.context.args.get(KEYS.KEY_DESIGN_SYSTEM) or {})
 
 
 def context_sources(run: StepRun, result: Path) -> dict[str, JsonValue]:
@@ -449,7 +449,7 @@ def context_sources(run: StepRun, result: Path) -> dict[str, JsonValue]:
         The context's ``prd``, ``architectureResult`` and ``designSystem``.
 
     """
-    dispatch: DispatchArguments = dispatch_arguments()
+    dispatch: ArgumentKeys = KEYS
     prd: str = check_type(json_object(run.context.args[dispatch.KEY_PRD])[dispatch.PRD_PATH], str)
     return {
         "prd": str(Path(prd).resolve()),
@@ -1416,7 +1416,7 @@ def bundles(run: StepRun) -> Completion:
 
     """
     held: Repository = repository(run.inputs)
-    dispatch: DispatchArguments = dispatch_arguments()
+    dispatch: ArgumentKeys = KEYS
     packages: str | None = check_type(design_system(run).get(dispatch.DS_PACKAGES_DIR), str | None)
     listed: dict[str, JsonValue] = json_object(run.tools.portfolio(UI_BUNDLES, cdsbundles.list_bundles, packages))
     path: Path = write_contract(run.context.work / f"spec-{held.slug}.bundles.json", listed, UI_BUNDLES_SCHEMA)
@@ -1470,7 +1470,7 @@ def normalize(run: StepRun) -> Completion:
         strict_json(run.inputs.file(UI_BUNDLE_LIST)),
         run.tools,
     )
-    normalized[KEY_MOCKS_DIR] = design_system(run).get(dispatch_arguments().DS_MOCKS_DIR)
+    normalized[KEY_MOCKS_DIR] = design_system(run).get(KEYS.DS_MOCKS_DIR)
     path: Path = run.context.work / f"spec-{held.slug}.ui.json"
     write_json(path, normalized)
     return Completion(artifacts=(file_artifact(UI_SOURCES, path), value_artifact(WARNINGS, normalized["warnings"])))
@@ -1664,7 +1664,7 @@ def story_document(run: StepRun) -> Completion:
     """
     held: Repository = repository(run.inputs)
     documents: list[Path] = [run.inputs.file(name) for name in (SPEC, DATA_MODEL, CRITERIA)]
-    dispatch: DispatchArguments = dispatch_arguments()
+    dispatch: ArgumentKeys = KEYS
     matrix: Matrix = run.tools.portfolio_read(STORY_DOCUMENT_STEP, read_matrix, matrix_path(None, os.environ))
     prd: dict[str, JsonValue] = json_object(run.context.args[dispatch.KEY_PRD])
     stated: dict[str, JsonValue] = story_contents(

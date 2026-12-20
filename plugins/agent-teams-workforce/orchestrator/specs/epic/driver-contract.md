@@ -53,7 +53,7 @@ one place of each:
 | Contract | Defined only in |
 |---|---|
 | Driver surface: the environment variables, the session's denied tools, the termination grace, the rate-limit event, and the driver modules and attributes the plugin imports (`DRIVER_DIR_PARTS`, `DRIVER_MODULES` and the `HeadlessEnvironment`, `FableWall`, `Breaker` and `ChildProcess` protocols) | the pipeline-contracts skill, `<plugin>/skills/pipeline-contracts/SKILL.md` (`schemas/driver-surface.schema.json`, generated `scripts/driver_surface_types.py`); the driver loads it through `<driver>/driversurface.py`; the plugin reaches the driver modules only through `<orch>/core/driver_contracts.py` `driver_module()` |
-| Dispatch arguments and the `run.py` command line | `<driver>/dispatchargs.py`; the plugin reaches it through `<orch>/core/driver_contracts.py` `dispatch_arguments()`. `dispatch_arguments()` returns the frozen dataclass `DispatchArguments`, built from the module and type-checked name by name (a second, hand-written definition of the names; open item, QUESTIONS.md) |
+| The arguments a flow reads and the `run.py` command line | `<orch>/core/item_args.py` (`KEYS`, `item_arguments`, built from the bead and the `ATW_*` environment) and `<orch>/run.py` (`<flow> --bead <id> --handback <path>`) |
 | Orchestrator handback, its failure, refusal and artifact report, its class, stage and cause vocabularies, and the `prd-to-spec` phase list | `<orch>/core/handback_contract.py`; the driver loads it through `<driver>/handbackcontract.py`. The lifecycle refusal stage and codes are driver-local in `<driver>/refusal.py` (`STAGE`, `WAIT_CODES`, `NOTHING_TO_DO_CODES`); `<driver>/pipeline.py` `HUMAN_ACTION_STAGE` names the stage `requires-human-action` only so the dashboard can label attempts older ledgers record; and the TRD filing key is a literal in `<driver>/lane.py` (open item, QUESTIONS.md) |
 | Workflow result envelope and the sentinel lines a host session prints (build and deploy lanes only) | not defined in one place (open item, QUESTIONS.md): the host prompt's `HANDBACK_SENTINEL` is the literal in `<driver>/prompts.py`; `PHASE_SENTINEL` is the pipeline-contracts composites contract's, read through `<driver>/compositecontract.py`; the envelope's keys are read ad hoc by `<driver>/handbackio.py` |
 | Journal change a workflow script reports (build and deploy lanes) | `<plugin>/skills/pipeline-contracts/schemas/step-journal.schema.json` (`definitions/journalChange`); the driver applies each one with `<orch>/core/journal_lines.py` |
@@ -69,7 +69,7 @@ one place of each:
 ## 1. Purpose
 
 The elaboration lane selects one Epic per slot and dispatches the `prd-to-spec` composite for it.
-`prd-to-spec` is an orchestrated flow (`dispatchargs.orchestrated_flows()`; `headless` routes every
+`prd-to-spec` is an orchestrated flow (`headless` routes every
 composite in the composites contract's `ORCHESTRATED` set to `orchestrated.run`): the dispatch is a
 child process running the installed plugin's `orchestrator/run.py`, which starts the bounded agent
 sessions itself and writes a handback file. The same transport selects exact flow-specific
@@ -104,29 +104,20 @@ loads it through `beadmeta.py`). This file names those constants and never resta
   `in_progress`, and its settling of the item's `advanced` outcome sets `done`. The owner sets
   `ready`, with `bd update <id> --status ready`.
 
-## 3. What the driver sends
+## 3. What the item process reads
 
-The dispatch arguments are `dispatchargs.DispatchArguments`. `orchestrated.prepare` builds them
-with `dispatchargs.build_arguments(args, fablewall.resets_at())` from `workitems.elaboration_args`
-(whose PRD, Epic and design-system builders delegate to `dispatchargs.prd_ref`, `epic_ref` and
-`design_system`) plus the lane's owner and execution-identity keys; keys outside the contract are
-dropped. It writes them to the run's scratch folder at `dispatchargs.arguments_path`, exports the
-execution id as the driver surface's `EXECUTION_ID_ENV`, and starts the run with
-`dispatchargs.command`. `run.py` reads them back with `dispatchargs.parse_arguments`, which rejects
-any document outside the contract.
+`run.py prd-to-spec --bead <Epic> --handback <path>` builds its arguments with
+`<orch>/core/item_args.py` `item_arguments`; no arguments file exists. Where each value comes from:
 
-Where each value comes from:
-
-| Key constant | Source |
+| Key (`KEYS`) | Source |
 |---|---|
-| `KEY_PRD` | the resolved PRD file (`workitems.find_prd`) and the Epic title |
+| `KEY_PRD` | the Epic's `prd_path` key, a path in the vault (`ATW_DOCS_ROOT`), and the Epic title |
 | `KEY_EPIC` | the Epic bead |
-| `KEY_BEADS_REPO_PATH` | `beadsio.main_repo_path()` |
-| `KEY_ARCH_PATH` | `workitems.arch_args` |
-| `KEY_DESIGN_SYSTEM` | `workitems.design_system_args` |
-| `KEY_TRD_PATH` | `workitems.trd_path_for`, only when the PRD sits in a folder named `prds` |
-| `KEY_EXECUTION_ID`, `KEY_SUPERVISOR_INVOCATION_ID` | the lane's execution identity; written to `arguments.json`, and the execution id also exported as `EXECUTION_ID_ENV` |
-| `KEY_FABLE_UNTIL` | `fablewall.resets_at()`, written by `dispatchargs.build_arguments` |
+| `KEY_BEADS_REPO_PATH` | `ATW_CONTROL_REPO` |
+| `KEY_ARCH_PATH` | `ATW_ARCH_PATH`, when set |
+| `KEY_DESIGN_SYSTEM` | `ATW_DESIGN_PACKAGES_DIR` and the `CUSTOMIZABLE_DESIGN_SYSTEM_MOCKS_DIR` and `_SHELLS_DIR` variables, when set |
+| `KEY_TRD_PATH` | `<prd folder>/../trds/<prd stem>-trd.md`, only when the PRD sits in a folder named `prds` |
+| `KEY_EXECUTION_ID` | `ATW_EXECUTION_START`; the current time when run by hand |
 
 The child process (`orchestrated.prepare`): the interpreter is `sys.executable`, the entry point is
 the installed plugin's `orchestrator/run.py` (`pluginversion.plugin_file`), and the environment is
@@ -143,7 +134,7 @@ sidecar at `costsidecar.sidecar_for(<run log>)` and `state/phases/<same stem>.js
 
 ## 4. What the driver reads back (`Handback`, `dispatch.py`)
 
-The handback is the `run.py` handback file at `dispatchargs.handback_path`, read by
+The handback is the `run.py` handback file at the `--handback` path, read by
 `orchestrated.read_handback` (`handbackio.read_plugin_handback` -> `pluginhandback.read`) and
 validated with `handback_contract.validate`; a file that cannot be read or fails validation is
 replaced by the contract's `rejected` document, keeping the original payload as evidence. When the dispatch raised, `orchestrated.failed_handback` builds the handback

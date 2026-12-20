@@ -31,8 +31,8 @@ from matrixtraverse import stack_type
 from typeguard import check_type
 
 from orchestrator.core.agents import strict_json
-from orchestrator.core.driver_contracts import DispatchArguments, dispatch_arguments
 from orchestrator.core.io import JsonValue, json_object, write_json
+from orchestrator.core.item_args import KEYS, ArgumentKeys
 from orchestrator.core.journal_registry import script_step
 from orchestrator.core.journal_steps import Completion, NewStep, StepGroup, StepRun, file_artifact, value_artifact
 from orchestrator.core.step_findings import record_for_run
@@ -364,7 +364,7 @@ def _prd(run: StepRun) -> Path:
         Its path.
 
     """
-    dispatch: DispatchArguments = dispatch_arguments()
+    dispatch: ArgumentKeys = KEYS
     return Path(check_type(json_object(run.context.args[dispatch.KEY_PRD])[dispatch.PRD_PATH], str))
 
 
@@ -375,7 +375,7 @@ def _title(run: StepRun) -> str:
         The title, else the Epic's id.
 
     """
-    dispatch: DispatchArguments = dispatch_arguments()
+    dispatch: ArgumentKeys = KEYS
     return str(json_object(run.context.args[dispatch.KEY_PRD]).get(dispatch.PRD_TITLE) or run.bead)
 
 

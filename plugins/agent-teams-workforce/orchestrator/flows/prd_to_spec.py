@@ -31,8 +31,7 @@ from typeguard import CollectionCheckStrategy, check_type, typechecked
 
 from orchestrator.core import step_journal
 from orchestrator.core.agents import AgentRunner
-from orchestrator.core.driver_contracts import DispatchArguments, dispatch_arguments
-from orchestrator.core.events import EventWriter
+from orchestrator.core.events import ItemEventSink
 from orchestrator.core.handback_contract import (
     EVENT_KEY,
     NOTE_EVENT,
@@ -41,6 +40,7 @@ from orchestrator.core.handback_contract import (
     EventName,
 )
 from orchestrator.core.io import JsonValue, json_object, write_json
+from orchestrator.core.item_args import KEYS, ArgumentKeys
 from orchestrator.core.journal_registry import children_together, fills, script_step
 from orchestrator.core.journal_run import JournalRunner, open_journal
 from orchestrator.core.journal_steps import Completion, StepRun, file_artifact, value_artifact
@@ -349,7 +349,7 @@ def open_run(run: StepRun) -> Completion:
 
     """
     enter_phase(run.context, run.agents.emit, ARCHITECTURE_PHASE, OPEN_RUN)
-    dispatch: DispatchArguments = dispatch_arguments()
+    dispatch: ArgumentKeys = KEYS
     args: JsonObject = run.context.args
     prd: Path = Path(check_type(json_object(args[dispatch.KEY_PRD])[dispatch.PRD_PATH], str)).resolve()
     arch: Path = Path(check_type(args[dispatch.KEY_ARCH_PATH], str)).resolve()
@@ -384,10 +384,10 @@ class _Elaboration:
     tools: Tools
     state: _Lifecycle = field(init=False)
     result: JsonObject = field(init=False)
-    dispatch: DispatchArguments = field(init=False)
+    dispatch: ArgumentKeys = field(init=False)
 
     def __post_init__(self) -> None:
-        self.dispatch = dispatch_arguments()
+        self.dispatch = KEYS
         self.state = {"done": False}
         self.result = json_object({
             "ok": False,
@@ -506,7 +506,7 @@ def run(context: RunContext) -> JsonObject:
     """
     if not (isinstance(context, RunContext)):
         raise TypeError(_ARGUMENT_ERROR)
-    dispatch: DispatchArguments = dispatch_arguments()
+    dispatch: ArgumentKeys = KEYS
     args: dict[str, JsonValue] = context.args
     prd: dict[str, JsonValue] = json_object(args.get(dispatch.KEY_PRD, {}))
     if (
@@ -520,7 +520,7 @@ def run(context: RunContext) -> JsonObject:
     args[dispatch.KEY_ARCH_PATH] = args.get(dispatch.KEY_ARCH_PATH) or os.environ.get(ARCH_PATH_ENV, "")
     tools: Tools = Tools(context.work / "evidence")
     notes: list[JsonValue] = []
-    output: EventWriter = EventWriter()
+    output: ItemEventSink = ItemEventSink()
 
     def emit(event: EventName, **facts: JsonValue) -> None:
         if event in {NOTE_EVENT, VERDICT_EVENT}:
