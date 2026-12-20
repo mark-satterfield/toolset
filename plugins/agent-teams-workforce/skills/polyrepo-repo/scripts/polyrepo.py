@@ -42,6 +42,9 @@ Usage:
   polyrepo.py gitnexus-sync [--check] [--dry-run] [--repo R ...] [--space S]
   polyrepo.py tooling-sync [--check] [--dry-run] [--repo R ...] [--space S] [--trailer TEXT]
   polyrepo.py versions-resolve [--dry-run]
+  polyrepo.py versions-sync [--check] [--dry-run] [--repo R ...] [--trailer TEXT] [--pr-footer TEXT]
+  polyrepo.py versions-update [--trailer TEXT] [--pr-footer TEXT]
+  polyrepo.py versions-list
   polyrepo.py naming <name>
   polyrepo.py tier <path>
   polyrepo.py tiers
@@ -191,12 +194,26 @@ from tooling_sync import apply as apply_tooling
 from tooling_sync import copy_of as tooling_copy_of
 from tooling_sync import load_spec as load_tooling_spec
 from tooling_sync import plan as plan_tooling
+from versions_families import lock_commands as family_locks
+from versions_families import plan_families
 from versions_resolve import Resolution, VersionsResolveError
 from versions_resolve import resolve as resolve_versions
 from versions_spec import VersionsSpec, VersionsSpecError
 from versions_spec import load_spec as load_versions_spec
 from versions_spec import read_document as read_versions_document
 from versions_spec import write_document as write_versions_document
+from versions_sync import PRODUCT as VERSIONS_PRODUCT
+from versions_sync import Finding as VersionsFinding
+from versions_sync import (
+    VersionsSyncError,
+    central_findings,
+    hook_revs,
+    plan_part_a,
+    plan_part_b,
+    runtime_literals,
+    update_revs,
+)
+from versions_sync import lock_commands as python_node_locks
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
@@ -4617,6 +4634,7 @@ def cmd_create(args: argparse.Namespace, cfg: Config) -> int:
             f"add the manifest entry (lifecycle {args.lifecycle}, tier {args.tier or default_tier(cfg, name)})",
             "set up beads: .beads config files, shared-server database, standard .gitignore; commit and push",
             "add it to the beads fleet list (repos.additional)",
+            "write the central version file into it as versions-sync does (versions_sync)",
             (
                 "index it once with the pinned GitNexus (gitnexus-reindex.sh), register its re-index git hook "
                 "and add it to the GitNexus group"
@@ -4655,6 +4673,7 @@ def cmd_create(args: argparse.Namespace, cfg: Config) -> int:
             json.dumps({"name": name, "policy": dataclasses.asdict(product_policy)}),
         )
         code = _finish_product_creation(args, cfg, dest, res, product_policy)
+    _create_versions(cfg, args.name, res)
     _note_unfinished(dest, res)
     emit(
         args,
@@ -4667,6 +4686,7 @@ def cmd_create(args: argparse.Namespace, cfg: Config) -> int:
                 + (f"; environment problems: {res['environment_error']}" if res.get("environment_error") else "")
                 + (f"; beads setup failed: {res['beads_error']}" if res.get("beads_error") else "")
                 + (f"; GitNexus index failed: {res['gitnexus_error']}" if res.get("gitnexus_error") else "")
+                + (f"; versions-sync failed: {res['versions_error']}" if res.get("versions_error") else "")
                 + (f"; {res['error']}" if res.get("error") else ""),
                 *_placement_lines(res),
                 *_records_line(res),
@@ -9278,6 +9298,408 @@ def cmd_versions_resolve(args: argparse.Namespace, cfg: Config) -> int:
     return 0 if landing["status"] in {"dry-run", "clean", "pushed"} else 1
 
 
+# versions-sync ---------------------------------------------------------------------------------
+
+VERSIONS_SYNC_SUBJECT = "chore(versions): sync the central version file"
+VERSIONS_FRAGMENTS_SUBJECT = "chore(versions): move the pre-commit hook revs to the central version file"
+VERSIONS_PR_TITLE = "chore(versions): bring versions and lock files to the central version file"
+VERSIONS_BRANCH_PREFIX = "versions/"
+VERSIONS_LOCK_TIMEOUT = 1800
+LOCK_FILE_NAMES = frozenset(
+    {
+        "uv.lock",
+        "package-lock.json",
+        "packages.lock.json",
+        "Gemfile.lock",
+        "go.sum",
+        "Cargo.lock",
+        "gradle.lockfile",
+        "gradle-wrapper.properties",
+    },
+)
+
+
+@dataclasses.dataclass(frozen=True)
+class VersionsSync:
+    """Everything one versions-sync run writes from: the config, the central file and its text."""
+
+    config: VersionsConfig
+    spec: VersionsSpec
+    central: str
+    families: Callable[[Path, RepoVersions, VersionsSpec], list[FileChange]]
+    trailer: str | None
+
+    def tier2(self, tree: Path, repo: RepoVersions) -> list[FileChange]:
+        """Plan what a repository takes on its primary branch: part A, and part B too in a tier 2 repository.
+
+        Returns:
+            The changes.
+
+        """
+        part_a = plan_part_a(tree, self.central, self.config.copy_path, self.spec)
+        return part_a if repo.tier == VERSIONS_PRODUCT else [*part_a, *self.tier1(tree, repo)]
+
+    def tier1(self, tree: Path, repo: RepoVersions) -> list[FileChange]:
+        """Plan part B: the manifests, version files, workflows and Taskfiles.
+
+        Returns:
+            The changes.
+
+        Raises:
+            PolyrepoError: when a repository file cannot be parsed or a release cannot be read.
+
+        """
+        try:
+            return plan_part_b(tree, repo, self.spec, self.families)
+        except VersionsSyncError as exc:
+            msg = f"{repo.name}: {exc}"
+            raise PolyrepoError(msg) from exc
+
+    def locks(self, tree: Path, repo: RepoVersions) -> list[tuple[str, list[str]]]:
+        """Name the commands that regenerate the repository's lock files, in order.
+
+        Returns:
+            (repository-relative folder, argv) pairs.
+
+        """
+        return [*python_node_locks(tree, repo), *family_locks(repo, self.spec)]
+
+
+def _versions_sync(cfg: Config, trailer: str | None) -> VersionsSync:
+    """Read the config and the central file for a versions-sync run.
+
+    Returns:
+        The run's inputs.
+
+    """
+    vc = _versions_config(cfg)
+    spec = vc.load()
+    fleet = {r.name: r.path for r in _local_repos(cfg)}
+    return VersionsSync(vc, spec, vc.spec_file.read_text(encoding="utf-8"), plan_families(fleet), trailer)
+
+
+def _run_locks(tree: Path, commands: Sequence[tuple[str, list[str]]]) -> str | None:
+    """Run the lock commands in the tree, stopping at the first that fails.
+
+    Returns:
+        None when all succeeded, else the failing command and its last output line.
+
+    """
+    for folder, argv in commands:
+        cp = run(argv, cwd=tree / folder, timeout=VERSIONS_LOCK_TIMEOUT)
+        if cp.returncode != 0:
+            return f"{' '.join(argv)} in {folder} failed: {_last_line(cp)}"
+    return None
+
+
+def _changed_locks(tree: Path) -> list[str]:
+    """List the lock files the lock commands changed or created in the tree.
+
+    Returns:
+        Their repository-relative paths.
+
+    """
+    lines = (git_out(tree, "status", "--porcelain=v1", "--untracked-files=all") or "").splitlines()
+    paths = [line[3:].split(" -> ")[-1] for line in lines]
+    return [p for p in paths if p.rsplit("/", 1)[-1] in LOCK_FILE_NAMES]
+
+
+def _write_versions(
+    tree: Path,
+    changes: list[FileChange],
+    locks: Sequence[tuple[str, list[str]]],
+    message: str,
+    git_config: Sequence[str],
+) -> dict[str, object] | None:
+    """Write the planned files, regenerate the lock files and commit them all on the tree's branch.
+
+    Returns:
+        None when committed, else the failed status and its detail (the planned files put back).
+
+    """
+    apply_changes(tree, changes)
+    failure = _run_locks(tree, locks)
+    paths = sorted({*_committable(tree, changes), *_changed_locks(tree)})
+    if failure is None and paths:
+        try:
+            _commit_paths(tree, paths, message, force=True, git_config=git_config)
+        except GitFailedError as exc:
+            failure = str(exc)
+    if failure is None:
+        return None
+    git(tree, "reset", "-q", "--", *paths)
+    git(tree, "checkout", "-q", "--", *[p for p in paths if git_out(tree, "ls-files", "--", p)])
+    restore_changes(tree, changes)
+    return {"status": "failed", "detail": failure}
+
+
+def _versions_sync_one(
+    cfg: Config,
+    r: LocalRepo,
+    tier: str,
+    sync: VersionsSync,
+    run_mode: RunMode,
+) -> dict[str, object]:
+    """Land part A (and, in a tier 2 repository, part B) on the branches the primary tree calls for.
+
+    Returns:
+        {repo, state, ...} as `_land_sync` reports it.
+
+    """
+
+    def tree_fn(tree: Path, _branch: str, write: bool) -> dict[str, object]:
+        try:
+            repo = scan_versions(r.name, tree, tier)
+            changes = sync.tier2(tree, repo)
+        except (FleetScanError, PolyrepoError) as exc:
+            return {"state": "invalid", "status": "skipped", "detail": str(exc)}
+        paths = [c.path for c in changes]
+        res: dict[str, object] = {"state": "out-of-date" if changes else "current", "paths": paths}
+        if not write or not changes:
+            return res
+        if git_out(tree, "status", "--porcelain", "--", *paths):
+            return {**res, "status": "skipped", "detail": "a planned path has uncommitted changes"}
+        locks = sync.locks(tree, repo) if tier != VERSIONS_PRODUCT else []
+        message = _with_trailer(VERSIONS_SYNC_SUBJECT, sync.trailer)
+        failure = _write_versions(tree, changes, locks, message, hooks_config(git, r.path, tree))
+        return {**res, **failure} if failure else res
+
+    return _land_sync(cfg, r, run_mode, tree_fn)
+
+
+def _versions_pr(cfg: Config, r: LocalRepo, sync: VersionsSync, pr: tuple[Path, str | None]) -> dict[str, object]:
+    """Open a product repository's part B as one pull request on `versions/<date>`, from its integration branch.
+
+    A repository with nothing to change gets no branch; one that already has today's branch is skipped.
+
+    Returns:
+        {status, ...}: `current`, `skipped`, `failed`, `commit-failed`, `pr-failed` or `pr-opened` with `pr_url`.
+
+    """
+    base = cfg.integration_branch or cfg.default_branch
+    branch = f"{VERSIONS_BRANCH_PREFIX}{dt.date.today().isoformat()}"
+    if git(r.path, "rev-parse", "--verify", "-q", f"refs/heads/{branch}").returncode == 0:
+        return {"status": "skipped", "detail": f"the branch {branch} already exists"}
+    worktree = r.path / ".worktrees" / branch.replace("/", "-")
+    _exclude_worktrees(r.path)
+    for argv in (
+        ["fetch", "origin", base],
+        ["worktree", "add", "--no-track", "-b", branch, str(worktree), f"origin/{base}"],
+    ):
+        cp = git(r.path, *argv, timeout=FETCH_TIMEOUT if argv[0] == "fetch" else GIT_TIMEOUT)
+        if cp.returncode != 0:
+            return {"status": "failed", "detail": f"git {argv[0]} failed: {_last_line(cp)}"}
+    row: dict[str, object] = {"branch": branch, "worktree": str(worktree)}
+    try:
+        repo = scan_versions(r.name, worktree, VERSIONS_PRODUCT)
+        changes = sync.tier1(worktree, repo)
+    except (FleetScanError, PolyrepoError) as exc:
+        changes, row["detail"] = [], str(exc)
+    if not changes:
+        git(r.path, "worktree", "remove", "--force", str(worktree))
+        git(r.path, "branch", "-D", branch)
+        return {**row, "status": "failed" if row.get("detail") else "current"}
+    failure = _write_versions(
+        worktree,
+        changes,
+        sync.locks(worktree, repo),
+        _with_trailer(VERSIONS_PR_TITLE, sync.trailer),
+        (),
+    )
+    if failure is not None:
+        return {**row, **failure}
+    body = "Brings the manifests, language version files, workflows and lock files to `.skillspoke/versions.yaml`."
+    _open_pr(worktree, (VERSIONS_PR_TITLE, body), pr, row)
+    return row
+
+
+def _sync_fragments(sync: VersionsSync, cfg: Config) -> dict[str, object]:
+    """Move the control repository's pre-commit fragments to the central hook revs, so checks-sync agrees.
+
+    Returns:
+        The commit's landing status, or `clean`.
+
+    """
+    checks = _checks_sync(cfg)
+    if checks is None:
+        return {"status": "clean"}
+    spec = checks.spec
+    fragments = [spec.common_pre_commit, *(t.pre_commit for t in spec.technologies.values() if t.pre_commit)]
+    revs = hook_revs(sync.spec)
+    changed = [f for f in fragments if (text := f.read_text(encoding="utf-8")) != update_revs(text, revs)]
+    for fragment in changed:
+        fragment.write_text(update_revs(fragment.read_text(encoding="utf-8"), revs), encoding="utf-8")
+    statuses = [_commit_control_file(f, VERSIONS_FRAGMENTS_SUBJECT, []) for f in changed]
+    return next((s for s in statuses if s["status"] == "failed"), {"status": "pushed" if changed else "clean"})
+
+
+def _versions_findings(sync: VersionsSync, repos: Sequence[RepoVersions]) -> list[VersionsFinding]:
+    """Collect the doctor's findings: runtime literals outside shared-cdk-lib, a trailing family, a stale file.
+
+    Returns:
+        The findings; `notice` findings are not errors.
+
+    """
+    literals = [f for repo in repos for f in runtime_literals(repo.path, repo)]
+    return [*central_findings(sync.spec), *literals]
+
+
+def _versions_sync_repo(
+    cfg: Config,
+    sync: VersionsSync,
+    target: tuple[LocalRepo, RepoVersions],
+    run_mode: RunMode,
+    pr: tuple[Path, str | None] | None,
+) -> dict[str, object]:
+    """Sync one repository: part A on its primary branch, then a product repository's part B pull request.
+
+    In --check and --dry-run a product repository's part B is planned on its primary tree.
+
+    Returns:
+        The repository's row.
+
+    """
+    r, repo = target
+    row = _versions_sync_one(cfg, r, repo.tier, sync, run_mode)
+    if repo.tier != VERSIONS_PRODUCT:
+        return row
+    if pr is None:
+        try:
+            pending = [c.path for c in sync.tier1(repo.path, repo)]
+        except PolyrepoError as exc:
+            return {**row, "tier1": {"status": "failed", "detail": str(exc)}}
+        return {**row, "tier1": {"status": "out-of-date" if pending else "current", "paths": pending}}
+    return {**row, "tier1": _versions_pr(cfg, r, sync, pr)}
+
+
+def _versions_row_done(row: Mapping[str, object], *, write: bool) -> bool:
+    tier1 = row.get("tier1")
+    tier1_ok = not isinstance(tier1, dict) or tier1.get("status") in {"current", "pr-opened", "skipped"}
+    return landed(row, write=write) and tier1_ok
+
+
+def _versions_row_lines(row: Mapping[str, object]) -> list[str]:
+    head = f"  {row['repo']}: {row['state']}  {row.get('status', '')}  {row.get('commit', '')}  {row.get('detail', '')}"
+    tier1 = row.get("tier1")
+    if not isinstance(tier1, dict) or tier1.get("status") == "current":
+        return [head.rstrip()]
+    detail = tier1.get("pr_url") or tier1.get("detail") or ", ".join(_strs(tier1.get("paths") or [], "paths"))
+    return [head.rstrip(), f"      tier 1: {tier1.get('status')}  {detail}".rstrip()]
+
+
+def _create_versions(cfg: Config, name: str, res: dict[str, object]) -> None:
+    """Run versions-sync on a repository `create` just made, recording its row or its failure in res."""
+    if not cfg.raw.get("versions_sync"):
+        return
+    try:
+        sync = _versions_sync(cfg, None)
+        repos = _versions_repos(cfg, sync.config, [name])
+        local = {r.name: r for r in _local_repos(cfg, [name])}
+        rows = [_versions_sync_repo(cfg, sync, (local[r.name], r), "write", (_pr_command(), None)) for r in repos]
+    except PolyrepoError as exc:
+        res["versions_error"] = str(exc)
+        return
+    res["versions"] = rows
+    bad = [row for row in rows if not _versions_row_done(row, write=True)]
+    if bad:
+        res["versions_error"] = "; ".join(_versions_row_lines(row)[0].strip() for row in bad)
+
+
+def cmd_versions_sync(args: argparse.Namespace, cfg: Config) -> int:
+    """Write the central version file's rules into every repository.
+
+    Part A (the copy of the central file and the pre-commit revs) lands on the primary branch as
+    checks-sync lands its files; a tier 2 repository takes part B there too. A product repository
+    takes part B as one pull request opened with `$ATW_PR_COMMAND`. With --check it also reports
+    the doctor's findings: Lambda runtime literals outside shared-cdk-lib, a family whose
+    selected runtime trails the generally available one (a notice), and a stale central file.
+
+    Returns:
+        0 when every repository is current (or was brought current) and no finding is an error, else 1.
+
+    """
+    sync = _versions_sync(cfg, args.trailer)
+    run_mode = _run_mode(args)
+    write = run_mode == "write"
+    fragments = _sync_fragments(sync, cfg) if write else {"status": "not-run"}
+    pr = (_pr_command(), args.pr_footer) if write else None
+    repos = _versions_repos(cfg, sync.config, args.repo)
+    local = {r.name: r for r in _local_repos(cfg, args.repo)}
+    targets = [(local[repo.name], repo) for repo in repos]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=APPLY_WORKERS if write else WORKERS) as ex:
+        rows = list(ex.map(lambda target: _versions_sync_repo(cfg, sync, target, run_mode, pr), targets))
+    findings = [] if write else _versions_findings(sync, repos)
+    errors = [f for f in findings if f.kind != "notice"]
+    bad = [row for row in rows if not _versions_row_done(row, write=write)]
+    data = {
+        "repos": rows,
+        "fragments": fragments,
+        "not_current": len(bad),
+        "findings": [dataclasses.asdict(f) for f in findings],
+    }
+
+    def text() -> str:
+        lines = [f"{len(rows)} repos, {len(bad)} not current; pre-commit fragments: {fragments['status']}"]
+        lines += [line for row in rows if row in bad or row.get("tier1") for line in _versions_row_lines(row)]
+        lines += [f"  {f.kind}: {f.subject}: {f.detail}" for f in findings]
+        return "\n".join(lines)
+
+    emit(args, data, text)
+    return 1 if bad or errors or fragments["status"] == "failed" else 0
+
+
+def cmd_versions_update(args: argparse.Namespace, cfg: Config) -> int:
+    """Run versions-resolve, then versions-sync.
+
+    Returns:
+        1 when either fails, else 0.
+
+    """
+    resolved = cmd_versions_resolve(argparse.Namespace(**{**vars(args), "dry_run": False}), cfg)
+    if resolved != 0:
+        return resolved
+    sync_args = {**vars(args), "check": False, "dry_run": False, "repo": None, "space": None}
+    return cmd_versions_sync(argparse.Namespace(**sync_args), cfg)
+
+
+def cmd_versions_list(args: argparse.Namespace, cfg: Config) -> int:
+    """Print the central file's Lambda families and entries as tables.
+
+    Returns:
+        0.
+
+    """
+    spec = _versions_config(cfg).load()
+    families = [
+        {"family": str(c.family), "ga": c.ga, "selected": c.selected} for c in spec.constraints if c.family is not None
+    ]
+    entries = [
+        {
+            "name": e.name,
+            "ecosystem": e.ecosystem,
+            "kind": str(e.kind),
+            "rule": e.rule or e.constraint or "",
+            "latest": e.latest or "",
+            "selected": e.selected or "",
+            "origin": e.origin,
+        }
+        for e in spec.entries
+    ]
+
+    def table(rows: Sequence[Mapping[str, object]]) -> list[str]:
+        keys = list(rows[0]) if rows else []
+        widths = {k: max(len(k), *(len(str(row[k])) for row in rows)) for k in keys}
+        lines = ["  ".join(k.ljust(widths[k]) for k in keys).rstrip()]
+        return [*lines, *("  ".join(str(row[k]).ljust(widths[k]) for k in keys).rstrip() for row in rows)]
+
+    emit(
+        args,
+        {"resolved_at": spec.resolved_at, "families": families, "entries": entries},
+        lambda: "\n".join([f"resolved at {spec.resolved_at}", *table(families), "", *table(entries)]),
+    )
+    return 0
+
+
 # GitHub API ----------------------------------------------------------------------------------
 
 GH_API_TIMEOUT = 60
@@ -9697,6 +10119,7 @@ SYNC_SUBJECTS = (
     TOOLING_SYNC_SUBJECT,
     GITNEXUS_SYNC_SUBJECT,
     BEADS_REMOTE_SUBJECT,
+    VERSIONS_SYNC_SUBJECT,
 )
 """The subjects of the commits the syncs and a rename's beads config make.
 
@@ -10870,6 +11293,7 @@ DOCTOR_CHECKS: dict[str, list[str]] = {
     "python-names": [sys.executable, str(SELF), "python-names", "--json"],
     "deprecated-prs": [sys.executable, str(SELF), "deprecated-prs", "--json"],
     "archive-due": [sys.executable, str(SELF), "archive-due", "--dry-run", "--json"],
+    "versions": [sys.executable, str(SELF), "versions-sync", "--check", "--json"],
 }
 DOCTOR_REPAIRS: dict[str, list[str]] = {
     "reconcile --fix": [sys.executable, str(SELF), "reconcile", "--fix", "--json"],
@@ -10884,6 +11308,7 @@ DOCTOR_REPAIRS: dict[str, list[str]] = {
         sys.executable, str(SELF), "deprecated-prs", "--fix", "--json",
     ],
     "archive-due": [sys.executable, str(SELF), "archive-due", "--json"],
+    "versions-sync": [sys.executable, str(SELF), "versions-sync", "--json"],
 }  # fmt: skip
 
 
@@ -11681,6 +12106,23 @@ def _add_versions_commands(add: Callable[[str, str], argparse.ArgumentParser]) -
     )
     s.add_argument("--dry-run", action="store_true", help="resolve and report, write nothing")
     s.set_defaults(func=cmd_versions_resolve)
+    s = add(
+        "versions-sync",
+        "write the central version file into every repo: the copy and hook revs on the primary branch, "
+        "the manifests, version files, workflows and locks as one pull request per product repo",
+    )
+    s.add_argument("--check", action="store_true", help="report repos out of date, and the doctor's version findings")
+    s.add_argument("--dry-run", action="store_true", help="--check, plus the action a write would take on each branch")
+    s.add_argument("--repo", action="append", help="only this repo (repeatable)")
+    s.add_argument("--trailer", help="a line to end each commit message with")
+    s.add_argument("--pr-footer", help="a line to end each pull request body with")
+    s.set_defaults(func=cmd_versions_sync)
+    s = add("versions-update", "run versions-resolve, then versions-sync")
+    s.add_argument("--trailer", help="a line to end each commit message with")
+    s.add_argument("--pr-footer", help="a line to end each pull request body with")
+    s.set_defaults(func=cmd_versions_update)
+    s = add("versions-list", "print the central version file's Lambda families and entries")
+    s.set_defaults(func=cmd_versions_list)
 
 
 def _add_tooling_commands(add: Callable[[str, str], argparse.ArgumentParser]) -> None:

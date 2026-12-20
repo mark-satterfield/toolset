@@ -81,7 +81,8 @@ class RepoVersions:
             Repository-relative paths.
 
         """
-        return tuple(f for f in self.files if f.rsplit("/", 1)[-1] == filename or f.endswith(filename))
+        suffix = filename.startswith(".") and filename.count(".") == 1
+        return tuple(f for f in self.files if f.rsplit("/", 1)[-1] == filename or (suffix and f.endswith(filename)))
 
 
 def normalize(name: str) -> str:
