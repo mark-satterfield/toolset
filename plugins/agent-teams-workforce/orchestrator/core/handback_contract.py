@@ -1,12 +1,12 @@
-"""Orchestrator handback v1: the one definition of the orchestrator-to-driver result document.
+"""Orchestrator handback v1: the failure vocabulary the flows raise, and the result document of the old driver.
 
-``orchestrator/run.py`` writes one document per dispatch to the ``--handback`` path. The driver
-(``ops/sdlc-automation`` in the control repository) loads this file by path from the installed
-plugin and validates every document with :func:`validate`. Driver-made failures are built with
-:func:`failure`, :func:`interrupted_failure` and :func:`rejected` so they have the same shape.
+The item process hands back ``atw.contracts.Handback`` (``orchestrator/run.py``);
+``core/item_outcome.py`` maps a failure built here (stage, cause, classification) onto it. The
+result document, :func:`validate` and the failure builders are the contract of the driver that the
+SDLC process replaces, and go with it at cutover.
 
-This module imports only the standard library, so the driver loads it without the orchestrator
-package. Every field, allowed value and rule of the contract is defined here and nowhere else.
+This module imports only the standard library. Every field, allowed value and rule of the
+contract is defined here and nowhere else.
 
 The one line a headless Workflow session prints for the driver when the workflow it ran ends is a
 different contract, with its own file: :data:`HANDBACK_LINE_SCHEMA`.

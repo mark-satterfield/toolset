@@ -75,8 +75,19 @@ class AwsCli:
             if isinstance(tag, dict) and "Key" in tag and "Value" in tag
         }
 
-    async def ssm_parameters_exist(self, names: Sequence[str], *, profile: str) -> Mapping[str, bool]:
+    async def ssm_parameters_exist(
+        self,
+        names: Sequence[str],
+        *,
+        profile: str,
+        region: str | None = None,
+    ) -> Mapping[str, bool]:
         """Check which SSM parameters exist, ten names per call.
+
+        Args:
+            names: The parameter names.
+            profile: The AWS profile.
+            region: The region to read them in; the profile's own when None.
 
         Returns:
             Name to whether it exists.
@@ -87,7 +98,7 @@ class AwsCli:
             batch: Sequence[str] = names[start : start + SSM_BATCH]
             document: object | None = await _aws(
                 self.executable,
-                ["ssm", "get-parameters", "--names", *batch],
+                ["ssm", "get-parameters", *(["--region", region] if region else []), "--names", *batch],
                 profile=profile,
             )
             parameters: object = document.get("Parameters", []) if isinstance(document, dict) else []

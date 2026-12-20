@@ -1,23 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "agent-teams-workforce/skills/pipeline-contracts/schemas/driver-surface.schema.json",
-  "title": "Driver module surface",
-  "description": "The one definition of the driver (ops/sdlc-automation in the control repository) surface the plugin orchestrator imports, the ATW_* environment the SDLC process hands every item process, the environment each agent session adds, and the Claude CLI rate-limit event the driver's quota readers take. scripts/generate_types.py renders scripts/driver_surface_types.py from this file; scripts/check_generated.py fails when that module is stale.",
-  "x-driver": {
-    "dirParts": ["ops", "sdlc-automation"],
-    "dirDoc": "Path parts of the driver directory under ATW_CONTROL_REPO.",
-    "modules": [
-      {
-        "module": "storydeploy",
-        "constant": "STORYDEPLOY_MODULE",
-        "protocol": "StoryDeploy",
-        "doc": "Driver storydeploy module surface consumed by the build's SSM check.",
-        "members": [
-          {"name": "build_parameter_wait", "kind": "method", "params": [["tree", "Path"], ["repository", "str"], ["assembly", "Path | None"], ["commands", "list[str]"]], "returns": "Mapping[str, object] | None", "doc": "Name the SSM parameters a Task's build waits for, or None when it waits for none."}
-        ]
-      }
-    ]
-  },
+  "title": "Item process environment",
+  "description": "The one definition of the ATW_* environment the SDLC process hands every item process, the environment each agent session adds, and the Claude CLI rate-limit event the driver's quota readers take. scripts/generate_types.py renders scripts/driver_surface_types.py from this file; scripts/check_generated.py fails when that module is stale.",
   "$defs": {
     "DriverEnvironment": {
       "description": "The ATW_* environment the SDLC process sets for every item process, read through atw.env.",

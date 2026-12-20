@@ -1,7 +1,7 @@
 """Check the contracts the driver and the plugin share: their types and their values.
 
-The type check runs strict mypy over the real driver producers against the plugin's Protocols, and over
-the driver's Protocols against the plugin modules it loads by path. The value check reads the driver's
+The type check runs strict mypy over the driver's Protocols against the plugin modules it loads by path;
+the plugin imports no driver module. The value check reads the driver's
 modules without importing them and compares every value they share with the plugin (the
 deploy steps the driver runs, the plugin files it loads, the bead metadata names and handback line fields
 it reads) with the plugin's definitions.
@@ -21,15 +21,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "skills" / "pipeline-contracts" / "scripts"))
 
-from driver_surface_types import CONTROL_REPO_ENV, DRIVER_DIR_PARTS
+from driver_surface_types import CONTROL_REPO_ENV
 from typeguard import CollectionCheckStrategy, check_type, typechecked
 
-PROBE: str = """import storydeploy
-import handbackcontract
+PROBE: str = """import handbackcontract
 from orchestrator.core import handback_contract
-from orchestrator.core.driver_contracts import StoryDeploy
 
-deploy_surface: StoryDeploy = storydeploy
 handback_module: handbackcontract.HandbackModule = handback_contract
 handback_rules: handbackcontract.HandbackContract = handbackcontract.HandbackContract(
     wire=handback_contract.wire,
@@ -55,6 +52,8 @@ BEADMETA_READERS: frozenset[str] = frozenset({"constant", "members"})
 """The ``beadmeta`` functions whose first argument names a ``bead_metadata`` module member."""
 SHARED_FIELD_READER: str = "line_values"
 """The ``handbackcontract`` function whose argument names a handback line schema field."""
+DRIVER_DIR_PARTS: tuple[str, ...] = ("ops", "sdlc-automation")
+"""The old driver's folder in the control repository, which the cutover deletes with this check."""
 DEPLOY_PIPELINE: str = "deploy"
 DRIVER_RUNNER: str = "driver"
 
@@ -354,7 +353,7 @@ def check_contracts(control_root: Path, plugin_root: Path) -> int:
         )
     ]
     required.extend(
-        plugin_root / "orchestrator" / "core" / name for name in ("driver_contracts.py", "handback_contract.py")
+        (plugin_root / "orchestrator" / "core" / "handback_contract.py",),
     )
     beads_scripts: Path = plugin_root / "skills" / "beads-contract" / "scripts"
     pipeline_scripts: Path = plugin_root / "skills" / "pipeline-contracts" / "scripts"

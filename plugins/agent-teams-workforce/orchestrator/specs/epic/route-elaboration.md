@@ -4,9 +4,7 @@ Failure handling: bounded transient retries and quota pauses remain. No check st
 
 Code: the driver's `<driver>/routing.py` (`route_elaboration`, `route`) and `<driver>/selection.py`;
 the workflow `<plugin>/workflows/route-elaboration.js`; the policy `<plugin>/workflows/ROUTING.md`.
-`<driver>` is the driver directory the `pipeline-contracts` skill defines: `DRIVER_DIR_PARTS` under
-the control repository, defined once as `dirParts` in `schemas/driver-surface.schema.json` and
-generated into `scripts/driver_surface_types.py`.
+`<driver>` is the driver directory `ops/sdlc-automation` of the control repository.
 
 **Entry.** The only entry into the Epic pipeline is the driver's elaboration lane, which the owner
 starts with `python3 ops/sdlc-automation/keeper.py` (CONTEXT 7.18). The driver routes with its own

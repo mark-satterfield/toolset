@@ -131,13 +131,12 @@ an agent uses:
   names, set by the driver from its own configuration and defaulted nowhere. How a command passes it is in the
   `aws-cdk-development` skill ("Target environment").
 
-The plugin orchestrator reads the driver module named in `x-driver` (storydeploy) from
-`$ATW_CONTROL_REPO/<DRIVER_DIR_PARTS>`; the generated `StoryDeploy` protocol is its surface. The
+The plugin orchestrator imports no code of the control repository. The
 session environment (`orchestrator/core/agent_process.py` `session_environment`), the reading of a
 rate-limit info (`orchestrator/core/rate_limits.py`: `is_refusal`, `reset_of`, `exhausted_reset`) and
-the termination grace (`TERMINATE_GRACE`) are the plugin's own. `StoryDeploy.build_parameter_wait` is the Story deploy's SSM check, which a Task's build runs
-once its deterministic checks pass (`orchestrator/flows/build_checks.py`); the driver ends the hold it
-leads to (`holdInputs.parameters`). `DENIED_TOOLS` is the exact,
+the termination grace (`TERMINATE_GRACE`) are the plugin's own, and so is the SSM check
+(`orchestrator/flows/story_deploy/ssm_check.py`), which a Task's build runs once its deterministic
+checks pass (`orchestrator/flows/build_checks.py`). `DENIED_TOOLS` is the exact,
 ordered list of tools the driver denies every headless build and deploy Workflow session with
 `--disallowedTools`; a markdown-defined agent session takes its tools from its front matter
 instead. `TERMINATE_GRACE` is the seconds a terminated child gets

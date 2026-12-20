@@ -20,18 +20,14 @@ to the CDK implementer. At the final suite only, the coverage gate
 when the repository declares a ``coverage`` task; coverage below it goes to the unit test writer. A
 repository that declares none yet is not measured: the checks record that as a note and pass.
 
-When every check passes, the build runs the Story deploy's SSM check (:func:`parameter_wait`, the
-driver's ``storydeploy.build_parameter_wait``; a release's checks skip it, because a release deploys
+When every check passes, the build runs the SSM check (:func:`parameter_wait`,
+``story_deploy.ssm_check.build_wait``; a release's checks skip it, because a release deploys
 nothing): the SSM parameters the root CDK app's synthesized stacks read, or those the ``deploy``
 task's dry run names literally when the repository has no root app. A parameter AWS dev lacks that
-another repository publishes, while every producer of it is being deployed now or waits for its own
-producers, holds the Task (``build_waits.parameters_held``): it waits for the producer, no failure and
-no correction. The driver ends that hold when AWS dev holds one of the parameters or where a producer
-stands changes: its deploy ends, its own wait ends, its develop branch moves or a Story of it deploys.
-Every other missing parameter is the Story deploy's SSM check's, so the build does not wait for it: a
-due producer is deployed there, a producer whose deploy from the same inputs failed is fixed there by
-the deploy lane, and a producer that deployed and verified yet left the parameter missing, or a parameter
-no other repository publishes, is corrected from there.
+another repository publishes (the matrix), while every such repository has a Story not yet deployed
+(beads), holds the Task (``build_waits.parameters_held``): it waits for those Stories to deploy, no
+failure and no correction. Every other missing parameter is the Story deploy's to resolve, so the
+build does not wait for it.
 
 The hooks check runs when the worktree holds a committed ``.pre-commit-config.yaml`` and the Task
 changed product paths; when every failed hook only changed the files it checked, it runs once more
@@ -61,13 +57,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
-from typeguard import CollectionCheckStrategy, check_type
+import beadgraph
+from typeguard import check_type
 
-from orchestrator.core import driver_contracts
+from orchestrator.core import item_loop
 from orchestrator.core.handback_contract import LANE_WIDE_CAUSE, OTHER_CAUSE, ParameterHold
 from orchestrator.core.io import JsonValue, json_object
 from orchestrator.core.journal_steps import value_artifact
 from orchestrator.core.models import StepError
+from orchestrator.core.tool_locks import control_repo
 from orchestrator.flows import (
     build_carried,
     build_coverage,
@@ -80,12 +78,12 @@ from orchestrator.flows.build_sessions import latest
 from orchestrator.flows.build_state import argument_object, workspace_of
 from orchestrator.flows.build_suite import SuiteResult, declared_task, run_suite
 from orchestrator.flows.build_workspace import CHECKPOINT_STAGE, HOOK_CONFIGURATION, classify_tooling_paths
+from orchestrator.flows.story_deploy import ssm_check
 
 from atw import env  # isort: skip - the orchestrator package puts lib/ on sys.path
+from atw.adapters.aws import AwsCli  # isort: skip
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
-
     from step_journal_contract import ValueArtifact
 
     from orchestrator.core.journal_steps import StepRun
@@ -113,12 +111,6 @@ CHECKS_JSON: Final = Path(".code-checks") / "checks.json"
 CDK_APPS_KEY: Final = "cdk_apps"
 RELEASE_STAGE: Final = "release-checks"
 """The stage of a release's checks, which skip the deploy's SSM check: a release deploys nothing."""
-
-
-class ParameterWait(ParameterHold):
-    """The driver's answer that a Task's build waits for SSM parameters, with what it waits for in words."""
-
-    headline: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -422,12 +414,12 @@ def _failure(
 
 
 def parameter_wait(run: StepRun, stage: str, apps: list[Path]) -> None:
-    """Run the Story deploy's SSM check on the Task's worktree, holding the Task while it waits for a producer.
+    """Run the SSM check (``story_deploy.ssm_check.build_wait``) on the Task's worktree.
 
     The reads are the deploy's: the stacks of the root CDK app, synthesized by this stage's synth
     check, otherwise the repository's ``deploy`` task. ``TaskHeldError`` propagates from
     ``build_waits.parameters_held`` while AWS dev lacks a parameter another repository publishes and
-    every producer of it is being deployed now or waits for its own producers.
+    every such repository has a Story not yet deployed.
 
     Args:
         run: The step whose checks all passed.
@@ -435,35 +427,37 @@ def parameter_wait(run: StepRun, stage: str, apps: list[Path]) -> None:
         apps: The CDK apps the checks synthesized, in order.
 
     Raises:
-        StepError: AWS dev, the matrix, a producer's develop branch or the dry run could not be read.
+        StepError: The AWS profile is unset, or AWS dev, the matrix or the dry run could not be read.
 
     """
     tree: Path = workspace_of(run).tree
     root: Path = tree / CDK_JSON
     assembly: Path | None = _assemblies(run, stage) / str(apps.index(root)) if root in apps else None
     deploy: str | None = None if root.is_file() else declared_task(tree, build_delivery.DEPLOY)
-    commands: list[str] = [deploy] if deploy is not None else []
+    commands: tuple[str, ...] = (deploy,) if deploy is not None else ()
     if assembly is None and not commands:
         return
     script: str = str(run.step["script"])
-    try:
-        found: Mapping[str, object] | None = driver_contracts.build_parameter_wait(
-            tree,
-            build_delivery.repository_name(tree, script),
-            assembly,
-            commands,
-        )
-    except driver_contracts.DriverOperationError as error:
-        raise StepError(script, OTHER_CAUSE, (str(error),)) from error
-    if found is None:
-        return
-    wait: ParameterWait = check_type(
-        dict(found),
-        ParameterWait,
-        collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS,
+    source: ssm_check.DeployReads = ssm_check.DeployReads(
+        tree,
+        build_delivery.repository_name(tree, script),
+        assembly,
+        commands,
     )
-    held: ParameterHold = {"parameters": wait["parameters"], "producers": wait["producers"], "state": wait["state"]}
-    build_waits.parameters_held(run, wait["headline"], held)
+    try:
+        wait: ssm_check.ParameterWait | None = item_loop.wait(
+            ssm_check.build_wait(AwsCli(), beadgraph.bd_port(control_repo()), source),
+        )
+    except ssm_check.SsmCheckError as error:
+        raise StepError(script, OTHER_CAUSE, (str(error),)) from error
+    if wait is None:
+        return
+    held: ParameterHold = {
+        "parameters": list(wait.parameters),
+        "producers": list(wait.producers),
+        "state": " ".join(wait.stories),
+    }
+    build_waits.parameters_held(run, wait.headline, held)
 
 
 def _reused(prior: JsonValue, identity: dict[str, JsonValue]) -> Checks | None:

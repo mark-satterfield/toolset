@@ -213,25 +213,17 @@ read records a `tooling-finding` (below) and falls back to `cdk.json`. With
 lane-wide cause (`LANE_WIDE_CAUSE`); the build never guesses an environment, and the driver stops the
 build lane until the supervisor restarts, since every such Task meets the same unset variable.
 
-When every check passes, the build runs the Story deploy's SSM check (`build_checks.parameter_wait`,
-through the driver surface's `storydeploy.build_parameter_wait`, the same code as the deploy's `ssm`
-step; a release's checks skip it, because a release deploys nothing). Its reads are the deploy's: the
-SSM parameters the stacks of the root CDK app read, from the assembly this synth check wrote, or, for a
-repository with no root CDK app, those the dry run of its `deploy` task names literally. A parameter
-AWS dev lacks that another repository's stack publishes (the matrix), while every producer of it is
-being deployed now or waits for its own producers, means the Task waits for the producer: `build_waits.parameters_held` hands it back
-`stopped-until-changed` with `holdInputs` whose `parameters` name the parameters, their producers and
-their state (`storydeploy.parameter_wait_state`), and no failure. The driver
-(`buildstop.py`) reads that state at most every 300 s and ends the hold when it changes: AWS dev holds
-one of the parameters, or where a producer stands changes (its deploy ends, its own wait ends, its
-develop branch on GitHub moves, or a Story of it deploys); every supervisor start also releases it.
-Every other missing parameter is left to the Story deploy's SSM check, because waiting for it here would
-never end: only that check deploys a due producer (never deployed as a producer, or its develop or
-deployed commits changed since); it fixes, in the deploy lane, a producer whose deploy from the same
-inputs failed, and a producer that deployed and verified yet left the parameter missing, or a parameter no
-other repository publishes, the same way; and it
-names a producer the pipeline cannot deploy (no checkout, no CDK app) in the Story's wait. An SSM
-check that cannot read AWS dev, the matrix or a producer's develop fails the step.
+When every check passes, the build runs the SSM check (`build_checks.parameter_wait`, through
+`orchestrator/flows/story_deploy/ssm_check.py` `build_wait`, the same code as the deploy's SSM check;
+a release's checks skip it, because a release deploys nothing). Its reads are the deploy's: the SSM
+parameters the stacks of the root CDK app read, from the assembly this synth check wrote, or, for a
+repository with no root CDK app, those the dry run of its `deploy` task names literally. AWS dev is
+asked through the `Aws` port, with `ATW_AWS_PROFILE`. A parameter AWS dev lacks that another
+repository's stack publishes (the matrix), while every such repository has a Story that is not yet
+`deployed` (beads, the Story's `repoPath`), means the Task waits for those Stories to deploy, with no
+failure: the deploy lane's `rank_key` deploys a Story that blocks a Story of another repository first.
+Every other missing parameter is left to the Story deploy's own SSM check, because waiting for it here
+would never end. An SSM check that cannot read AWS dev, the matrix or a dry run fails the step.
 
 Every failing check's output is parsed into findings (`orchestrator/flows/build_findings.py`:
 hook or check, file, line, rule, message, for the Ruff, mypy, tsc, ESLint, ShellCheck, cdk-nag, `cfn-lint`,

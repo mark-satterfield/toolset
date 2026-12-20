@@ -221,8 +221,14 @@ class Aws(Protocol):
         """Return a stack's tags, or None when the stack does not exist."""
         ...
 
-    async def ssm_parameters_exist(self, names: Sequence[str], *, profile: str) -> Mapping[str, bool]:
-        """Return, for each SSM parameter name, whether it exists."""
+    async def ssm_parameters_exist(
+        self,
+        names: Sequence[str],
+        *,
+        profile: str,
+        region: str | None = None,
+    ) -> Mapping[str, bool]:
+        """Return, for each SSM parameter name, whether it exists in the region (the profile's when None)."""
         ...
 
 

@@ -82,8 +82,9 @@ Layout:
 | Path | Holds |
 |---|---|
 | `<orch>/run.py` | argument parsing, the flow registry, handback writing, signal handling, the top-level handler of section 6.7 |
-| `<orch>/core/` | the step journal (`step_journal.py`) and its runner (`journal_run.py`, `journal_steps.py`, `journal_changes.py`), the registry of step code (`journal_registry.py`), the session runner and launcher (`agents.py`, `agent_context.py`, `agent_process.py`, `frontmatter.py`), the tools layer for `bd`, git, `gh`, `polyrepo.py` and `cdk` (`tools.py`, `tool_locks.py`), the section 2 guard (`constraints.py`), the event writer (`events.py`), the handback contract and classification (`handback_contract.py`, `handback.py`), the run record (`manifest.py`) and the driver modules the plugin loads (`driver_contracts.py`) |
+| `<orch>/core/` | the step journal (`step_journal.py`) and its runner (`journal_run.py`, `journal_steps.py`, `journal_changes.py`), the registry of step code (`journal_registry.py`), the session runner and launcher (`agents.py`, `agent_context.py`, `agent_process.py`, `frontmatter.py`), the tools layer for `bd`, git, `gh`, `polyrepo.py` and `cdk` (`tools.py`, `tool_locks.py`), the section 2 guard (`constraints.py`), the event writer (`events.py`), the handback contract and classification (`handback_contract.py`, `handback.py`) and the run record (`manifest.py`) |
 | `<orch>/flows/` | the steps of the Epic's journal: `prd_to_spec.py` (the dispatch and the open-run step), `architecture.py`, `architecture_check.py`, `architecture_ruling.py`, `architecture_promotion.py`, `architecture_earlier.py`, `architecture_files.py`, `trd_steps.py`, `trd_authoring.py`, `repo_scoping.py`, `repo_placement.py`, `spec_authoring.py`, `spec_authoring_ui.py`, `spec_review.py`, `task_decomposition.py`, `task_edges.py`, `elaboration_steps.py`, `elaboration_files.py`, `elaboration_support.py`, `elaboration_result.py` |
+| `<orch>/flows/story_deploy/` | the Story deploy, moving in from the control repository: `ssm_check.py` (the SSM parameters a deploy reads that AWS dev lacks, their producers from the matrix and the producers' Stories not yet deployed; the build runs it too) and `deploy_plan.py` (what a deploy command's dry run publishes and reads) |
 | `<orch>/specs/`, `<orch>/measurements/`, `<orch>/DESIGN.md` | documents |
 
 There is no brief template folder: a brief is built in code from facts only (section 2.3).
@@ -278,8 +279,8 @@ Subprocess, argv list, no shell, with a timeout, for executables: `bd` (through 
   as a subprocess returns only an exit status and printed JSON.
 - The modules raise typed exceptions, and `beadgraph.GraphError` carries a `cause` field set from
   structured facts (section 6.2). An in-process call keeps the exception and its cause.
-- The orchestrator runs from the same plugin version as the modules (section 1). The driver modules
-  it loads from the control repository are the ones `core/driver_contracts.py` names.
+- The orchestrator runs from the same plugin version as the modules (section 1). It loads no module
+  of the control repository.
 
 **What an in-process call handles.**
 - A step calls a module function through `Tools.portfolio` (one call that may write),
