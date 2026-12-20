@@ -28,7 +28,6 @@ if __package__ in {None, ""}:
 from orchestrator.core import portfolio_bootstrap  # ruff: ignore[unused-import] - Install shared contract paths.
 
 # isort: split
-from driver_surface_types import ARCH_PATH_ENV
 from matrixstore import Matrix, matrix_path, read_matrix
 
 from orchestrator.core.agents import CONTENT_FAILURES
@@ -36,6 +35,8 @@ from orchestrator.flows.elaboration_files import CRITERIA, DATA_MODEL, SPEC
 from orchestrator.flows.spec_authoring import addition_entries, document_checker, pack_obligations, spec_document_path
 from orchestrator.flows.spec_pack import pack_path
 from orchestrator.flows.spec_values import design_values_path, unstated_values
+
+from atw import env  # isort: skip - the orchestrator package puts lib/ on sys.path
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -85,9 +86,9 @@ def problems(context: Path | None, documents: Sequence[tuple[str, Path]]) -> lis
     pack: Path | None = None if context is None else pack_path(context)
     obligations: dict[str, list[str]] | None = pack_obligations(pack) if pack is not None and pack.is_file() else None
     cited: bool = any(name != CRITERIA for name, _ in documents)
-    arch_value: str = os.environ.get(ARCH_PATH_ENV, "")
+    arch_value: str = env.get(env.Var.ARCH_PATH) or ""
     if cited and not arch_value:
-        message: str = f"{ARCH_PATH_ENV} names no architecture root"
+        message: str = f"{env.Var.ARCH_PATH.value} names no architecture root"
         raise ValueError(message)
     matrix: Matrix | None = read_matrix(matrix_path(None, os.environ)) if cited else None
     found: list[str] = []

@@ -19,7 +19,6 @@ from typing import Final
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "pipeline-contracts" / "scripts"))
 import hierarchy
 import strictschema
-from driver_surface_types import CONTROL_REPO_ENV, PROJECT_ROOT_ENV
 from typeguard import CollectionCheckStrategy, check_type, typechecked
 
 from orchestrator.core import step_journal
@@ -30,6 +29,8 @@ from orchestrator.core.journal_steps import StepInputs, StepRun, file_artifact, 
 from orchestrator.core.models import StepError
 from orchestrator.core.tools import env_path
 from orchestrator.flows.architecture_files import ARTIFACT_TRD
+
+from atw import env  # isort: skip - the orchestrator package puts lib/ on sys.path
 
 # isort: split
 # step_journal puts the pipeline-contracts scripts directory on sys.path; the contract import follows it.
@@ -381,7 +382,7 @@ def control_repository() -> Path:
         The path the driver surface's control repository variable holds.
 
     """
-    return env_path(CONTROL_REPO_ENV)
+    return env_path(env.Var.CONTROL_REPO)
 
 
 def project_root() -> Path:
@@ -391,7 +392,7 @@ def project_root() -> Path:
         The path the driver surface's project root variable holds.
 
     """
-    return env_path(PROJECT_ROOT_ENV)
+    return env_path(env.Var.PROJECT_ROOT)
 
 
 def task_context_path(work: Path, slug: str) -> Path:

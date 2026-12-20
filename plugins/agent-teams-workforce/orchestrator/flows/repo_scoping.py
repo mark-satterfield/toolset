@@ -35,7 +35,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "resourc
 import beadgraph
 import buildowner
 import hierarchy
-from driver_surface_types import CONTROL_REPO_ENV
 from matrix_contract import (
     AUTHORITY_SIDE,
     FAMILY_DEPENDENCY,
@@ -120,6 +119,8 @@ from orchestrator.flows.repository_creation import (
     inventory_row,
     objects,
 )
+
+from atw import env  # isort: skip - the orchestrator package puts lib/ on sys.path
 
 # isort: split
 from step_journal_contract import KIND_VALUE, PLANNED_FOR_PREFIX, StepId
@@ -853,7 +854,7 @@ def _ruling(
 
     """
     live: dict[str, dict[str, JsonValue]] = {check_type(repo["name"], str).casefold(): repo for repo in repositories}
-    control: Path = env_path(CONTROL_REPO_ENV)
+    control: Path = env_path(env.Var.CONTROL_REPO)
     arch: Path = Path(check_type(run.context.args[KEYS.KEY_ARCH_PATH], str)).resolve()
     grouped: dict[str, list[str]] = {}
     for item in items:

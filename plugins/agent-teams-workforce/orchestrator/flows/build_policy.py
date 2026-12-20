@@ -30,7 +30,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal
 
-from driver_surface_types import SUITE_TIMEOUT_ENV
 from typeguard import check_type
 
 from orchestrator.core.io import JsonValue, json_object
@@ -46,6 +45,8 @@ from orchestrator.flows.build_state import (
     plugin_version,
     workspace_of,
 )
+
+from atw import env  # isort: skip - the orchestrator package puts lib/ on sys.path
 
 if TYPE_CHECKING:
     from step_journal_contract import Artifact, Step, ValueArtifact
@@ -462,7 +463,7 @@ def evidence_key(run: StepRun, command: str) -> dict[str, JsonValue]:
             "path": os.environ.get("PATH", ""),
             "tool": _tool(command),
         },
-        "configuration": {SUITE_TIMEOUT_ENV: os.environ.get(SUITE_TIMEOUT_ENV)},
+        "configuration": {env.Var.SUITE_TIMEOUT.value: env.get(env.Var.SUITE_TIMEOUT)},
         "contract": _contract(),
         "scope": SUITE_SCOPE,
     }

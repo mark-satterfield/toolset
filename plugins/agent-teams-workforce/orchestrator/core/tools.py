@@ -31,7 +31,6 @@ from atw.adapters import bd as bd_adapter
 from atw.adapters.bd import BdError
 from beads_contract import ContractError
 from contracts import JsonInput, JsonObject, json_value
-from driver_surface_types import ARCH_PATH_ENV
 from hierarchy import HierarchyError
 from matrix_contract import MatrixError
 from matrixstore import MatrixLockTimeoutError
@@ -214,7 +213,7 @@ async def retry_async[T](action: Callable[[], Coroutine[object, object, T]]) -> 
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def env_path(name: str) -> Path:
+def env_path(var: env.Var) -> Path:
     """Resolve a required project path.
 
     Returns:
@@ -222,16 +221,12 @@ def env_path(name: str) -> Path:
 
     Raises:
         StepError: The required variable is absent.
-        TypeError: The variable name is not a string.
 
     """
-    if not isinstance(name, str):
-        message: str = "Environment variable name must be a string"
-        raise TypeError(message)
-    value: str = os.environ.get(name, "").strip()
-    stage: str = "input"
-    if not value:
-        raise StepError(stage, OTHER_CAUSE, (f"{name} is required",))
+    value: str | None = env.get(var)
+    if value is None:
+        stage: str = "input"
+        raise StepError(stage, OTHER_CAUSE, (f"{var.value} is required",))
     return Path(value).expanduser().resolve()
 
 
@@ -250,11 +245,11 @@ def vault_path(relative: str) -> Path:
     if not isinstance(relative, str):
         message: str = "Vault relative path must be a string"
         raise TypeError(message)
-    root: Path = env_path(ARCH_PATH_ENV)
+    root: Path = env_path(env.Var.ARCH_PATH)
     result: Path = (root / relative).resolve()
     stage: str = "input"
     if not result.is_relative_to(root):
-        raise StepError(stage, OTHER_CAUSE, (f"path escapes {ARCH_PATH_ENV}: {relative}",))
+        raise StepError(stage, OTHER_CAUSE, (f"path escapes {env.Var.ARCH_PATH.value}: {relative}",))
     return result
 
 

@@ -16,14 +16,12 @@ its own (:func:`record_earlier`), because a done journal step never changes.
 from __future__ import annotations
 
 import json
-import os
 import re
 import tomllib
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Final
 
-from driver_surface_types import DEPLOY_ENV_ENV
 from step_journal_contract import BeadId
 from typeguard import check_type
 
@@ -32,6 +30,8 @@ from orchestrator.core.handback_contract import OTHER_CAUSE, PackageRegistry, Pa
 from orchestrator.core.io import json_object, write_json
 from orchestrator.core.models import StepError
 from orchestrator.flows.gitrefs import is_ancestor
+
+from atw import env  # isort: skip - the orchestrator package puts lib/ on sys.path
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -130,9 +130,10 @@ def version_statuses(tools: Tools, registry: PackageRegistry, distribution: str,
         StepError: The environment variable that names the AWS profile is unset, or CodeArtifact could not be read.
 
     """
-    profile: str = os.environ.get(DEPLOY_ENV_ENV, "").strip()
+    profile: str = env.get(env.Var.DEPLOY_ENV) or ""
     if not profile:
-        raise StepError(stage, OTHER_CAUSE, (f"{DEPLOY_ENV_ENV} is unset, so no AWS profile can read CodeArtifact",))
+        unset: str = f"{env.Var.DEPLOY_ENV.value} is unset, so no AWS profile can read CodeArtifact"
+        raise StepError(stage, OTHER_CAUSE, (unset,))
     read: CommandResult = tools.command(
         [
             *("aws", "codeartifact", "list-package-versions", "--profile", profile),

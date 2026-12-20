@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final, NamedTuple
 
 import yaml
-from driver_surface_types import CONTROL_REPO_ENV
 from matrix_contract import KIND_STACK, LOCK_DIRECTORY, LOCK_SUFFIX, SIDE_REPOSITORY, Entry, EntryId
 from matrixstore import Matrix, matrix_path, read_matrix, update_matrix
 from matrixtraverse import ATTR_APP, ATTR_REPOSITORY
@@ -177,7 +176,7 @@ def _polyrepo_config() -> Path:
     here: Path = Path.cwd().resolve()
     candidates: list[Path] = [Path(named)] if named else []
     candidates.extend(folder / POLYREPO_CONFIG for folder in (here, *here.parents))
-    candidates.append(env_path(CONTROL_REPO_ENV) / POLYREPO_CONFIG)
+    candidates.append(env_path(env.Var.CONTROL_REPO) / POLYREPO_CONFIG)
     found: Path | None = next((candidate for candidate in candidates if candidate.is_file()), None)
     if found is None:
         message: str = (

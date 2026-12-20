@@ -55,14 +55,12 @@ its own template check on that same commit and environment.
 from __future__ import annotations
 
 import json
-import os
 import shlex
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
-from driver_surface_types import DEPLOY_ENV_ENV
 from typeguard import CollectionCheckStrategy, check_type
 
 from orchestrator.core import driver_contracts
@@ -82,6 +80,8 @@ from orchestrator.flows.build_sessions import latest
 from orchestrator.flows.build_state import argument_object, workspace_of
 from orchestrator.flows.build_suite import SuiteResult, declared_task, run_suite
 from orchestrator.flows.build_workspace import CHECKPOINT_STAGE, HOOK_CONFIGURATION, classify_tooling_paths
+
+from atw import env  # isort: skip - the orchestrator package puts lib/ on sys.path
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -339,7 +339,7 @@ def _planned(run: StepRun, stage: str, apps: list[Path], environment: str) -> li
     planned.extend(_delivery(name, tree))
     if apps and not environment:
         detail: str = (
-            f"{DEPLOY_ENV_ENV} is unset, so the CDK synth check cannot name the environment it targets "
+            f"{env.Var.DEPLOY_ENV.value} is unset, so the CDK synth check cannot name the environment it targets "
             f"(cdk synth --profile <name> --context env=<name>); the build never guesses one"
         )
         raise StepError(str(run.step["script"]), LANE_WIDE_CAUSE, (detail,))
@@ -494,7 +494,7 @@ def run_checks(run: StepRun, stage: str) -> Checks:
     repository's deploy waits for another repository's SSM parameters.
 
     """
-    environment: str = os.environ.get(DEPLOY_ENV_ENV, "").strip()
+    environment: str = env.get(env.Var.DEPLOY_ENV) or ""
     tree: Path = workspace_of(run).tree
     name: str = build_delivery.repository_name(tree, str(run.step["script"]))
     needed: tuple[str, ...] = build_delivery.required(name, tree)

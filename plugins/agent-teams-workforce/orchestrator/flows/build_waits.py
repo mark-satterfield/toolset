@@ -14,7 +14,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Final, NoReturn
 
 import beadgraph
-from driver_surface_types import PROJECT_ROOT_ENV
 
 from orchestrator.core import held_inputs, item_loop
 from orchestrator.core.findings import record_for_run
@@ -24,6 +23,8 @@ from orchestrator.core.tool_locks import control_repo
 from orchestrator.core.tools import env_path
 from orchestrator.flows import build_hooks
 from orchestrator.flows.build_state import PLUGIN, workspace_of
+
+from atw import env  # isort: skip - the orchestrator package puts lib/ on sys.path
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -51,7 +52,7 @@ def hold_inputs(graph: beadgraph.Graph, task: str, tree: Path, tasks: Iterable[s
 
     """
     held: dict[str, JsonValue] = next((record for record in graph.records if record.get("id") == task), {})
-    specified: set[Path] = held_inputs.specification_files(held, env_path(PROJECT_ROOT_ENV))
+    specified: set[Path] = held_inputs.specification_files(held, env_path(env.Var.PROJECT_ROOT))
     files: list[str] = sorted(str(path) for path in specified if not path.is_relative_to(tree))
     waited: list[str] = sorted(set(tasks))
     return {

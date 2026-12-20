@@ -23,6 +23,7 @@ from .handback_contract import OTHER_CAUSE, Session
 from .io import JsonValue, write_json
 
 # isort: split
+from atw import env
 from step_journal_contract import STEP_ID_PATTERN, StepId
 
 type ValidationResult = dict[str, JsonValue] | tuple[list[str], list[str]] | None
@@ -256,15 +257,8 @@ def session_cap() -> int:
     Returns:
         ATW_ORCH_SESSIONS, 4 when it is unset.
 
-    Raises:
-        ValueError: The configured cap is not positive.
-
     """
-    count = int(os.environ.get("ATW_ORCH_SESSIONS", "4"))
-    if count < 1:
-        message = "ATW_ORCH_SESSIONS must be positive"
-        raise ValueError(message)
-    return count
+    return env.orch_sessions()
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)

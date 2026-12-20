@@ -24,7 +24,6 @@ from orchestrator.core import (
 
 # isort: split
 import beadgraph
-from driver_surface_types import PROJECT_ROOT_ENV
 from typeguard import check_type
 
 from orchestrator.core import held_inputs, step_journal
@@ -37,6 +36,8 @@ from orchestrator.flows.build_sessions import OutputContract, accepted_steps, la
 from orchestrator.flows.build_state import CONTRACTS, new_step, workspace_of
 from orchestrator.flows.build_suite import failure_ids
 from orchestrator.flows.build_workspace import git_operation
+
+from atw import env  # isort: skip - the orchestrator package puts lib/ on sys.path
 
 if TYPE_CHECKING:
     from finding_contract import FindingKind
@@ -100,7 +101,7 @@ def problem_fingerprint(
             with_description=True,
         ),
     )
-    inputs: str = held_inputs.task_inputs(graph, str(run.bead), env_path(PROJECT_ROOT_ENV))
+    inputs: str = held_inputs.task_inputs(graph, str(run.bead), env_path(env.Var.PROJECT_ROOT))
     failing: list[str] = [] if again == BASELINE else failure_ids(failed or latest_suite(run))[1]
     subject: tuple[str, JsonValue | list[str]] = (again, failing or tree["treeDigest"])
     if again in build_reported.REPORTS:

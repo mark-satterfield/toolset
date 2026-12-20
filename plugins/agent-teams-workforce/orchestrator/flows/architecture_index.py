@@ -11,11 +11,9 @@ the next pass re-indexes them.
 from __future__ import annotations
 
 import hashlib
-import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
-from driver_surface_types import DOCS_INDEX_ENV
 from step_journal_contract import KIND_VALUE, STATUS_DONE
 
 from orchestrator.core import step_journal
@@ -24,6 +22,8 @@ from orchestrator.core.journal_registry import script_step
 from orchestrator.core.journal_steps import Completion, NewStep, StepRun, file_artifact, value_artifact
 from orchestrator.core.models import StepError
 from orchestrator.flows.architecture_files import ARCHITECTURE_FOLDER, INDEX, read_context
+
+from atw import env  # isort: skip - the orchestrator package puts lib/ on sys.path
 
 if TYPE_CHECKING:
     from step_journal_contract import Artifact, Step, StepPlan
@@ -98,7 +98,7 @@ def reindex(run: StepRun) -> Completion:
         the command's output file whenever it ran.
 
     """
-    command: str = os.environ.get(DOCS_INDEX_ENV, "").strip()
+    command: str = env.get(env.Var.DOCS_INDEX_COMMAND) or ""
     if not command:
         return Completion()
     arch: Path = Path(read_context(run)["architectureRoot"])

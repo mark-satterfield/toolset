@@ -27,7 +27,6 @@ import strictschema
 import yaml
 from architecture_work_contract import TRD_MODE_UPDATE, validate_trd_request
 from bead_metadata import KEY_ARTIFACT_TRD_PATH, KEY_ARTIFACT_TRD_SHA256
-from driver_surface_types import CONTROL_REPO_ENV, PROJECT_ROOT_ENV
 from jsonschema import ValidationError
 from matrix_contract import KIND_CONSTRAINT, KIND_DOCUMENT, Entry, EntryId, MatrixError
 from matrixstore import Matrix, make_id, matrix_path, name_key, read_matrix, slug
@@ -60,6 +59,8 @@ from orchestrator.flows.architecture_files import (
     read_context,
 )
 from orchestrator.flows.elaboration_support import TRD_AUTHORING_PHASE, emit_event, enter_phase
+
+from atw import env  # isort: skip - the orchestrator package puts lib/ on sys.path
 
 if TYPE_CHECKING:
     from architecture_work_contract import TrdChange, TrdRequest
@@ -386,8 +387,8 @@ def _mark_trd(context: RunContext, tools: Tools, output: Path) -> str:
 
     """
     digest: str = hashlib.sha256(output.read_bytes()).hexdigest()
-    relative: str = str(output.resolve().relative_to(env_path(PROJECT_ROOT_ENV)))
-    beads: Beads = beadgraph.bd_port(env_path(CONTROL_REPO_ENV))
+    relative: str = str(output.resolve().relative_to(env_path(env.Var.PROJECT_ROOT)))
+    beads: Beads = beadgraph.bd_port(env_path(env.Var.CONTROL_REPO))
 
     def mark() -> None:
         epic: Bead = item_loop.wait(tools.beads(TRD_PHASE, beads.show, context.bead))

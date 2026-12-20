@@ -23,7 +23,6 @@ from typing import Final, NotRequired, TypedDict
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "pipeline-contracts" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "artifact-handoff" / "scripts"))
 import elaborationcontracts
-from driver_surface_types import ARCH_PATH_ENV, CONTROL_REPO_ENV, DOCS_ROOT_ENV
 from elaborationcontracts import Refused, Started
 from matrix_contract import LOCK_DIRECTORY, MatrixError
 from matrixstore import Matrix, matrix_path, update_matrix
@@ -97,6 +96,8 @@ from orchestrator.flows.repo_scoping import (
     SPAN_DESCRIPTION,
     SPAN_PURPOSE,
 )
+
+from atw import env  # isort: skip - the orchestrator package puts lib/ on sys.path
 
 # isort: split
 # step_journal puts the pipeline-contracts scripts directory on sys.path; the contract import follows it.
@@ -325,7 +326,7 @@ def _sync_matrix(epics: list[EpicBead], prd: Path, arch: Path) -> str:
         commit: str = program_output("git", ["rev-parse", "HEAD"], vault).strip()
         dirty: set[str] = _uncommitted(vault, scope)
         since: set[str] | None = _since_record(record, vault, arch, scope)
-        sync_epics(held, epics, env_path(DOCS_ROOT_ENV), prd=str(prd))
+        sync_epics(held, epics, env_path(env.Var.DOCS_ROOT), prd=str(prd))
         if since is None:
             sync_documents(held, arch)
         else:
@@ -357,7 +358,7 @@ def open_run(run: StepRun) -> Completion:
     args: JsonObject = run.context.args
     prd: Path = Path(check_type(json_object(args[dispatch.KEY_PRD])[dispatch.PRD_PATH], str)).resolve()
     arch: Path = Path(check_type(args[dispatch.KEY_ARCH_PATH], str)).resolve()
-    control: Path = env_path(CONTROL_REPO_ENV)
+    control: Path = env_path(env.Var.CONTROL_REPO)
 
     def read() -> list[EpicBead]:
         return run.tools.portfolio(OPEN_RUN, read_epics, control, run.bead)
@@ -539,7 +540,7 @@ async def run(context: RunContext) -> Handback:
         stage: str = "input"
         raise StepError(stage, OTHER_CAUSE, ("Epic, beadsRepoPath and readable PRD path are required",))
     await asyncio.to_thread(partial(context.work.mkdir, parents=True, exist_ok=True))
-    args[dispatch.KEY_ARCH_PATH] = args.get(dispatch.KEY_ARCH_PATH) or os.environ.get(ARCH_PATH_ENV, "")
+    args[dispatch.KEY_ARCH_PATH] = args.get(dispatch.KEY_ARCH_PATH) or (env.get(env.Var.ARCH_PATH) or "")
     tools: Tools = Tools(context.work / "evidence")
     notes: list[JsonValue] = []
     output: ItemEventSink = ItemEventSink()

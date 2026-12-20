@@ -31,7 +31,7 @@ from . import portfolio_bootstrap  # ruff: ignore[unused-import] - Imported for 
 # isort: split
 import jsonschema
 import strictschema
-from driver_surface_types import ARCH_PATH_ENV, SESSION_LIMIT_ENV, WALL_PROBE_TIMEOUT
+from driver_surface_types import SESSION_LIMIT_ENV, WALL_PROBE_TIMEOUT
 from typeguard import CollectionCheckStrategy, check_type, typechecked
 
 from .agent_context import (
@@ -87,6 +87,8 @@ from .models import (
 )
 from .rate_limits import exhausted_reset, is_refusal, reset_of
 from .tools import Tools
+
+from atw import env as atw_env  # isort: skip - the orchestrator package puts lib/ on sys.path
 
 # isort: split
 # The matrix contract is generated into the artifact-handoff skill, its one definition.
@@ -1026,7 +1028,7 @@ class AgentRunner:
             emit_session(self.emit, row, SESSION_STARTED)
 
         try:
-            arch = self.context.args.get(self.dispatch.KEY_ARCH_PATH) or os.environ.get(ARCH_PATH_ENV)
+            arch = self.context.args.get(self.dispatch.KEY_ARCH_PATH) or atw_env.get(atw_env.Var.ARCH_PATH)
             guard = (
                 Section2Guard(
                     Path(check_type(arch, str)),
