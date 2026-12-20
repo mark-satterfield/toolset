@@ -1,7 +1,9 @@
 #!/usr/bin/env -S uv run --quiet --script
 # /// script
 # requires-python = ">=3.14"
-# dependencies = ["ruamel.yaml>=0.18", "pyyaml>=6", "tomlkit>=0.13", "jsonschema>=4.18", "typeguard>=4.4"]
+# dependencies = [
+#   "ruamel.yaml>=0.18", "pyyaml>=6", "tomlkit>=0.13", "jsonschema>=4.18", "typeguard>=4.4", "packaging>=24",
+# ]
 # ///
 """polyrepo — live facts about the project's repositories, and the manifest kept true to them.
 
@@ -39,6 +41,7 @@ Usage:
   polyrepo.py checks-sync [--check] [--dry-run] [--repo R ...] [--space S] [--trailer TEXT]
   polyrepo.py gitnexus-sync [--check] [--dry-run] [--repo R ...] [--space S]
   polyrepo.py tooling-sync [--check] [--dry-run] [--repo R ...] [--space S] [--trailer TEXT]
+  polyrepo.py versions-resolve [--dry-run]
   polyrepo.py naming <name>
   polyrepo.py tier <path>
   polyrepo.py tiers
@@ -130,6 +133,8 @@ from control_pointers import patterns as control_pointer_patterns
 from control_pointers import scan as control_pointer_scan
 from declaredtasks import TaskfileError, publishes
 from driver_surface_types import CONTROL_REPO_ENV
+from fleet_versions import FleetScanError, RepoVersions
+from fleet_versions import scan_repo as scan_versions
 from gitnexus_setup import (
     GitHookSpec,
     GitNexusSetupError,
@@ -186,8 +191,12 @@ from tooling_sync import apply as apply_tooling
 from tooling_sync import copy_of as tooling_copy_of
 from tooling_sync import load_spec as load_tooling_spec
 from tooling_sync import plan as plan_tooling
+from versions_resolve import Resolution, VersionsResolveError
+from versions_resolve import resolve as resolve_versions
 from versions_spec import VersionsSpec, VersionsSpecError
 from versions_spec import load_spec as load_versions_spec
+from versions_spec import read_document as read_versions_document
+from versions_spec import write_document as write_versions_document
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
@@ -9173,6 +9182,102 @@ def _versions_config(cfg: Config) -> VersionsConfig:
     )
 
 
+VERSIONS_RESOLVE_SUBJECT = "chore(versions): resolve the latest versions and Lambda runtimes"
+
+
+def _versions_repos(cfg: Config, vc: VersionsConfig, names: list[str] | None = None) -> list[RepoVersions]:
+    """Scan every repo that receives the version rules, with its recorded tier.
+
+    A repo whose manifest entry records no tier counts as `product`, the stricter tier.
+
+    Returns:
+        What each repo declares, sorted by name.
+
+    Raises:
+        PolyrepoError: when a repo's tracked files or manifests cannot be read.
+
+    """
+    local = _local_repos(cfg, names)
+    entries = Manifest(cfg.manifest, GitHub(cfg, use_cache=True)).entries()
+    chosen = [r for r in local if not cfg.is_deprecated_name(r.name) and vc.applies_to(r.name, r.space)]
+
+    def one(r: LocalRepo) -> RepoVersions:
+        entry = entries.get(r.name)
+        tier = str(entry.get("tier") or "product") if entry is not None else "product"
+        return scan_versions(r.name, r.path, tier)
+
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=WORKERS) as ex:
+            return list(ex.map(one, chosen))
+    except FleetScanError as exc:
+        raise PolyrepoError(str(exc)) from exc
+
+
+def _commit_control_file(path: Path, subject: str, body: list[str]) -> dict[str, object]:
+    """Commit one control-repo file on the branch its tree is on, then pull --rebase and push.
+
+    Returns:
+        {"status": "clean" | "pushed" | "failed", "commit"?: str, "error"?: str}.
+
+    """
+    top = git_out(path.parent, "rev-parse", "--show-toplevel")
+    if top is None:
+        return {"status": "failed", "error": f"{path.parent} is not in a git repo"}
+    root = Path(top)
+    rel = path.resolve().relative_to(root.resolve()).as_posix()
+    if not git(root, "status", "--porcelain=v1", "--", rel).stdout.strip():
+        return {"status": "clean"}
+    message = subject + ("\n\n" + "\n".join(f"- {line}" for line in body) if body else "")
+    try:
+        _commit_paths(root, [rel], message)
+        must(git(root, "pull", "--rebase", "--autostash", "--quiet", timeout=120))
+        must(git(root, "push", timeout=120))
+    except GitFailedError as exc:
+        return {"status": "failed", "error": str(exc)}
+    return {"status": "pushed", "commit": git_out(root, "rev-parse", "--short", "HEAD") or ""}
+
+
+def _resolution_lines(res: Resolution) -> list[str]:
+    runtimes = ", ".join(f"{family} {identifier}" for family, identifier in res.selected_runtimes.items())
+    return [
+        f"selected Lambda runtimes: {runtimes}",
+        *(f"added row {name}" for name in res.added_rows),
+        *(f"resolver cap {cap}" for cap in res.caps),
+        *(f"removed resolver cap {name}" for name in res.removed_caps),
+        *([f"no proof needed (no repository uses): {', '.join(res.skipped_proofs)}"] if res.skipped_proofs else []),
+    ]
+
+
+def cmd_versions_resolve(args: argparse.Namespace, cfg: Config) -> int:
+    """Fill in the central version file from the registries, AWS and the proofs, then commit and push it.
+
+    With --dry-run the file is resolved but not written.
+
+    Returns:
+        0 when the file was resolved (and pushed, or was already current), else 1.
+
+    Raises:
+        PolyrepoError: when the config or file is invalid or a resolver step fails.
+
+    """
+    vc = _versions_config(cfg)
+    vc.load()
+    repos = _versions_repos(cfg, vc)
+    doc = read_versions_document(vc.spec_file)
+    try:
+        res = resolve_versions(doc, repos, cfg.file.parent.parent)
+    except VersionsResolveError as exc:
+        raise PolyrepoError(str(exc)) from exc
+    lines = _resolution_lines(res)
+    landing: dict[str, object] = {"status": "dry-run"}
+    if not args.dry_run:
+        write_versions_document(vc.spec_file, doc)
+        landing = _commit_control_file(vc.spec_file, VERSIONS_RESOLVE_SUBJECT, lines)
+    data: dict[str, object] = {"repos": len(repos), "changes": lines, **landing}
+    emit(args, data, lambda: "\n".join([f"versions-resolve over {len(repos)} repos: {landing['status']}", *lines]))
+    return 0 if landing["status"] in {"dry-run", "clean", "pushed"} else 1
+
+
 # GitHub API ----------------------------------------------------------------------------------
 
 GH_API_TIMEOUT = 60
@@ -11305,6 +11410,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_repo_commands(add)
     _add_upkeep_commands(add)
     _add_tooling_commands(add)
+    _add_versions_commands(add)
     _add_tier_commands(add)
     _add_templates_check_command(add)
     return p
@@ -11565,6 +11671,16 @@ def _add_checks_sync_command(add: Callable[[str, str], argparse.ArgumentParser])
     s.add_argument("--space", help="only this app space (default: every app space)")
     s.add_argument("--trailer", help="a line to end each commit message with")
     s.set_defaults(func=cmd_checks_sync)
+
+
+def _add_versions_commands(add: Callable[[str, str], argparse.ArgumentParser]) -> None:
+    """Add the versions commands."""
+    s = add(
+        "versions-resolve",
+        "fill in the central version file from the registries, the AWS Lambda runtimes and the proofs; commit it",
+    )
+    s.add_argument("--dry-run", action="store_true", help="resolve and report, write nothing")
+    s.set_defaults(func=cmd_versions_resolve)
 
 
 def _add_tooling_commands(add: Callable[[str, str], argparse.ArgumentParser]) -> None:

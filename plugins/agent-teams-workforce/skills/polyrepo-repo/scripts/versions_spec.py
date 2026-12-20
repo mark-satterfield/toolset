@@ -102,6 +102,7 @@ class Entry:
     applies_to: str | None
     install: str | None
     tool: str | None
+    lookup: str | None
     source_file: str | None
     latest: str | None
     selected: str | None
@@ -298,6 +299,7 @@ def _entry(row: CommentedMap, index: int, constraint_ids: frozenset[str]) -> Ent
         applies_to=_text(row, "applies_to", where),
         install=_text(row, "install", where),
         tool=_text(row, "tool", where),
+        lookup=_text(row, "lookup", where),
         source_file=_text(row, "source_file", where),
         latest=_text(row, "latest", where),
         selected=_text(row, "selected", where),
@@ -307,24 +309,39 @@ def _entry(row: CommentedMap, index: int, constraint_ids: frozenset[str]) -> Ent
     return entry
 
 
+def _entry_problems(entry: Entry, constraint_ids: frozenset[str]) -> list[str]:
+    """List what a row breaks of the schema's per-kind rules.
+
+    Returns:
+        One message per broken rule; empty when the row is valid.
+
+    """
+    has_bound = bool(entry.rule) or entry.constraint is not None
+    checks: tuple[tuple[bool, str], ...] = (
+        (entry.origin not in ORIGINS, f"`origin` is one of {sorted(ORIGINS)}"),
+        (
+            entry.kind in KINDS_NEEDING_REASON and not entry.reason and entry.constraint is None,
+            f"kind {entry.kind} needs a `reason`",
+        ),
+        (entry.kind is Kind.LATEST_MAJOR and not entry.rule, "kind latest-major needs a `rule`"),
+        (entry.kind is Kind.CAPPED and not has_bound, "kind capped needs a `rule` or a `constraint`"),
+        (entry.kind is Kind.PIN and not (entry.rule or entry.source_file), "kind pin needs `rule` or `source_file`"),
+        (entry.kind is Kind.MANAGED_BY and not entry.tool, "kind managed-by needs `tool`, its fixing command"),
+        (
+            entry.ecosystem == "tool" and not entry.lookup,
+            "a tool row needs `lookup`, the `<registry>:<name>` its releases are read from",
+        ),
+        (
+            entry.constraint is not None and entry.constraint not in constraint_ids,
+            f"`constraint` {entry.constraint} names no constraint",
+        ),
+        (entry.applies_to not in {None, "product", "tooling"}, "`applies_to` is product or tooling"),
+    )
+    return [message for broken, message in checks if broken]
+
+
 def _check_entry(entry: Entry, where: str, constraint_ids: frozenset[str]) -> None:
-    problems: list[str] = []
-    if entry.origin not in ORIGINS:
-        problems.append(f"`origin` is one of {sorted(ORIGINS)}")
-    if entry.kind in KINDS_NEEDING_REASON and not entry.reason and entry.constraint is None:
-        problems.append(f"kind {entry.kind} needs a `reason`")
-    if entry.kind is Kind.LATEST_MAJOR and not entry.rule:
-        problems.append("kind latest-major needs a `rule`")
-    if entry.kind is Kind.CAPPED and not entry.rule and entry.constraint is None:
-        problems.append("kind capped needs a `rule` or a `constraint`")
-    if entry.kind is Kind.PIN and not (entry.rule or entry.source_file):
-        problems.append("kind pin needs a `rule` or a `source_file`")
-    if entry.kind is Kind.MANAGED_BY and not entry.tool:
-        problems.append("kind managed-by needs `tool`, the command that keeps the versions consistent")
-    if entry.constraint is not None and entry.constraint not in constraint_ids:
-        problems.append(f"`constraint` {entry.constraint} names no constraint")
-    if entry.applies_to not in {None, "product", "tooling"}:
-        problems.append("`applies_to` is product or tooling")
+    problems = _entry_problems(entry, constraint_ids)
     if problems:
         msg = f"{where}: " + "; ".join(problems)
         raise VersionsSpecError(msg)
