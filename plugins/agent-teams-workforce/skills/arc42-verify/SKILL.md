@@ -76,6 +76,18 @@ document, with the heading. For the documents in scope:
    `atw-matrix node disagreement:<id>` returns the disagreeing statements with the ruling once
    one is made. A disagreement with no ruling is a `FAIL` under Consistency, with both paths.
 
+A fact that differs between environments has its home in the MODEL's register of differences
+between environments, so three more checks apply, each a `FAIL`:
+
+- A document outside the register that states an environment-specific fact (it names `dev`, `qa` or
+  `prod` with "only", "outside", "except" or a value for that environment) and links to no register
+  heading for it. Evidence: the quoted sentence.
+- A register heading that lacks a part of the form the MODEL gives. Evidence: the heading and the
+  missing part.
+- A resource named in a "Resources that exist here only" row that the matrix has no entry for
+  (`atw-matrix find --kinds infrastructure,component --text "<resource name>"`). Evidence: the
+  heading, the resource and its stack.
+
 ### Placement
 
 All of the architecture and design is architecture; the only question is where each document is

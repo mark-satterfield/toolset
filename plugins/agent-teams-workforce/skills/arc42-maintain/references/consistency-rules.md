@@ -84,6 +84,22 @@ requirements and no implementation.
 
 **Repair.** Delete it, and restate any current fact it carries as a description of the design.
 
+## 7. Every difference between environments is in the register
+
+**Invariant.** A fact that differs between `dev`, `qa` and `prod` is stated under one heading of the
+MODEL's register, in the MODEL's form; every document that describes a variant links to that heading,
+and the heading links to it.
+
+**Why.** A fact with no heading in the register holds in every environment, so a difference stated
+anywhere else is read as no difference.
+
+**Violation signal.** A document outside the register that names an environment with "only",
+"outside", "except" or a value of its own and links to no register heading; a register heading
+without one of the parts of the form; a document that "Detailed in" names and that does not link back.
+
+**Repair.** State the difference under its register heading and replace the statement with a link to
+it.
+
 ## Post-pass checklist
 
 - [ ] 1 every element shown has views of its own subject
@@ -92,3 +108,4 @@ requirements and no implementation.
 - [ ] 4 catalog frontmatter matches every view touched
 - [ ] 5 no dangling links into or out of the views touched
 - [ ] 6 no history, rules or open items
+- [ ] 7 every difference between environments is under a register heading, linked both ways

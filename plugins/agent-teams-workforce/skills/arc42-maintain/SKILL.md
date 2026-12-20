@@ -53,6 +53,11 @@ The design is the solutions architect's. A fact that is not in the request is no
    (a class or object model, a data model with its attributes, columns, keys and types, an
    interface or payload schema, a route, a name) is written in its document under `detailed/`,
    and the arc42 view of its subject links to it. No entry is returned for being too detailed.
+   A fact that differs between `dev`, `qa` and `prod` has its home in the MODEL's register of
+   differences between environments: write or correct its heading there with every part of the form
+   the MODEL gives, link the documents that describe its variants to the heading, and link the
+   heading back to them. A statement elsewhere of which environment gets which value becomes a
+   link to the heading. A difference that no longer exists loses its heading and the links to it.
 5. **Create a document only for a home path that does not exist**, with the front matter of its
    class (the artifact-handoff skill's `schemas/document-front-matter.schema.json`): a view's
    catalog front matter (`view_type`, `scope`, `subject`, `shows`, `lifecycle_state`, `purpose`),

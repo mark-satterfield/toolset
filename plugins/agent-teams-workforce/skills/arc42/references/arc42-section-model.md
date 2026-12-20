@@ -70,7 +70,8 @@ top, and each service's sequences, state machines and activities in its subject 
 
 ### 7. Deployment View — architecture, infrastructure
 What the system runs on: the system deployment in the section `README.md`, the network, and each
-service's stacks in its subject folder.
+service's stacks in its subject folder. It also holds the register of the designed differences
+between environments (`environment-differences.md`): the MODEL gives its rule and the form of a heading.
 
 ### 8. Crosscutting Concepts — architecture, concepts
 Patterns used across many services (for example idempotency, an event envelope, structured

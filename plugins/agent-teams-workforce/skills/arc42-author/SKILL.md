@@ -91,6 +91,10 @@ a design is right.
 6. **Place each fact where the MODEL places it.** A statement that stays true if the code is
    rewritten goes in arc42; the detail goes under `detailed/`. A limit, timeout or retry count is a
    TRD requirement, which the detailed design applies. Nothing is left for the specs to decide.
+   A fact that differs between `dev`, `qa` and `prod` is stated under its heading in the MODEL's
+   register of differences between environments, in the form the MODEL gives; the document links
+   to that heading and describes only how each variant works. A fact with no heading there holds in
+   every environment, and the document does not say so.
 7. **Add the front matter of the document's class**, as the artifact-handoff skill's
    `schemas/document-front-matter.schema.json` defines it. A view (`$defs/ArchitectureView`):
    `view_type` (a type from the MENU), `scope` (system, domain, cross-component, service,
