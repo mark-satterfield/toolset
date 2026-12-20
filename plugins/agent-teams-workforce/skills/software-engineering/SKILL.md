@@ -71,11 +71,17 @@ calibration real hardware needs, anything the user asked for.
 Use the latest release. Never pin, cap or fix a version by habit: not in a manifest (`pyproject.toml`, `package.json`,
 `requirements*.txt`), not in a command (`uvx tool@1.2`, `uv run --with 'x==1.2'`, `npx pkg@1.2`), not in a hook, a
 Taskfile, a script, a CI workflow action or a pre-commit `rev:`. Write a bare name, a lower bound (`>=`), or `@latest`
-where a cached tool must refresh (`uvx tool@latest`, `npx pkg@latest`). A pin is allowed only for a real, stated reason
-(a known breaking release, a version the project's own versioning rules set, a byte-identical rebuild), and the reason
-is written next to the pin. A pre-commit `rev:` must name a ref: use the hook repository's latest tag, which `pre-commit
-autoupdate` sets, and keep it current with `pre-commit autoupdate`. A lock file (`uv.lock`, `package-lock.json`) records
-a resolution and is not a pin.
+where a cached tool must refresh (`uvx tool@latest`, `npx pkg@latest`). A lock file (`uv.lock`, `package-lock.json`)
+records a resolution and is not a pin.
+
+Where the project keeps a central version file (in SkillSpoke, `.skillspoke/versions.yaml` in every repository, copied
+from `repositories/versions/versions.yaml` in the control repository by `polyrepo versions-sync`), it is the one place
+an exception is written: a cap, a pin, a language version or a Lambda runtime, each with its reason. Read it before
+writing any version. Never write a version it does not state; ask the `polyrepo-steward` to add the row instead. A
+setup action reads the language's version file (`python-version-file: .python-version`, `node-version-file: .nvmrc`)
+and never a literal version. In a project with no central file, a pin is allowed only for a real, stated reason (a
+known breaking release, a version the project's own versioning rules set, a byte-identical rebuild), written next to
+the pin, and a pre-commit `rev:` names the hook repository's latest tag, which `pre-commit autoupdate` sets.
 
 ## Refactoring
 

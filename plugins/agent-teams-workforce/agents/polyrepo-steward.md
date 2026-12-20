@@ -379,6 +379,25 @@ active Python repository whose environment has drifted. Setup creates only gitig
 files; a failure that needs a change to a repository's code or `pyproject.toml` is reported, not
 edited.
 
+### Versions
+
+The project's versions of languages, Lambda runtimes, packages, actions, hooks and tools live in
+one central file, the one the config's `versions_sync.spec_file` names
+(`repositories/versions/versions.yaml` in the control repository). The rule is the latest release;
+a row there records every exception (a cap, a pin, a Lambda family's runtime) with its reason. Never
+write a version into a repository by hand: change the central file, then run `polyrepo.py
+versions-sync`. `versions-update` resolves the latest versions and syncs them, every day from the
+launchd job `com.skillspoke.polyrepo-versions` and whenever you are asked. `versions-sync` lands
+each repository's `.skillspoke/versions.yaml` and pre-commit revs on its primary branch and opens
+one pull request per product repository for its manifests, version files, workflows, Taskfile
+`cdk` calls and lock files; it never changes a library's own version, which only a release sets.
+When a new release breaks a repository's code, `shepherd-pr` fixes it in that pull request; when a
+release is defective upstream, add an `origin: owner` cap with its reason to the central file.
+`versions-tools` brings this machine's tools to the file. `doctor` reports drift as its
+`versions` check and does not repair it. A Lambda runtime is read only through `shared-cdk-lib`'s
+`lambda_runtime(family)`; a runtime literal anywhere else is a `versions` finding. The schema
+and every command are in the `polyrepo-repo` skill's `references/versions.md`.
+
 ### Beads fleet list
 
 The beads fleet list is `repos.additional` in the control repo's `.beads/config.yaml`. The

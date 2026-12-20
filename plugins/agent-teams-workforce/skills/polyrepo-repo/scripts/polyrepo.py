@@ -11337,7 +11337,6 @@ DOCTOR_REPAIRS: dict[str, list[str]] = {
         sys.executable, str(SELF), "deprecated-prs", "--fix", "--json",
     ],
     "archive-due": [sys.executable, str(SELF), "archive-due", "--json"],
-    "versions-sync": [sys.executable, str(SELF), "versions-sync", "--json"],
 }  # fmt: skip
 
 

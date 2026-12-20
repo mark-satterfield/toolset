@@ -13,7 +13,14 @@ The `polyrepo` commands that read and write it:
 | `versions-resolve` | Looks up the latest releases and the AWS Lambda runtimes, proves which latest versions install together, writes the resolver columns, commits and pushes the file |
 | `versions-sync` | Part A (tier 2): the exact copy `.skillspoke/versions.yaml` and the pre-commit `rev:` values, committed on the primary branch. Part B (tier 1): manifests, language version files, workflows, Taskfile `cdk` calls and regenerated lock files, on a `versions/<YYYY-MM-DD>` branch with one pull request per repository through `$ATW_PR_COMMAND` |
 | `versions-update` | `versions-resolve`, then `versions-sync` |
-| `versions-tools` | Compares the tools installed on this machine with the file and runs each out-of-date row's `install` command |
+| `versions-tools [--check]` | For every row with an `install` command: runs its `version_command`, compares the version it prints with the row's wanted version (`selected` for a `language` row, `latest` for any other) and, unless `--check`, runs `install`. A row whose `family` no fleet repository builds is skipped |
+
+`versions-sync` takes `--check` (report only, exit 1 when anything is out of date), `--dry-run`
+(print the planned changes), `--repo <name>` (one repository), and `--trailer` and `--pr-footer`
+for the commit and pull request text. `create` runs it on every new repository.
+
+The daily run is `ops/polyrepo-versions.sh` in the control repository, which its launchd job
+`com.skillspoke.polyrepo-versions` starts: `versions-update`, then `versions-tools`.
 
 `doctor` runs the `versions` check (see "Doctor check" below).
 
@@ -48,7 +55,18 @@ entries:             # one row per thing whose rule is not the default
     origin: owner     # owner | resolver
     description: ...
     # written by versions-resolve: latest, selected, syntax, resolved_at
+  - name: maven
+    ecosystem: tool
+    lookup: https://...  # where the latest release is read, for a row no registry answers
+    install: brew upgrade maven          # how this machine installs it; `{version}` is the wanted version
+    version_command: mvn --version       # prints the installed version
+    family: java                         # only a fleet repository of this family needs it
 ```
+
+`lookup` names the release source of a row that no package registry answers (a `tool` or a
+`language` row). `source_file` names a file whose content is the pinned version of a `pin` row.
+`install`, `version_command` and `family` are read only by `versions-tools`; both commands run in
+the user's login shell.
 
 `ecosystem` is one of `pypi`, `npm`, `maven`, `nuget`, `rubygems`, `go-module`, `crates`,
 `github-action`, `pre-commit-repo`, `tool`, `language`. `family` is one of `python`, `nodejs`,
@@ -166,3 +184,19 @@ any code used it.
 - a Lambda runtime literal of any family outside `shared-cdk-lib`;
 - a family whose `selected` trails its `ga`, as a notice;
 - a central file whose `resolved_at` is more than 2 days old.
+
+## The Lambda runtime check
+
+`cdk-nag`'s own latest-runtime rules (`AwsSolutions-L1`, `Serverless-LambdaLatestVersion`) call a
+preview runtime "latest" and flag the runtime CDK chooses for its own custom-resource handlers.
+They are replaced by one check that reads `.skillspoke/versions.yaml`: every function runtime
+and every layer's compatible runtime must be its family's `selected`, unless the family's
+`nag` is `ignore`.
+
+- In the checker payload, `cdk-nag.json` lists the replaced rules under `replaced_rules`
+  (rule id to replacing check, `aws-lambda-runtime`). `cdk_nag_synth.py` drops their findings and
+  runs `lambda_runtime_check.py` on the synthesized templates instead, but only in a repository
+  that has `.skillspoke/versions.yaml`; anywhere else cdk-nag's own rules stay in force.
+- In `shared-cdk-lib`, `lambda_runtime(family)` returns the family's `selected` runtime, the
+  SkillSpoke pack's `SkillSpoke-LambdaRuntime` rule is the same check, and `DEFAULT_RULE_PACKS`
+  runs AWS's packs without the two replaced rules.
