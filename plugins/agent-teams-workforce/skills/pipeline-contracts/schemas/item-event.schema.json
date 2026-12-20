@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "agent-teams-workforce/skills/pipeline-contracts/schemas/item-event.schema.json",
+  "title": "Item process event",
+  "description": "One line the item process (orchestrator/run.py) writes on stdout, read by the SDLC process's ItemRunner. lib/atw/log.py writes the log events, lib/atw/contracts.py the others; both validate against this file.",
+  "oneOf": [
+    {"$ref": "#/$defs/log"},
+    {"$ref": "#/$defs/step"},
+    {"$ref": "#/$defs/cost"},
+    {"$ref": "#/$defs/rate-limit"}
+  ],
+  "$defs": {
+    "log": {
+      "description": "One log record. The ItemRunner renders it under the item's lane and bead with the event's own phase and step.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event", "time", "level", "phase", "step", "message", "detail"],
+      "properties": {
+        "event": {"const": "log"},
+        "time": {"description": "UTC time with milliseconds, ending in Z.", "type": "string", "minLength": 1},
+        "level": {"enum": ["TRACE", "DEBUG", "INFO", "WARNING", "ERROR"]},
+        "phase": {"description": "The flow phase, or - when none.", "type": "string", "minLength": 1},
+        "step": {"description": "The step key, or - when none.", "type": "string", "minLength": 1},
+        "message": {"description": "The record's text; it may hold line breaks, each rendered as its own record.", "type": "string"},
+        "detail": {"description": "For a command's failure output: the one-line summary the terminal shows instead of the output; null otherwise.", "type": ["string", "null"]}
+      }
+    },
+    "step": {
+      "description": "A step of the item's flow started or finished.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event", "phase", "step", "state"],
+      "properties": {
+        "event": {"const": "step"},
+        "phase": {"type": "string", "minLength": 1},
+        "step": {"type": "string", "minLength": 1},
+        "state": {"enum": ["started", "done"]}
+      }
+    },
+    "cost": {
+      "description": "An agent session ended and cost this much, from the Claude CLI's total_cost_usd.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event", "usd"],
+      "properties": {
+        "event": {"const": "cost"},
+        "usd": {"type": "number", "minimum": 0}
+      }
+    },
+    "rate-limit": {
+      "description": "The Claude account limit was reached.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event", "resetsAt"],
+      "properties": {
+        "event": {"const": "rate-limit"},
+        "resetsAt": {"description": "UTC ISO time the limit resets, or null when the CLI reported none.", "type": ["string", "null"]}
+      }
+    }
+  }
+}

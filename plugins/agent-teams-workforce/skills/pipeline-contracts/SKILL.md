@@ -21,6 +21,20 @@ tooling-path rule (below); its definition is code, not a schema.
 | Build and deploy steps (every step kind, what it records and reads, which steps its result adds, and the steps planned up front) | [schemas/pipeline-steps.json](schemas/pipeline-steps.json) under [schemas/pipeline-steps.schema.json](schemas/pipeline-steps.schema.json) | none: `orchestrator/core/pipeline_steps.py` reads and validates the file, and `scripts/shared-blocks.mjs` copies it into the `step-journal` shared block | none | `node scripts/shared-blocks.mjs --check` for the shared block |
 | Findings (the kinds of problem a check records without stopping, and the `findings.jsonl` line the plugin and the driver both append) | `scripts/finding_contract.py` (hand-written; it imports only the standard library so the driver loads it by path) | none | none | `orchestrator/check_driver_contracts.py` compares every finding kind the driver writes with it |
 
+The SDLC process (`sdlc.py`) and the item process it starts (`orchestrator/run.py`) share two
+more contracts, read and written on both sides through the plugin's shared library
+`lib/atw/contracts.py`:
+
+| Contract | Definition | Written by | Read by |
+|---|---|---|---|
+| Item handback: the item process's one outcome (`advanced`, `again`, `failed`, `paused`) and the facts settling needs | [schemas/item-handback.schema.json](schemas/item-handback.schema.json) | the item process, `contracts.write_handback`, at its `--handback` path | the SDLC process's item runner, `contracts.parse_handback` |
+| Item events: one JSON line per event on the item process's stdout (`log`, `step`, `cost`, `rate-limit`) | [schemas/item-event.schema.json](schemas/item-event.schema.json) | `lib/atw/log.py` (`log`), `contracts.emit_event` (the others) | the SDLC process's item runner, `contracts.parse_event` |
+
+Every record either process logs has eight fields, `Execution Start | Lane | Item | Time | Level |
+Phase | Step | Message`, set through `lib/atw/log.py` (`log_scope`, `start_loop_thread`,
+`child_context`); every external command runs through `lib/atw/command.py` (`run_command`), which
+logs a failed command's whole output.
+
 An agent reads and changes a step journal only through the command `atw-step-journal` (plugin
 `bin/`), whose behaviour is `orchestrator/core/step_journal.py`; the orchestrator and the driver
 call the same module. A run of any pipeline begins at the first step of the bead's journal that is

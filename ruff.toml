@@ -3,6 +3,9 @@ target-version = "py314"
 preview = true
 extend-exclude = [".claude/skills/ui-ux-pro-max", ".cursor/skills"]
 
+[lint.per-file-ignores]
+"**/tests/**/*.py" = ["assert", "magic-value-comparison"]
+
 [per-file-target-version]
 "plugins/agent-teams-workforce/skills/polyrepo-repo/scripts/code_checks/*.py" = "py312"
 

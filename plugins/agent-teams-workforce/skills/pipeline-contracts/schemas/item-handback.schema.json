@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "agent-teams-workforce/skills/pipeline-contracts/schemas/item-handback.schema.json",
+  "title": "Item process handback",
+  "description": "The file the item process writes at the path of its --handback argument when it ends, read by the SDLC process's ItemRunner to settle the bead. lib/atw/contracts.py writes and reads it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "outcome", "stage", "cause", "message", "reason", "retryAfter", "resetsAt", "prUrl"],
+  "properties": {
+    "version": {"const": 1},
+    "outcome": {"description": "advanced: the flow completed; again: not finished, nothing wrong; failed: a fault it could not get past; paused: the Claude account limit was reached.", "enum": ["advanced", "again", "failed", "paused"]},
+    "stage": {"description": "The step key the attempt ended in, or null.", "type": ["string", "null"]},
+    "cause": {"description": "Why an again or failed attempt ended (for example api, network, bd-timeout, contention, timeout, tool-timeout, shutdown), or null.", "type": ["string", "null"]},
+    "message": {"description": "The failure's message as the failure said it, or null.", "type": ["string", "null"]},
+    "reason": {"description": "Why an again or paused bead waits.", "enum": ["pull-request", "quota", "backoff", null]},
+    "retryAfter": {"description": "Seconds to wait before the next attempt, when the flow knows it; null otherwise.", "type": ["number", "null"], "minimum": 0},
+    "resetsAt": {"description": "For paused: UTC ISO time the account limit resets, or null.", "type": ["string", "null"]},
+    "prUrl": {"description": "For again with reason pull-request: the Task's open pull request.", "type": ["string", "null"]}
+  }
+}
