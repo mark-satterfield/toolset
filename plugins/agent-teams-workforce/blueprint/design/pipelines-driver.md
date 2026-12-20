@@ -1,29 +1,28 @@
-# The pipelines: driver
+# The pipelines: the SDLC process
 
 Parent: [The pipelines: overview](pipelines.md)
 
-The driver is what runs every pipeline. The owner starts it, and only the owner: the owner runs
-`keeper.py` in the control repository's `ops/sdlc-automation`, and `keeper.py` runs
-`supervisor.py`. The owner never runs `supervisor.py` directly. The driver takes in the beads that
-are ready for work and starts, for each, the pipeline that works it: elaboration once per ready
+The SDLC process is what runs every pipeline. The owner starts it, and only the owner: the owner
+runs `sdlc.py` in the control repository's `ops/sdlc-automation`. It takes in the beads that are
+ready for work and starts, for each, one item process that works it: elaboration once per ready
 Epic, build once per Task, deploy once per Story. Its work begins at an Epic that is ready: its PRD
 has been checked for completeness and accuracy and it has a WSJF score; nothing before that is
-drawn here. It produces no artifact of its own; what it produces is pipeline runs that make real
-project progress, each done by agents in headless Claude sessions that do the work and get out.
-This document draws the driver **as the owner wants it**. For `keeper.py` and `supervisor.py` the
-code is the source: `ops/sdlc-automation/keeper.py`, `supervisor.py`, `lane.py`, `selection.py`,
-`storyscope.py`, `storydeploy.py`, `dispatch.py`, `control.py` and `campaign.py`. The other
-sources are the owner's messages of 2026-10-19 (quoted with their qualifiers in Part 1 of the
-elaboration plan), the owner's statements "keeper is what knows to deploy a story.", "I never run
-supervisor directly. I only ever run `keeper.py`." and "Your scope does not require you to think
-about anything prior to an Epic (PRD) becoming ready. Once it is ready, it will have already
-performed checks of the PRD for completeness and accuracy, it will also have a WSJF score.",
-the SkillSpoke repository's root `AGENTS.md` ("Code quality"), the vault's `docs/sdlc/sdlc.md`, and
-[requirements/pipelines.md](../requirements/pipelines.md), which states who runs the pipelines and
-which statuses they set.
-What each pipeline does inside is drawn in [elaboration](pipelines-elaboration.md),
-[build](pipelines-build.md) and [deploy](pipelines-deploy.md); the arc42 and matrix states in
-[architecture and matrix states](pipelines-architecture-states.md).
+drawn here. It produces no artifact of its own; what it produces is item processes that make real
+project progress.
+
+The SDLC process decides which beads, when and how many. The plugin decides what happens to one
+bead: the item process is the plugin's orchestrator (`orchestrator/run.py`), which runs the steps
+of one flow, starts the agents' headless Claude sessions and writes the bead content those steps
+produce. No step of any flow runs inside the SDLC process, and the plugin never imports the SDLC
+process's code.
+
+The code is the source: `ops/sdlc-automation/sdlc.py`, `config.py`, `main_loop.py`, `lane.py`,
+`lane_spec.py`, `lanes.py`, `scope.py`, `selection.py`, `item_runner.py`, `outcome.py`,
+`prwatch.py`, `snapshots.py`, `status_writer.py`, `leftovers.py` and `ports.py`, with their tests
+in `ops/sdlc-automation/tests/`. [requirements/pipelines.md](../requirements/pipelines.md) states
+who runs the pipelines and which statuses they set. What each flow does inside is drawn in
+[elaboration](pipelines-elaboration.md), [build](pipelines-build.md) and
+[deploy](pipelines-deploy.md).
 
 ## Legend
 
@@ -31,747 +30,254 @@ What each pipeline does inside is drawn in [elaboration](pipelines-elaboration.m
 |---|---|
 | `A ->> B` (sequence) | A calls or starts B: B does work for A |
 | `B -->> A` (sequence) | B returns its result to A |
-| `A -) Store` (sequence) | A writes to a store; nothing is returned |
-| `opt` (sequence) | Steps that run only when the labelled condition holds |
-| `alt` (sequence) | Exactly one of the labelled branches runs |
-| `par` (sequence) | The labelled branches run at the same time |
-| `([...])` (activity) | Start or end |
-| `{...?}` (activity) | A decision; every outgoing edge is labelled with its guard |
-| "fork" / "join" nodes (activity) | Work that runs concurrently, and the point where all of it has finished |
-| "merge" node (activity) | Alternative paths coming back together; no waiting |
 | `[*]` and labelled transitions (state machine) | Initial or final state; the event or condition that moves the bead |
-| lane | One of the three threads of `supervisor.py` - elaboration, build, deploy - each with its own concurrency setting; 0 turns the lane off |
-| headless session | A headless Claude session that does one piece of work and gets out |
-| arc42 (vault), matrix, beads, vault, git / GitHub, AWS dev | The stores, named the same in every document |
+| lane | One of the SDLC process's lanes (elaboration, build, deploy): a thread running its own asyncio event loop, with a number of slots; 0 slots starts no lane |
+| slot | One place in a lane for one running item; its actor is `pipeline-<lane>-<slot>` |
+| item process | `python $SKILLSPOKE_ATW_PLUGIN_SOURCE/orchestrator/run.py <flow> --bead <id> --handback <file>`: one bead's flow, in a process group of its own |
+| main loop | The asyncio loop on the main thread: startup, signals, the quota pause, the status writer, the log writer, the beads commit and push timers, shutdown |
 
-## 1. The owner runs keeper, and keeper runs supervisor
+## 1. The owner runs `sdlc.py`
 
-**Subject:** the two programs of the driver, what each is for, and what each starts.
-**Scope:** from the owner running `keeper.py` to the pipelines its `supervisor.py` starts and the
-end of the run.
-**Purpose:** who starts the driver, what `keeper.py` does to keep `supervisor.py` running, and
-which pipeline each lane of `supervisor.py` starts.
-**Boundary:** how a bead is chosen is section 2; the inside of each pipeline is in its own
-document.
-**Sources:** the code: `ops/sdlc-automation/keeper.py` (`main` takes the campaign lease and
-refuses to start while another holder is live; `Keeper.run` launches `supervisor.py` as a child
-process with the owner's arguments, relaunches it after a backoff on a transient failure, at once
-when it asks to be restarted, and after a recorded pause when it is waiting; stops on completion,
-an intentional stop or a terminal failure; `handle_signal` forwards the owner's stop signal;
-`_sweep` sweeps the headless sessions a dead supervisor left running; `_preflight_passed` runs
-the plugin's preflight before each launch), `savedstate.py` (runs the preflight), `supervisor.py` (startup
-sweeps leaked sessions and returns stranded claims to open; `run` starts the control watcher and
-one thread per lane; `--only` works one bead), `selection.py` (`select_elaboration`,
-`select_build`, `select_deploy`), `lane.py`, `dispatch.py` and `storydeploy.py` (a Story's deploy),
-`control.py` (the owner's requests to hold or release a lane, restart the supervisor or stop an
-execution) and `campaign.py` (the lease). The owner: "I never run supervisor directly. I only ever
-run `keeper.py`.", "keeper is what knows to deploy a story.", "I do prefer to spin up agents in
-headless claude sessions to do work, and then get out." and "There can be nested subagents."
-[requirements/pipelines.md](../requirements/pipelines.md), "Who runs the pipelines"
+**Subject:** the one process of the pipelines, its threads and event loops, and its start and end.
 
 ```mermaid
-sequenceDiagram
-    autonumber
-    actor O as owner
-    participant K as keeper.py
-    participant S as supervisor.py
-    participant EL as Elaboration lane
-    participant BL as Build lane
-    participant DL as Deploy lane
-    participant HS as Headless sessions
-    box Stores
-        participant BD as beads
-        participant LS as campaign lease - state/leases
-    end
-
-    O->>K: runs keeper.py with the supervisor's arguments
-    K->>LS: takes the campaign lease
-    alt another holder of the lease is live
-        K-->>O: refuses to start - names the holder and how it was launched
-    else the lease is taken
-        loop until completion, an intentional stop or a terminal failure
-            K->>K: runs the plugin's preflight over the saved run files - step journals, change logs, run records
-            opt a saved run file has a defect
-                K-->>O: keeper_stopped, outcome preflight-failed - each file and defect; no supervisor launched
-            end
-            K->>S: launches supervisor.py as a child process, with the owner's arguments
-            S->>HS: sweeps the headless sessions a previous run left running
-            S-)BD: returns stranded claims to open - unfinished work resumes at its last recorded step
-            alt --only names one bead
-                S->>BD: the lane that works the bead
-                Note over S: that lane works only the bead, then the supervisor exits
-            else every lane whose concurrency is above 0
-                par elaboration lane - up to --elaboration-concurrency Epics
-                    S->>EL: starts the lane thread
-                    EL->>BD: select_elaboration - ready Epics, WSJF order, behind the Epics they rest on and the running Epics they share unapproved entries with
-                    EL->>HS: one dispatch per Epic, for its elaboration composite
-                    HS-->>EL: Stories and Tasks written to beads, or the cause it stopped
-                and build lane - up to --build-concurrency Tasks
-                    S->>BL: starts the lane thread
-                    BL->>BD: select_build - unblocked scored Tasks with no per-Story limit, each built in its own worktree
-                    BL->>HS: one dispatch per Task, for its build composite
-                    HS-->>BL: Task built and tested and its pull request merged, waiting for its pull request, or the cause it stopped
-                and deploy lane - up to --deploy-concurrency Stories
-                    S->>DL: starts the lane thread
-                    DL->>BD: select_deploy - Stories whose Tasks are built, one per repository
-                    DL->>HS: the Story's deploy through storydeploy, its agent steps in headless sessions
-                    HS-->>DL: develop deployed and verified, or the cause it stopped
-                    DL-)BD: the Story's status set to deployed
-                and control watcher
-                    O-)S: a control request - hold or release a lane, restart, stop an execution
-                    S-->>O: the result of the request
-                end
-            end
-            S-->>K: exits - completed, stopped, restart requested, waiting, or failed
-            K->>HS: sweeps the headless sessions the supervisor left running
-            alt a transient failure
-                Note over K: waits a backoff, then relaunches
-            else the supervisor asked to be restarted
-                Note over K: relaunches at once
-            else the supervisor is waiting on a recorded pause
-                Note over K: waits out the pause, then relaunches
-            else completed, intentional stop, terminal failure, or an --only run
-                K-->>O: what the run did, and why it stopped
-            end
-        end
-    end
-    opt the owner stops keeper.py
-        O->>K: stop signal
-        K->>S: forwards the stop signal, and launches no further supervisor
-    end
+flowchart LR
+    owner(["owner runs sdlc.py"]) --> main["main thread: main loop"]
+    main --> el["thread lane-elaboration: its loop, 2 slots"]
+    main --> bl["thread lane-build: its loop, 3 slots"]
+    main --> dl["thread lane-deploy: its loop, 2 slots"]
+    el --> ie["item processes: prd-to-spec"]
+    bl --> ib["item processes: task-to-deploy"]
+    dl --> id["item processes: story-deploy"]
 ```
 
-Notes on the diagram:
+- Arguments: `--elaboration N` (2), `--build N` (3), `--deploy N` (2) slots, 0 starting no lane;
+  `--only <bead>` runs one bead through its lane with one slot and exits when it is done;
+  `--exit-when-idle`; `--log-level` (file, default `DEBUG`), `-v`, `-vv`, `-q` (terminal, default
+  `INFO`); `--item-idle-timeout` minutes (60); `--safety-interval` seconds (300);
+  `--shutdown-grace` seconds (120).
+- Every path comes from an environment variable through `config.py`. A missing variable or
+  folder ends the process with exit 2 naming it. `$SKILLSPOKE_ATW_PLUGIN_SOURCE` must hold
+  `lib/atw/` and `orchestrator/run.py`; its `lib` goes first on `sys.path`, so the SDLC process
+  and its item processes run the same plugin source. The current MVP is
+  `SKILLSPOKE_CURRENT_MVP`, from the process environment first and the `env` block of
+  `.claude/settings.json` second.
+- `sdlc.py` takes a non-blocking `flock` on `ops/sdlc-automation/state/sdlc.lock`; a second SDLC
+  process exits 3. It is the one lock the SDLC process has, and it does not touch beads.
 
-- The owner runs only `keeper.py`. `keeper.py` runs `supervisor.py`; nothing else starts it.
-- `keeper.py` is what deploys a Story: it runs `supervisor.py`, whose deploy lane deploys each
-  Story whose Tasks are built and sets the Story bead's status to `deployed`.
-- Each lane has its own concurrency setting, and 0 turns that lane off, so the owner can run one
-  lane, two or all three.
-- The campaign lease keeps two drivers from dispatching the same beads and sweeping each other's
-  sessions.
-- A relaunched supervisor resumes unfinished work at its last recorded step, so a relaunch redoes
-  no finished work.
-- Before every launch `keeper.py` runs the plugin's preflight (`savedstate.check` runs the
-  installed plugin's `orchestrator/preflight.py`): a saved file an older plugin wrote that the current code
-  refuses would stop the run that reads it, so while one fails the keeper launches nothing and
-  records `keeper_stopped` with outcome `preflight-failed`, every file and defect, and a failure
-  record the dashboard shows.
-- No session and no agent runs either program, and none rehearses a run
-  ([requirements/pipelines.md](../requirements/pipelines.md), "Who runs the pipelines"). A run is
-  the test of the pipeline, so each run is drawn as doing real work.
-- The owner sets each Epic's dependencies and WSJF values before `keeper.py` runs; nothing the
-  driver starts runs a dependency assessment or WSJF scoring (the same section).
-- The Anthropic account wall (spend limit, credit, login, API key) is the one thing the pipelines
-  ask the owner to clear; nothing else holds an item for a person, the owner's acceptance included
-  (section 4).
+**Startup**, on the main loop:
 
-## 2. Choosing a bead and routing it to its pipeline
+1. Install the SIGINT and SIGTERM handlers; a signal during startup ends the run with 130.
+2. Set up logging (section 6) and delete run logs older than 60 days.
+3. Read the previous run's `state/now.json`; every process group it lists that still runs
+   `orchestrator/run.py` gets SIGTERM, and SIGKILL 10 seconds later: the orphans of an SDLC
+   process that was killed.
+4. Check that beads answers; when it does not, log a WARNING naming
+   `com.skillspoke.beads-dolt` and check again 30 seconds later. The owner starts the server.
+5. Read the scope (section 2) and log how many Epics are in it. With `--only`, refuse a bead that
+   no lane runs, or that may not run now, with exit 2 and the reason.
+6. Start every lane with slots above 0 at once. Each lane, on its own loop, adopts its in-flight
+   beads (section 4.4) and then fills (section 2).
+7. Arm the `bd dolt commit` timer (`--safety-interval`) and the `bd dolt push` timer (one hour);
+   each re-arms from its command's done callback, so two never overlap.
 
-**Subject:** how the driver picks the next bead and decides which pipeline works it.
-**Scope:** one pick of one bead.
-**Purpose:** which kinds of bead are pipeline work, what each needs before it is started, and the
-order among the ready ones.
-**Boundary:** an Epic arrives ready: its PRD has already been checked for completeness and
-accuracy, and it has a WSJF score. Nothing before an Epic is ready is drawn in these documents.
-**Sources:** the owner: "Your scope does not require you to think about anything prior to an Epic
-(PRD) becoming ready. Once it is ready, it will have already performed checks of the PRD for
-completeness and accuracy, it will also have a WSJF score."
-[requirements/pipelines.md](../requirements/pipelines.md): "A Task with its build contract, on its
-own branch cut from develop", "A Story whose Tasks are all built (their pull requests merged)", and "Bugs": "A Bug bead is a report that
-something is wrong. It is not pipeline work" and "A person triages a Bug into an Epic, a Task, or
-a closure." The owner: "keeper is what knows to deploy a story." and "Ever agent needs to have a
-reason to be used." `docs/sdlc/sdlc.md`: "User stories in the SkillSpoke SDLC are recorded ONLY as
-Beads issues". For the lanes that take each kind, the code: `ops/sdlc-automation/selection.py`
-and `storyscope.py`.
+**Shutdown:**
 
-```mermaid
-flowchart TD
-    s(["A free place to start work"]) --> read["Read beads: open beads not yet worked"]
-    read --> kind{"What kind of bead?"}
-    kind -->|"Bug"| bug["Not pipeline work. Left for a person to triage into an Epic, a Task or a closure"]
-    kind -->|"Epic"| eReady{"Is the Epic's beads status ready or in_progress?"}
-    kind -->|"Task"| tReady{"Are the Tasks it depends on, by beads dependency edges, built or closed?"}
-    kind -->|"Story"| sReady{"Are all of the Story's Tasks built?"}
-    kind -->|"any other kind"| other["Not routed to a pipeline. Skipped with the reason logged, left for a person"]
-    eReady -->|"no"| skip["Not started this time"]
-    eReady -->|"yes"| eDeps{"Is every Epic it waits for by its tracks edges done?"}
-    eDeps -->|"no"| skip
-    eDeps -->|"yes"| eOrder["Taken in WSJF order among the eligible Epics"]
-    eOrder --> eRun(["Elaboration of the Epic - pipelines-elaboration.md"])
-    tReady -->|"no"| skip
-    tReady -->|"yes"| tOrder["Taken in WSJF order among the ready Tasks"]
-    tOrder --> tRun(["Build of the Task - pipelines-build.md"])
-    sReady -->|"no: a Task is not built"| skip
-    sReady -->|"yes"| sRun(["The deploy lane of supervisor.py, run by keeper.py, deploys the Story - pipelines-deploy.md"])
-    bug --> m(("merge"))
-    other --> m
-    skip --> m
-    m --> e(["Next pick"])
-```
+- First signal: every lane claims nothing more and arms a grace timer of `--shutdown-grace`.
+  Items still running when it fires get SIGTERM to their process group (the item process writes
+  an `again` handback for the step it was in), then SIGKILL 10 seconds later. Each item settles
+  its bead as usual, so it stays claimable with its progress kept.
+- Second signal: the grace is skipped.
+- A lane ends when it is stopping and its last slot is free. When every lane has ended, the main
+  loop runs `bd dolt commit` and `bd dolt push` once, writes an empty `now.json`, flushes the log
+  and exits: 0, 130 after a signal, 1 after a defect in a lane loop or the main loop (which also
+  stops every lane).
+- With `--exit-when-idle` or `--only`, the run stops the same way once every lane is idle: no
+  running item, and the last fill found no candidate.
 
-Notes on the diagram:
+**Restart** is a new start. Nothing is replayed from a journal: each in-flight bead says, in
+beads, which slot held it, and the bead's `run_progress` says which steps are done.
 
-- A Bug is never started by the driver. The Epic or Task a person triages it into is then
-  pipeline work like any other ([requirements/pipelines.md](../requirements/pipelines.md)).
-- A Story is never elaborated or built by itself: it is created with its Spec in elaboration and
-  deployed once its Tasks are built (`docs/sdlc/sdlc.md`,
-  [requirements/pipelines.md](../requirements/pipelines.md)).
-- An Epic's readiness and its WSJF score are given, not decided here: a ready Epic's PRD has
-  already been checked for completeness and accuracy, and it has its WSJF score (the owner).
-- The owner creates each Epic; the pipeline creates none. `bin/atw-bead create-epic --title ...
-  --prd <path relative to the skillspoke-docs vault> --mvp MVP-1` creates it through the shared
-  create function (`lib/atw/beads/create.py` `create_bead`, keyed `epic:<prd path>`, so one PRD
-  has one Epic), with the label `mvp:<MVP>` and the metadata `prd_path`; the Epic starts `open`
-  and the owner sets it `ready`.
-- The Epic-to-Epic `tracks` edges `epicorder.py` sets decide which ready Epics may be elaborated:
-  an Epic waits for the Epic that goes first, by the judgment the matrix records, on each shared
-  item they both need whose architecture is not approved, so that an Epic waits for the Epic that
-  builds and owns what it uses and no two Epics work at once on the same ordered shared item. Ready Epics are taken in their WSJF order behind those
-  dependencies, because it puts the most value per effort first.
-- A Task is ready when each Task it depends on (beads dependency edges) is `built` or closed, and
-  ready Tasks are taken in WSJF order, because the edges carry build order and WSJF orders what is
-  free to run. The order is section 2.1.
-- The elaboration lane makes sure a Task is ready; the build lane assumes every Task it receives
-  is ready. The driver re-verifies nothing elaboration guarantees (that elaboration wrote the
-  Task, its acceptance criteria, spec, parent Story and repository, or that its spec still
-  matches), because a second check of the same fact only holds back work elaboration finished.
-- A bead of any kind not routed to a pipeline is skipped with the reason logged and left for a
-  person, as a Bug is, and the routing table is data that accepts new kinds, because no closed list
-  of today's kinds is kept and no pipeline runs work it was not designed for.
-- No pipeline is started for a bead it does not apply to. The owner: "I also do not want a
-  pipeline that blindly sends everything to ever agent, whether it applies or not".
+## 2. Choosing a bead: scope, candidates and order
+
+**Subject:** what one lane's fill reads and what it claims.
+
+A lane fills at its start, when one of its items finishes, when another lane's item finishes and
+that lane triggers it, when a timer fires, and from the safety net every `--safety-interval`
+seconds. A fill asked for while one runs makes exactly one more fill after it. A fill:
+
+1. Reads the scope: the Epics labelled `mvp:<SKILLSPOKE_CURRENT_MVP>` without the label `hold`,
+   closed ones included, and the `blocks` edges between unfinished Epics.
+2. Runs the lane's candidate queries, all at once:
+
+   | Lane | Candidates | Flow |
+   |---|---|---|
+   | elaboration | in-scope Epics with status `ready` | `prd-to-spec` |
+   | build | `bd ready` of each build type (`task` and the infrastructure types) under each in-scope Epic that is `done` or `closed` | `task-to-deploy` |
+   | deploy | open Stories under each such Epic whose Tasks are all `built`, `deployed`, `done` or `closed` | `story-deploy` |
+
+   A Story or Task is in scope when it descends from an in-scope Epic in beads' own `parent`
+   hierarchy; a `hold` label on an Epic holds its whole tree.
+3. Drops a candidate that carries `hold`, whose Epic is not elaborated, whose `run_waiting` is
+   `pull-request`, or whose `run_not_before` is still ahead.
+4. Ranks the rest (section 2.1), keeps one per exclusive value (the deploy lane: one Story per
+   repository, `repoPath`, counting the repositories its running items hold), and claims the top
+   candidates for its free slots, one window of claims at once (`bd update --claim --actor
+   pipeline-<lane>-<slot>`). A refused claim gives its slot to the next candidate.
+5. Starts each claimed bead's item at once in its slot.
 
 ### 2.1 The order among ready work
 
-Work is ranked by the WSJF of its Epic first, then by its own WSJF, with started work breaking
-ties (an in-progress bead, or a Task whose step journal holds a `build:` step: elaboration writes
-every Task's journal, so only a build step shows that its build began,
-`journalprogress.build_begun`), then creation time, then the bead id (`ordering.rank`). An Epic's
-WSJF for ranking, for itself and for the Tasks under it, is the higher of its own WSJF and the
-highest WSJF among the open Epics it blocks, directly or through other Epics (each Epic's unmet
-blockers, `elabstate.unmet_blockers`; a dependency cycle is walked once). The decision names the
-Epic it ranks for (`blocks`). A Story deploy of shared infrastructure (a repository other
-repositories' stacks depend on) ranks before all of this.
+- Elaboration: the Epic's WSJF, highest first; no WSJF last; then creation time, then id.
+- Build: the Epic's score, then the bead's own WSJF, then creation time, then id. An Epic's score
+  is the higher of its own WSJF and the highest WSJF of every unfinished Epic that waits on it,
+  directly or through other Epics, so the Epic that unblocks the most valuable work goes first.
+- Deploy: a Story that blocks a Story of another repository first, then the build order.
 
-Before an item is dispatched its waits are checked by script, at no token cost: a Task is
-selected only when every Task it depends on is `built` or closed, no hold of it stands
-(`buildstop.held`), and its Epic's elaboration is done; an Epic only when its blocker Epics are
-done. A Story is considered for deployment only when it has at least one Task and every Task of it
-is `built` or closed (`storyscope.deployable`), whatever the open Story's status, checked before
-any deploy step, `cdk` command or agent runs; a Story with no Task is never deployed.
+## 3. The lanes, their slots and the triggers between them
 
-## 3. The pipelines the driver runs, and how many at once
+**Subject:** what is the same in every lane, and what a lane's `LaneSpec` sets.
 
-**Subject:** the three pipelines as places the driver starts work, and the concurrency of each.
-**Scope:** one run of the driver.
-**Purpose:** what each pipeline runs once per, which lane starts it, and how many run at once.
-**Boundary:** the inside of each pipeline is in its own document.
-**Sources:** [requirements/pipelines.md](../requirements/pipelines.md), "What the pipelines are".
-The owner: "keeper is what knows to deploy a story.", "we can process 20 Epics through elaboration
-with out building anything." and "I need a working pipeline ... and dosn't take 2 hours to run
-through a single Epic". `docs/sdlc/sdlc.md`: one Spec and one Story per repository, all beneath
-the single Epic. The code: `ops/sdlc-automation/supervisor.py` (one lane per pipeline, each with
-`--elaboration-concurrency`, `--build-concurrency` or `--deploy-concurrency`, 0 turning it off),
-`lane.py` and `storyscope.py` (Tasks build at the same time, each in its own worktree on its own branch).
+One `Lane` class runs every lane; a `LaneSpec` sets its name, bead types, candidate query, flow,
+success and release statuses, rank, exclusive key, the lanes it triggers and its watchers. No code
+branches on a lane's name.
+
+| Lane | Success status | Release status | Triggers when an item finishes | Watcher |
+|---|---|---|---|---|
+| elaboration | `done` | `ready` | elaboration, build | none |
+| build | `built` | `open` | build, deploy | pull-request watcher |
+| deploy | `deployed` | `open` | deploy, build | none |
+
+- Everything a lane does runs as callbacks and tasks on its own loop: its fills, claims, items,
+  timers and settling. Another thread reaches it only by scheduling a callback on that loop, with
+  the lane's own log context. There are no locks, semaphores or pools between lanes; beads'
+  atomic claim and the lane's own loop keep each slot to one bead.
+- Every timer is a `call_later` on the lane's clock: the safety net, the earliest
+  `run_not_before` among the candidates, the quota resume, the shutdown grace, and the
+  pull-request watcher.
+- The pull-request watcher runs only while a build candidate waits for its pull request: every 5
+  minutes it reads every waiting Task's pull-request state in one call, clears `run_waiting` on
+  the merged or closed ones and fills.
+- The deploy lane does not start when `SKILLSPOKE_AWS_PROFILE` is not set; the run logs an ERROR
+  and the other lanes run.
+
+## 4. An Epic, a Story and a Task, across the lanes
 
 ```mermaid
-flowchart TD
-    s(["The owner runs keeper.py, which runs supervisor.py"]) --> fork1(("fork"))
-    fork1 --> el["Elaboration - once per ready Epic. Started by the elaboration lane of supervisor.py"]
-    fork1 --> bu["Build - once per Task, on its own branch cut from develop. Started by the build lane of supervisor.py"]
-    fork1 --> de["Deploy - once per Story whose Tasks are all built. Started by the deploy lane of supervisor.py"]
-    el --> elN["Epics at once: up to --elaboration-concurrency, set by the owner, 0 turns the lane off"]
-    bu --> buN["Tasks at once: up to --build-concurrency, Tasks chosen by their own dependencies, each in its own worktree"]
-    de --> deN["Stories at once: up to --deploy-concurrency, one deploy of a repository at a time"]
-    elN --> elOut["Stories and Tasks in beads. Needs no build: 20 Epics can be elaborated with nothing built"]
-    buN --> buOut["Task built and tested on its own branch, its pull request merged into develop"]
-    deN --> deOut["Story deployed to AWS dev from a fresh checkout of develop and verified, the Story set deployed"]
-    elOut --> join1(("join: the run ends"))
-    buOut --> join1
-    deOut --> join1
-    join1 --> e(["What the run did, reported to the owner"])
+stateDiagram-v2
+    state "Epic open" as e_open
+    state "Epic ready" as e_ready
+    state "Epic in_progress" as e_ip
+    state "Epic done" as e_done
+    state "Epic closed" as e_closed
+    state "Task open" as t_open
+    state "Task in_progress" as t_ip
+    state "Task built" as t_built
+    state "Task closed" as t_closed
+    state "Story open" as s_open
+    state "Story in_progress" as s_ip
+    state "Story deployed" as s_dep
+    state "Story closed" as s_closed
+    [*] --> e_open
+    e_open --> e_ready: owner
+    e_ready --> e_ip: claim
+    e_ip --> e_done: advanced
+    e_ip --> e_ready: release
+    e_done --> e_ready: owner
+    e_done --> e_closed: owner
+    [*] --> t_open
+    t_open --> t_ip: claim
+    t_ip --> t_built: advanced
+    t_ip --> t_open: release
+    t_built --> t_closed: owner
+    [*] --> s_open
+    s_open --> s_ip: claim
+    s_ip --> s_dep: advanced
+    s_ip --> s_open: release
+    s_dep --> s_closed: owner
 ```
 
-Notes on the diagram:
-
-- Elaboration does not wait for the build. The owner: "we can process 20 Epics through
-  elaboration with out building anything."
-- The owner's time goal covers one Epic: a working pipeline that "dosn't take 2 hours to run
-  through a single Epic".
-- Builds go in parallel, each Task on its own branch in its own worktree, deploys of the same
-  repository run one at a time, and the number in flight is a setting the owner can change, not a
-  constant, because parallel work on separate branches is safe and fast, a conflict between Tasks'
-  pull requests is the shepherd's to fix, and one stack has one deployer.
-
-## 4. An Epic, a Story and a Task, across the pipelines
-
-**Subject:** the states of each kind of bead as the pipelines work it.
-**Scope:** for an Epic, from its being ready to its closure; for a Story and a Task, from the
-bead's creation to its closure.
-**Purpose:** which pipeline moves each bead, and which states the sources name.
-**Boundary:** the matrix's approved and verified flags and the arc42 `effective` and `in-review`
-states are drawn in [architecture and matrix states](pipelines-architecture-states.md); they are
-states of matrix content and documents, not of beads.
-**Sources:** the owner: "Once it is ready, it will have already performed checks of the PRD for
-completeness and accuracy, it will also have a WSJF score." `docs/sdlc/sdlc.md`: "A Spec and its
-Story are created together - one Story bead per Spec, scoped to exactly one repository", and user
-stories are recorded only as Beads issues. The SkillSpoke repository's root `AGENTS.md`, "Standing
-facts": "History is never changed: closed or completed issues".
-[requirements/pipelines.md](../requirements/pipelines.md), "Statuses, and the owner's acceptance",
-and "A Story whose Tasks are all built". The owner: "keeper is what knows to deploy a story." and "Once all of
-the tasks for all of the stories for and Epic have been built and tested (including CI (CDK),
-which means deployemen must also work), then all of the architecture and rellationships for the
-Epic can be set to verified." The matrix holds no Story and no Task (the owner: "The matrix does
-not include stories and tasks (it isn't a build tracker)"). For the Story's deploy and closure,
-the code: `ops/sdlc-automation/selection.py` and `storydeploy.py`.
+`claim` is the lane's atomic claim; `advanced` and `release` are settling (section 5). `owner` is
+the owner's own act. A running item's assignee is its slot actor; a released or finished item has
+none. The owner holds any bead out of the pipelines with the label `hold`.
 
 ### 4.1 An Epic
 
-```mermaid
-stateDiagram-v2
-    state "open - not released to the pipeline" as eOpen
-    state "ready - its PRD checked for completeness and accuracy, with a WSJF score" as eReady
-    state "in_progress - being elaborated" as eElab
-    state "done - Stories and Tasks in beads" as eDone
-    state "Every Task of every Story built and tested, deployment working" as eBuilt
-    state "Tested and signed off by the owner" as eSigned
-    [*] --> eOpen
-    eOpen --> eReady: the owner sets the status ready
-    eReady --> eElab: the driver starts its elaboration and sets the status in_progress
-    eElab --> eElab: the run fails or stops and is dispatched again - section 5
-    eElab --> eDone: elaboration writes the Stories and Tasks and sets the status done
-    eDone --> eReady: the owner sets the status ready to elaborate it again
-    eDone --> eBuilt: the last Story of the Epic is deployed
-    eBuilt --> eSigned: the owner tests it and signs off
-    eSigned --> [*]: the owner closes the Epic
-```
-
-The matrix's verified flag is not an Epic state: a deterministic step sets it on what each Story
-built and tested when that Story's test passes, because verified belongs to each
-stack and component and holds for every Epic that relates to it
-([requirements/matrix.md](../requirements/matrix.md), section 3.5). The Epic closes only after
-the owner has tested it and signed off, never because its Stories or Tasks closed, because closure
-records acceptance, not counting. An Epic's closure is never a condition for other work: its Stories
-and Tasks are worked while it is `done`. The statuses are defined once, in
-[requirements/pipelines.md](../requirements/pipelines.md), "Statuses, and the owner's acceptance".
+The owner makes an Epic `ready` (and labels it with the MVP). The elaboration lane claims it and
+its item process elaborates it; `advanced` sets it `done`, and only then do its Tasks and Stories
+become candidates of the build and deploy lanes. The owner sets a `done` Epic `ready` again to
+elaborate it again, and closes it on acceptance.
 
 ### 4.2 A Story
 
-```mermaid
-stateDiagram-v2
-    state "Open, created with its Spec, one repository" as sOpen
-    state "Its Tasks being built" as sBuild
-    state "Every Task built" as sReady
-    state "Being deployed by the deploy lane" as sDeploy
-    state "Deployed - status deployed: develop deployed to AWS dev and verified" as sDone
-    state "Closed by the owner on acceptance" as sClosed
-    [*] --> sOpen: elaboration writes the Spec and the Story together
-    sOpen --> sBuild: the first of its Tasks is started
-    sBuild --> sReady: its last Task is set built
-    sReady --> sDeploy: the deploy lane of supervisor.py, run by keeper.py, deploys the Story
-    sDeploy --> sReady: the deploy fails or stops - section 5
-    sDeploy --> sDone: the deploy of develop is verified; the deploy lane sets the status deployed
-    sDone --> sClosed: the owner accepts the Story
-    sClosed --> [*]
-```
-
-The deploy lane sets a Story `deployed` when every Task's pull request has merged into `develop` and
-the deploy of a fresh checkout of `develop` is verified working, because both are proof. A Story has
-no worktree, no branch and no pull request. `deployed` satisfies anything that waits for the Story to deploy.
-Only the owner closes a Story, on acceptance, and never because its Tasks are closed.
+A Story becomes a deploy candidate when every Task under it is `built` or finished. The deploy
+lane runs one Story per repository at a time; `advanced` sets it `deployed`. Only the owner closes
+a Story, on acceptance.
 
 ### 4.3 A Task
 
-```mermaid
-stateDiagram-v2
-    state "Open, created under its Story with its build contract" as tOpen
-    state "Ready" as tReady
-    state "Being built" as tBuild
-    state "Waiting for its pull request to merge into develop" as tMerge
-    state "Built - status built, all tests passing, merged into develop" as tBuilt
-    state "Closed by the owner on acceptance" as tClosed
-    [*] --> tOpen: elaboration writes the Task
-    tOpen --> tReady: each Task it depends on is built or closed
-    tReady --> tBuild: the driver starts its build
-    tBuild --> tReady: the run fails or stops - section 5
-    tBuild --> tMerge: it completes, including passing all tests, and opens its pull request / waiting-for-pull-request
-    tMerge --> tBuild: the driver resumes it
-    tBuild --> tBuilt: its pull request merged into develop, or it had nothing to merge, and the driver sets it built
-    tBuilt --> tClosed: the owner accepts the Task after user acceptance testing
-    tClosed --> [*]
-```
+`bd ready` releases a Task when every Task it is blocked by is `built` (`built` is in beads' `done`
+category). The build lane claims it; an attempt that opens the Task's pull request settles as
+`again` with reason `pull-request`, and the Task waits for the pull-request watcher, not for a
+time. `advanced` sets it `built`. Only the owner closes a Task.
 
-`built` means the Task's pull request has merged into `develop`. It unblocks the Tasks that depend
-on the Task, whose branches are then cut from a `develop` that holds it, and counts toward its Story's
-deploy. While the Task's pull request is open its build hands back `waiting-for-pull-request`; the
-driver frees the build slot and resumes the Task later, the way it resumes a release Task. A release
-Task is set `built` only with the proof of its publication ([build](pipelines-build.md),
-"Releasing a package"). Nothing in the pipelines closes a Task, and nothing refuses the owner's
-close of one.
+### 4.4 Adoption at start
 
-The driver writes every pipeline state change (in progress, `built`, `deployed`), deterministically
-from each run's result; agents write content, not states, because a state is a fact the run's
-contract reports, so code sets it the same way every time. The owner's acceptance holds no work: no
-pipeline waits for a close. A closed bead is never reopened or changed: history is never changed
-(the SkillSpoke repository's root `AGENTS.md`, "Standing facts").
+At its start each lane lists the `in_progress` beads of its types. A bead whose actor is one of
+the lane's slots within its slot count is restarted in that slot; another of the lane's beads goes
+to a free slot, or, when none is free, is released (status back to the release status, no
+assignee). Beads held by other actors are left alone. The bead's `run_progress` makes the item
+process start at the first step not done.
 
-## 5. When a pipeline run fails or stops
+## 5. When an item fails or stops
 
-**Subject:** what happens to a bead's work when its run fails or is stopped.
-**Scope:** one run of one pipeline for one bead.
-**Purpose:** that work already done is kept and reused, that a failed run is visible to the owner,
-and that the next real run makes progress.
-**Boundary:** how a failed deploy is fixed inside the deploy pipeline is in
-[deploy](pipelines-deploy.md); a defect a build finds is fixed in that run
-([requirements/pipelines.md](../requirements/pipelines.md): "A build that finds a defect fixes it
-in that run."); how `keeper.py` relaunches `supervisor.py` is section 1.
-**Sources:** the code: `ops/sdlc-automation/failures.py`, `requeue.py`, `itemtiming.py`.
-`docs/sdlc/sdlc.md`, "Documents Are Written to Disk as They're Produced": documents
-are "written to disk by the agent that produces them", and "A rerun of an Epic reuses every phase
-whose recorded inputs are unchanged instead of restarting from step 1." `AGENTS.md`: "A pipeline
-run is long and expensive, so a successful run must make real project progress.", and of the
-tooling: "The owner verifies it by running the pipeline: it works or it does not, and when it does
-not, adapt and correct." The owner: "I only ever run `keeper.py`.", "Your default is
-fault-intolerant. I need more fault-tolerance for the pipeline, and need more trust." and "I can't
-afford to constantly refact the pipelines evey 2 weeks." Values known only at deploy time: "We
-don't want to stop because of that. We need to make sure some of that is accommodated and handled
-at run time (deploy time)."
+**Subject:** how one item runs and how its bead is settled.
 
-```mermaid
-flowchart TD
-    s(["A pipeline run for one bead"]) --> work["Each step records its result before the next starts"]
-    work --> res{"How did the run end?"}
-    res -->|"completed"| done(["The bead moves on - section 4"])
-    res -->|"failed"| kindF{"Is the cause transient: a rate limit, the network, a timed-out session?"}
-    res -->|"stopped: by the owner, or the machine stopped"| kept
-    kindF -->|"yes"| retry["Retried with exponential backoff and jitter, up to a bounded number of attempts"]
-    kindF -->|"no: a failure of the work itself"| release["Backed off: 300 s, doubling, at most 6 h, with its cause recorded and reported to the owner"]
-    retry --> again{"Did a retry complete?"}
-    again -->|"yes"| done
-    again -->|"no: attempts spent"| release
-    release --> others["Other beads keep running; the bead is dispatched again after its backoff, resuming at the failed step"]
-    others --> s
-    others --> kept["The steps already done stay recorded"]
-    kept --> fixT{"Is the cause in the pipeline tooling?"}
-    fixT -->|"yes"| adapt["The tooling is adapted and corrected"]
-    fixT -->|"no"| m(("merge"))
-    adapt --> m
-    m --> owner["The owner runs keeper.py again"]
-    owner --> resume["The rerun starts at the first step not done and reuses every finished step whose inputs are unchanged"]
-    resume --> s
-```
-
-Notes on the diagram:
-
-- No check stops a bead. Each check of elaboration, build and the driver gets bounded correction
-  attempts; after them the bead continues and the problem is recorded as a finding in
-  `<artifacts>/<owner Epic>/findings.jsonl` (the plugin's `orchestrator/core/findings.py`, the
-  driver's `findingrecord.py` and its `finding_recorded` ledger event). The finding kinds and the
-  line are defined once, in the plugin's `skills/pipeline-contracts/scripts/finding_contract.py`,
-  which the driver loads from the installed plugin. A finding addressed to
-  another Epic never counts against the Epic that found it. The one exception is a Task's tests: a
-  Task is set `built` only when they pass. A finding is one JSON line (`at`, `owner`, `from`,
-  `source`, `stage`, `kind`, `detail`, `evidence`) appended under an exclusive lock, with the ledger
-  event `finding_recorded`; the plugin's findings also reach the ledger as its `note warning` phase
-  events.
-- Retries, backoff, lane stops, the account limit, re-queueing at a start, holds and waits are
-  section 5.1.
-- Every step of every pipeline (elaboration, build and deploy) records its result before the next
-  starts, and a rerun starts at the first step not done and reuses every finished step whose inputs
-  are unchanged, because a halt never forces finished work to be redone (`docs/sdlc/sdlc.md`).
-- Only the owner starts the next run, by running `keeper.py`. `keeper.py` relaunches
-  `supervisor.py` within a run (section 1); no session or agent starts either program
-  (`AGENTS.md`).
-- A value known only at deploy time, such as the region or environment, is not a failure: it is
-  handled at deploy time (the owner).
-- Only the owner elaborates a `done` Epic again ([requirements/pipelines.md](../requirements/pipelines.md), "Statuses, and the owner's acceptance"). A problem a
-  build or a deploy finds is fixed in that lane: the build fixes it in the Task's worktree, the deploy
-  fix in the Story's or a producer's worktree, and what no repository's code can fix is a finding
-  ([pipelines-build.md](pipelines-build.md), [pipelines-deploy.md](pipelines-deploy.md)).
+The item's `ItemRunner` task starts the item process with the lane's environment (every `ATW_*`
+variable the plugin reads, and `TMPDIR` set to the item's scratch folder), reads its stdout
+events (`log`, `step`, `cost`, `rate-limit`) and its stderr as they come, and reads the handback
+when it exits. An item silent for `--item-idle-timeout` gets SIGTERM, then SIGKILL 10 seconds later,
+and settles as `again` with cause `timeout`; an exit without a valid handback settles as `again`
+with cause `no-handback`. A `rate-limit` event pauses every lane until the reset time (15 minutes
+when none is given); a later reset time moves the pause.
 
 ### 5.1 Retries, holds and waits
 
-These rules govern `supervisor.py` and `keeper.py` in `ops/sdlc-automation`.
+Settling is one `bd update` of the bead, only while the slot's actor still holds it:
 
-Retry when there is a reasonable expectation that the retry will succeed. Don't retry when there isn't.
+| Outcome | Status | `run_*` writes |
+|---|---|---|
+| `advanced` | lane success status | attempts, seconds and cost added; `run_failures=0`; `run_not_before`, `run_waiting`, `run_pr_url` and the failure keys cleared |
+| `again` | lane release status | `run_not_before` = now + delay and `run_waiting` = the reason or `backoff`; for a pull request, `run_waiting=pull-request` and `run_pr_url`, no not-before |
+| `failed` | lane release status | `run_failures` + 1 (restarted when the attempt completed a step), the failure fingerprint, repeats, first message line and log reference, `run_not_before` = now + backoff |
+| `paused` | lane release status | `run_not_before` = the reset time, `run_waiting=quota` |
 
-- **Reasonable:** the next attempt carries clarified instructions or specific feedback on what was missing
-  and how to correct it; contention or a collision that clears with time (`bd`/Dolt locks and timeouts, git
-  locks), retried with backoff; the owner's handling of Anthropic API and quota errors; the owner's start
-  of the supervisor after it stopped, for any reason (below); the keeper's relaunch of a supervisor that
-  stopped itself, within the limits of the self-stop rule (below).
-- **Not reasonable:** running the same step again at once with nothing changed. A failed item is
-  therefore backed off before it is dispatched again (below), and its step corrects its existing output
-  with the recorded defect instead of writing it again. This rule governs a running supervisor; it never
-  carries across a stop and a start.
-- Transient retries with backoff and quota pauses remain supported, as does feedback-driven content
-  correction inside a step.
-- Failed-run self-healing is not supported: do not dispatch incident responders or agents to edit the
-  running pipeline.
-- A lane stops only when the error is likely to affect most of the items after it as well. Otherwise
-  a failure costs only its item.
-  - **Known lane-wide causes stop the lane at once, until the supervisor restarts:** the flow fails to
-    load (an import or syntax error in the plugin code), a handback states the plugin contract's
-    lane-wide cause (`lane_wide_cause`: `ATW_DEPLOY_ENV` is unset for a synth check, the deploy's
-    template check cannot run, a step journal or driver contract cannot be read or drifted), bead access is down (`bd` cannot be executed), git or GitHub
-    authentication fails, or a required tool is missing. An Anthropic quota wall pauses every lane
-    instead and resumes.
-  - **Everything else costs only that item, and the item is never excluded:** a failed handback, a
-    dispatch that raised, an item's lane failure, an unrecorded build lifecycle
-    write and a built Task left unlanded back the item off and dispatch it again; the plugin resumes its
-    step journal at the failed step and keeps every earlier output. The item backoff is 300 s for the first
-    item failure in a row, doubling per failure up to 21 600 s (6 h) (`repeatfail.item_backoff_seconds`,
-    counted per item and composite from the ledger by `repeatfail.item_failures`); it is recorded as
-    `repeat_backoff`, and it ends with a successful handback or `failure_requeued`, which every
-    supervisor start records for a backed-off item (below). A failed handback that repeats the item's
-    previous failure of the same composite exactly (`repeatfail.failure_signature`: the step and the
-    failing-test or finding set when the headline states one, as a spent correction round's
-    "failing tests: <ids>" or "findings: <ids>" does; otherwise the step, the cause and the headline's
-    words, with times, commit and run identifiers and counts removed) is not backed off: nothing changed that a timer could change, so the lane holds it until its tracker facts change
-    (`refusal_hold`, `repeatfail.item_repeated`), and every supervisor start releases it. A transient failure keeps its own backoff (30 s doubling to 1 800 s).
-  - **A Task is set `built` only when its tests pass.** A suite still failing after its correction rounds is a
-    failed handback; the item backs off and the next dispatch gives the implementer a fresh allowance of
-    rounds with the failing evidence.
-  - **No gate stops an item.** A check whose bounded corrections are spent records a finding (section 5)
-    and the item continues; nothing fails, parks, or waits for an owner decision.
-  - **The same failure on different items pauses the lane:** the same step with the same cause (the
-    failure signature: classification, cause, step, exception type and the error's own words, with the
-    item, session and time identifiers removed) on 3 different items in a row in one lane pauses that
-    lane for `systemic.REPEAT_PAUSE_SECONDS` (1 800 s). Its running items finish; when the pause has
-    passed its streak starts again and it dispatches again. The supervisor records the pause as a lane
-    `run_stopped` with `resumeAt`, and the dashboard shows it until then. Any success in the lane, or any
-    other failure, starts the count again. A failure that states nothing beyond its step and cause never
-    counts.
-  - **A failure tied to no item stops every lane:** the supervisor, the keeper and the lane scheduler. A
-    failure of shared machinery (the ledger, `bd`, the supervisor's own bead writes) raised while the
-    supervisor acts for one Epic or Task is that item's failure: the item backs off, and the same failure
-    on 3 items in a row pauses the lane as above.
-  - **A stop marker the supervisor did not set ends the run.** The plugin's orchestrator only reads the
-    run-wide stop marker (`ATW_STOP_FILE`); a failed item costs only itself. The dispatch drivers set the
-    marker when they lose a session's output (`orchestrated.Events.pump`, and `headless` when its capture
-    or its handling of a session fails), so running sessions finish their current step, and the
-    driver-surface contract lets any process that inherits the variable request the same drain. A
-    dispatched item's failure the supervisor records while such a marker stands is the handback that came
-    with it: it stops the run, and the `run_stopped` record carries its classification, cause and error,
-    `stopMarker` (that the supervisor did not set the marker) and `stopItem` (that item). When every
-    running item has handed back and none brought a failure, the marker itself is the recorded cause
-    (`UnrequestedStopMarker`, no `stopItem`). The supervisor's own marker (an owner signal, a requested
-    restart, its own run stop) and the keeper's (set only after its diagnostic is written) are never
-    counted. While the marker stands no lane selects work, and a slot refusal is printed and recorded
-    (`next_work` wait) with its own reason (`slotpool.REFUSALS`).
-  - A lane stopped by a lane-wide cause lets its running items finish while the other lanes keep running;
-    the stop lasts until the supervisor ends. When the supervisor stops itself (a lane or the whole run
-    stopped, or it refused to start), the keeper relaunches it after `keeper.SELF_STOP_BACKOFF_SECONDS`
-    (300 s, `RetryPolicy.self_stop_backoff`) only when every cause the launch stopped on clears with time:
-    the cause of each `run_stopped` stop it recorded, else the cause of its `run_died`, is one of the
-    transient causes of the plugin's handback contract (`TRANSIENT_CAUSES` in
-    `orchestrator/core/handback_contract.py`, read through `failurecause.is_transient`); the Anthropic
-    account limit is handled as a pause (above). Any other cause, a pipeline code defect or a setup failure
-    among them, or a stop that recorded no cause, gives no reason to expect a relaunch to succeed: the
-    keeper stays stopped and records `keeper_stopped` with outcome `self-stop-needs-owner`, the causes and
-    the stop's signature (the signature of each `run_stopped` stop the launch recorded, else its exit code
-    and `run_died` headline), which the dashboard shows as the run's ending. The owner corrects the cause and restarts; that restart is the change. A stop by the owner (a
-    signal to the keeper or the supervisor, exit 78) is final; the keeper never relaunches it. The
-    dashboard shows each backed-off item with its step and cause, and each stopped or paused lane with its
-    cause, its signature and the items it hit.
-- **Spend without progress stops the item.** `runbudget.DispatchSpend` adds up the step events of each
-  orchestrated dispatch in weighted units (`costsidecar.weighted_of`: input + 5 × output + 1.25 × cache
-  write + 0.1 × cache read, each token kind at its price relative to an input token). Progress is a step
-  finished for the first time in the dispatch: an outermost step that finishes, or a step inside one
-  whose agent or script has not yet finished in that outermost step (a step loop plans new child steps
-  of the same agents round after round). When a dispatch spends more than `runbudget.NO_PROGRESS_LIMIT`
-  (25 000 000 units, set from the measured spans) since its last progress, the driver stops its
-  orchestrator and sessions, records a `spend-without-progress` finding on the plugin's code: it names the
-  outermost step and the last agent as the agent-teams-workforce step loop that must change, the spend, and
-  as evidence the dispatch's output and the step journal; and it hands back `budget-exhausted`: no failure and no backoff. The lane holds
-  the item until its tracker facts change (`refusal_hold`), and every supervisor start releases it.
-  The
-  limit is read at step boundaries, when a step event reports its tokens. The dashboard shows each
-  running item's spend in its current dispatch.
-- **The account limit pauses; it is never a failure.** A handback stopped by the Anthropic usage limit
-  or an API outage pauses its item (it resumes its session from its last persisted step) and trips the
-  quota hold (`breaker.BreakerState`). While the hold stands no lane dispatches new work. The hold lifts
-  only on evidence, later than its latest trip, that the account serves: a handback of a dispatch started
-  after the trip that completed or failed on its own work, a session stream of the item whose latest
-  rate-limit event after the trip is allowed (`accountprobe.served_after`), or the plugin's account-wall
-  probe answering allowed (`accountprobe.probe`, the driver-surface contract's `WALL_PROBE_COMMAND`). A
-  handback of a session dispatched before the trip never lifts it. While the limit's reported reset is
-  ahead a lane runs the probe every `QUOTA_EARLY_PROBE` seconds (and at the reset), so a limit lifted early
-  resumes the pipeline; with no reported reset the probe backs off from `QUOTA_PROBE_INITIAL` to
-  `QUOTA_PROBE_MAX`. Rejected renews the hold with the reported reset; every probe writes `quota_probed`.
-  A restarted supervisor rebuilds the hold the ledger leaves standing (`breaker.restored`) and probes at
-  once. When a probe is due, and how long the keeper waits before it relaunches a paused supervisor,
-  follow the wall clock, so a time reached while the Mac sleeps has passed when it wakes. Process
-  timeouts stay on the monotonic clock. The dashboard shows paused items as paused for the account limit, never as unresolved errors.
-- **Failure records keep the whole error.** A failure record (`failures.py`) holds the step, the command, its
-  exit code and the command's complete output, or an exception's complete text and traceback, with no
-  character or line limit, as does an orchestrator step failure's message. Its cause is the line a known pattern names (a stated cause, a failed CDK deployment or early
-  validation, a command exit, an error line), else the output's last lines in full; never a placeholder. The
-  dashboard shows the cause, wrapped, with the complete output beside it.
-- **Failure records clear themselves.** An item's open failure records, and its failed workflow
-  attempts on the dashboard, clear when the item next succeeds, when it is held with no failure or waits on its pull request, when it
-  is re-queued at supervisor start, or when a later dispatch of it supersedes the failed attempt; the
-  dashboard lists only the open attempts and counts the cleared ones.
-- **Every start re-queues every held item.** A stop followed by a start, whoever starts the supervisor
-  (the owner or `keeper.py`), is a reasonable expectation that the next attempt succeeds, so the
-  supervisor starts as if every error were fixed. Before any lane runs (`requeue.py`), each open item
-  that something keeps from dispatch is re-queued: a failed latest handback, a retry backoff still
-  standing, an open failure record, a refusal hold, or a `stopped-until-changed` record. Its
-  `failure_requeued` ends its repeat streaks, its item failure count and its retry backoff and clears
-  its failure records; its refusal holds are released and its record in `state/build-stopped/` or
-  `state/deploy-stopped/` is removed. The plugin version plays no part. An item paused for the Anthropic
-  account limit keeps its pause (above). Work that was in flight when the run stopped (a dispatch with
-  no handback, or one the stop ended) is reported as unfinished, its stranded claim is returned to open,
-  and it is dispatched again when next picked; the plugin's step journal starts its `running` step again
-  from the beginning, resuming the step's agent session, and keeps every step already done.
-- **Timing is measured on the events.** When the driver reads an Epic's beads status as `done` after a
-  successful elaboration, it writes the ledger's `elaboration_state` event, a history record of that
-  status change, with `elaborationState: "done"` and `activeSeconds`, `wallSeconds`, `dispatches`,
-  `restarts`, `respecRestarts` and `phaseSeconds` for the Epic's current cycle (`itemtiming.py`: its events since its last done or owner's mark, or a park, unpark or upstream
-  defect the ledger holds). Active time is each dispatch, a resumed one included, from its start
-  to its handback. The dashboard's elaboration lane shows the median active elaboration time over the
-  measured Epics.
-- Runtime healing tiers have no meaning; do not emit or display them. Repository tier 1/tier 2 governance
-  is a separate development policy.
-- Work that already succeeded is never redone. A `done` Epic is not dispatched for elaboration again
-  until the owner sets its status back to `ready` or `in_progress` (the elaboration lane selects only Epics whose status is
-  `ready` or `in_progress`, and the plugin refuses a `done` Epic as `epic-done`), and nothing in the pipeline
-  sets an Epic, Story or Task journal back or re-specifies a Story. A plugin version change or a change to
-  the step plan never creates a new journal for an item that has one and never sets a done step back. A
-  Task's build owns its steps: its journal records only the steps that ran and the steps a result added,
-  and the plugin adds each up-front build step from its current plan as the build reaches it, so a change
-  to the build's steps needs no journal migration. The dashboard's "X of Y steps done" for a Task counts
-  the up-front steps still to come among Y (`journalprogress`, through the plugin's
-  `pipeline_steps.coming`). No
-  agent runs twice on the same inputs: the plugin records, beside each accepted agent output, the
-  fingerprint of the request the step was given and the content of the files and folders it reads (not the
-  agent definition, its output contract or the plugin version), and an agent step planned again for any cause (in the same dispatch, a later dispatch, or after a
-  supervisor restart or keeper relaunch) is recorded from that output with no agent while the fingerprint
-  is unchanged (the plugin's `orchestrator/core/input_fingerprint.py`). A step re-runs only when an input
-  changed or it failed in its own work.
-- **Stories are independent.** A Story has no dependencies and nothing waits for one. Tasks are chosen by
-  their own dependencies, their Epic and their rank (`selection.select_build`), with no per-Story limit,
-  and each builds in its own worktree on its own branch, so Tasks of one Story and of one repository build
-  at the same time. A producer holds a Task until the producer Task is `built` or closed, and a producer
-  whose output must be deployed never does: its tests run at the Story's deployment. `built` means the
-  producer's pull request has merged into `develop`, so the dependent Task's branch, cut from `develop`,
-  already holds the producer's work, and nothing is brought into its worktree.
-- **A waiting Story is never printed `ok`.** The deploy lane prints a Story handed back waiting (for its
-  repository's deploy lock, SSM parameters, exports, a producer's fix or its deploy fix's pull request) as
-  `WAITING (held until ...; not counted as a failure)`, and one stopped until its inputs change as
-  `STOPPED (held until ...; not counted as a failure)`, the way the build lane prints a held item
-  (`storydeploy.WAIT_MARKS`, `lane._held_mark`).
-- **A Task whose step would end the same way again is held, never backed off.** The plugin hands it back
-  `stopped-until-changed`, no failure, with a `hold` that names its worktree. The hold takes no build slot.
-  The Task keeps its bead, journal, branch and uncommitted work, and a started Task ranks first among equal
-  scores (`nextwork._in_progress`). These holds end when the worktree or a ref they name changes, and a
-  finding names what prevents the step:
-  - *Commit hooks.* The plugin stages the hooks' own fixes, hands the hook findings once to
-    `lint-finding-fixer` and commits again. When the hooks reject that commit too and the fixer reported
-    that the approved specification requires the rejected code, the implementers make the code pass the
-    hooks as the Task's own work, report the deviation from the specification, and the Task commits again.
-    Otherwise it commits nothing and holds the Task (`commit-hook-rejected`). Loosening a rule or the checks' configuration is never a
-    resolution. A hook that could not run (`.code-checks/run.py` exit 3, a missing hook program, or
-    pre-commit's own error) found nothing: the plugin repairs the worktree's environment and commits again,
-    and when the same hooks still cannot run in that dispatch the item fails and is backed off. An
-    uncommitted change to a tracked `.pre-commit-config.yaml` makes pre-commit refuse every commit and is
-    tooling no fixer may change, so it holds the Task at once, with no fixer.
-  - *A package still behind its proved version*, after its one session (`prerequisite-carried`).
-  - *A release* whose version must be reported instead of chosen, whose checks still fail after one
-    correction, or whose publication proved nothing twice on the same inputs (`release-held`).
+| Case | Delay |
+|---|---|
+| `again`, pull request | none: the watcher releases it |
+| `again`, transient cause (`api`, `network`, `bd-timeout`, `contention`, `timeout`, `tool-timeout`, `no-handback`) | the handback's `retryAfter`, else 30 s × 2^(n−1), capped at 30 minutes, n counting consecutive transient attempts in this run |
+| `again`, shutdown | none |
+| `failed` | 5 minutes × 2^(n−1), capped at 6 hours, n = `run_failures` |
 
-  A Task that waits for other Tasks, or whose suite fails for a cause it cannot change,
-  also hands back `holdInputs`. That hold ends only when one of these changes: the Task's content; its
-  blockers, or whether one is `built` or closed; whether another Task it waits for is `built` or closed; a specification file; or the
-  Task's own work in its worktree, which is its uncommitted changes and its branch's commits; and, for a Task waiting for SSM parameters, their state ([build](pipelines-build.md)).
-  An unrelated bead and a priority or claim change do not end it. The handback's `fingerprint` of the first four
-  was read before the build decided to hold, so a change made since then ends the hold.
+No outcome stops a lane or takes a bead out of the pipelines. A bead whose failure repeats with
+the same fingerprint is retried at the cap and shows as repeating when `run_failure_repeats` is 3
+or more. A Task that must wait for another Task is not an outcome: the plugin adds a `blocks`
+dependency, and `bd ready` releases it.
 
-  A Task whose repository's creation is unfinished makes the creation attempt itself before its worktree
-  exists ([build](pipelines-build.md)). A failed attempt is a `repository-creation-failed` finding, and the
-  Task is held with `holdInputs` that name the path the worktree will have; every supervisor start releases
-  it for one more attempt.
+## 6. What the SDLC process reads and writes
 
-  The build lane keeps each hold in `state/build-stopped/` (`buildstop.py`) and does not select the Task
-  while nothing it names changed. One call of the plugin's `build_hold.py` reads every hold with
-  `holdInputs`; a hold that cannot be read stands. Once something changes,
-  or the supervisor starts, the Task can be dispatched again when its dependencies are `built` or closed, and its step runs
-  again. After a start that is one dispatch: a Task still waiting is held again.
-- Errors are caught where they happen and recorded with a structured cause, never swallowed.
-- Only the owner sets a bead's step journal back, through `elabmark.py --start-at`; the command line is
-  in `ops/sdlc-automation/AGENTS.md`. Only the owner sets an Epic's status back to elaborate it again,
-  with `bd update <id> --status ready`, which leaves its step journal as it is.
-
-## 6. Where beads and the matrix are read
-
-**Subject:** which store the driver and the pipelines it starts read and write.
-**Scope:** one run of the driver.
-**Purpose:** that the driver works from beads, that the pipelines read the matrix at their steps,
-and that no Story or Task is written to the matrix.
-**Boundary:** each pipeline's reads and writes are drawn in its own document.
-**Sources:** `docs/sdlc/sdlc.md`: Stories and Tasks live only in beads, and "Documents are handed
-between agents as paths recorded on the owning Beads issue (Epic or Story), never as content."
-The owner: "The matrix does not include stories and tasks (it isn't a build tracker), and it
-doesn't care about what has actually been deployed.", "Regarding the matrix: It's entire purpose is
-to mintain a mapping (a matrix) between things to every step of every pipeline doesn't need to
-research and scan or rediscover what pertains the task that step is performing.", "arc42 is both
-input and out. The matrix is both input and output." and "Once all of the tasks for all of the
-stories for and Epic have been built and tested ... then all of the architecture and
-rellationships for the Epic can be set to verified." For the reads and writes of `keeper.py` and
-`supervisor.py`, the code: `ops/sdlc-automation/keeper.py`, `supervisor.py`, `selection.py` (ready
-Epics, their WSJF scores and the Epics each waits for, read from beads) and `storydeploy.py` (the
-Story set `deployed`).
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant K as keeper.py
-    participant S as supervisor.py - its three lanes
-    participant EL as Elaboration
-    participant BU as Build
-    participant DE as Deploy
-    participant V as Verified step, deterministic
-    box Stores
-        participant BD as beads
-        participant MX as matrix
-        participant A42 as arc42 (vault)
-    end
-
-    K->>S: runs supervisor.py
-    S->>BD: ready Epics, their WSJF scores and the Epics each waits for
-    S->>EL: an Epic, with the paths on its bead
-    EL->>MX: what is known for the Epic, at every step
-    EL->>A42: effective documents
-    EL-)MX: the Epic's entries and relationships, then approved
-    EL-)BD: Stories and Tasks, with the paths of their documents
-    S->>BD: ready Tasks
-    S->>BU: a Task
-    BU->>BD: the Task and its build contract
-    BU->>MX: the ids the Task states
-    BU-->>S: the Task built, all tests passing, its pull request merged into develop
-    S-)BD: the Task's status set to built
-    S->>BD: Stories whose Tasks are all built
-    S->>DE: a Story
-    DE->>BD: the Story and its Tasks
-    DE->>MX: the stacks and resources its Tasks state
-    DE-->>S: the deploy of develop verified working
-    V-)MX: what the Story built and tested set verified
-    S-)BD: the Story's status set to deployed
-    Note over BD,MX: no Story, no Task and nothing about what is deployed is written to the matrix
-```
-
-Notes on the diagram:
-
-- The driver chooses work from beads. The matrix is read by the pipelines' steps, because its
-  purpose is that each step does not "research and scan or rediscover what pertains the task that
-  step is performing" (the owner).
-- The elaboration lane reads, from beads, the ready Epics, their WSJF scores and the Epics each
-  waits for by its `tracks` edges (section 2). Those dependencies order shared work; neither
-  approval nor verified marks affect eligibility.
-- `keeper.py` reads and writes no bead itself: it runs `supervisor.py`, whose lanes do.
-- The driver writes each bead state from the run's result, and the pipelines write content, because
-  code sets a state the same way every time (section 4).
-- A deterministic step at Story completion records verified on its completed architecture
-  items and features whose full realization is complete. Unfinished contributing Stories
-  leave an item unverified; reused verified architecture retains its mark.
+- **Beads** is the one record of the work: statuses, assignees, the `run_*` keys
+  (`beads-contract`), `run_progress`, and findings as bead comments. The main loop commits the
+  beads database every `--safety-interval` and pushes it every hour and at shutdown.
+- **`state/now.json`**, written by the status writer on the main loop at most twice a second: the
+  run's Execution Start, pid and log file, the pause, and each lane's slots with their running
+  items (bead, process group, phase, step, cost) and totals. It is empty (`{}`) when no SDLC
+  process runs. The dashboard reads it.
+- **The run log**, `ops/sdlc-automation/logs/<execution start>.log`: every record of the SDLC
+  process and of its item processes, in eight fields (`Execution Start | Lane | Item | Time | Level
+  | Phase | Step | Message`), written by the log writer on the main loop. The terminal shows the
+  same records from its own level. An item's failure on the bead names its place in this log
+  (`run_failure_log`).
+- **Scratch**: `state/scratch/<bead>/`, the item's handback and temporary files, removed when the
+  item settles.
+- The matrix and the vault are read and written only by the item processes.

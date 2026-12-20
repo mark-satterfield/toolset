@@ -16,7 +16,7 @@ Every diagram shows a pipeline as the owner wants it. The sources, in order: the
 (quoted with their qualifiers), the blueprint's requirements documents, the vault's
 `docs/sdlc/sdlc.md`, and the SkillSpoke repository's root `AGENTS.md` (project settings) and
 `.claude/rules/git-conventions.md` (how any pull request is opened and merged). These documents are
-the one home of how the pipelines behave; every other file links here instead of restating it. For `keeper.py` and `supervisor.py`, which already exist,
+the one home of how the pipelines behave; every other file links here instead of restating it. For the SDLC process (`sdlc.py`),
 the code in `ops/sdlc-automation` is the source. Where the owner has not said what is wanted, the step is
 drawn as an open question and listed at the end of its document with a recommendation. Questions
 Q1 to Q16 are the owner's questions from the elaboration plan.
@@ -38,7 +38,7 @@ Each document has its own legend. The common notation:
 
 | Document | What it draws |
 |---|---|
-| [pipelines-driver.md](pipelines-driver.md) | `keeper.py`, which the owner runs, the `supervisor.py` it runs, and how beads reach each pipeline |
+| [pipelines-driver.md](pipelines-driver.md) | The SDLC process (`sdlc.py`), which the owner runs: its lanes, their item processes, and how beads reach each pipeline |
 | [pipelines-elaboration.md](pipelines-elaboration.md) | Elaboration of one Epic: architecture at every level, the TRD, the specs, task decomposition |
 | [pipelines-architecture-states.md](pipelines-architecture-states.md) | arc42 `effective` / `in-review`, matrix approved / verified, versions across Epics |
 | [pipelines-build.md](pipelines-build.md) | The build of one Task: test first, implement, refactor, quality gates, the Task's pull request |
@@ -51,9 +51,8 @@ Each document has its own legend. The common notation:
 **Purpose:** what the owner starts, the order of the pipelines, what each takes in and produces,
 and which document draws it.
 **Boundary:** the inside of each pipeline is in its own document.
-**Sources:** the owner: "I never run supervisor directly. I only ever run `keeper.py`." and "keeper
-is what knows to deploy a story."; the code of `keeper.py` (it launches `supervisor.py` and relaunches it
-after a transient failure) and `supervisor.py` (it runs the elaboration, build and deploy lanes).
+**Sources:** the code of the SDLC process, `sdlc.py` (it runs the elaboration, build and deploy
+lanes, each starting one item process per bead).
 [requirements/pipelines.md](../requirements/pipelines.md): one
 elaboration per Epic, one build per Task, one deploy per Story. The vault's `docs/sdlc/sdlc.md`: one Spec
 and one Story per repository. The owner on
@@ -64,9 +63,8 @@ elaboration with out building anything."
 
 ```mermaid
 flowchart TD
-    owner(["Owner"]) -->|"runs, the only entry point"| keeper["keeper.py - holds the campaign lease, keeps the supervisor running, relaunches it after a transient failure"]
-    keeper -->|"launches as a child process"| sup["supervisor.py - runs the three lanes"]
-    sup --> fork0(("fork: three lanes, each with its own concurrency"))
+    owner(["Owner"]) -->|"runs, the only entry point"| sdlc["sdlc.py - the SDLC process, runs the three lanes"]
+    sdlc --> fork0(("fork: three lanes, each with its own slots"))
     fork0 -->|"elaboration lane"| ready(["A ready Epic: PRD checked for completeness and accuracy, with a WSJF score"])
     ready --> elab["Elaboration, once per Epic - pipelines-elaboration.md"]
     elab -->|"approved architecture and design, TRD, Specs, Stories and Tasks"| fork1(("fork: each Task"))
@@ -81,7 +79,7 @@ flowchart TD
 
 Notes on the diagram:
 
-- `keeper.py`, `supervisor.py`, its lanes and the order Epics and Tasks are taken in are drawn in
+- The SDLC process (`sdlc.py`), its lanes and the order Epics and Tasks are taken in are drawn in
   [pipelines-driver.md](pipelines-driver.md).
 - A Bug is not pipeline work; a person triages it into an Epic, a Task or a closure
   ([requirements/pipelines.md](../requirements/pipelines.md), "Bugs").

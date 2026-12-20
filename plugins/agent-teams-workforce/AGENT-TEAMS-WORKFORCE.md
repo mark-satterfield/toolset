@@ -13,7 +13,7 @@ names for an area before changing it.
 
 | Pipeline | Design |
 | --- | --- |
-| The driver (`keeper.py`, `supervisor.py`), routing, ordering, statuses, retries and holds | [pipelines-driver.md](blueprint/design/pipelines-driver.md) |
+| The SDLC process (`sdlc.py`), its lanes, routing, ordering, statuses and retries | [pipelines-driver.md](blueprint/design/pipelines-driver.md) |
 | Elaboration (`prd-to-spec`) | [pipelines-elaboration.md](blueprint/design/pipelines-elaboration.md), [architecture and matrix states](blueprint/design/pipelines-architecture-states.md) |
 | Build (`task-to-deploy`) | [pipelines-build.md](blueprint/design/pipelines-build.md) |
 | Deploy (`story-deploy`, `deploy-mechanism`, `story-deploy-fix`, `built-version`) | [pipelines-deploy.md](blueprint/design/pipelines-deploy.md), [matrix](blueprint/design/matrix.md) |
