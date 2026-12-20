@@ -734,11 +734,17 @@ flowchart TD
     score --> write["Story and Tasks written to beads. The matrix records neither"]
     write --> more{"Another Spec?"}
     more -->|"yes"| each
-    more -->|"no: every Spec has its Story and Tasks"| done(["Tasks ready for the build"])
+    more -->|"no: every Spec has its Story and Tasks"| file["TRD and Specs filed in the vault; the Epic and each Story record where"]
+    file --> done(["Tasks ready for the build"])
 ```
 
 Decisions in this diagram, each for one reason:
 
+- The TRD and the Specs are filed in the vault by the elaboration's last step before it marks the
+  Epic elaborated (`flows/vault_filing.py`): the TRD at the dispatch's `trdPath`, each Story's spec
+  documents under `specs/<PRD stem>/` beside the PRD's `prds/` folder. The Epic records the TRD's
+  vault path and each Story its specs' (`artifact_*_vault_path`), and the filed files are committed
+  and pushed in the vault, because the vault is where people and later Epics read them.
 - No separate review of a Spec: the spec writer writes from approved, reviewed architecture, and
   later steps trust earlier ones (the owner: "I need more fault-tolerance for the pipeline, and
   need more trust.").

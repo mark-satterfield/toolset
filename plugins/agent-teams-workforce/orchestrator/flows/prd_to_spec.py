@@ -58,6 +58,7 @@ from orchestrator.flows import (
     task_decomposition,
     task_edges,
     trd_authoring,
+    vault_filing,
 )
 from orchestrator.flows.architecture import first_steps
 from orchestrator.flows.architecture_files import (
@@ -122,6 +123,7 @@ REGISTERED: Final = (
     task_decomposition,
     task_edges,
     elaboration_steps,
+    vault_filing,
 )
 """The flow modules imported for the steps they register and nothing else."""
 LOGGER = logging.getLogger(__name__)
@@ -236,10 +238,17 @@ def outermost_steps() -> list[StepPlan]:
             "inputs": ["specs", "tests", "tasks", "score"],
         },
         {
+            "ref": "file",
+            "description": "File the TRD and specs in the vault",
+            "purpose": "The Epic's TRD and its Stories' specs are in the vault, and their beads record where",
+            "script": vault_filing.FILE_IN_VAULT,
+            "inputs": ["trd", "specs", "tests", "tasks", "done-rule"],
+        },
+        {
             "description": "Mark the Epic elaborated",
             "purpose": "The Epic is done with elaboration and its Tasks can be built",
             "script": MARK_DONE,
-            "inputs": ["done-rule"],
+            "inputs": ["file"],
         },
     ]
 
