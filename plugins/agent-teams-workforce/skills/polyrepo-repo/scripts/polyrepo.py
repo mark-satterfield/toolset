@@ -186,6 +186,8 @@ from tooling_sync import apply as apply_tooling
 from tooling_sync import copy_of as tooling_copy_of
 from tooling_sync import load_spec as load_tooling_spec
 from tooling_sync import plan as plan_tooling
+from versions_spec import VersionsSpec, VersionsSpecError
+from versions_spec import load_spec as load_versions_spec
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
@@ -8700,6 +8702,7 @@ def cmd_hooks_sync(args: argparse.Namespace, cfg: Config) -> int:
 # written is tier 2 (configuration and hooks), so it is committed on main whatever the repo's tier,
 # and on the integration branch too when the primary tree is on it (`_land_sync`).
 
+VERSIONS_COPY_PATH = ".skillspoke/versions.yaml"
 CHECKS_SYNC_SUBJECT = "chore(checks): sync the canonical checker configurations"
 CHECKS_HOOK_SUBJECT = "chore(checks): run the canonical checks from the commit hook"
 PRE_COMMIT_INSTALL_TIMEOUT = 300
@@ -9100,6 +9103,74 @@ def cmd_checks_sync(args: argparse.Namespace, cfg: Config) -> int:
 
     emit(args, {"repos": results, "counts": counts, "not_current": len(bad)}, text)
     return 1 if bad else 0
+
+
+# versions -------------------------------------------------------------------------------------
+# The config's `versions_sync.spec_file` names the central version file (versions_spec.py holds its
+# schema and loader). `versions-resolve` fills it in, `versions-sync` writes it into every repo,
+# `versions-update` runs both, `versions-list` prints it and `versions-tools` brings this machine's
+# tools to it. The doctor's `versions` check is `versions-sync --check`.
+
+
+@dataclasses.dataclass(frozen=True)
+class VersionsConfig:
+    """The central version file, where each repo holds its copy, and the repos and spaces that receive none."""
+
+    spec_file: Path
+    copy_path: str
+    exclude: frozenset[str]
+    exclude_spaces: frozenset[str]
+
+    def applies_to(self, name: str, space: str) -> bool:
+        """Say whether a repo receives the version rules.
+
+        Returns:
+            True unless the repo or its app space is excluded.
+
+        """
+        return name not in self.exclude and space not in self.exclude_spaces
+
+    def load(self) -> VersionsSpec:
+        """Read and check the central version file.
+
+        Returns:
+            Its typed view.
+
+        Raises:
+            PolyrepoError: when the file is missing or breaks its schema.
+
+        """
+        try:
+            return load_versions_spec(self.spec_file)
+        except VersionsSpecError as exc:
+            raise PolyrepoError(str(exc)) from exc
+
+
+def _versions_config(cfg: Config) -> VersionsConfig:
+    """Read the config's `versions_sync` section.
+
+    Returns:
+        The section.
+
+    Raises:
+        PolyrepoError: when the config has no `versions_sync` section or its spec file is missing.
+
+    """
+    raw = cfg.raw.get("versions_sync")
+    if raw is None:
+        msg = "the polyrepo config has no versions_sync section"
+        raise PolyrepoError(msg)
+    section = _map(raw, "config versions_sync")
+    spec_file = (cfg.file.parent / str(section.get("spec_file") or "")).resolve()
+    if not section.get("spec_file") or not spec_file.is_file():
+        msg = f"versions_sync.spec_file not found: {spec_file}"
+        raise PolyrepoError(msg)
+    return VersionsConfig(
+        spec_file,
+        _str(section.get("copy_path") or VERSIONS_COPY_PATH, "versions_sync copy_path"),
+        frozenset(_strs(section.get("exclude") or [], "versions_sync exclude")),
+        frozenset(_strs(section.get("exclude_spaces") or [], "versions_sync exclude_spaces")),
+    )
 
 
 # GitHub API ----------------------------------------------------------------------------------
