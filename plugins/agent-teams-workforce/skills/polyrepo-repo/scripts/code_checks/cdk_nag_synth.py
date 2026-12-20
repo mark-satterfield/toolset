@@ -13,7 +13,9 @@ synthesizes, every rule pack the config names and the app has not added itself i
 with `aws_cdk.Validations`, so the app's own acknowledgements apply.
 Each synthesized assembly is also checked by `template_check.py` beside this file, for what AWS
 rejects only when the stack is deployed (EC2 security group texts and cfn-lint errors); each of its
-findings is a finding of the app.
+findings is a finding of the app. A cdk-nag rule the config names in `replaced_rules` is dropped
+and the check it maps to runs instead: `aws-lambda-runtime` is `lambda_runtime_check.py` beside
+this file, which checks every Lambda runtime against the repository's `.skillspoke/versions.yaml`.
 Nothing is deployed and no AWS credentials are used.
 
 Exit status: 0 when no app has a finding at a level the config fails on, 1 otherwise, and 1 when
@@ -42,6 +44,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Protocol
 
+import lambda_runtime_check
 import template_check
 
 if TYPE_CHECKING:
@@ -81,6 +84,7 @@ ACKNOWLEDGE_HINT: Final = "acknowledge with Validations.of(<construct>).acknowle
 PROGRAM_DESCRIPTION: Final = "Run cdk-nag on CDK apps by synthesizing them."
 RESULT_FILE_NAME: Final = "result.txt"
 CHILD_OUTPUT_TAIL_LINES: Final = 40
+REPLACEMENT_CHECKS: Final = (lambda_runtime_check.RULE,)
 EXIT_CLEAN: Final = 0
 EXIT_FINDINGS: Final = 1
 
@@ -128,6 +132,7 @@ class NagConfig:
     fail_on: frozenset[str]
     placeholder_account: str
     placeholder_region: str
+    replaced_rules: Mapping[str, str]
 
 
 @dataclass(frozen=True)
@@ -252,11 +257,20 @@ def load_config(config_path: Path) -> NagConfig:
         message = f"{config_path}: 'placeholder_env' must be an object"
         raise CheckError(message)
     placeholder_env: dict[str, object] = {str(key): value for key, value in placeholder.items()}
+    replaced: object = raw.get("replaced_rules", {})
+    if not isinstance(replaced, dict) or not all(isinstance(v, str) for v in replaced.values()):
+        message = f"{config_path}: 'replaced_rules' must map cdk-nag rule names to check names"
+        raise CheckError(message)
+    unknown_checks: set[str] = {str(v) for v in replaced.values()} - set(REPLACEMENT_CHECKS)
+    if unknown_checks:
+        message = f"{config_path}: unknown checks in 'replaced_rules': {sorted(unknown_checks)}"
+        raise CheckError(message)
     return NagConfig(
         packs=_require_str_list(raw, "packs", config_path),
         fail_on=frozenset(fail_on),
         placeholder_account=_require_str(placeholder_env, "account", config_path),
         placeholder_region=_require_str(placeholder_env, "region", config_path),
+        replaced_rules={str(key): str(value) for key, value in replaced.items()},
     )
 
 
@@ -820,13 +834,16 @@ def check_app_in_process(cdk_json: Path, config: NagConfig) -> tuple[int, str]:
         findings: list[Finding] = read_findings(outcome.report)
         lookups_missing: bool = missing_context(outcome.manifest)
         refused: list[str] = _template_findings(name, Path(outdir_name)) if outcome.error is None else []
+        refused += _replacement_findings(cdk_json, config, Path(outdir_name)) if outcome.error is None else []
     if not findings and outcome.error is not None:
         message: str = f"{name}: synthesis failed: {outcome.error.splitlines()[0]}{_environment_hint()}"
         raise CheckError(message)
     if lookups_missing:
         message = f"{name}: the app looks up context at synth; commit {CDK_CONTEXT_JSON_NAME} for deterministic synth"
         raise CheckError(message)
-    failing: list[Finding] = [finding for finding in findings if finding.level in config.fail_on]
+    failing: list[Finding] = [
+        finding for finding in findings if finding.level in config.fail_on and finding.rule not in config.replaced_rules
+    ]
     report_text: str = "".join(_format_finding(name, finding) for finding in failing)
     report_text += "".join(f"{name}: {line}\n" for line in refused)
     return (EXIT_FINDINGS if failing or refused else EXIT_CLEAN), report_text
@@ -846,6 +863,26 @@ def _template_findings(name: str, assembly: Path) -> list[str]:
         return template_check.findings(assembly)
     except template_check.TemplateCheckError as error:
         message: str = f"{name}: the template checks could not run: {error}"
+        raise CheckError(message) from error
+
+
+def _replacement_findings(cdk_json: Path, config: NagConfig, assembly: Path) -> list[str]:
+    """Run the checks that replace cdk-nag rules (`replaced_rules`) on the synthesized assembly.
+
+    Returns:
+        One line per finding.
+
+    Raises:
+        CheckError: A replacement check could not run.
+
+    """
+    if lambda_runtime_check.RULE not in config.replaced_rules.values():
+        return []
+    repo: Path = Path(_git(cdk_json.parent, "rev-parse", "--show-toplevel").strip())
+    try:
+        return lambda_runtime_check.findings(assembly, repo)
+    except (lambda_runtime_check.RuntimeCheckError, ValueError) as error:
+        message: str = f"{_display_name(cdk_json)}: the Lambda runtime check could not run: {error}"
         raise CheckError(message) from error
 
 
