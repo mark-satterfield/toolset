@@ -269,6 +269,11 @@ dependency, and `bd ready` releases it.
 - **Beads** is the one record of the work: statuses, assignees, the `run_*` keys
   (`beads-contract`), `run_progress`, and findings as bead comments. The main loop commits the
   beads database every `--safety-interval` and pushes it every hour and at shutdown.
+- **Step keys and completion records** (`atw/beads/completion.py`): a `run_progress` step key is
+  the path of plan positions from the flow name (for example `task-to-deploy/build:final-suite`).
+  What a completed step produced and planned is written once to
+  `$ATW_WORK_ROOT/<epic>/steps/<bead>/<key digest>.json`; the item process rebuilds a resumed
+  plan from the flow's root plan and the completion records of the done steps.
 - **`state/now.json`**, written by the status writer on the main loop at most twice a second: the
   run's Execution Start, pid and log file, the pause, and each lane's slots with their running
   items (bead, process group, phase, step, cost) and totals. It is empty (`{}`) when no SDLC
