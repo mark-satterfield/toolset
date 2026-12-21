@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import atexit
 import functools
 import logging
@@ -9,8 +10,8 @@ import os
 import threading
 import time
 import uuid
-from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from collections.abc import AsyncGenerator, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -264,14 +265,14 @@ def session_cap() -> int:
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def session_slots() -> threading.BoundedSemaphore:
-    """Create the shared cap for all nested phase pools of this dispatch.
+def session_slots() -> asyncio.BoundedSemaphore:
+    """Create the cap on the agent sessions of this dispatch that run at once.
 
     Returns:
-        A semaphore bounded by ATW_ORCH_SESSIONS (:func:`session_cap`).
+        A semaphore of the item's loop bounded by ATW_ORCH_SESSIONS (:func:`session_cap`).
 
     """
-    return threading.BoundedSemaphore(session_cap())
+    return asyncio.BoundedSemaphore(session_cap())
 
 
 type WaitKind = Literal["portfolio-lock", "job-queue", "session-slot"]
@@ -321,8 +322,8 @@ class WaitMeter:
             totals.longest_seconds = max(totals.longest_seconds, seconds)
             self._flush_due()
 
-    @contextmanager
-    def session_slot(self, slots: threading.BoundedSemaphore) -> Generator[None]:
+    @asynccontextmanager
+    async def session_slot(self, slots: asyncio.BoundedSemaphore) -> AsyncGenerator[None]:
         """Hold one session slot, recording how long it took to get and how many are held.
 
         Yields:
@@ -330,7 +331,7 @@ class WaitMeter:
 
         """
         asked: float = time.monotonic()
-        with slots:
+        async with slots:
             self.waited("session-slot", time.monotonic() - asked)
             with self._lock:
                 self._held += 1
@@ -428,26 +429,24 @@ class RunContext:
     sessions: list[Session] = field(default_factory=list)
     cleanup: list[Callable[[], None]] = field(default_factory=list)
     model_policy: ModelPolicy = field(default_factory=ModelPolicy)
-    session_slots: threading.BoundedSemaphore = field(
+    session_slots: asyncio.BoundedSemaphore = field(
         default_factory=session_slots,
     )
     started: str = field(default_factory=dispatch_moment)
     ports: StepContext = field(default_factory=live_ports)
-    _sessions_lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
 
     def note_session(self, row: Session) -> None:
         """Keep a session row of this attempt, replacing an earlier row of the same session.
 
-        Sessions of one attempt run on several threads, so the rows change under a lock.
+        Sessions run as coroutines on the item's one loop, so the rows change without a lock.
 
         Args:
             row: The session row.
 
         """
-        with self._sessions_lock:
-            kept: dict[str, Session] = {held["sessionId"]: held for held in self.sessions}
-            kept[row["sessionId"]] = row.copy()
-            self.sessions[:] = kept.values()
+        kept: dict[str, Session] = {held["sessionId"]: held for held in self.sessions}
+        kept[row["sessionId"]] = row.copy()
+        self.sessions[:] = kept.values()
 
     @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
     def __post_init__(self) -> None:
@@ -464,6 +463,6 @@ class RunContext:
         check_type(self.ports, StepContext)
         check_type(
             self.session_slots,
-            threading.BoundedSemaphore,
+            asyncio.BoundedSemaphore,
             collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS,
         )

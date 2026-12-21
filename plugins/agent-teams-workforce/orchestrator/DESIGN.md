@@ -292,9 +292,19 @@ an adapter of its own.
 - **One event loop.** `run.py` awaits the flow on the item process's loop; the journal runner's
   methods are coroutines, steps that run together are tasks (`elaboration_support.run_together`, at
   most `ATW_ORCH_SESSIONS` at once). A script step whose handler is a coroutine function is awaited
-  on the loop. A synchronous handler, an agent step's launch, accept function and session run on a
-  worker thread (`asyncio.to_thread`) until they are coroutines; such code reaches an async port
-  through `core/item_loop.py` `wait`, which runs the coroutine on the item's loop.
+  on the loop, and so is every agent session. A synchronous handler, an agent step's launch and its
+  accept function run on a worker thread (`asyncio.to_thread`) until they are coroutines; such code
+  reaches an async port through `core/item_loop.py` `wait`, which runs the coroutine on the item's
+  loop.
+- **Sessions.** `AgentRunner.run_session` is a coroutine: it holds one of the dispatch's session
+  slots (an `asyncio.BoundedSemaphore` of `ATW_ORCH_SESSIONS`), starts the session through the
+  `claude` port (`atw.adapters.claude.ClaudeCli`) and reads its stream events as they arrive
+  (`core/agent_process.py` `SessionProcesses.run`): the time limit (`ATW_SESSION_LIMIT`, or the
+  agent's own), the idle limit (`ATW_SESSION_IDLE`), a stalled subagent (`ATW_SUBAGENT_IDLE`) and
+  the account wall end it, and leaving the port's context ends its process group (SIGTERM, SIGKILL
+  after 10 seconds). `SessionProcesses.stop_all` sends SIGTERM to every live session's group and
+  keeps the first cancellation cause. The section 2 guard (`constraints.Section2Guard.session`) is
+  an async context; its `flock` wait, snapshot and check run on a worker thread.
 - `run.py`'s top-level handler catches `BaseException` (section 6.7), so `SystemExit` or
   `KeyboardInterrupt` raised in a worker thread and re-raised by `future.result()` still produces a
   handback.
@@ -437,7 +447,7 @@ agent; a script step runs no session and has no token budget. A step over a budg
 budgets; a step over budget is never failed.
 
 A session's runner writes a heartbeat every `ATW_HEARTBEAT` seconds (default 300) while the session
-has written a stream line since its last heartbeat (`core/agent_process.py`). Session and note
+has written a stream line since its last heartbeat (`core/agent_process.py` `_StreamWatch`). Session and note
 texts carry no progress prefix, so `outcomes._phase_name` records them and counts only phases.
 
 ### 4.2 Phase names

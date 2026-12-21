@@ -134,7 +134,10 @@ class SessionRequest:
     cwd: Path
     model: str | None = None
     stream_file: Path | None = None
+    """Where the session's stream is saved when it ends, with ``.stderr`` and ``.prompt.md`` beside it."""
     extra_args: tuple[str, ...] = ()
+    environment: Mapping[str, str] | None = None
+    """The session process's whole environment; the adapter's when None."""
 
 
 @dataclass(frozen=True)
@@ -155,13 +158,25 @@ class SessionResult:
     cost_usd: float
     rate_limited: bool = False
     resets_at: str | None = None
+    exit_code: int = 0
+    """The process's exit status; negative for the signal that ended it."""
+    stderr: str = ""
 
 
 class Session(Protocol):
     """A running session: its events, then its result."""
 
+    @property
+    def pid(self) -> int:
+        """The session process's id, which is also its process group's."""
+        ...
+
     def events(self) -> AsyncIterator[SessionEvent]:
         """Iterate the session's stream events as they arrive."""
+        ...
+
+    async def stop(self) -> None:
+        """End the session's process group: SIGTERM, then SIGKILL after the grace period."""
         ...
 
     async def result(self) -> SessionResult:
@@ -173,7 +188,11 @@ class ClaudeSessions(Protocol):
     """Headless Claude sessions."""
 
     def run(self, request: SessionRequest) -> AbstractAsyncContextManager[Session]:
-        """Start a session; leaving the context ends it."""
+        """Start a session; leaving the context ends its process group."""
+        ...
+
+    async def version(self) -> str:
+        """Give what ``claude --version`` prints."""
         ...
 
 

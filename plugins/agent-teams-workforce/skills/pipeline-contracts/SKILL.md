@@ -110,7 +110,8 @@ checks pass (`orchestrator/flows/build_checks.py`). `DENIED_TOOLS` is the exact,
 ordered list of tools the driver denies every headless build and deploy Workflow session with
 `--disallowedTools`; a markdown-defined agent session takes its tools from its front matter
 instead. `TERMINATE_GRACE` is the seconds a terminated child gets
-before it is killed.
+before it is killed; the orchestrator gives it to the `claude` port (`orchestrator/core/step_context.py`
+`live_ports`), which ends an agent session's process group with it.
 
 `$defs.RateLimitEvent` is the Claude CLI stream-json `rate_limit_event`. One function decides
 whether an event is the account wall: `account_blocked(info)` in `driver_surface_types.py`. It is the

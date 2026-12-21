@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import sys
 from functools import partial
@@ -21,7 +22,7 @@ from orchestrator.core.handback_contract import ACCOUNT_CAUSES, OTHER_CAUSE, SHU
 from orchestrator.core.io import JsonValue, json_object, write_json
 from orchestrator.core.models import AgentStep, RunContext, StepError
 from orchestrator.core.tools import Tools
-from orchestrator.flows.elaboration_support import parallel
+from orchestrator.flows.elaboration_support import run_together
 
 PLUGIN: Final = Path(__file__).resolve().parent.parent
 DEPSCORE: Final = PLUGIN / "scripts" / "portfolio" / "depscore.py"
@@ -43,7 +44,7 @@ def _command(context: RunContext, tools: Tools, arguments: list[str]) -> dict[st
     return json_object(json.loads(result.stdout))
 
 
-def _judge(
+async def _judge(
     context: RunContext,
     runner: AgentRunner,
     agent: str,
@@ -69,10 +70,10 @@ def _judge(
         request=request,
     )
     context.stage = "portfolio-judgment"
-    return runner.run_session(step, [("judge input", source)], session=str(uuid4()))
+    return await runner.run_session(step, [("judge input", source)], session=str(uuid4()))
 
 
-def assess(context: RunContext, tools: Tools, runner: AgentRunner) -> dict[str, JsonValue]:
+async def assess(context: RunContext, tools: Tools, runner: AgentRunner) -> dict[str, JsonValue]:
     """Assess one Epic's dependency edges while preserving the manual apply/propose behavior.
 
     Args:
@@ -91,7 +92,7 @@ def assess(context: RunContext, tools: Tools, runner: AgentRunner) -> dict[str, 
     scope: list[str] = ["--epic", epic]
     planned = _command(context, tools, ["assess-plan", *scope, "--out", str(plan)])
     _command(context, tools, ["assess-context", *scope, "--out", str(source)])
-    _judge(
+    await _judge(
         context,
         runner,
         "epic-dependency-assessor",
@@ -133,7 +134,7 @@ def _score_jobs(summary: dict[str, JsonValue], level: str) -> list[tuple[str, li
     return [(check_type(group["key"], str), check_type(group["tasks"], list[str])) for group in groups]
 
 
-def _judge_scores(
+async def _judge_scores(
     context: RunContext,
     tools: Tools,
     runner: AgentRunner,
@@ -150,14 +151,14 @@ def _judge_scores(
     given = _command(context, tools, ["judge-input", "--plan", str(plan), "--level", level, "--out", str(source)])
     summary: dict[str, JsonValue] = json_object(given.get("summary", {}))
     jobs: list[tuple[str, list[str]]] = _score_jobs(summary, level)
-    outcomes: list[list[str]] = parallel(
+    outcomes: list[list[str]] = await run_together(
         context,
         [partial(_score_job, context, runner, source, level, job=(key, identifiers)) for key, identifiers in jobs],
     )
     return [identifier for failed in outcomes for identifier in failed], len(jobs)
 
 
-def _score_job(
+async def _score_job(
     context: RunContext,
     runner: AgentRunner,
     source: Path,
@@ -178,7 +179,7 @@ def _score_job(
     scoped: Path = _scoped_input(context, source, level, key, identifiers)
     definition: str = "EpicJudgment" if level == "epic" else "TaskJudgment"
     try:
-        _judge(
+        await _judge(
             context,
             runner,
             "wsjf-scorer",
@@ -252,7 +253,7 @@ def _scoped_input(context: RunContext, source: Path, level: str, key: str, ident
     return output
 
 
-def score(context: RunContext, tools: Tools, runner: AgentRunner) -> dict[str, JsonValue]:
+async def score(context: RunContext, tools: Tools, runner: AgentRunner) -> dict[str, JsonValue]:
     """Preserve manual WSJF judgment and whole-portfolio scoring without model relays.
 
     Args:
@@ -276,7 +277,7 @@ def score(context: RunContext, tools: Tools, runner: AgentRunner) -> dict[str, J
     failures: list[str] = []
     sessions: dict[str, JsonValue] = {}
     for level, count_key in (("epic", "epicsToJudge"), ("task", "tasksToJudge")):
-        failed, count = _judge_scores(context, tools, runner, plan, level) if summary.get(count_key) else ([], 0)
+        failed, count = await _judge_scores(context, tools, runner, plan, level) if summary.get(count_key) else ([], 0)
         failures.extend(failed)
         sessions[level] = {"sessions": count, "failed": list(failed)}
     dry: list[str] = ["--dry-run"] if context.args.get("dryRun") is True else []
@@ -307,6 +308,24 @@ def score(context: RunContext, tools: Tools, runner: AgentRunner) -> dict[str, J
     }
 
 
+async def _run(command: str, context: RunContext, tools: Tools) -> dict[str, JsonValue]:
+    """Run one owner portfolio command on this process's loop.
+
+    Returns:
+        The command's result, or the failure it ended with.
+
+    """
+    runner: AgentRunner = AgentRunner(context)
+    try:
+        if command == "dependency-assessment":
+            return await assess(context, tools, runner)
+        return await score(context, tools, runner)
+    except StepError as failure:
+        return {"ok": False, "stage": context.stage, "reason": str(failure)}
+    finally:
+        runner.processes.stop_all()
+
+
 def main() -> int:
     """Run an explicit owner portfolio command, never a keeper or supervisor pipeline.
 
@@ -329,17 +348,7 @@ def main() -> int:
     work: Path = Path(check_type(args["workDir"], str))
     context: RunContext = RunContext(check_type(args.get("epic", ""), str), options.command, args, work, str(uuid4()))
     tools: Tools = Tools(work / "evidence")
-    runner: AgentRunner = AgentRunner(context)
-    try:
-        result: dict[str, JsonValue] = (
-            assess(context, tools, runner)
-            if options.command == "dependency-assessment"
-            else score(context, tools, runner)
-        )
-    except StepError as failure:
-        result = {"ok": False, "stage": context.stage, "reason": str(failure)}
-    finally:
-        runner.processes.stop_all()
+    result: dict[str, JsonValue] = asyncio.run(_run(options.command, context, tools))
     write_json(options.output, result)
     return 0 if result.get("ok") is True else 1
 

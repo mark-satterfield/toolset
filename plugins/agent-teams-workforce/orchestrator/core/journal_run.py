@@ -23,9 +23,9 @@ A session is continued only when its agent definition and contracts are unchange
 started (``AgentRunner.resumable``, by fingerprint); otherwise the step starts a new one.
 
 Every method that runs steps is a coroutine on the item's loop. A script step whose handler is a
-coroutine function is awaited there; a synchronous handler, an agent step's launch, its accept
-function and its session run on a worker thread (``asyncio.to_thread``) until they are coroutines
-too.
+coroutine function is awaited there, and so is every agent session; a synchronous handler, an agent
+step's launch and its accept function run on a worker thread (``asyncio.to_thread``) until they are
+coroutines too.
 
 Steps run in walk order. Consecutive sibling steps that each have an agent, have no child steps
 and whose inputs are all done run as concurrent sessions under the dispatch's session slots. The
@@ -64,7 +64,6 @@ import asyncio
 import contextlib
 import inspect
 import json
-import threading
 import time
 from collections.abc import Callable, Coroutine, Sequence
 from dataclasses import replace
@@ -926,14 +925,12 @@ class JournalRunner:
         """How often each span step was planned again in this dispatch because ownership changed."""
         self.stale: list[StaleInputError] = []
         """The stale files found by the steps of the group that runs now."""
-        self._staling: threading.Lock = threading.Lock()
-        """Held while a step that found an ownership change counts it and keeps it (:meth:`_keep_ownership_change`)."""
         self.corrected: set[Path] = set()
         """The request files whose writer's session was asked in this dispatch to correct them."""
-        self._correcting: threading.Lock = threading.Lock()
+        self._correcting: asyncio.Lock = asyncio.Lock()
+        """Held while a writer's session corrects a file, so two corrections never continue one session at once."""
         self._corrected_sessions: dict[StepId, list[str]] = {}
         """The writers' sessions continued to correct a request, by the step that found it, until it is reported."""
-        self._handing: threading.Lock = threading.Lock()
         self._handed: dict[StepId, tuple[int, int]] = {}
         """The number and total size of the files each step's session was handed, until it is reported."""
 
@@ -1072,8 +1069,7 @@ class JournalRunner:
         spans: list[StepId] = list(
             dict.fromkeys(stale.writer for stale in found if isinstance(stale, OwnershipChangedError)),
         )
-        rewrites: list[StepId] = await asyncio.to_thread(
-            self._uncorrected,
+        rewrites: list[StepId] = await self._uncorrected(
             [stale for stale in found if not isinstance(stale, OwnershipChangedError)],
         )
         self.replanned.update([*spans, *rewrites])
@@ -1081,7 +1077,7 @@ class JournalRunner:
             step_journal.update_journal(self.path, partial(_reset_stale, spans=spans, rewrites=rewrites))
             await self._save()
 
-    def _uncorrected(self, found: list[StaleInputError]) -> list[StepId]:
+    async def _uncorrected(self, found: list[StaleInputError]) -> list[StepId]:
         """Correct each stale file in place (:meth:`_correct_stale`), and name the writers that must run again.
 
         Returns:
@@ -1094,7 +1090,7 @@ class JournalRunner:
         rewrites: list[StepId] = []
         stale: StaleInputError
         for stale in found:
-            if self._correct_stale(stale):
+            if await self._correct_stale(stale):
                 continue
             writer: Step = step_journal.find_step(step_journal.read_journal(self.path), stale.writer)
             if step_journal.planned_by(writer):
@@ -1102,7 +1098,7 @@ class JournalRunner:
             rewrites.append(stale.writer)
         return rewrites
 
-    def _correct_stale(self, stale: StaleInputError) -> bool:
+    async def _correct_stale(self, stale: StaleInputError) -> bool:
         """Have the agent that wrote a stale file correct it in place to the current contract.
 
         The writer's session is resumed when it is one of the current agent definition and
@@ -1144,8 +1140,8 @@ class JournalRunner:
             (JOURNAL_LABEL, self.path),
         ]
         try:
-            with self._correcting:
-                self.agents.run_session(
+            async with self._correcting:
+                await self.agents.run_session(
                     request,
                     labelled,
                     session=held if resume and held is not None else str(uuid4()),
@@ -1250,8 +1246,7 @@ class JournalRunner:
             directory and agent of its session row.
 
         """
-        with self._correcting:
-            corrected: list[str] = self._corrected_sessions.pop(step["id"], [])
+        corrected: list[str] = self._corrected_sessions.pop(step["id"], [])
         named: list[str] = list(dict.fromkeys([*([step["session"]] if "session" in step else []), *corrected]))
         rows: dict[str, Session] = {row["sessionId"]: row for row in self.context.sessions}
         return [StepSession(name, Path(rows[name]["cwd"]), rows[name]["agent"]) for name in named if name in rows]
@@ -1288,8 +1283,7 @@ class JournalRunner:
 
         """
         journal: JournalIO = journal_io().since(before)
-        with self._handing:
-            files, size = self._handed.pop(step_id, (0, 0))
+        files, size = self._handed.pop(step_id, (0, 0))
         return {
             "journalReads": journal.reads,
             "journalValidations": journal.validated,
@@ -1395,7 +1389,7 @@ class JournalRunner:
             if malformed.request in self.corrected:
                 self._record_failure(step_id, stage_of(step), malformed)
                 raise
-            await asyncio.to_thread(self._correct_request, step_id, malformed)
+            await self._correct_request(step_id, malformed)
         except Exception as exc:
             self._record_failure(step_id, stage_of(step), exc)
             raise
@@ -1412,18 +1406,17 @@ class JournalRunner:
             dispatch and no container of this round has kept the change yet; True otherwise.
 
         """
-        with self._staling:
-            if any(stale.writer == changed.writer for stale in self.stale):
-                self.stale.append(changed)
-                return True
-            replans: int = self.ownership_replans.get(changed.writer, 0)
-            if replans >= OWNERSHIP_REPLANS:
-                return False
-            self.ownership_replans[changed.writer] = replans + 1
+        if any(stale.writer == changed.writer for stale in self.stale):
             self.stale.append(changed)
             return True
+        replans: int = self.ownership_replans.get(changed.writer, 0)
+        if replans >= OWNERSHIP_REPLANS:
+            return False
+        self.ownership_replans[changed.writer] = replans + 1
+        self.stale.append(changed)
+        return True
 
-    def _correct_request(self, step_id: StepId, malformed: MalformedRequestError) -> None:
+    async def _correct_request(self, step_id: StepId, malformed: MalformedRequestError) -> None:
         """Continue the session that wrote a malformed request, to correct the request file in place.
 
         The writer's session is handed the errors file and corrects the request, which the
@@ -1435,8 +1428,7 @@ class JournalRunner:
         a session that fails, fails the helper step with what the session raised.
         """
         self.corrected.add(malformed.request)
-        with self._correcting:
-            self._corrected_sessions.setdefault(step_id, []).append(malformed.session)
+        self._corrected_sessions.setdefault(step_id, []).append(malformed.session)
         writer: Step = step_journal.find_step(step_journal.read_journal(self.path), malformed.writer)
         request: AgentStep = AgentStep(
             stage=malformed.stage,
@@ -1452,9 +1444,9 @@ class JournalRunner:
             journal_step=malformed.writer,
         )
         labelled: list[tuple[str, Path]] = [(REQUEST_ERRORS_LABEL, malformed.errors), (JOURNAL_LABEL, self.path)]
-        with self._correcting:
+        async with self._correcting:
             try:
-                self.agents.run_session(
+                await self.agents.run_session(
                     request,
                     labelled,
                     session=malformed.session,
@@ -1653,9 +1645,7 @@ class JournalRunner:
             journal_step=step["id"],
             repair=launch.repair,
         )
-        await asyncio.to_thread(
-            partial(self._session, request, labelled, session, launch, resume=held is not None, before=step),
-        )
+        await self._session(request, labelled, session, launch, resume=held is not None, before=step)
         after: Step = index_journal(step_journal.read_journal(self.path)).step(step["id"])
         if after["status"] != STATUS_DONE and not after["steps"]:
             accepted: Completion = await asyncio.to_thread(
@@ -1673,10 +1663,9 @@ class JournalRunner:
     def _count_handed(self, step_id: StepId, labelled: Sequence[tuple[str, Path]]) -> None:
         """Record how many files a step's session is handed and their total size, for its report."""
         size: int = sum(_size(path) for _, path in labelled)
-        with self._handing:
-            self._handed[step_id] = (len(labelled), size)
+        self._handed[step_id] = (len(labelled), size)
 
-    def _session(  # ruff: ignore[too-many-parameters] - The session, its launch and the step before it restarted.
+    async def _session(  # ruff: ignore[too-many-parameters] - The session, its launch and the step before it restarted.
         self,
         request: AgentStep,
         labelled: list[tuple[str, Path]],
@@ -1697,11 +1686,11 @@ class JournalRunner:
 
         """
         try:
-            return self._launch(request, labelled, session, launch, resume=resume)
+            return await self._launch(request, labelled, session, launch, resume=resume)
         except SessionNotResumedError:
             if _finished_output(before, launch):
                 return launch.output
-            return self._launch(request, labelled, self._new_session(request), launch, resume=False)
+            return await self._launch(request, labelled, self._new_session(request), launch, resume=False)
 
     def _new_session(self, request: AgentStep) -> str:
         """Give a step a new session id in the journal.
@@ -1715,7 +1704,7 @@ class JournalRunner:
         step_journal.update_journal(self.path, lambda journal: step_journal.set_session(journal, step_id, fresh))
         return fresh
 
-    def _launch(
+    async def _launch(
         self,
         request: AgentStep,
         labelled: list[tuple[str, Path]],
@@ -1740,7 +1729,7 @@ class JournalRunner:
 
         """
         if resume or not launch.fresh_output or not launch.output.is_file():
-            return self.agents.run_session(
+            return await self.agents.run_session(
                 request,
                 labelled,
                 session=session,
@@ -1752,7 +1741,7 @@ class JournalRunner:
             inputs=(*request.inputs, str(launch.output)),
             request=f"{request.request or request.outcome}. {EARLIER_OUTPUT_REQUEST}",
         )
-        return self.agents.run_session(
+        return await self.agents.run_session(
             correcting,
             [*labelled, (EARLIER_OUTPUT_LABEL, launch.output)],
             session=session,

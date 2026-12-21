@@ -10,27 +10,28 @@ It exits 0 whenever it printed a result, unavailable included.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
-import os
 import shutil
 import sys
 import tempfile
 from pathlib import Path
-
-from typeguard import CollectionCheckStrategy, typechecked
+from typing import TYPE_CHECKING
 
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from orchestrator.core.agent_process import WALL_PROBE_ARGUMENTS, WALL_PROBE_PROMPT, WallProbe, wall_probe_result
+from orchestrator.core.agent_process import WALL_PROBE_ARGUMENTS, WALL_PROBE_PROMPT, wall_probe_result
 
-# isort: split
-# agent_process puts the pipeline-contracts scripts directory on sys.path; the contract import follows it.
-from driver_surface_types import WALL_PROBE_TIMEOUT, WallProbeResult
+from atw.adapters.claude import ClaudeCli  # isort: skip - the orchestrator package puts lib/ on sys.path
+from atw.ports import SessionRequest  # isort: skip - the orchestrator package puts lib/ on sys.path
+
+if TYPE_CHECKING:
+    # agent_process puts the pipeline-contracts scripts directory on sys.path.
+    from driver_surface_types import WallProbeResult
 
 
-@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def probe(stream: Path, executable: str = "claude") -> WallProbeResult:
+async def probe(stream: Path, executable: str = "claude") -> WallProbeResult:
     """Run the account-wall probe once.
 
     Args:
@@ -42,21 +43,14 @@ def probe(stream: Path, executable: str = "claude") -> WallProbeResult:
 
     """
     with tempfile.TemporaryDirectory(prefix="atw-wall-probe-") as directory:
-        return wall_probe_result(
-            WallProbe(
-                [
-                    shutil.which(executable) or executable,
-                    "-p",
-                    "--output-format",
-                    "stream-json",
-                    "--verbose",
-                    *WALL_PROBE_ARGUMENTS,
-                ],
-                WALL_PROBE_PROMPT,
-                Path(directory),
-                dict(os.environ),
-                stream,
-                WALL_PROBE_TIMEOUT,
+        return await wall_probe_result(
+            ClaudeCli(shutil.which(executable) or executable),
+            SessionRequest(
+                agent="wall-probe",
+                prompt=WALL_PROBE_PROMPT,
+                cwd=Path(directory),
+                stream_file=stream,
+                extra_args=WALL_PROBE_ARGUMENTS,
             ),
         )
 
@@ -77,7 +71,7 @@ def main(argv: list[str] | None = None) -> int:
     options: argparse.Namespace = parser.parse_args(argv)
     stream: Path = options.stream
     stream.parent.mkdir(parents=True, exist_ok=True)
-    sys.stdout.write(json.dumps(probe(stream, str(options.executable))) + "\n")
+    sys.stdout.write(json.dumps(asyncio.run(probe(stream, str(options.executable)))) + "\n")
     return 0
 
 

@@ -2,21 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import math
 import os
 import re
-import shutil
 import signal
-import subprocess  # ruff: ignore[suspicious-subprocess-import] - Fixed argv only; no shell execution.
 import sys
 import tempfile
-import threading
 import time
 import traceback
 from collections.abc import Callable, Generator, Sequence
-from contextlib import contextmanager, nullcontext
+from contextlib import AbstractAsyncContextManager, contextmanager, nullcontext
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -24,14 +22,12 @@ from types import MappingProxyType
 from typing import Final
 from uuid import UUID
 
-from orchestrator.core import item_loop
-
 from . import portfolio_bootstrap  # ruff: ignore[unused-import] - Imported for its sys.path setup.
 
 # isort: split
 import jsonschema
 import strictschema
-from driver_surface_types import SESSION_LIMIT_ENV, WALL_PROBE_TIMEOUT
+from driver_surface_types import SESSION_LIMIT_ENV
 from typeguard import CollectionCheckStrategy, check_type, typechecked
 
 from .agent_context import (
@@ -47,9 +43,9 @@ from .agent_context import (
 from .agent_process import (
     WALL_PROBE_ARGUMENTS,
     WALL_PROBE_PROMPT,
+    SessionLimits,
     SessionProcesses,
-    SessionRequest,
-    WallProbe,
+    SessionWatch,
     session_environment,
     subagent_transcripts,
 )
@@ -87,6 +83,7 @@ from .rate_limits import exhausted_reset, is_refusal, reset_of
 from .tools import Tools
 
 from atw import env as atw_env  # isort: skip - the orchestrator package puts lib/ on sys.path
+from atw.ports import SessionRequest  # isort: skip - the orchestrator package puts lib/ on sys.path
 
 # isort: split
 # The matrix contract is generated into the artifact-handoff skill, its one definition.
@@ -571,6 +568,40 @@ def emit_session(emit: EventSink, row: Session, state: SessionState) -> None:
     _emit(emit, session_event(row, state))
 
 
+def _claude_config() -> Path:
+    """Name Claude Code's configuration folder.
+
+    Returns:
+        ``CLAUDE_CONFIG_DIR``, else ``~/.claude``.
+
+    """
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR", str(Path.home() / ".claude"))).expanduser()
+
+
+def _session_directory(session_id: str) -> Path:
+    """Make a session's own working directory, kept after the session for a later resume.
+
+    Returns:
+        The directory.
+
+    """
+    directory: Path = Path(tempfile.gettempdir()) / f"{SESSION_DIRECTORY_PREFIX}{session_id}"
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return directory
+
+
+def _write_runner_error(evidence: Path) -> Path:
+    """Write the traceback being handled to ``evidence``.
+
+    Returns:
+        ``evidence``.
+
+    """
+    evidence.parent.mkdir(parents=True, exist_ok=True)
+    evidence.write_text(traceback.format_exc(), encoding="utf-8")
+    return evidence
+
+
 @contextmanager
 def _finalization(operation: str) -> Generator[None]:
     original = sys.exception()
@@ -593,16 +624,13 @@ class AgentRunner:
         *,
         plugin: Path | None = None,
         emit: EventSink | None = None,
-        executable: str = "claude",
     ) -> None:
-        """Bind dispatch state and the session executable."""
+        """Bind dispatch state; sessions start through the context's ``claude`` port."""
         self.context = context
         self.plugin = plugin or Path(__file__).resolve().parents[2]
         self.emit = emit or ItemEventSink()
-        self.executable = shutil.which(executable) or executable
         self.processes = SessionProcesses()
         context.cleanup.append(self.processes.stop_all)
-        self._lock = threading.Lock()
         self._version_checked = False
         self.dispatch: ArgumentKeys = KEYS
         self.context.model_policy.setdefault(
@@ -662,26 +690,18 @@ class AgentRunner:
 
     @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
     def share_processes(self, parent: AgentRunner) -> None:
-        """Share the parent runner's process registry and model-policy lock."""
+        """Share the parent runner's session registry."""
         self.processes = parent.processes
-        self._lock = parent._lock
 
-    def _version(self) -> None:
-        with self._lock:
-            if self._version_checked:
-                return
-            result = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - Resolved argv; no shell.
-                [self.executable, "--version"],
-                capture_output=True,
-                text=True,
-                timeout=30,
-                check=False,
-            )
-            match = re.search(r"\b(\d+)\.(\d+)\.(\d+)\b", result.stdout)
-            stage = "input"
-            if result.returncode or match is None or tuple(map(int, match.groups())) < (2, 1, 281):
-                raise StepError(stage, OTHER_CAUSE, ("Claude Code 2.1.281 or later is required",))
-            self._version_checked = True
+    async def _version(self) -> None:
+        if self._version_checked:
+            return
+        printed: str = await self.context.ports.claude.version()
+        match = re.search(r"\b(\d+)\.(\d+)\.(\d+)\b", printed)
+        stage = "input"
+        if match is None or tuple(map(int, match.groups())) < (2, 1, 281):
+            raise StepError(stage, OTHER_CAUSE, ("Claude Code 2.1.281 or later is required",))
+        self._version_checked = True
 
     def _emit_fable_wall(self, info: dict[str, JsonValue]) -> None:
         """Report the Fable refusal with the reset now in the model policy and its rate-limit window."""
@@ -695,7 +715,7 @@ class AgentRunner:
         )
 
     @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-    def run_session(
+    async def run_session(
         self,
         step: AgentStep,
         inputs: Sequence[tuple[str, Path]],
@@ -735,7 +755,7 @@ class AgentRunner:
         """
         identifier: str = str(UUID(session))
         try:
-            return self._run_session(step, list(inputs), identifier, resume=resume, fresh_output=fresh_output)
+            return await self._run_session(step, list(inputs), identifier, resume=resume, fresh_output=fresh_output)
         except SessionSetupError:
             raise
         except StepError as exc:
@@ -743,12 +763,10 @@ class AgentRunner:
                 self.processes.stop_all(cause=exc.cause, resume_at=exc.resume_at)
             raise
         except Exception as exc:
-            evidence: Path = self.context.work / f"{safe_key(step.stage)}{RUNNER_ERROR_SUFFIX}"
-            evidence.parent.mkdir(parents=True, exist_ok=True)
-            evidence.write_text(traceback.format_exc(), encoding="utf-8")
+            evidence: Path = _write_runner_error(self.context.work / f"{safe_key(step.stage)}{RUNNER_ERROR_SUFFIX}")
             raise StepError(step.stage, OTHER_CAUSE, (str(evidence),)) from exc
 
-    def _run_session(
+    async def _run_session(
         self,
         step: AgentStep,
         inputs: list[tuple[str, Path]],
@@ -770,16 +788,15 @@ class AgentRunner:
 
         """
         try:
-            self._version()
-        except (OSError, ValueError, StepError, subprocess.TimeoutExpired) as exc:
+            await self._version()
+        except (OSError, ValueError, StepError, RuntimeError) as exc:
             raise SessionSetupError(str(exc)) from exc
-        with wait_meter(self.context.work).session_slot(self.context.session_slots):
-            directory: Path = Path(tempfile.gettempdir()) / f"{SESSION_DIRECTORY_PREFIX}{session_id}"
+        async with wait_meter(self.context.work).session_slot(self.context.session_slots):
             try:
-                directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+                directory: Path = _session_directory(session_id)
             except OSError as exc:
                 raise SessionSetupError(str(exc)) from exc
-            return self._journal_session(step, inputs, directory, resume=resume, fresh_output=fresh_output)
+            return await self._journal_session(step, inputs, directory, resume=resume, fresh_output=fresh_output)
 
     def _journal_setup(
         self,
@@ -824,7 +841,7 @@ class AgentRunner:
         step.output.parent.mkdir(parents=True, exist_ok=True)
         return scratch, env, launch, row
 
-    def _journal_session(
+    async def _journal_session(
         self,
         step: AgentStep,
         inputs: list[tuple[str, Path]],
@@ -864,41 +881,37 @@ class AgentRunner:
         attempt: int = 0
         while True:
             attempt += 1
-            command: list[str] = [
-                self.executable,
-                "-p",
-                "--output-format",
-                "stream-json",
-                "--verbose",
-                "--resume" if resume else "--session-id",
-                session_id,
-            ]
             try:
-                command.extend(
-                    prepare(
+                arguments: list[str] = [
+                    "--resume" if resume else "--session-id",
+                    session_id,
+                    *prepare(
                         self.plugin,
-                        Path(os.environ.get("CLAUDE_CONFIG_DIR", str(Path.home() / ".claude"))).expanduser(),
+                        _claude_config(),
                         directory,
                         step,
                         launch,
                     ),
-                )
+                ]
             except (OSError, ValueError, KeyError, ImportError) as exc:
                 raise SessionSetupError(str(exc)) from exc
             stream: Path = scratch / f"{safe_key(step.stage)}-{session_id}-{attempt}.stream.jsonl"
-            facts: SessionFacts = self._session(
-                command=command,
-                prompt=brief(self.context.bead, step, inputs, correction=correction),
-                env=env,
-                stream=stream,
+            facts: SessionFacts = await self._session(
+                request=SessionRequest(
+                    agent=step.agent,
+                    prompt=brief(self.context.bead, step, inputs, correction=correction),
+                    cwd=directory,
+                    stream_file=stream,
+                    extra_args=tuple(arguments),
+                    environment=env,
+                ),
                 row=row,
                 live=None if resume else partial(self._mark_session, session_id, step),
             )
             info: dict[str, JsonValue] | None = facts["rate"]
             if info is not None and is_refusal(info) and row["model"] == FABLE:
-                with self._lock:
-                    self.context.model_policy["fable_until"] = reset_of(info) or exhausted_reset(info) or 0
-                    self.context.model_policy["fable_blocked"] = not bool(self.context.model_policy["fable_until"])
+                self.context.model_policy["fable_until"] = reset_of(info) or exhausted_reset(info) or 0
+                self.context.model_policy["fable_blocked"] = not bool(self.context.model_policy["fable_until"])
                 self._emit_fable_wall(info)
                 launch, resume = replace(launch, model_replacements=FABLE_REPLACEMENT), True
                 row["model"] = FABLE_REPLACEMENT[FABLE]
@@ -907,19 +920,19 @@ class AgentRunner:
             if asked_to_resume and attempt == 1 and _never_ran(facts, session_id):
                 raise SessionNotResumedError(step.stage, OTHER_CAUSE, (str(stream),))
             self._check_session(step, facts, stream)
-            refused: Exception | None = self._refused(
+            refused: Exception | None = await self._refused(
                 step,
                 repair=step.corrective and corrections in {0, OUTPUT_CORRECTIONS},
             )
             if refused is not None and corrections < OUTPUT_CORRECTIONS and _repeated(refused, correction, corrections):
-                refused, corrections = self._refused(step, repair=step.corrective), OUTPUT_CORRECTIONS
+                refused, corrections = await self._refused(step, repair=step.corrective), OUTPUT_CORRECTIONS
             if refused is None:
                 return step.output
             correction = _corrective_input(step, refused, stream, inputs, spent=corrections >= OUTPUT_CORRECTIONS)
             corrections += 1
             resume = True
 
-    def _refused(self, step: AgentStep, *, repair: bool) -> Exception | None:
+    async def _refused(self, step: AgentStep, *, repair: bool) -> Exception | None:
         """Check a session's output, repairing it first by its contract's deterministic repair when asked.
 
         A repair that changed the file is recorded as one ``output-schema-carried`` finding for
@@ -941,16 +954,14 @@ class AgentRunner:
         changes: list[str] = step.repair(step.output)
         if not changes:
             return failed
-        item_loop.wait(
-            record_finding(
-                self.context.ports.beads,
-                self.context.bead,
-                self.context.bead,
-                stage=step.stage,
-                kind="output-schema-carried",
-                detail=f"{step.output.name} repaired by its contract's repair: {'; '.join(changes)}",
-                evidence=(str(step.output),),
-            ),
+        await record_finding(
+            self.context.ports.beads,
+            self.context.bead,
+            self.context.bead,
+            stage=step.stage,
+            kind="output-schema-carried",
+            detail=f"{step.output.name} repaired by its contract's repair: {'; '.join(changes)}",
+            evidence=(str(step.output),),
         )
         try:
             validate_output(step)
@@ -958,61 +969,60 @@ class AgentRunner:
             return again
         return None
 
-    def _session(  # ruff: ignore[too-many-parameters] - The process, its prompt, environment, stream, row and start hook.
+    async def _session(
         self,
         *,
-        command: list[str],
-        prompt: str,
-        env: dict[str, str],
-        stream: Path,
+        request: SessionRequest,
         row: Session,
         live: Callable[[], None] | None = None,
     ) -> SessionFacts:
-        directory = Path(row["cwd"])
-        pid = None
-        facts = None
-        failure_cause = None
+        """Run one session under the section 2 guard, recording its row and its start and end events.
+
+        A session ended by a SIGTERM this orchestrator did not send is asked whether the account
+        is at its wall (``SessionProcesses.account_wall``).
+
+        Returns:
+            The session's facts.
+
+        Raises:
+            SessionSetupError: The session could not be started.
+            OSError: The session failed after it started.
+            ValueError: The session failed after it started.
+            StepError: The session or its guard failed.
+            InterruptedError: The item process is shutting down.
+            KeyboardInterrupt: The item process is shutting down.
+            CancelledError: The item process is shutting down.
+
+        """
+        environment: dict[str, str] = dict(request.environment or {})
+        pid: int | None = None
+        facts: SessionFacts | None = None
+        failure_cause: str | None = None
 
         def started(value: int) -> None:
             nonlocal pid
             pid = value
             if live is not None:
                 live()
-            row.update({"pid": pid, "pgid": pid, "startedAt": time.time(), "endedAt": None})
+            row.update({"pid": value, "pgid": value, "startedAt": time.time(), "endedAt": None})
             self.context.note_session(row)
             emit_session(self.emit, row, SESSION_STARTED)
 
         try:
-            arch = self.context.args.get(self.dispatch.KEY_ARCH_PATH) or atw_env.get(atw_env.Var.ARCH_PATH)
-            guard = (
-                Section2Guard(
-                    Path(check_type(arch, str)),
-                    Tools(self.context.work / "evidence"),
-                    self.processes.stop_all,
-                ).session(row["sessionId"])
-                if arch
-                else nullcontext()
+            watch: SessionWatch = SessionWatch(
+                SessionLimits.of(environment),
+                started,
+                lambda: _emit(self.emit, heartbeat_event([row["sessionId"]], time.time())),
+                subagent_transcripts(
+                    _claude_config(),
+                    request.cwd,
+                    row["sessionId"],
+                ),
             )
-            with guard:
-                raw_facts = self.processes.run(
-                    SessionRequest(
-                        command,
-                        prompt,
-                        directory,
-                        env,
-                        stream,
-                        started,
-                        lambda: _emit(self.emit, heartbeat_event([row["sessionId"]], time.time())),
-                        subagent_transcripts(
-                            Path(os.environ.get("CLAUDE_CONFIG_DIR", str(Path.home() / ".claude"))).expanduser(),
-                            directory,
-                            row["sessionId"],
-                        ),
-                    ),
-                )
-
+            async with self._guard(row["sessionId"]):
+                raw_facts: SessionFacts = await self.processes.run(self.context.ports.claude, request, watch)
             facts = check_type(raw_facts, SessionFacts, collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-        except InterruptedError, KeyboardInterrupt:
+        except InterruptedError, KeyboardInterrupt, asyncio.CancelledError:
             failure_cause = SHUTDOWN_CAUSE
             raise
         except (OSError, ValueError) as exc:
@@ -1024,14 +1034,15 @@ class AgentRunner:
             raise
         else:
             if _terminated_outside(facts):
-                facts["rate"] = self.processes.account_wall(
-                    WallProbe(
-                        [self.executable, "-p", "--output-format", "stream-json", "--verbose", *WALL_PROBE_ARGUMENTS],
-                        WALL_PROBE_PROMPT,
-                        directory,
-                        env,
-                        stream.with_suffix(".wall-probe.jsonl"),
-                        WALL_PROBE_TIMEOUT,
+                facts["rate"] = await self.processes.account_wall(
+                    self.context.ports.claude,
+                    SessionRequest(
+                        agent="wall-probe",
+                        prompt=WALL_PROBE_PROMPT,
+                        cwd=request.cwd,
+                        stream_file=(request.stream_file or request.cwd / "session").with_suffix(".wall-probe.jsonl"),
+                        extra_args=WALL_PROBE_ARGUMENTS,
+                        environment=environment,
                     ),
                 )
             return facts
@@ -1043,6 +1054,24 @@ class AgentRunner:
                     self.context.note_session(row)
                     emit_session(self.emit, row, SESSION_ENDED)
                     session_cost(facts["result"] if facts else None)
+
+    def _guard(self, session_id: str) -> AbstractAsyncContextManager[None]:
+        """Give the section 2 guard of a session, or no guard when the dispatch names no architecture.
+
+        Returns:
+            The guard's async context.
+
+        """
+        arch: JsonValue | str | None = self.context.args.get(self.dispatch.KEY_ARCH_PATH) or atw_env.get(
+            atw_env.Var.ARCH_PATH,
+        )
+        if not arch:
+            return nullcontext()
+        return Section2Guard(
+            Path(check_type(arch, str)),
+            Tools(self.context.work / "evidence"),
+            self.processes.stop_all,
+        ).session(session_id)
 
     @staticmethod
     def _cause(facts: SessionFacts) -> str | None:

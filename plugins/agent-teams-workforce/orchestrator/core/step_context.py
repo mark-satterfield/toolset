@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 from . import portfolio_bootstrap  # ruff: ignore[unused-import] - Imported for its sys.path setup.
 
 # isort: split
+# portfolio_bootstrap puts lib/ and the pipeline-contracts scripts directory on sys.path; these imports follow it.
 from atw import env
 from atw.adapters.aws import AwsCli
 from atw.adapters.bd import BdCli
@@ -21,6 +22,7 @@ from atw.adapters.cdk import CdkCli
 from atw.adapters.claude import ClaudeCli
 from atw.adapters.git import GitCli
 from atw.adapters.github import GitHubCli
+from driver_surface_types import TERMINATE_GRACE
 
 if TYPE_CHECKING:
     from atw.ports import Aws, Beads, Cdk, ClaudeSessions, Git, GitHub
@@ -54,7 +56,7 @@ def live_ports(control: Path | None = None) -> StepContext:
     return StepContext(
         beads=BdCli(cwd=repository),
         git=GitCli(),
-        claude=ClaudeCli(),
+        claude=ClaudeCli(grace=TERMINATE_GRACE),
         cdk=CdkCli(),
         aws=AwsCli(),
         github=GitHubCli(pr_command=env.get(env.Var.PR_COMMAND)),

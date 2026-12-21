@@ -1,4 +1,8 @@
-"""One standing section 2 snapshot shared by overlapping reasoning sessions."""
+"""One standing section 2 snapshot shared by overlapping reasoning sessions.
+
+The guard's own work (the ``flock`` wait, the snapshot, the check and the restore) is blocking and
+runs on a worker thread; the session it guards runs on the item's loop between the two.
+"""
 
 from __future__ import annotations
 
@@ -9,12 +13,13 @@ if TYPE_CHECKING:
 
     from orchestrator.core.tools import CommandResult
 
+import asyncio
 import hashlib
 import json
 import os
 import shutil
-from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from collections.abc import AsyncGenerator, Callable
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -31,6 +36,10 @@ from atw import env  # isort: skip - the orchestrator package puts lib/ on sys.p
 
 SECTION2_GUARD: Final = "section2-guard"
 """The folder, in ``ATW_STATE_DIR``, of the guard that keeps agents from writing section 2."""
+
+
+class ConstraintsWrittenError(StepError):
+    """A guarded session wrote the owner's architecture constraints; the write was restored."""
 
 
 class Section2Guard:
@@ -158,16 +167,18 @@ class Section2Guard:
             }
         if not saved["exists"] and source.exists() and not any(source.iterdir()):
             source.rmdir()
-        self.stop()
-        raise self.tools.failure(
+        raise ConstraintsWrittenError(
             stage,
             OTHER_CAUSE,
-            {"changedCopy": str(changed), "sessions": sessions, "restore": restore},
+            self.tools.failure(
+                stage,
+                OTHER_CAUSE,
+                {"changedCopy": str(changed), "sessions": sessions, "restore": restore},
+            ).evidence,
         )
 
-    @contextmanager
-    @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-    def session(self, session_id: str) -> Generator[None]:
+    @asynccontextmanager
+    async def session(self, session_id: str) -> AsyncGenerator[None]:
         """Guard one session against writes to the owner's constraints.
 
         Yields:
@@ -175,28 +186,42 @@ class Section2Guard:
 
         Raises:
             TypeError: An argument violates the declared input contract.
-            StepError: A lock or guarded session failed.
-            TypeCheckError: A runtime contract failed.
+            ConstraintsWrittenError: The session wrote the constraints; the write was restored
+                and every session of the dispatch stopped.
 
         """
         if not (isinstance(session_id, str)):
             argument_error: str = "session: arguments do not satisfy the declared input contract"
             raise TypeError(argument_error)
-        stage: str = "constraints-written"
         marker: Path = self.live / session_id
         wait: float = env.seconds(env.Var.ARCH_LOCK_WAIT)
+        await self._guarded(self._register, marker, wait)
         try:
-            yield from self._guarded_session(marker, wait)
+            yield
+        finally:
+            try:
+                await self._guarded(self._finish, marker, wait)
+            except ConstraintsWrittenError:
+                self.stop()
+                raise
+
+    async def _guarded(self, operation: Callable[[Path, float], None], marker: Path, wait: float) -> None:
+        """Run one blocking operation of the guard on a worker thread, its failures as ``StepError``.
+
+        Raises:
+            StepError: A lock wait timed out (``contention``) or the operation failed.
+            TypeCheckError: A runtime contract failed.
+
+        """
+        stage: str = "constraints-written"
+        try:
+            await asyncio.to_thread(operation, marker, wait)
         except LockTimeoutError as exc:
             raise StepError(stage, CONTENTION_CAUSE, (str(exc),)) from exc
         except StepError, TypeCheckError:
             raise
         except Exception as exc:
-            raise self.tools.failure(
-                stage,
-                OTHER_CAUSE,
-                {"error": repr(exc)},
-            ) from exc
+            raise self.tools.failure(stage, OTHER_CAUSE, {"error": repr(exc)}) from exc
 
     def _register(self, marker: Path, wait: float) -> None:
         with file_lock(self.root / "guard.lock", wait):
@@ -211,10 +236,3 @@ class Section2Guard:
                 self._check()
             finally:
                 marker.unlink(missing_ok=True)
-
-    def _guarded_session(self, marker: Path, wait: float) -> Generator[None]:
-        self._register(marker, wait)
-        try:
-            yield
-        finally:
-            self._finish(marker, wait)

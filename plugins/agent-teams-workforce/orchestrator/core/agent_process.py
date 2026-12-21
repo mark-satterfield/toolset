@@ -1,22 +1,25 @@
-"""Bounded stream capture and process-group cleanup for direct agent sessions."""
+"""Direct agent sessions over the ``ClaudeSessions`` port: their limits, their stream facts and their stop.
+
+A session runs as a coroutine on the item's loop. :meth:`SessionProcesses.run` starts it through
+the port, reads its stream events as they arrive and ends it at its time limit, its idle limit, a
+stalled subagent or the account wall; :meth:`SessionProcesses.stop_all` ends every live session of
+the dispatch with one cancellation cause.
+"""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import math
 import os
 import re
-import selectors
 import signal
-import subprocess  # ruff: ignore[suspicious-subprocess-import] - Fixed argv without shell; owned session groups are terminated.
 import sys
-import threading
 import time
-from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO
+from typing import TYPE_CHECKING, Final
 
 from typeguard import CollectionCheckStrategy, check_type, typechecked
 
@@ -24,6 +27,11 @@ from . import portfolio_bootstrap  # ruff: ignore[unused-import] - Imported for 
 from .handback_contract import OTHER_CAUSE
 from .io import JsonValue, json_object
 from .models import SessionFacts, StepError
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator, Callable, Mapping
+
+    from atw.ports import ClaudeSessions, Session, SessionEvent, SessionRequest, SessionResult
 
 # isort: split
 # portfolio_bootstrap puts the pipeline-contracts scripts directory on sys.path; the contract import follows it.
@@ -43,9 +51,9 @@ from driver_surface_types import (
     SESSION_LIMIT_ENV,
     SUBAGENT_IDLE_DEFAULT,
     SUBAGENT_IDLE_ENV,
-    TERMINATE_GRACE,
     WALL_PROBE_ALLOWED,
     WALL_PROBE_REJECTED,
+    WALL_PROBE_TIMEOUT,
     WALL_PROBE_UNAVAILABLE,
     RateLimitInfo,
     UsageWindow,
@@ -63,6 +71,8 @@ AGENT_TOOLS: frozenset[str] = frozenset({"Agent", "Task"})
 """The Claude Code tool names that start a subagent; an open call of one is watched."""
 SUBAGENT_CHECK_SECONDS: float = 15.0
 """How often the subagent transcripts of a session with an open Agent call are checked."""
+TICK_SECONDS: Final = 1.0
+"""The longest a session's watch waits for a stream line before it checks the session's limits again."""
 
 
 def session_environment(scratch: Path) -> dict[str, str]:
@@ -103,7 +113,6 @@ WALL_PROBE_ARGUMENTS: tuple[str, ...] = (
 """The probe's session: the smallest model, no tools, no settings, MCP servers, commands or saved transcript."""
 WALL_PROBE_PROMPT: str = "Reply with the single word OK."
 """The one prompt the account-wall probe sends."""
-"""Characters of the probe's own output kept in an unavailable result's detail."""
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
@@ -123,7 +132,7 @@ def subagent_transcripts(config: Path, directory: Path, session: str) -> Path:
     return config / "projects" / slug / session / "subagents"
 
 
-def _duration(env: dict[str, str], key: str, default: str) -> float:
+def _duration(env: Mapping[str, str], key: str, default: str) -> float:
     value = float(env.get(key, default))
     if value <= 0 or not math.isfinite(value):
         message = f"{key} must be positive and finite"
@@ -132,48 +141,40 @@ def _duration(env: dict[str, str], key: str, default: str) -> float:
 
 
 @dataclass(frozen=True)
-class SessionRequest:
-    """Validated process inputs and callbacks for one direct agent session."""
+class SessionLimits:
+    """How long a session may run, stay silent and leave a subagent silent, and how often it beats."""
 
-    argv: list[str]
-    prompt: str
-    directory: Path
-    env: dict[str, str]
-    stream: Path
+    idle: float
+    limit: float
+    subagent_idle: float
+    heartbeat: float
+
+    @classmethod
+    def of(cls, env: Mapping[str, str]) -> SessionLimits:
+        """Read the limits from a session's environment.
+
+        A limit that is not a positive, finite number of seconds raises ``ValueError``.
+
+        Returns:
+            The limits.
+
+        """
+        values: list[float] = [_duration(env, key, default) for key, default in _DURATIONS]
+        return cls(idle=values[0], limit=values[1], subagent_idle=values[2], heartbeat=values[3])
+
+
+@dataclass(frozen=True)
+class SessionWatch:
+    """What one session is watched with: its limits, its subagents and its two callbacks."""
+
+    limits: SessionLimits
     started: Callable[[int], None]
     heartbeat: Callable[[], None]
     transcripts: Path | None = None
     """The session's subagent transcripts directory (``subagent_transcripts``); None watches none."""
 
-    @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-    def __post_init__(self) -> None:
-        """Validate all arguments and timing configuration before launching a process."""
-        check_type(self.argv, list[str], collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-        check_type(self.prompt, str)
-        check_type(self.directory, Path)
-        check_type(self.env, dict[str, str], collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-        check_type(self.stream, Path)
-        check_type(self.started, Callable[[int], None])
-        check_type(self.heartbeat, Callable[[], None])
-        check_type(self.transcripts, Path | None)
-        for key, default in _DURATIONS:
-            _duration(self.env, key, default)
 
-
-@dataclass(frozen=True)
-class WallProbe:
-    """One Claude CLI prompt run only to read the account's rate-limit event."""
-
-    argv: list[str]
-    prompt: str
-    directory: Path
-    env: dict[str, str]
-    stream: Path
-    """The file the probe's output is saved to."""
-    timeout: float
-
-
-def _probe_events(stdout: bytes) -> tuple[dict[str, JsonValue] | None, dict[str, JsonValue] | None]:
+def _probe_events(lines: list[str]) -> tuple[dict[str, JsonValue] | None, dict[str, JsonValue] | None]:
     """Read the latest rate-limit info and the result event a probe's prompt printed.
 
     Returns:
@@ -182,10 +183,10 @@ def _probe_events(stdout: bytes) -> tuple[dict[str, JsonValue] | None, dict[str,
     """
     info: dict[str, JsonValue] | None = None
     result: dict[str, JsonValue] | None = None
-    for line in stdout.splitlines():
+    for line in lines:
         try:
             event: object = json.loads(line)
-        except ValueError, UnicodeError:
+        except ValueError:
             continue
         if not isinstance(event, dict):
             continue
@@ -251,45 +252,41 @@ def _rate_result(info: dict[str, JsonValue]) -> WallProbeResult | None:
     return result
 
 
-@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def wall_probe_result(probe: WallProbe) -> WallProbeResult:
+async def _probe_lines(claude: ClaudeSessions, request: SessionRequest) -> tuple[list[str], SessionResult]:
+    async with claude.run(request) as session:
+        lines: list[str] = [event.line async for event in session.events()]
+        return lines, await session.result()
+
+
+async def wall_probe_result(claude: ClaudeSessions, request: SessionRequest) -> WallProbeResult:
     """Ask the Claude CLI whether the account serves, with one prompt.
 
-    The probe runs the prompt and saves what it printed to ``probe.stream``. Its latest
-    rate-limit event decides: it is rejected when it is the account wall (``account_blocked``) and
-    allowed otherwise, so a rejected plan window that usage credits serve is allowed. With no
-    rate-limit event a successful result is allowed. A probe that cannot run, does not finish in
-    ``probe.timeout`` seconds, or prints neither is unavailable.
+    ``request`` is the probe's session (:data:`WALL_PROBE_ARGUMENTS`, :data:`WALL_PROBE_PROMPT`);
+    the port saves what it printed to the request's stream file. Its latest rate-limit event
+    decides: it is rejected when it is the account wall (``account_blocked``) and allowed
+    otherwise, so a rejected plan window that usage credits serve is allowed. With no rate-limit
+    event a successful result is allowed. A probe that cannot run, does not finish in
+    ``WALL_PROBE_TIMEOUT`` seconds, or prints neither is unavailable.
 
     Returns:
         The probe's result.
 
     """
     try:
-        done = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - Validated argv and explicit environment; no shell.
-            probe.argv,
-            input=probe.prompt.encode(),
-            capture_output=True,
-            cwd=probe.directory,
-            env=probe.env,
-            timeout=probe.timeout,
-            check=False,
-            start_new_session=True,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        probe.stream.write_text(f"{type(exc).__name__}: {exc}\n", encoding="utf-8")
+        async with asyncio.timeout(WALL_PROBE_TIMEOUT):
+            lines, ended = await _probe_lines(claude, request)
+    except (OSError, TimeoutError) as exc:
         return {"status": WALL_PROBE_UNAVAILABLE, "detail": f"the probe could not run: {type(exc).__name__}: {exc}"}
-    probe.stream.write_bytes(done.stdout + done.stderr)
-    info, result = _probe_events(done.stdout)
+    info, result = _probe_events(lines)
     stated: WallProbeResult | None = _rate_result(info) if info is not None else None
     if stated is not None:
         return stated
     if result is not None and result.get("subtype") == "success" and not result.get("is_error"):
         return {"status": WALL_PROBE_ALLOWED, "detail": "the prompt succeeded and printed no rate-limit event"}
-    said: str = (done.stderr or done.stdout).decode("utf-8", errors="replace").strip()
+    said: str = (ended.stderr or "\n".join(lines)).strip()
     return {
         "status": WALL_PROBE_UNAVAILABLE,
-        "detail": f"the prompt exited {done.returncode} with no rate-limit event and no successful result: {said}",
+        "detail": f"the prompt exited {ended.exit_code} with no rate-limit event and no successful result: {said}",
     }
 
 
@@ -382,211 +379,175 @@ class _SubagentWatch:
         return None
 
 
-class _StreamCapture:
-    def __init__(
-        self,
-        request: SessionRequest,
-        process: subprocess.Popen[bytes],
-        capture: IO[bytes],
-        facts: SessionFacts,
-        parse_line: Callable[[bytes, SessionFacts], dict[str, JsonValue] | None],
-    ) -> None:
-        self.request, self.capture, self.facts, self.parse_line = request, capture, facts, parse_line
-        if process.stdout is None:
-            message = "agent process was launched without its output pipe"
-            raise RuntimeError(message)
-        self.stdout = process.stdout
-        self.buffer = b""
+def _line(line: str, facts: SessionFacts) -> dict[str, JsonValue] | None:
+    """Keep a stream line's result event and account-wall rate limit in the facts.
+
+    Returns:
+        The line's event, or None when it is not a JSON object.
+
+    """
+    try:
+        event: object = json.loads(line)
+    except ValueError:
+        return None
+    if not isinstance(event, dict):
+        return None
+    value: dict[str, JsonValue] = json_object(event)
+    if value.get("type") == "result":
+        facts["result"] = value
+    if value.get("type") == RATE_LIMIT_EVENT_TYPE:
+        info: object = value.get(RATE_LIMIT_INFO_KEY)
+        if isinstance(info, dict):
+            rate: dict[str, JsonValue] = json_object(info)
+            if account_blocked(rate):
+                facts["rate"] = rate
+    return value
+
+
+class _StreamWatch:
+    """Read one session's stream until it ends, the account wall is reached or a limit is passed."""
+
+    def __init__(self, watch: SessionWatch, facts: SessionFacts) -> None:
+        self.watch, self.facts = watch, facts
+        self.subagents: _SubagentWatch = _SubagentWatch(watch.transcripts, watch.limits.subagent_idle)
         self.beginning = self.last_line = self.last_beat = time.monotonic()
-        self.streamed = False
-        self.idle = _duration(request.env, SESSION_IDLE_ENV, SESSION_IDLE_DEFAULT)
-        self.limit = _duration(request.env, SESSION_LIMIT_ENV, SESSION_LIMIT_DEFAULT)
-        self.beat = _duration(request.env, HEARTBEAT_ENV, HEARTBEAT_DEFAULT)
-        self.watch = _SubagentWatch(
-            request.transcripts,
-            _duration(request.env, SUBAGENT_IDLE_ENV, SUBAGENT_IDLE_DEFAULT),
-        )
+        self.streamed: bool = False
 
-    def _read(self) -> bool:
-        chunk = os.read(self.stdout.fileno(), 65536)
-        if not chunk:
-            if self.buffer:
-                self._parse(self.buffer)
-            return True
-        self.capture.write(chunk)
-        self.capture.flush()
-        self.buffer += chunk
-        while b"\n" in self.buffer:
-            line, self.buffer = self.buffer.split(b"\n", 1)
-            self.last_line = time.monotonic()
-            self.streamed = True
-            self._parse(line)
-            if self.facts["rate"] is not None:
-                return True
-        return False
+    def _passed(self) -> bool:
+        """Check the time, idle and subagent limits, and beat while lines arrive.
 
-    def _parse(self, line: bytes) -> None:
-        event: dict[str, JsonValue] | None = self.parse_line(line, self.facts)
-        if event is not None:
-            self.watch.observe(event)
+        Returns:
+            True when a limit ended the session.
 
-    def _tick(self) -> bool:
-        now = time.monotonic()
-        if now - self.beginning >= self.limit or now - self.last_line >= self.idle:
+        """
+        limits: SessionLimits = self.watch.limits
+        now: float = time.monotonic()
+        if now - self.beginning >= limits.limit or now - self.last_line >= limits.idle:
             self.facts["timeout"] = True
             return True
-        stalled: Path | None = self.watch.stalled()
+        stalled: Path | None = self.subagents.stalled()
         if stalled is not None:
             self.facts["timeout"] = True
             self.facts["stalled"] = str(stalled)
             return True
-        if now - self.last_beat >= self.beat:
+        if now - self.last_beat >= limits.heartbeat:
             if self.streamed:
-                self.request.heartbeat()
+                self.watch.heartbeat()
             self.streamed = False
             self.last_beat = now
         return False
 
-    @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-    def capture_stream(self) -> float:
-        """Consume nonblocking output until EOF, a usage wall or a timeout.
+    def _take(self, event: SessionEvent) -> bool:
+        """Read one line.
 
         Returns:
-            The remaining bounded time for waiting on a child that closed stdout.
+            True when the line is the account wall.
 
         """
-        with selectors.DefaultSelector() as selector:
-            os.set_blocking(self.stdout.fileno(), False)
-            selector.register(self.stdout, selectors.EVENT_READ)
-            done = False
-            while not done and not self._tick():
-                if selector.select(timeout=min(0.2, self.idle, self.limit)) and self._read():
-                    done = True
-        return max(0.01, min(self.limit - (time.monotonic() - self.beginning), self.idle))
+        self.last_line = time.monotonic()
+        self.streamed = True
+        parsed: dict[str, JsonValue] | None = _line(event.line, self.facts)
+        if parsed is not None:
+            self.subagents.observe(parsed)
+        return self.facts["rate"] is not None
+
+    async def read(self, session: Session) -> float:
+        """Read the stream until it ends, the account wall is reached or a limit is passed.
+
+        Returns:
+            The seconds the session still has to exit once its stream ended.
+
+        """
+        events: AsyncIterator[SessionEvent] = aiter(session.events())
+        pending: asyncio.Future[SessionEvent] = asyncio.ensure_future(anext(events))
+        try:
+            while not self._passed():
+                done, _ = await asyncio.wait({pending}, timeout=TICK_SECONDS)
+                if not done:
+                    continue
+                try:
+                    event: SessionEvent = pending.result()
+                except StopAsyncIteration:
+                    break
+                if self._take(event):
+                    break
+                pending = asyncio.ensure_future(anext(events))
+        finally:
+            if not pending.done():
+                pending.cancel()
+                with suppress(asyncio.CancelledError, StopAsyncIteration):
+                    await pending
+        limits: SessionLimits = self.watch.limits
+        return max(0.01, min(limits.limit - (time.monotonic() - self.beginning), limits.idle))
 
 
 class SessionProcesses:
-    """Own active session groups and their cancellation attribution."""
+    """Own a dispatch's live sessions and their cancellation attribution."""
 
-    @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
     def __init__(self) -> None:
-        """Create a synchronized process registry for one dispatch."""
-        self._lock = threading.Lock()
-        self._live: dict[int, subprocess.Popen[bytes]] = {}
-        self._stopped = False
+        """Start with no live session."""
+        self._live: set[int] = set()
+        self._stopped: bool = False
         self._stop_cause: str = OTHER_CAUSE
         self._stop_resume_at: float | None = None
         self._cancelled: set[int] = set()
 
-    @staticmethod
-    @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-    def kill(process: subprocess.Popen[bytes]) -> None:
-        """Terminate an owned process group, preserving the existing grace period."""
-        try:
-            os.killpg(process.pid, signal.SIGTERM)
-        except ProcessLookupError:
-            return
-        except PermissionError:
-            # macOS briefly reports EPERM while a signalled child is exiting.
-            pass
-        deadline = time.monotonic() + TERMINATE_GRACE
-        while time.monotonic() < deadline:
-            process.poll()
-            try:
-                os.killpg(process.pid, 0)
-            except ProcessLookupError:
-                return
-            except PermissionError:
-                pass  # A persistent denial still fails SIGKILL below.
-            time.sleep(0.05)
-        with suppress(ProcessLookupError):
-            os.killpg(process.pid, signal.SIGKILL)
-        process.wait()
-
-    @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
     def stop_all(self, *, cause: str = OTHER_CAUSE, resume_at: float | None = None) -> None:
-        """Stop all registered sessions and retain the first cancellation cause."""
-        with self._lock:
-            if not self._stopped:
-                self._stop_cause, self._stop_resume_at = cause, resume_at
-            self._stopped = True
-            live = list(self._live.values())
-            self._cancelled.update(p.pid for p in live if p.poll() is None)
-        for process in live:
-            self.kill(process)
+        """Send SIGTERM to every live session's group, keep the first cause, and refuse new sessions.
 
-    def _launch(self, request: SessionRequest, prompt: IO[bytes], errors: IO[bytes]) -> subprocess.Popen[bytes]:
-        with self._lock:
-            if self._stopped:
-                stage = "session"
-                raise StepError(
-                    stage,
-                    self._stop_cause,
-                    ("run sessions have been stopped",),
-                    resume_at=self._stop_resume_at,
-                )
-            process = subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] - Validated argv and explicit environment; no shell.
-                request.argv,
-                cwd=request.directory,
-                env=request.env,
-                stdin=prompt,
-                stdout=subprocess.PIPE,
-                stderr=errors,
-                start_new_session=True,
-            )
-            self._live[process.pid] = process
-            return process
+        Each session's own run escalates to SIGKILL after the grace period.
+        """
+        if not self._stopped:
+            self._stop_cause, self._stop_resume_at = cause, resume_at
+        self._stopped = True
+        for pid in list(self._live):
+            self._cancel(pid)
 
-    def _finish(self, process: subprocess.Popen[bytes], facts: SessionFacts, remaining: float) -> None:
-        if facts["rate"] is not None or facts["timeout"]:
-            self.kill(process)
-        else:
-            try:
-                process.wait(timeout=remaining)
-            except subprocess.TimeoutExpired:
-                facts["timeout"] = True
-                self.kill(process)
-        facts["exit"] = process.wait()
-        facts["pid"] = process.pid
-        with self._lock:
-            if process.pid in self._cancelled:
-                facts["cancelledCause"] = self._stop_cause
-                facts["cancelledResumeAt"] = self._stop_resume_at
+    def _cancel(self, pid: int) -> None:
+        self._cancelled.add(pid)
+        with suppress(ProcessLookupError, PermissionError):
+            os.killpg(pid, signal.SIGTERM)
 
-    @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-    def run(self, request: SessionRequest) -> SessionFacts:
-        """Capture one session and always clean up its process group.
+    def _refuse_when_stopped(self) -> None:
+        if self._stopped:
+            stage: str = "session"
+            stopped: tuple[str, ...] = ("run sessions have been stopped",)
+            raise StepError(stage, self._stop_cause, stopped, resume_at=self._stop_resume_at)
+
+    async def run(self, claude: ClaudeSessions, request: SessionRequest, watch: SessionWatch) -> SessionFacts:
+        """Run one session through the port, watched, and always end its process group.
 
         Returns:
-            Validated session output and process/cancellation attribution.
+            The session's facts and its cancellation attribution.
 
         """
-        request.stream.parent.mkdir(parents=True, exist_ok=True)
-        brief: Path = request.stream.with_suffix(".prompt.md")
-        brief.write_text(request.prompt, encoding="utf-8")
-        with (
-            brief.open("rb") as prompt,
-            request.stream.open("wb") as capture,
-            request.stream.with_suffix(".stderr").open("wb") as errors,
-        ):
-            process = self._launch(request, prompt, errors)
-            facts: SessionFacts = {"result": None, "rate": None, "timeout": False, "exit": 0, "pid": process.pid}
+        self._refuse_when_stopped()
+        async with claude.run(request) as session:
+            pid: int = session.pid
+            self._live.add(pid)
             try:
-                request.started(process.pid)
-                stream = _StreamCapture(request, process, capture, facts, self._line)
-                self._finish(process, facts, stream.capture_stream())
+                if self._stopped:
+                    self._cancel(pid)
+                facts: SessionFacts = {"result": None, "rate": None, "timeout": False, "exit": 0, "pid": pid}
+                watch.started(pid)
+                remaining: float = await _StreamWatch(watch, facts).read(session)
+                if facts["rate"] is not None or facts["timeout"]:
+                    await session.stop()
+                ending: asyncio.Future[SessionResult] = asyncio.ensure_future(session.result())
+                done, _ = await asyncio.wait({ending}, timeout=remaining)
+                if not done:
+                    facts["timeout"] = True
+                    await session.stop()
+                facts["exit"] = (await ending).exit_code
+                if pid in self._cancelled:
+                    facts["cancelledCause"] = self._stop_cause
+                    facts["cancelledResumeAt"] = self._stop_resume_at
                 return facts
             finally:
-                # Includes MCP descendants left behind after the main CLI exits.
-                self.kill(process)
-                with self._lock:
-                    self._live.pop(process.pid, None)
-                if process.stdout is not None and not process.stdout.closed:
-                    process.stdout.close()
+                self._live.discard(pid)
 
     @staticmethod
-    @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-    def account_wall(probe: WallProbe) -> dict[str, JsonValue] | None:
+    async def account_wall(claude: ClaudeSessions, request: SessionRequest) -> dict[str, JsonValue] | None:
         """Ask the Claude CLI whether the account is at its usage wall.
 
         Runs ``wall_probe_result``: its rejected rate-limit info is the wall; any other result
@@ -596,27 +557,8 @@ class SessionProcesses:
             The rejected rate-limit info, or None when the probe saw no wall.
 
         """
-        result: WallProbeResult = wall_probe_result(probe)
+        result: WallProbeResult = await wall_probe_result(claude, request)
         info: RateLimitInfo | None = result.get("rateLimitInfo")
         if result["status"] != WALL_PROBE_REJECTED or info is None:
             return None
         return json_object(dict(info))
-
-    @staticmethod
-    def _line(line: bytes, facts: SessionFacts) -> dict[str, JsonValue] | None:
-        try:
-            event: object = json.loads(line)
-        except ValueError, UnicodeError:
-            return None
-        if not isinstance(event, dict):
-            return None
-        value = json_object(event)
-        if value.get("type") == "result":
-            facts["result"] = value
-        if value.get("type") == RATE_LIMIT_EVENT_TYPE:
-            info: object = value.get(RATE_LIMIT_INFO_KEY)
-            if isinstance(info, dict):
-                rate: dict[str, JsonValue] = json_object(info)
-                if account_blocked(rate):
-                    facts["rate"] = rate
-        return value
