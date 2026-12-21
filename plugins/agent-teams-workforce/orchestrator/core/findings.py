@@ -25,7 +25,8 @@ from atw.beads.comment import add_once, finding_comment, finding_text, recommend
 
 if TYPE_CHECKING:
     from beadgraph import SkippedCycle
-    from step_journal_contract import Step
+
+    from orchestrator.core.plan_contract import Step
 
 _LOGGER: logging.Logger = logging.getLogger(__name__)
 

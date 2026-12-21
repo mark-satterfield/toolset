@@ -33,7 +33,6 @@ from architecture_work_contract import (
 from matrix_contract import KIND_DOCUMENT, EntryId, MatrixError
 from matrixstore import ID_SEPARATOR, make_id, matrix_path
 from matrixsync import folder_index, program_output, vault_root
-from step_journal_contract import STATUS_DONE
 
 from orchestrator.core import item_loop, step_journal
 from orchestrator.core.agents import strict_json
@@ -43,15 +42,16 @@ from orchestrator.core.io import json_object, write_json
 from orchestrator.core.item_args import KEYS, ArgumentKeys
 from orchestrator.core.journal_steps import is_finish_of
 from orchestrator.core.models import PipelineDefectError, StaleInputError, StepError
+from orchestrator.core.plan_contract import STATUS_DONE
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from architecture_work_contract import SourceHeading, WriteRequest, WriteResult
-    from step_journal_contract import Artifact, Journal, Step
 
     from orchestrator.core.io import JsonValue
     from orchestrator.core.journal_steps import StepRun
+    from orchestrator.core.plan_contract import Artifact, Journal, Step
 
 OPEN_RUN: Final = "prd_to_spec.open_run"
 PACK: Final = "architecture.pack"

@@ -32,13 +32,11 @@ from typing import Final
 
 from typeguard import CollectionCheckStrategy, typechecked
 
+from orchestrator.core.plan_contract import Step, StepPlan
+
 from .handback_contract import OTHER_CAUSE
 from .journal_steps import AgentBuilder, ScriptHandler, stage_of
 from .models import StepError
-
-# isort: split
-# journal_steps puts the pipeline-contracts scripts directory on sys.path; the contract import follows it.
-from step_journal_contract import Step, StepPlan
 
 
 class Registry:

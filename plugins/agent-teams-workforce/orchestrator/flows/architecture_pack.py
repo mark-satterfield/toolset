@@ -67,7 +67,8 @@ if TYPE_CHECKING:
     from matrix_contract import Entry, EntryId, Relationship
     from matrixstore import Matrix
     from matrixtraverse import ConstraintReach, ReachRow
-    from step_journal_contract import StepPlan
+
+    from orchestrator.core.plan_contract import StepPlan
 
 PACK_DESCRIPTION: Final = "Assemble the Epic's architecture pack"
 PACK_PURPOSE: Final = (

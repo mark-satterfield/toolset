@@ -50,9 +50,8 @@ from orchestrator.flows.build_state import CONTRACTS, artifact_document, build_r
 from orchestrator.flows.build_state import new_step as _new
 
 if TYPE_CHECKING:
-    from step_journal_contract import Step, ValueArtifact
-
     from orchestrator.core.journal_steps import NewStep
+    from orchestrator.core.plan_contract import Step, ValueArtifact
 
 STAGE: Final = "build:lint-fix"
 WORK: Final = "lintFixWork"

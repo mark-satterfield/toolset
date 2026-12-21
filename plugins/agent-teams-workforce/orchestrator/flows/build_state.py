@@ -6,13 +6,13 @@ import json
 from pathlib import Path
 from typing import Final
 
-from step_journal_contract import PIPELINE_BUILD, Step, StepId
 from typeguard import check_type
 
 from orchestrator.core import pipeline_steps
 from orchestrator.core.io import JsonValue, json_object
 from orchestrator.core.journal_steps import NewStep, StepRun
 from orchestrator.core.journal_views import AcceptedView, JournalIndex, index_journal
+from orchestrator.core.plan_contract import PIPELINE_BUILD, Step, StepId
 from orchestrator.flows.build_sessions import latest, view_of
 from orchestrator.flows.build_workspace import Workspace
 

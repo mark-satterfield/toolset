@@ -278,7 +278,9 @@ dependency, and `bd ready` releases it.
   whose root plan is empty, adds each next step as it plans it while running. The rebuilt plan is
   written to the attempt's plan file, `plan.json` beside the records, which the runner, the step code
   and the lead agents' sessions (`atw-step-journal`) read and change during the attempt; after each
-  step the item process records its done steps in `run_progress` and the records.
+  step the item process records its done steps in `run_progress` and the records. The plan file's
+  shape is `orchestrator/core/plan_contract.py`. Nothing else about an attempt is kept for the next
+  one: no step-journal folder, run record (`run.json`), session record or input fingerprint.
 - **Release proofs**: a release Task's proof is the file
   `.claude/workflow-runs/package-releases/<task>.json`, beside `$ATW_WORK_ROOT`.
 - **`state/now.json`**, written by the status writer on the main loop at most twice a second: the

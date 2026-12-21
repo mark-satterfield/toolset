@@ -55,6 +55,7 @@ from orchestrator.core.journal_steps import (
     value_artifact,
 )
 from orchestrator.core.models import OutputValidator, StaleInputError, StepError
+from orchestrator.core.plan_contract import KIND_VALUE
 from orchestrator.flows.architecture_files import ARTIFACT_TRD
 from orchestrator.flows.build_ownership import refuse_ownership_drift
 from orchestrator.flows.elaboration_files import (
@@ -106,16 +107,13 @@ from orchestrator.flows.producers import producer_candidates
 from orchestrator.flows.repo_scoping import BuildContext, build_context, item_stacks
 from orchestrator.flows.spec_authoring import StoryPlan, design_system, items_by_story
 
-# isort: split
-# The journal modules put the pipeline-contracts scripts directory on sys.path.
-from step_journal_contract import KIND_VALUE
-
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from beadcontracts import TaskPlan
     from matrix_contract import EntryId
-    from step_journal_contract import Step, StepId, StepPlan
+
+    from orchestrator.core.plan_contract import Step, StepId, StepPlan
 
 WORK_DECOMPOSE: Final = "decompose"
 WORK_GAPS: Final = "gaps"

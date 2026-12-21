@@ -14,21 +14,19 @@ import hashlib
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
-from step_journal_contract import KIND_VALUE, STATUS_DONE
-
 from orchestrator.core import step_journal
 from orchestrator.core.io import write_json
 from orchestrator.core.journal_registry import script_step
 from orchestrator.core.journal_steps import Completion, NewStep, StepRun, file_artifact, value_artifact
 from orchestrator.core.models import StepError
+from orchestrator.core.plan_contract import KIND_VALUE, STATUS_DONE
 from orchestrator.flows.architecture_files import ARCHITECTURE_FOLDER, INDEX, read_context
 
 from atw import env  # isort: skip - the orchestrator package puts lib/ on sys.path
 
 if TYPE_CHECKING:
-    from step_journal_contract import Artifact, Step, StepPlan
-
     from orchestrator.core.io import JsonValue
+    from orchestrator.core.plan_contract import Artifact, Step, StepPlan
     from orchestrator.core.tools import CommandResult
 
 INDEX_DESCRIPTION: Final = "Re-index the graph index of the architecture documents"

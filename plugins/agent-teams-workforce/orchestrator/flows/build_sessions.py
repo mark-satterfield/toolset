@@ -32,7 +32,7 @@ from orchestrator.flows.build_suite import RESULTS
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
-    from step_journal_contract import Step, StepId, StepPlan
+    from orchestrator.core.plan_contract import Step, StepId, StepPlan
 
 FACTS_NAME: Final = "build facts"
 REQUIREMENT_NAMES: Final = ("criteria", "spec", "data model", "TRD", "story document", "tasks")

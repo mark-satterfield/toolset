@@ -20,9 +20,8 @@ from orchestrator.flows.build_sessions import accepted_steps
 from orchestrator.flows.build_state import artifact_document, new_step
 
 if TYPE_CHECKING:
-    from step_journal_contract import Step
-
     from orchestrator.core.journal_steps import NewStep, StepRun
+    from orchestrator.core.plan_contract import Step
 
 CONTRACT: Final = "contract"
 """The owner of a review finding whose cause is the Task's contract (its specification)."""

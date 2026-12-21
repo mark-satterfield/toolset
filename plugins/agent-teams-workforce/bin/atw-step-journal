@@ -1,14 +1,11 @@
 #!/usr/bin/env bash
-# atw-step-journal <create|add|start|done|fail|artifact|next|artifacts|inputs|invalidate|validate|record|read> ...
-# — reads and changes the step journal of one bead (the checklist of the steps a pipeline runs
-# for it). orchestrator/core/step_journal.py is the command; the journal's shape is
-# skills/pipeline-contracts/schemas/step-journal.schema.json. Give the journal file with
-# --journal, or its directory and bead with --dir and --bead; validate checks many journals in
-# one process: repeat --journal, or give --dir alone for every journal in that folder. Prints one
-# JSON object on stdout.
-# The command needs typeguard and jsonschema (scripts/requirements.txt), which the python3 on
-# PATH does not always have, so uv supplies them.
+# atw-step-journal <create|add|start|done|fail|artifact|next|artifacts|inputs|invalidate|validate|read> ...
+# — reads and changes the step plan file of one bead's attempt (the checklist of the steps a pipeline
+# runs for it). orchestrator/core/step_journal.py is the command; the plan's shape is
+# orchestrator/core/plan_contract.py. Give the plan file with --journal; validate checks many
+# plan files in one process: repeat --journal. Prints one JSON object on stdout.
+# The command needs typeguard, which the python3 on PATH does not always have, so uv supplies it.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-exec uv run --no-project --python 3.14 --with 'typeguard>=4.4' --with 'jsonschema>=4.18' \
+exec uv run --no-project --python 3.14 --with 'typeguard>=4.4' \
   python -P "$here/../orchestrator/core/step_journal.py" "$@"

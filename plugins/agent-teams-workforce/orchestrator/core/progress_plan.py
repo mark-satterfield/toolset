@@ -18,9 +18,7 @@ from typing import TYPE_CHECKING, Final
 from atw.beads.completion import PLANNED_FOR_PREFIX, Completion, PlannedStep, sibling_positions, step_key
 from typeguard import check_type
 
-# isort: split
-# The orchestrator package puts the pipeline-contracts scripts directory on sys.path.
-from step_journal_contract import (
+from orchestrator.core.plan_contract import (
     FORMAT_VERSION,
     STATUS_DONE,
     STATUS_PLANNED,

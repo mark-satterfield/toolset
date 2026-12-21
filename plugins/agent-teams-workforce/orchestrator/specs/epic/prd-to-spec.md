@@ -12,17 +12,17 @@ One dispatch is one operating-system process for one Epic. It:
 2. Judges whether the Epic may be elaborated (`elaboration.start`): an Epic whose beads status is
    `ready` or `in_progress` may; any other is refused (`epic-done` for a `done` Epic,
    `not-an-open-epic` otherwise), and the refusal ends the dispatch. It writes no status.
-3. Opens the Epic's step journal,
-   `<control>/.claude/workflow-runs/step-journals/<epic>.step-journal.json`. When the file does not
-   exist it is created with every outermost step planned. An existing journal is left as it is.
-4. Runs the loop: ask the journal for the next step that is not done, run it, repeat, until no step
-   is left or a step fails.
-5. Assembles the dispatch result from the journal (`flows/elaboration_result.py`).
+3. Rebuilds the step plan of the attempt from the flow's root plan, the Epic's `run_progress` and
+   the completion records of its done steps, into the plan file
+   `$ATW_WORK_ROOT/<epic>/steps/<epic>/plan.json` (`core/progress_run.py`).
+4. Runs the loop: ask the plan for the next step that is not done, run it, record it in
+   `run_progress`, repeat, until no step is left or a step fails.
+5. Assembles the dispatch result from the plan (`flows/elaboration_result.py`).
 6. Writes the handback.
 
 The orchestrator writes no status: the SDLC process's claim sets the Epic `in_progress`, and its
-settling of the item's outcome sets `done` (`advanced`) or `ready` (any other outcome). Starting the Epic, the run record and the handback belong to the dispatch and are not
-journal steps.
+settling of the item's outcome sets `done` (`advanced`) or `ready` (any other outcome). Starting the Epic and the handback belong to the dispatch and are not
+plan steps.
 
 ## Where a run begins
 

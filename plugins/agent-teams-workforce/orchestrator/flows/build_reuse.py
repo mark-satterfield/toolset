@@ -37,7 +37,7 @@ from orchestrator.flows.architecture_files import matrix_file
 from orchestrator.flows.build_state import new_step, workspace_of
 
 if TYPE_CHECKING:
-    from step_journal_contract import Artifact
+    from orchestrator.core.plan_contract import Artifact
 
 STAGE: Final = "build:reuse-audit"
 REVIEW: Final = "reuseReview"

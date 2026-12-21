@@ -31,7 +31,6 @@ from itertools import starmap
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
-from step_journal_contract import STATUS_FAILED, StepId
 from typeguard import check_type
 
 from orchestrator.core import step_journal
@@ -40,6 +39,7 @@ from orchestrator.core.io import json_object, safe_key
 from orchestrator.core.journal_registry import Registry
 from orchestrator.core.journal_steps import Completion, StepRun, value_artifact
 from orchestrator.core.models import RunContext, StepError
+from orchestrator.core.plan_contract import STATUS_FAILED, StepId
 from orchestrator.flows import build_findings, build_hooks
 from orchestrator.flows.build_sessions import OutputContract, attach, latest, reasoned
 from orchestrator.flows.build_suite import SuiteResult, run_suite
@@ -55,10 +55,9 @@ from orchestrator.flows.build_workspace import (
 from orchestrator.flows.deploy_support import PLUGIN, SCHEMAS, arguments, execute, handback, recorded
 
 if TYPE_CHECKING:
-    from step_journal_contract import Journal
-
     from orchestrator.core.io import JsonValue
     from orchestrator.core.journal_run import JournalRunner
+    from orchestrator.core.plan_contract import Journal
 
 AUTHOR: Final = "deploy:fix-author"
 CDK: Final = "deploy:fix-cdk"

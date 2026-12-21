@@ -21,11 +21,7 @@ from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
-from . import step_journal
-
-# isort: split
-# step_journal puts the pipeline-contracts scripts directory on sys.path; the contract import follows it.
-from step_journal_contract import (
+from orchestrator.core.plan_contract import (
     KIND_VALUE,
     PLANNED_FOR_PREFIX,
     STATUS_DONE,
@@ -37,6 +33,8 @@ from step_journal_contract import (
     Step,
     StepId,
 )
+
+from . import step_journal
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping, Sequence

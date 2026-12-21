@@ -84,9 +84,8 @@ from atw import env  # isort: skip - the orchestrator package puts lib/ on sys.p
 from atw.adapters.aws import AwsCli  # isort: skip
 
 if TYPE_CHECKING:
-    from step_journal_contract import ValueArtifact
-
     from orchestrator.core.journal_steps import StepRun
+    from orchestrator.core.plan_contract import ValueArtifact
 
 CHECKS: Final = "deterministicChecks"
 """The value artifact recording the checks that passed on a content tree, and the identity they ran for."""

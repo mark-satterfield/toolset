@@ -94,10 +94,10 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
     from spec_review_contract import Finding, SpecCorrection, SpecReview, SpecRuling
-    from step_journal_contract import Artifact, Step, StepPlan
 
     from orchestrator.core.io import JsonValue
     from orchestrator.core.models import OutputValidator
+    from orchestrator.core.plan_contract import Artifact, Step, StepPlan
 
 CRITERIA_FILE: Final = "skills/effective-architecture/review-criteria.json"
 

@@ -9,8 +9,6 @@ from itertools import count
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, NoReturn
 
-# step_journal installs the canonical generated contract's import path.
-from step_journal_contract import BEAD_TYPE_TASK, PIPELINE_BUILD, Journal, Step, ValueArtifact
 from typeguard import check_type
 
 from orchestrator.core import item_loop, pipeline_steps, step_journal
@@ -31,6 +29,7 @@ from orchestrator.core.journal_steps import (
     value_artifact,
 )
 from orchestrator.core.models import RunContext, StepError
+from orchestrator.core.plan_contract import BEAD_TYPE_TASK, PIPELINE_BUILD, Journal, Step, ValueArtifact
 from orchestrator.core.progress_plan import Identity
 from orchestrator.core.progress_run import FlowPlan, ProgressRun
 from orchestrator.core.tools import Tools

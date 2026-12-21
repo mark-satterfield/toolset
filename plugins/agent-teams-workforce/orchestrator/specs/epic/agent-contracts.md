@@ -113,7 +113,7 @@ A `<workDir>` or `<artifacts.dir>` row belongs to an owner-run workflow and is n
 
 | Artifact | Contract | Producers | Reviewers or consumers | Skill | Rules |
 |---|---|---|---|---|---|
-| `<control>/.claude/workflow-runs/step-journals/<bead>.step-journal.json` | step-journal | python | python | none | `<plugin>/skills/pipeline-contracts/scripts/step_journal_contract.py` `Journal` |
+| `$ATW_WORK_ROOT/<epic>/steps/<bead>/plan.json` | step-plan | python | python | none | `<plugin>/orchestrator/core/plan_contract.py` `Journal` |
 | `<control>/ops/sdlc-automation/matrix.json` | matrix | python | python | artifact-handoff `schemas/matrix.schema.json` | matrix (`matrix_contract.Matrix`) |
 | `<arch-work>/context.json` | architecture-context | python | aws-solutions-architect | effective-architecture `schemas/architecture-context.schema.json` | architecture-context (`architecture_work_contract.ArchitectureContext`) |
 | `<arch-work>/state.json` | architecture-state | aws-solutions-architect | aws-solutions-architect | effective-architecture `schemas/architecture-state.schema.json` | architecture-state (`architecture_work_contract.ArchitectureState`) |

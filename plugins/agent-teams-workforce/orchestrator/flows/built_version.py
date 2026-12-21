@@ -12,7 +12,6 @@ from orchestrator.core import portfolio_bootstrap  # ruff: ignore[unused-import]
 # isort: split
 from matrixquery import StoryScope, story_scope
 from matrixstore import Matrix, as_entry_id, matrix_path, read_matrix
-from step_journal_contract import StepId
 from typeguard import check_type
 from vaultgit import commit_paths
 
@@ -22,6 +21,7 @@ from orchestrator.core.io import JsonValue, json_object, write_json
 from orchestrator.core.journal_registry import Registry
 from orchestrator.core.journal_steps import Completion, NewStep, StepGroup, StepRun, file_artifact, value_artifact
 from orchestrator.core.models import RunContext, StepError
+from orchestrator.core.plan_contract import StepId
 from orchestrator.flows.build_sessions import OutputContract, attach, latest, reasoned
 from orchestrator.flows.build_state import built_rounds
 from orchestrator.flows.deploy_support import (

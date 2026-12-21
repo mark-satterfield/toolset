@@ -122,12 +122,12 @@ from orchestrator.flows.repository_creation import (
 
 from atw import env  # isort: skip - the orchestrator package puts lib/ on sys.path
 
-# isort: split
-from step_journal_contract import KIND_VALUE, PLANNED_FOR_PREFIX, StepId
+from orchestrator.core.plan_contract import KIND_VALUE, PLANNED_FOR_PREFIX, StepId
 
 if TYPE_CHECKING:
     from architecture_work_contract import ArchitectureResult
-    from step_journal_contract import Artifact, Journal, Step, StepPlan
+
+    from orchestrator.core.plan_contract import Artifact, Journal, Step, StepPlan
 
 SPAN: Final = "atw-matrix epic --closure"
 """The script key of the span step."""

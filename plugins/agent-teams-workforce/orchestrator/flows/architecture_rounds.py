@@ -73,10 +73,10 @@ if TYPE_CHECKING:
         SpecialistRequest,
         WriteRequest,
     )
-    from step_journal_contract import Step, StepPlan
 
     from orchestrator.core.io import JsonValue
     from orchestrator.core.journal_steps import StepRun
+    from orchestrator.core.plan_contract import Step, StepPlan
 
 DECIDE_DESCRIPTION: Final = "Decide the architecture with the specialists' answers"
 PARAM_ROUND: Final = "round"

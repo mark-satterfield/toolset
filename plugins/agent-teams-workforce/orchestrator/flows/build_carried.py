@@ -30,9 +30,8 @@ from orchestrator.core.journal_steps import value_artifact
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from step_journal_contract import Step, ValueArtifact
-
     from orchestrator.core.journal_steps import StepRun
+    from orchestrator.core.plan_contract import Step, ValueArtifact
 
 TOOLING: Final = "tooling"
 """The owner of a finding whose correction is to the repository's hooks, checks or their configuration."""

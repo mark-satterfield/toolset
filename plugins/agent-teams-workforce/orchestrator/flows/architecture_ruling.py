@@ -55,9 +55,9 @@ from orchestrator.flows.architecture_files import (
 if TYPE_CHECKING:
     from architecture_work_contract import ArchitectureRuling, LeadRouting, UnsettledMatter
     from matrixstore import Matrix
-    from step_journal_contract import Step
 
     from orchestrator.core.io import JsonValue
+    from orchestrator.core.plan_contract import Step
 
 ROUTING: Final = "routing"
 STANDS: Final = "stands"

@@ -35,10 +35,10 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from atw.contracts import Handback
-    from step_journal_contract import Journal, ValueArtifact
 
     from orchestrator.core.journal_steps import NewStep
     from orchestrator.core.models import RunContext
+    from orchestrator.core.plan_contract import Journal, ValueArtifact
     from orchestrator.core.tools import CommandResult, Tools
 
 STAGE: Final = "build:pull-request"

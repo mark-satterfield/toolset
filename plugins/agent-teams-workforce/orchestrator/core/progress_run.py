@@ -49,8 +49,7 @@ if TYPE_CHECKING:
     from atw.beads.model import Bead
     from atw.ports import Beads
 
-    # isort: split
-    from step_journal_contract import Journal, StepId, StepPlan
+    from orchestrator.core.plan_contract import Journal, StepId, StepPlan
 
 PLAN_FILE: Final = "plan.json"
 """The attempt's plan file, beside the bead's completion records."""

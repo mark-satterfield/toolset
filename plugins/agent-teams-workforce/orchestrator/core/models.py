@@ -24,7 +24,8 @@ from .io import JsonValue, write_json
 
 # isort: split
 from atw import env
-from step_journal_contract import STEP_ID_PATTERN, StepId
+
+from orchestrator.core.plan_contract import STEP_ID_PATTERN, StepId
 
 type ValidationResult = dict[str, JsonValue] | tuple[list[str], list[str]] | None
 type OutputValidator = Callable[[Path], ValidationResult]

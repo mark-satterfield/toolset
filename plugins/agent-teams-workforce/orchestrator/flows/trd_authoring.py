@@ -66,9 +66,9 @@ if TYPE_CHECKING:
     from architecture_work_contract import TrdChange, TrdRequest
     from atw.beads.model import Bead
     from atw.ports import Beads
-    from step_journal_contract import Step, StepPlan
 
     from orchestrator.core.models import RunContext
+    from orchestrator.core.plan_contract import Step, StepPlan
 
 _ARGUMENT_ERROR: str = "Arguments violate the trd_authoring input contract"
 TRD_HASH: Final = "TRD hash on the Epic bead"

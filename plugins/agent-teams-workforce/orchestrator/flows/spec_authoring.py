@@ -150,16 +150,15 @@ from orchestrator.flows.trd_authoring import (
 )
 
 # isort: split
-# The journal modules put the pipeline-contracts scripts directory on sys.path.
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping, Sequence
 
     from matrix_contract import Entry, EntryId
     from matrixquery import Described, StoryScope
-    from step_journal_contract import Step, StepPlan
 
     from orchestrator.core.models import OutputValidator, ValidationResult
+    from orchestrator.core.plan_contract import Step, StepPlan
 
 WORK_DOCUMENT: Final = "document"
 """What a step of an author agent, planned by the repository context step, does."""

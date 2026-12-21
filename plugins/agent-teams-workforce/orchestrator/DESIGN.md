@@ -114,13 +114,14 @@ and the owner's acceptance"). The only entry is the driver (CONTEXT 7.18).
 
 ### 2.1 The step journal and its two kinds of step
 
-One elaboration dispatch is a loop over the step journal of the Epic
-(`<control>/.claude/workflow-runs/step-journals/<epic-id>.step-journal.json`,
-`core/step_journal.py`, schema `skills/pipeline-contracts/schemas/step-journal.schema.json`). The
-dispatch creates the journal when its file does not exist, with every outermost step planned, then
-asks the journal for the next step, runs it, and repeats until no step is left or one fails
-(`core/journal_run.py`). There is no other cursor: a restart is the same loop on the same file, so
-it begins at the first step without child steps that is not done.
+One elaboration dispatch is a loop over the step plan of the Epic's attempt, held in the
+attempt's plan file (`$ATW_WORK_ROOT/<epic>/steps/<epic>/plan.json`, read and changed by
+`core/step_journal.py`, its shape defined in `core/plan_contract.py`). At the start of each attempt
+the dispatch rebuilds the plan from the flow's root plan, the Epic's `run_progress` and the
+completion records of the done steps (`core/progress_run.py`), then asks the plan for the next
+step, runs it, and repeats until no step is left or one fails (`core/journal_run.py`). There is no
+other cursor: a restart rebuilds the same plan, so it begins at the first step without child steps
+that is not done.
 
 The outermost steps of an Epic's journal are Open the run, Architecture, TRD, Specs and Stories,
 Tasks, Task edges, Score the Tasks, Apply the done rule and Mark the Epic elaborated
@@ -350,12 +351,12 @@ the register. No schema text is placed in a prompt.
 
 ## 3. Where a run begins, and what the phases still record
 
-### 3.1 The journal decides
+### 3.1 The plan decides
 
-Nothing but the step journal decides whether a step runs: no file hash, timestamp, changed
+Nothing but the step plan, rebuilt from `run_progress`, decides whether a step runs: no file hash, timestamp, changed
 document or freshness check. A step's output is recorded as an artifact of the step right after it
 is written (a file by path, or a value such as a count of findings); later steps are handed
-those artifacts from the journal. A missing file is found only when a step reads it, and is then
+those artifacts from the plan. A missing file is found only when a step reads it, and is then
 that step's failure. An earlier start is made by invalidating a step (`atw-step-journal
 invalidate`), which resets it and every step after it; only the owner asks for it.
 
@@ -376,9 +377,8 @@ so running it again after an invalidation updates that bead and creates no secon
 
 ### 3.3 What the orchestrator names itself
 
-The orchestrator names the Epic's work directory (`core/io.py` `work_directory`) and the directory
-that holds step journals (`core/step_journal.py` `journals_directory`). It loads no artifact code
-from the driver.
+The orchestrator names the Epic's work directory (`core/io.py` `work_directory`) and the plan file
+of an attempt (`core/progress_run.py`). It loads no artifact code from the driver.
 
 ## 4. Ledger, dashboard and cost (S02 item 4)
 

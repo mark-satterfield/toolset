@@ -102,10 +102,10 @@ from orchestrator.flows.repo_scoping import (
 from atw import env  # isort: skip - the orchestrator package puts lib/ on sys.path
 
 # isort: split
-# step_journal puts the pipeline-contracts scripts directory on sys.path; the contract import follows it.
 from atw.adapters.bd import BdCli
 from atw.contracts import Handback
-from step_journal_contract import (
+
+from orchestrator.core.plan_contract import (
     BEAD_TYPE_EPIC,
     PIPELINE_ELABORATION,
     StepPlan,

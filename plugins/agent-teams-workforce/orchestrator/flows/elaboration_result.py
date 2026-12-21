@@ -23,6 +23,7 @@ from orchestrator.core.io import JsonValue, json_object
 from orchestrator.core.item_args import KEYS, ArgumentKeys
 from orchestrator.core.journal_steps import stage_of
 from orchestrator.core.models import RunContext
+from orchestrator.core.plan_contract import STATUS_DONE, Artifact, Journal, Step
 from orchestrator.flows.architecture_files import ARTIFACT_TRD, CONFIRM_TRD
 from orchestrator.flows.elaboration_files import (
     ARTIFACT_CREATION,
@@ -33,10 +34,6 @@ from orchestrator.flows.elaboration_files import (
     TASK,
 )
 from orchestrator.flows.elaboration_support import FINISH_PHASE
-
-# isort: split
-# step_journal puts the pipeline-contracts scripts directory on sys.path; the contract import follows it.
-from step_journal_contract import STATUS_DONE, Artifact, Journal, Step
 
 if TYPE_CHECKING:
     from collections.abc import Iterator

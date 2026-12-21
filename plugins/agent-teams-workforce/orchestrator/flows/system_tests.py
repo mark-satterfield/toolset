@@ -70,9 +70,8 @@ from orchestrator.flows.spec_authoring import (
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from step_journal_contract import StepPlan
-
     from orchestrator.core.journal_steps import StepInputs
+    from orchestrator.core.plan_contract import StepPlan
 
 TESTS_TYPE: Final = "tests"
 """The repository type (the last token of its name) of the system test repository."""

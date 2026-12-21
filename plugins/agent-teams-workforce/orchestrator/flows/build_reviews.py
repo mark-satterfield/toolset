@@ -27,7 +27,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     from pathlib import Path
 
-    from step_journal_contract import ValueArtifact
+    from orchestrator.core.plan_contract import ValueArtifact
 
 
 def task_sources(run: StepRun) -> list[str]:

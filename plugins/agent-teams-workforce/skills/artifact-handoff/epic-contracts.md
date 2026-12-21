@@ -23,7 +23,7 @@ produces and reads it, and the typed module named is its one definition.
 | Artifact | Writer | Readers | Contract |
 |---|---|---|---|
 | brief: the prompt of an agent session | the orchestrator (`orchestrator/core/agent_context.py`) | every agent session the orchestrator starts | `agent-brief.schema.json` |
-| step journal: `<bead>.step-journal.json` | the orchestrator; an agent only through `atw-step-journal` | the orchestrator; the build and deploy pipelines | `skills/pipeline-contracts/schemas/step-journal.schema.json` |
+| step plan: `$ATW_WORK_ROOT/<epic>/steps/<bead>/plan.json`, rebuilt at each attempt | the orchestrator; an agent only through `atw-step-journal` | the orchestrator; the build and deploy pipelines | `orchestrator/core/plan_contract.py` |
 | helper steps: the child steps a lead agent adds for its helpers, and their files | a lead agent, through `atw-step-journal` | its helpers; the script that runs the journal | `skills/pipeline-contracts/schemas/helper-steps.schema.json` |
 | handback line: the last line of a headless dispatcher session | the headless dispatcher session | the driver | `skills/pipeline-contracts/schemas/handback-line.schema.json` |
 | handback: the orchestrator's result document | `orchestrator/run.py` | the driver | `orchestrator/core/handback_contract.py` `HandbackDocument` |

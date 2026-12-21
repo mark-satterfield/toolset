@@ -8,7 +8,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 import strictschema
-from step_journal_contract import StepId
 from typeguard import check_type
 
 from orchestrator.core import pipeline_steps, step_journal
@@ -18,6 +17,7 @@ from orchestrator.core.io import JsonValue, json_object, safe_key, write_json
 from orchestrator.core.journal_run import JournalRunner
 from orchestrator.core.journal_steps import NewStep
 from orchestrator.core.models import RunContext, StepError
+from orchestrator.core.plan_contract import StepId
 from orchestrator.core.tools import Tools
 
 if TYPE_CHECKING:

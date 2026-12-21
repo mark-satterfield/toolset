@@ -65,7 +65,6 @@ from matrixtraverse import architecture_review_scope, epic_id, stacks_of
 from review_criteria import LEVEL_ARCHITECTURE, LEVEL_TECHNICAL_REQUIREMENT, Criteria, load_criteria
 from review_log import ReviewLogError, read_log
 from review_log import problems as review_log_problems
-from step_journal_contract import STATUS_DONE
 from typeguard import CollectionCheckStrategy, TypeCheckError, check_type
 
 from orchestrator.core import item_loop, step_journal
@@ -81,6 +80,7 @@ from orchestrator.core.journal_steps import (
     file_artifact,
 )
 from orchestrator.core.models import StepError
+from orchestrator.core.plan_contract import STATUS_DONE
 from orchestrator.flows.architecture_files import (
     ARCHITECT,
     ARCHITECTURE_FOLDER,
@@ -117,7 +117,8 @@ if TYPE_CHECKING:
     from matrixquery import EpicView
     from matrixstore import Matrix
     from matrixtraverse import ArchitectureReviewScope
-    from step_journal_contract import Artifact, Step, StepPlan
+
+    from orchestrator.core.plan_contract import Artifact, Step, StepPlan
 
 CORRECTION_REF: Final = "correction"
 """The reference of the architect's correction step among the steps a check plans."""

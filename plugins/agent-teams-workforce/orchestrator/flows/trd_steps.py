@@ -39,6 +39,7 @@ from orchestrator.core.agents import strict_json
 from orchestrator.core.io import JsonValue, write_json
 from orchestrator.core.journal_registry import script_step
 from orchestrator.core.journal_steps import Completion, StepRun, file_artifact, value_artifact
+from orchestrator.core.plan_contract import STATUS_DONE
 from orchestrator.flows.architecture_files import (
     ARTIFACT_TRD,
     SEED_TRD,
@@ -52,16 +53,13 @@ from orchestrator.flows.architecture_files import (
 from orchestrator.flows.architecture_pack import SECTION_TWO, pack_file
 from orchestrator.flows.trd_authoring import cited
 
-# isort: split
-# step_journal puts the pipeline-contracts scripts directory on sys.path; the contract import follows it.
-from step_journal_contract import STATUS_DONE
-
 if TYPE_CHECKING:
     from architecture_work_contract import ArchitectureResult, TrdRequest
     from matrix_contract import Entry, EntryId
     from matrixstore import Matrix
     from matrixtraverse import ConstraintReach
-    from step_journal_contract import Step, StepPlan
+
+    from orchestrator.core.plan_contract import Step, StepPlan
 
 
 SEED_REF: Final = "trd-seed"

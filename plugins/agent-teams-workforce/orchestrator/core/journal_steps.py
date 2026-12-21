@@ -22,15 +22,7 @@ from typing import Final, Literal
 
 from typeguard import CollectionCheckStrategy, typechecked
 
-from . import step_journal
-from .agents import AgentRunner
-from .handback_contract import OTHER_CAUSE
-from .models import OutputRepair, OutputValidator, RunContext, StepError
-from .tools import Tools
-
-# isort: split
-# step_journal puts the pipeline-contracts scripts directory on sys.path; the contract import follows it.
-from step_journal_contract import (
+from orchestrator.core.plan_contract import (
     KIND_DIRECTORY,
     KIND_FILE,
     KIND_VALUE,
@@ -44,6 +36,12 @@ from step_journal_contract import (
     StepPlan,
     ValueArtifact,
 )
+
+from . import step_journal
+from .agents import AgentRunner
+from .handback_contract import OTHER_CAUSE
+from .models import OutputRepair, OutputValidator, RunContext, StepError
+from .tools import Tools
 
 type Where = Literal["after", "under-self", "under"]
 AFTER_THIS: Final[Literal["after"]] = "after"

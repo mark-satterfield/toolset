@@ -7,10 +7,9 @@ later step takes an earlier step's outputs from the artifacts recorded here
 (:func:`step_artifacts`, :func:`resolve_inputs`).
 
 The journal's shape, its vocabularies and the step plans are defined once, in
-``skills/pipeline-contracts/schemas/step-journal.schema.json``; every type, value and schema
-check used here comes from ``step_journal_contract``, the module generated from that schema.
-This module adds the behaviour, the four rules a JSON Schema cannot state
-(:func:`consistency_problems`) and the migration table that brings a file written in an older format to the
+``orchestrator/core/plan_contract.py``; every type, value and shape check used here comes from
+it. This module adds the behaviour, the rules that span steps (:func:`consistency_problems`)
+and the migration table that brings a file written in an older format to the
 current one on read (:data:`JOURNAL_MIGRATIONS`).
 
 This module is the only reader and writer of a step journal file: every change is one
@@ -41,8 +40,10 @@ from typing import Final, TypedDict
 
 from typeguard import CollectionCheckStrategy, typechecked
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "pipeline-contracts" / "scripts"))
-from step_journal_contract import (
+# The command runs this file by path (bin/atw-step-journal), so the plugin root goes on sys.path for the
+# package import below.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from orchestrator.core.plan_contract import (
     ARTIFACT_KINDS,
     BEAD_TYPES,
     FORMAT_VERSION,
@@ -68,8 +69,8 @@ from step_journal_contract import (
     StepPlan,
     StepStatus,
     is_journal,
+    journal_problems,
     json_value,
-    schema_problems,
     validate_artifact,
     validate_journal,
     validate_step_plan,
@@ -229,7 +230,7 @@ class Outcome:
 class JournalIO:
     """The journal file I/O one thread has done since it started.
 
-    ``validated`` counts the reads that ran the full schema and consistency check: every read.
+    ``validated`` counts the reads that ran the full contract and consistency check: every read.
     """
 
     reads: int = 0
@@ -411,7 +412,7 @@ def consistency_problems(journal: Journal) -> list[str]:
     step that is not done; and a planned step with an agent or a script holds no child step.
 
     Args:
-        journal: A journal that satisfies the schema.
+        journal: A journal that satisfies the plan contract.
 
     Returns:
         One sentence per problem found; empty when the journal is consistent.
@@ -427,7 +428,7 @@ def consistency_problems(journal: Journal) -> list[str]:
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
 def checked_journal(journal: Journal, where: str = "step journal") -> Journal:
-    """Require a journal to satisfy the schema and the four rules the schema cannot state.
+    """Require a journal to satisfy the plan contract and the rules that span steps.
 
     Args:
         journal: The journal.
@@ -438,7 +439,7 @@ def checked_journal(journal: Journal, where: str = "step journal") -> Journal:
 
     Raises:
         StepJournalError: The journal breaks one of the four rules. A journal that does not
-            satisfy the schema raises it from ``validate_journal``.
+            satisfy the plan contract raises it from ``validate_journal``.
 
     """
     validate_journal(journal, where)
@@ -577,8 +578,8 @@ def _build_steps(plans: Sequence[StepPlan], refs: dict[str, StepId], known: set[
 def new_journal(bead: BeadId, bead_type: BeadType, pipeline: Pipeline, plans: Sequence[StepPlan]) -> Journal:
     """Build the journal of a bead from its outermost steps.
 
-    The plans are validated against the schema's ``stepPlans`` and the finished journal against
-    the journal schema, so a bead id, a plan or a ref the contract does not allow raises
+    The plans are validated against the plan contract's step plans and the finished journal against
+    the plan contract, so a bead id, a plan or a ref the contract does not allow raises
     ``StepJournalError``.
 
     Args:
@@ -614,8 +615,8 @@ def add_steps(
     """Add planned steps, each with a new id, to one place in the journal as one change.
 
     Adding every child step a result calls for in one change means a run that stops can never
-    leave only some of them in the journal. The plans are validated against the schema's
-    ``stepPlans``; plans it does not allow raise ``StepJournalError``.
+    leave only some of them in the journal. The plans are validated against the plan
+    contract; plans it does not allow raise ``StepJournalError``.
 
     Args:
         journal: The journal; changed in place.
@@ -889,7 +890,7 @@ def record_artifact(journal: Journal, step_id: StepId, artifact: Artifact) -> St
     """Record something a running step produced.
 
     An artifact with the name of one the step already holds replaces it. The artifact is
-    validated against the schema's ``artifact``; one it does not allow raises ``StepJournalError``.
+    validated against the plan contract; one it does not allow raises ``StepJournalError``.
     A file is recorded only once it is written: a later step is handed every recorded file.
 
     Args:
@@ -1530,7 +1531,7 @@ def file_problems(path: Path) -> list[str]:
         path: The journal file.
 
     Returns:
-        The format's problem when no migration reaches the current format, the schema's problems
+        The format's problem when no migration reaches the current format, the plan contract's problems
         when the file does not satisfy it, otherwise the problems :func:`consistency_problems`
         finds; empty when the file conforms.
 
@@ -1549,7 +1550,7 @@ def file_problems(path: Path) -> list[str]:
     except StepJournalError as error:
         return [str(error)]
     if not is_journal(current):
-        return schema_problems(current)
+        return journal_problems(current)
     return consistency_problems(current)
 
 
@@ -1869,7 +1870,7 @@ def _artifact_argument(args: argparse.Namespace) -> Artifact:
     """Build the artifact the ``artifact`` sub-command records.
 
     Returns:
-        The artifact, validated against the schema.
+        The artifact, validated against the plan contract.
 
     """
     kind: ArtifactKind = _choice(_required(args, "kind"), ARTIFACT_KINDS, "--kind")

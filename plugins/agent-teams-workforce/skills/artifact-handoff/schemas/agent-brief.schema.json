@@ -72,7 +72,7 @@
     }
   },
   "x-labels": {
-    "step journal": "The bead's step journal file (step-journal.schema.json). Every brief names it last. A session reads and records artifacts in it only through `atw-step-journal`.",
+    "step journal": "The bead's step plan file (orchestrator/core/plan_contract.py). Every brief names it last. A session reads and records artifacts in it only through `atw-step-journal`.",
     "validation errors": "The errors Python found in the output, on a corrective pass; correct exactly those. The brief's `correction` carries the same problems inline.",
     "prd": "The PRD of the Epic. Read only the headings a pointer names (a requirement's heading, a TRD requirement's source); a definition says when the whole PRD is read.",
     "criteria": "One repository's acceptance-criteria document. The review criteria are never handed as an input: every agent that works to them reads effective-architecture/review-standard.md through its effective-architecture skill.",

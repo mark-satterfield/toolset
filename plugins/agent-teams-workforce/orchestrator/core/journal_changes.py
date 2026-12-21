@@ -10,6 +10,16 @@ from typing import TYPE_CHECKING, Literal, assert_never
 
 from typeguard import CollectionCheckStrategy, typechecked
 
+from orchestrator.core.plan_contract import (
+    Artifact,
+    Journal,
+    JsonValue,
+    Step,
+    StepId,
+    StepPlan,
+    ValueArtifact,
+)
+
 from . import step_journal
 from .journal_steps import (
     AFTER_THIS,
@@ -19,18 +29,6 @@ from .journal_steps import (
     NewStep,
     StepGroup,
     value_artifact,
-)
-
-# isort: split
-# step_journal puts the pipeline-contracts scripts directory on sys.path; the contract import follows it.
-from step_journal_contract import (
-    Artifact,
-    Journal,
-    JsonValue,
-    Step,
-    StepId,
-    StepPlan,
-    ValueArtifact,
 )
 
 if TYPE_CHECKING:

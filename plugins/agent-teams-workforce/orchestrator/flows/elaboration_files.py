@@ -32,9 +32,7 @@ from orchestrator.core.tools import env_path
 from atw import env  # isort: skip - the orchestrator package puts lib/ on sys.path
 
 if TYPE_CHECKING:
-    # isort: split
-    # step_journal puts the pipeline-contracts scripts directory on sys.path; the contract import follows it.
-    from step_journal_contract import Step
+    from orchestrator.core.plan_contract import Step
 
 SPECS_CONTAINER: Final = "Specs and Stories"
 TESTS_CONTAINER: Final = "System tests"

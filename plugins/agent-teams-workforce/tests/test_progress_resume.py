@@ -10,11 +10,9 @@ from atw.beads.completion import completion_path
 from atw.beads.model import KEY_RUN_PROGRESS, Bead, BeadChange
 from atw.beads.progress import Progress, parse_progress
 from orchestrator.core import step_journal
+from orchestrator.core.plan_contract import STATUS_DONE, Journal, Step, StepId, StepPlan
 from orchestrator.core.progress_plan import Identity
 from orchestrator.core.progress_run import FlowPlan, ProgressRun
-
-# isort: split
-from step_journal_contract import STATUS_DONE, Journal, Step, StepId, StepPlan
 
 if TYPE_CHECKING:
     from pathlib import Path

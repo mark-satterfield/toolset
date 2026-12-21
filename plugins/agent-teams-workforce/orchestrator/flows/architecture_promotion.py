@@ -29,7 +29,6 @@ from matrixstore import as_entry_id, make_id, read_matrix, update_matrix
 from matrixsync import LIFECYCLE_EFFECTIVE, folder_index, relative_path, set_lifecycle, sync_documents, vault_root
 from matrixtraverse import architecture_review_scope, epic_id
 from matrixwrite import approve
-from step_journal_contract import STATUS_DONE
 from vaultgit import commit_paths
 
 from orchestrator.core import item_loop, step_journal
@@ -37,6 +36,7 @@ from orchestrator.core.findings import record_for_run
 from orchestrator.core.io import write_json
 from orchestrator.core.journal_registry import script_step
 from orchestrator.core.journal_steps import Completion, StepRun, file_artifact, value_artifact
+from orchestrator.core.plan_contract import STATUS_DONE
 from orchestrator.flows.architecture_files import (
     ARCHITECTURE_FOLDER,
     LABEL_REQUEST,
@@ -59,9 +59,9 @@ if TYPE_CHECKING:
     from matrix_contract import Entry, EntryId
     from matrixstore import Matrix
     from matrixwrite import ApproveResult
-    from step_journal_contract import Artifact, Step
 
     from orchestrator.core.io import JsonValue
+    from orchestrator.core.plan_contract import Artifact, Step
 
 PROMOTED: Final = "promoted documents"
 VAULT_COMMIT: Final = "vault commit"

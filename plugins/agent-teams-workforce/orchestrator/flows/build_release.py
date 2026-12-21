@@ -72,10 +72,9 @@ from orchestrator.flows.build_workspace import (
 from atw.contracts import Handback  # isort: skip - the orchestrator package puts lib/ on sys.path
 
 if TYPE_CHECKING:
-    from step_journal_contract import Journal, ValueArtifact
-
     from orchestrator.core.journal_steps import NewStep
     from orchestrator.core.models import RunContext
+    from orchestrator.core.plan_contract import Journal, ValueArtifact
     from orchestrator.core.tools import CommandResult, Tools
 
 BRANCH_STAGE: Final = "build:release-branch"

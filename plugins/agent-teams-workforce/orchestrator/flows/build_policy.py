@@ -49,9 +49,8 @@ from orchestrator.flows.build_state import (
 from atw import env  # isort: skip - the orchestrator package puts lib/ on sys.path
 
 if TYPE_CHECKING:
-    from step_journal_contract import Artifact, Step, ValueArtifact
-
     from orchestrator.core.journal_views import AcceptedArtifact, AcceptedView
+    from orchestrator.core.plan_contract import Artifact, Step, ValueArtifact
 
 POLICY: Final = "executionPolicy"
 IDENTITY: Final = "policyIdentity"

@@ -66,9 +66,9 @@ from orchestrator.flows.elaboration_support import TASK_EDGES_PHASE, emit_event,
 
 if TYPE_CHECKING:
     import hierarchy
-    from step_journal_contract import StepPlan
 
     from orchestrator.core.models import OutputValidator
+    from orchestrator.core.plan_contract import StepPlan
 
 TASK_EDGES: Final = "task edges written"
 """What an output key replaces with a hyphen: it is lower-case letters and digits in hyphenated words."""

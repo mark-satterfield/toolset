@@ -41,9 +41,9 @@ from atw import env  # isort: skip - the orchestrator package puts lib/ on sys.p
 
 if TYPE_CHECKING:
     from finding_contract import FindingKind
-    from step_journal_contract import Step, StepId, ValueArtifact
 
     from orchestrator.core.io import JsonValue
+    from orchestrator.core.plan_contract import Step, StepId, ValueArtifact
 
 BASELINE: Final = "build:baseline"
 """The continuation that resumes the baseline setup."""

@@ -14,11 +14,9 @@ from typing import Final, NamedTuple
 
 from typeguard import CollectionCheckStrategy, typechecked
 
-from . import step_journal  # ruff: ignore[unused-import] - Imported for its sys.path setup.
+from orchestrator.core.plan_contract import Step
 
-# isort: split
-# step_journal puts the pipeline-contracts scripts directory on sys.path; the contract import follows it.
-from step_journal_contract import Step
+from . import step_journal  # ruff: ignore[unused-import] - Imported for its sys.path setup.
 
 BUDGETS_FILE: Final[Path] = Path(__file__).resolve().parents[1] / "step-budgets.json"
 """The budget table."""

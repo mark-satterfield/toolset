@@ -28,11 +28,7 @@ from typing import Final, Literal
 from jsonschema import Draft7Validator
 from typeguard import CollectionCheckStrategy, typechecked
 
-from . import step_journal
-
-# isort: split
-# step_journal puts the pipeline-contracts scripts directory on sys.path; the contract import follows it.
-from step_journal_contract import (
+from orchestrator.core.plan_contract import (
     PIPELINE_BUILD,
     PIPELINE_DEPLOY,
     STATUS_DONE,
@@ -45,6 +41,8 @@ from step_journal_contract import (
     StepPlan,
     json_value,
 )
+
+from . import step_journal
 
 SCHEMAS_DIRECTORY: Final[Path] = Path(__file__).resolve().parents[2] / "skills" / "pipeline-contracts" / "schemas"
 DEFINITION_PATH: Final[Path] = SCHEMAS_DIRECTORY / "pipeline-steps.json"

@@ -36,12 +36,10 @@ from orchestrator.core.findings import record_for_run
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.io import JsonValue, json_object
 from orchestrator.core.models import OWNERSHIP_REPLANS, OwnershipChangedError, ScopeChangedError, StepError
+from orchestrator.core.plan_contract import KIND_VALUE
 from orchestrator.flows.architecture_files import read_context, read_result
 from orchestrator.flows.elaboration_files import ARTIFACT_ELEMENTS, control_repository, span_files
 from orchestrator.flows.repo_scoping import can_build, story_build_entries
-
-# isort: split
-from step_journal_contract import KIND_VALUE
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -49,9 +47,9 @@ if TYPE_CHECKING:
     from architecture_work_contract import ArchitectureResult
     from beadcontracts import StoryBuild
     from matrixstore import Matrix
-    from step_journal_contract import StepId
 
     from orchestrator.core.journal_steps import StepRun
+    from orchestrator.core.plan_contract import StepId
 
 
 _RAISED: Final[dict[str, int]] = {}

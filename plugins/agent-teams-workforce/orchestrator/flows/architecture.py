@@ -197,9 +197,9 @@ if TYPE_CHECKING:
     from matrixstore import Matrix
     from matrixsync import DocumentsSynced
     from matrixwrite import ApplyResult, DesignState, DesignWrite
-    from step_journal_contract import Step, StepId, StepPlan
 
     from orchestrator.core.io import JsonValue
+    from orchestrator.core.plan_contract import Step, StepId, StepPlan
 
 ANALYZE_DESCRIPTION: Final = (
     "Analyze the PRD against the architecture and put the questions and draft reviews to the specialists"

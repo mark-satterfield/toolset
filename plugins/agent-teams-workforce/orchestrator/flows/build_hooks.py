@@ -63,10 +63,10 @@ from atw.contracts import Handback  # isort: skip - the orchestrator package put
 
 if TYPE_CHECKING:
     from finding_contract import FindingKind
-    from step_journal_contract import Step, ValueArtifact
 
     from orchestrator.core.handback_contract import Hold, HoldInputs
     from orchestrator.core.journal_steps import NewStep
+    from orchestrator.core.plan_contract import Step, ValueArtifact
     from orchestrator.flows.build_workspace import HookConfigurationError, HookFailureError
 
 HOOK_REJECTION: Final = "commitHookRejection"

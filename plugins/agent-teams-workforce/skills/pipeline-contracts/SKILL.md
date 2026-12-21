@@ -1,14 +1,14 @@
 ---
 name: pipeline-contracts
-description: The one place for the pipeline contracts agents and code share outside a handback or a bead — the driver surface and ATW_* environment every orchestrator and headless session runs in, the Claude CLI rate-limit event, the composite ids, their phases, phase titles and role sets, the step journal, the steps of the build and deploy pipelines, and the build's public tooling-path rule (which changed paths a checkpoint commits and which tooling it preserves). Use whenever an agent reads an ATW_* variable, requests a stop, names a composite or a phase, or prints progress; never restate a name or value below from memory.
+description: The one place for the pipeline contracts agents and code share outside a handback or a bead — the driver surface and ATW_* environment every orchestrator and headless session runs in, the Claude CLI rate-limit event, the composite ids, their phases, phase titles and role sets, the steps of the build and deploy pipelines, and the build's public tooling-path rule (which changed paths a checkpoint commits and which tooling it preserves). Use whenever an agent reads an ATW_* variable, requests a stop, names a composite or a phase, or prints progress; never restate a name or value below from memory.
 ---
 
 # Pipeline contracts
 
-Five contracts live here. Each is defined once, in this skill's `schemas/`; agents read this file
+Four contracts live here. Each is defined once, in this skill's `schemas/`; agents read this file
 and the schema, and code loads the generated module or reads the definition through one loader.
 Nothing outside this skill restates a variable name, a denied tool, a composite id, a phase id or
-title, a role set, a progress marker, a field of the step journal, a step
+title, a role set, a progress marker, a step
 kind of the build and deploy pipelines or a finding kind.
 This skill also documents the one public rule of the plugin the driver runs, the build's
 tooling-path rule (below); its definition is code, not a schema.
@@ -17,7 +17,6 @@ tooling-path rule (below); its definition is code, not a schema.
 |---|---|---|---|---|
 | Driver surface and environment | [schemas/driver-surface.schema.json](schemas/driver-surface.schema.json) | `scripts/driver_surface_types.py` | `scripts/generate_types.py` | `scripts/check_generated.py` |
 | Composite names and phases | [schemas/composites.json](schemas/composites.json) under [schemas/composites.schema.json](schemas/composites.schema.json) | `scripts/composites_contract.py`, `scripts/shared-blocks/composite-phases.js` (plugin root) | `scripts/generate_composites.py` | `scripts/check_composites_contract.py` |
-| Step journal (one file per bead: its steps, each with its status, its session, its inputs and its artifacts) | [schemas/step-journal.schema.json](schemas/step-journal.schema.json) | `scripts/step_journal_contract.py` | `scripts/generate_step_journal_contract.py` | the same script with `--check` |
 | Build and deploy steps (every step kind, what it records and reads, which steps its result adds, and the steps planned up front) | [schemas/pipeline-steps.json](schemas/pipeline-steps.json) under [schemas/pipeline-steps.schema.json](schemas/pipeline-steps.schema.json) | none: `orchestrator/core/pipeline_steps.py` reads and validates the file | none | none |
 | Finding kinds (the kinds of problem a check records without stopping, each the `finding:<kind>` prefix of a comment on the bead it concerns) | `scripts/finding_contract.py` (hand-written) | none | none | none |
 
@@ -35,19 +34,9 @@ Phase | Step | Message`, set through `lib/atw/log.py` (`log_scope`, `start_loop_
 `child_context`); every external command runs through `lib/atw/command.py` (`run_command`), which
 logs a failed command's whole output.
 
-An agent reads and changes a step journal only through the command `atw-step-journal` (plugin
-`bin/`), whose behaviour is `orchestrator/core/step_journal.py`; the orchestrator and the driver
-call the same module. A run of any pipeline begins at the first step of the bead's journal that is
-not done, and nothing else decides where it begins.
-
-A journal file names the format it is written in (`formatVersion`). A reader brings a file in an
-older format, or with none (format 0), to the current one through `step_journal.JOURNAL_MIGRATIONS`
-before it validates it; a change to what the file holds adds the next format and its migration
-there.
-
 ## The build and deploy steps
 
-A Task's journal lists the steps of the build pipeline and a Story's the steps of the deploy
+A Task's step plan lists the steps of the build pipeline and a Story's the steps of the deploy
 pipeline. Each such step carries its kind (for example `build:green-check`) as its `script` text.
 `pipeline-steps.json` defines every kind: its description and purpose, what runs it (the driver or
 a workflow script), the parameters the step that adds it always hands it (`params`) and those it hands only in some cases (`optionalParams`), the artifacts it

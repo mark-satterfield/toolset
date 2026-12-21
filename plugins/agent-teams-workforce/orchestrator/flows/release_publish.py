@@ -31,9 +31,8 @@ from orchestrator.flows.build_workspace import git_operation
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from step_journal_contract import ValueArtifact
-
     from orchestrator.core.handback_contract import Hold
+    from orchestrator.core.plan_contract import ValueArtifact
     from orchestrator.core.tools import CommandResult
 
 STAGE: Final = build_release.PUBLISH_STAGE
