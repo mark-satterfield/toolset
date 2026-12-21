@@ -1,11 +1,12 @@
 # Driver contract for the Epic pipeline (elaboration lane)
 
-The rules the plugin and the driver hold alike (a `done` Epic is not dispatched again until the
-owner sets its status back to `ready`, only the owner's `elabmark.py --start-at` sets a journal back, a failed item is backed off and dispatched again, the
-same failure on three items pauses a lane, a Task is set `built` only when its tests pass, and no
-other check stops an item) are the blueprint's driver design, sections 4, 5 and 5.1
+The rules the plugin and the SDLC process hold alike (a `done` Epic is not elaborated again until
+the owner sets its status back to `ready`, a failed item is backed off and started again, a Task is
+set `built` only when its tests pass, and no check stops an item or a lane) are the blueprint's
+driver design, sections 2, 5 and 5.1
 ([pipelines-driver.md](../../../blueprint/design/pipelines-driver.md)). This contract states the
-exact data the two sides exchange.
+exact data the SDLC process (`ops/sdlc-automation` in the control repository, `<sdlc>`) and the
+item process `run.py prd-to-spec` exchange.
 
 ### Findings
 
@@ -21,27 +22,14 @@ another bead) and every `evidence:`. A bead holds the same finding once. The kin
 `producer-epic-unordered`, `deploy-stopped`, `commit-hook-rejected`, `release-held`,
 `repository-creation-failed`, `dependency-cycle`, `spend-without-progress` and `tooling-finding` (a repository's hooks, checks or
 their configuration need a tier 2 change: the build records it once per Task, and the
-Task that found it is held or continues as its step says), `check-rejected` (a failing lint or hooks check
+Task that found it fails or continues as its step says), `check-rejected` (a failing lint or hooks check
 whose correction rounds no longer reduce its findings, listed one by one), `roster-finding` (a selection
-that named no specialist after it was asked for at least one: the Task is held until the agent roster
-changes) and `rounds-without-progress` (a build correction round that left the same failing tests or
-findings, or more: the Task is held until its inputs change). Each finding is also a WARNING line in
+that named no specialist after it was asked for at least one: the attempt fails, and the Task is retried
+after the failure backoff) and `rounds-without-progress` (a build correction round that left the same failing tests or
+findings, or more: the attempt fails, and the Task is retried after the failure backoff). Each finding is also a WARNING line in
 the item's log. A handback has no
 upstream-defect stage.
 
-Step S01g. What the driver at `<control>/ops/sdlc-automation` (`<driver>`) sends to an elaboration
-dispatch, what it reads back, which ledger events and phase names its readers depend on, and how it
-attributes cost to a run. Extracted from the driver's Python on 2026-10-09; code comments were not
-used. Everything here describes **today's** contract, in which the elaboration lane dispatches the
-Python orchestrator (open items: QUESTIONS.md).
-
-Paths below are relative to `<driver>` unless absolute.
-
-This file is a boundary contract, not a workflow spec (PLAN S01g names it apart from the workflow
-specs), so it does not use the ten S01 template headings. It carries the template's last two
-(requirements that apply, open items) as §9 and §10, and §8 holds the session-runner rules every
-Epic flow cites. Open items, including those shared by every Epic flow, live only in
-`QUESTIONS.md`.
 
 **Where each contract is defined.** This file describes behaviour at the boundary and names the
 constants of each contract; it never restates a contract's keys, fields or allowed values. The
@@ -51,49 +39,30 @@ one place of each:
 |---|---|
 | Driver surface: the environment variables, the session's denied tools, the termination grace and the rate-limit event | the pipeline-contracts skill, `<plugin>/skills/pipeline-contracts/SKILL.md` (`schemas/driver-surface.schema.json`, generated `scripts/driver_surface_types.py`); the SDLC process reads the variable names through `atw.env`; the plugin imports no module of the control repository |
 | The arguments a flow reads and the `run.py` command line | `<orch>/core/item_args.py` (`KEYS`, `item_arguments`, built from the bead and the `ATW_*` environment) and `<orch>/run.py` (`<flow> --bead <id> --handback <path>`) |
-| Orchestrator handback, its failure, refusal and artifact report, its class, stage and cause vocabularies, and the `prd-to-spec` phase list | `<orch>/core/handback_contract.py`; the driver loads it through `<driver>/handbackcontract.py`. The lifecycle refusal stage and codes are driver-local in `<driver>/refusal.py` (`STAGE`, `WAIT_CODES`, `NOTHING_TO_DO_CODES`); `<driver>/pipeline.py` `HUMAN_ACTION_STAGE` names the stage `requires-human-action` only so the dashboard can label attempts older ledgers record; and the TRD filing key is a literal in `<driver>/lane.py` (open item, QUESTIONS.md) |
-| Workflow result envelope and the sentinel lines a host session prints (build and deploy lanes only) | not defined in one place (open item, QUESTIONS.md): the host prompt's `HANDBACK_SENTINEL` is the literal in `<driver>/prompts.py`; `PHASE_SENTINEL` is the pipeline-contracts composites contract's, read through `<driver>/compositecontract.py`; the envelope's keys are read ad hoc by `<driver>/handbackio.py` |
+| The item events on stdout (`log`, `step`, `cost`, `rate-limit`) and the handback the SDLC process reads | `<plugin>/lib/atw/contracts.py`; the orchestrator's own events map onto them in `<orch>/core/events.py` `ItemEventSink` |
+| The orchestrator's handback document, its failure, refusal and artifact report, its class, stage and cause vocabularies, and the `prd-to-spec` phase list | `<orch>/core/handback_contract.py` |
 | Build and deploy step kinds and up-front plans | `<plugin>/skills/pipeline-contracts/schemas/pipeline-steps.json`, read through `<orch>/core/pipeline_steps.py` |
-| Ledger events | `<driver>/ledgerevents.py` |
-| Run cost sidecar | `<driver>/costsidecar.py` |
-| Fable inventory, model fallback arguments and the held allowance refusal (build and deploy lanes only) | `<driver>/recoverytypes.py` (`ModelInventory`, `WorkflowInventory`, `BlockedRecovery`); the inventory is produced by `<plugin>/scripts/fable-inventory.py`, and the plugin's Fable shared block (`<plugin>/scripts/shared-blocks/fable.js`) reads the model fallback arguments `fableAgentTypes` and `fableFallback` with no typed definition (open item, QUESTIONS.md) |
-| Relay request, receipt and registered result (build and deploy lanes only) | not defined in one place (open item, QUESTIONS.md): `<plugin>/scripts/portfolio/relayregistry.py`, `<plugin>/scripts/portfolio/relaycapture.py`, the relay shared block of the workflows, and the argument names `<driver>/headless.py` writes |
-| Step journal (one file per bead; the only thing that decides where a run begins) | `<orch>/core/step_journal.py`, shape `<orch>/core/plan_contract.py`; the driver loads the module through `<driver>/stepjournal.py`, reads it for the dashboard (`journalprogress.py`) and resets it only through `journalstart.py` |
+| Step keys and completion records | `<plugin>/lib/atw/beads/completion.py` |
+| Bead metadata keys, the `run_*` keys included | `<plugin>/skills/beads-contract/schemas/bead-metadata.schema.json`, generated `scripts/bead_metadata.py` |
 
 `<arch>` below is the architecture directory, the one the driver surface's `ARCH_PATH_ENV` names.
 
 ## 1. Purpose
 
-The elaboration lane selects one Epic per slot and dispatches the `prd-to-spec` composite for it.
-`prd-to-spec` is an orchestrated flow (`headless` routes every
-composite in the composites contract's `ORCHESTRATED` set to `orchestrated.run`): the dispatch is a
-child process running the installed plugin's `orchestrator/run.py`, which starts the bounded agent
-sessions itself and writes a handback file. The same transport selects exact flow-specific
-arguments for Task builds and the three Story deploy leaves. No host Claude Code session,
-Workflow tool call or sentinel line is involved. The driver reads the run's
-events from the child's output, then turns the handback into an `Outcome`, writes ledger
-events, holds or backs off the Epic, files finished documents in the vault, and records the run's
-token cost. The Epic pipeline's own behaviour is specified in `<orch>/specs/epic/prd-to-spec.md`
-and the per-workflow specs beside it; this file covers only the boundary with the driver.
+`prd-to-spec` is one of the flows `run.py` runs (`FLOWS`). The elaboration lane of the SDLC process
+claims an Epic, starts `run.py prd-to-spec --bead <Epic> --handback <path>` as the item process,
+reads its item events as they come, reads the handback when it exits, and settles the Epic's bead
+from the handback's outcome.
 
-Only the owner elaborates a `done` Epic again (`blueprint/requirements/pipelines.md`, "Statuses, and
-the owner's acceptance").
+## 2. Selection facts the SDLC process decides before it starts an item
 
-## 2. Selection facts the driver decides before dispatch
-
-From `selection.py` `_epic_candidates`, `elabstate.py`, `workitems.py`:
-
-Bead metadata keys and their values are defined only in the bead metadata schema,
-`<plugin>/skills/beads-contract/schemas/bead-metadata.schema.json`; code reads them as the
-constants of the generated `<plugin>/skills/beads-contract/scripts/bead_metadata.py` (the driver
-loads it through `beadmeta.py`). This file names those constants and never restates a key's values.
-
-- Candidate: bead type `epic`, beads status `ready`, or `in_progress` with no live execution owning
-  it (`itemownership.reason`), not excluded (held/settled), no
-  unmet prerequisite (`elabstate.unmet_blockers`: a `tracks` or `blocks` edge to an Epic whose status
-  is neither `done` nor `closed`, or to an open non-Epic), and a WSJF score present
-  (`index.wsjf_of`). One Epic per PRD stem per pass.
-- A PRD file must resolve for the Epic (`workitems.find_prd`), or the Epic is not selected.
+- Candidate (`<sdlc>/lanes.py` `elaboration_candidates`): bead type `epic`, beads status `ready`,
+  in scope (`<sdlc>/scope.py`: labelled `mvp:<SKILLSPOKE_CURRENT_MVP>`, no `hold`), with no `hold`
+  label, no `run_waiting` of `pull-request` and no `run_not_before` still ahead
+  (`<sdlc>/selection.py`). Ranked by `elaboration_rank` (blueprint
+  [pipelines-driver.md](../../../blueprint/design/pipelines-driver.md) section 2.1).
+- The Epic's PRD is its `prd_path` key; `item_args.item_arguments` refuses an Epic that records
+  none (§3).
 - The Epic's beads status is the one record of its elaboration; the statuses are defined in the
   blueprint's [requirements/pipelines.md](../../../blueprint/requirements/pipelines.md), "Statuses,
   and the owner's acceptance". The orchestrator writes no status: the SDLC process's claim sets
@@ -115,178 +84,43 @@ loads it through `beadmeta.py`). This file names those constants and never resta
 | `KEY_TRD_PATH` | `<prd folder>/../trds/<prd stem>-trd.md`, only when the PRD sits in a folder named `prds` |
 | `KEY_EXECUTION_ID` | `ATW_EXECUTION_START`; the current time when run by hand |
 
-The child process (`orchestrated.prepare`): the interpreter is `sys.executable`, the entry point is
-the installed plugin's `orchestrator/run.py` (`pluginversion.plugin_file`), and the environment is
-`headlessenv.child_env(<scratch>)` (the driver surface, `DriverEnvironment` and
-`HeadlessEnvironment`, each variable set only if not already set), with the driver surface's
-`SCRATCH_ENV_KEYS` passed through only from the supervisor's own environment. The run is stopped
-when it writes no event for the SDLC process's `--item-idle-timeout`.
+The item process is started by `<sdlc>/item_runner.py` from `$SKILLSPOKE_ATW_PLUGIN_SOURCE/orchestrator/run.py`
+with the lane's environment (every `ATW_*` variable the plugin reads, and `TMPDIR` set to the item's
+scratch folder `<sdlc>/state/scratch/<bead>/`). The item is stopped when it writes no event for the
+SDLC process's `--item-idle-timeout`.
 
-Run files per dispatch (`headlessenv.run_paths`):
-`state/runs/<bead>-<composite>-<YYYYMMDDTHHMMSS>-<pid>-<hex6>.{out,err,scratch}`, plus the cost
-sidecar at `costsidecar.sidecar_for(<run log>)` and `state/phases/<same stem>.json` (run record,
-`phaserec.py`).
+## 4. What the SDLC process reads back
 
-## 4. What the driver reads back (`Handback`, `dispatch.py`)
+- **Item events** on stdout, one JSON object per line (`lib/atw/contracts.py`): a `step` event names
+  the phase and step `now.json` shows, a `cost` event adds to the attempt's cost, a `rate-limit`
+  event pauses every lane until its reset time, and a `log` line goes to the run log
+  (`<sdlc>/logs/<execution start>.log`).
+- **The handback** at the `--handback` path, the slim one of `lib/atw/contracts.py`, which
+  `<sdlc>/outcome.py` `from_handback` turns into an `Outcome` (`advanced`, `again`, `failed` or
+  `paused`, with its cause, reason, stage, message, pull-request URL, reset time and retry delay).
+  An exit with no valid handback settles as `again` with cause `no-handback`.
+- **Settling** is one `bd update` of the bead while the slot's actor holds it: the status, the
+  `run_*` keys and the failure fingerprint (`<sdlc>/outcome.py` `settle_change`; the table is
+  pipelines-driver.md section 5.1). Findings are bead comments the item process wrote itself.
 
-The handback is the `run.py` handback file at the `--handback` path, read by
-`orchestrated.read_handback` (`handbackio.read_plugin_handback` -> `pluginhandback.read`) and
-validated with `handback_contract.validate`; a file that cannot be read or fails validation is
-replaced by the contract's `rejected` document, keeping the original payload as evidence. When the dispatch raised, `orchestrated.failed_handback` builds the handback
-(`handback_contract.failure`, or `handback_contract.interrupted_failure` for a shutdown); an
-unfinished handback read while the supervisor is shutting down is restated as an interruption.
-The sessions the run registered through its session events are added when the handback names none.
+## 5. Cost
 
-The build and deploy lanes' host-session path (the completed workflow's result object read by
-`harnesspaths.workflow_result` and `handbackio.handback_from_result`, else the session's
-`HANDBACK_SENTINEL` line read by `handbackio.parse_handback`) is not used by this lane. That result
-object is not validated against any schema, and its failure, refusal and artifact parts are not
-mapped into `Handback` (§7).
+Each agent session the item process starts is measured from its transcript, and the item process
+emits one `cost` event for it. The SDLC process sums them for the attempt and adds the sum to the
+bead's `run_cost_usd` when it settles the bead.
 
-### Parts the elaboration lane actually uses
+## 6. How an elaboration run differs from a build or deploy run
 
-Readers: `attempts.py` (turns a handback into an `Outcome`), `failurecause.py`, `refusal.py`,
-`humanq.py`, `breaker.py`, `headless.py`; the files the plan names (`lane.py`, `outcomes.py`,
-`elabstate.py`, `elabmark.py`, `failures.py`) read no `handback.` attribute directly:
-`lane.py` reads the `Outcome`, and `outcomes.py` / `failures.py` read the ledger handback event.
+It does not: all three lanes start `run.py` with their flow (`prd-to-spec`, `task-to-deploy`,
+`story-deploy`), read the same item events and settle from the same handback. Only the lane's
+candidate query, its success status (`done`, `built`, `deployed`) and its exclusive key differ.
 
-| Part | Used for |
-|---|---|
-| success flag | completed vs failed routing (`AttemptRunner._resolved`); quota clear, only for a dispatch started after the hold's latest trip; the cost record's completion |
-| stage | a stage in `STOP_STAGES` -> halted; `requires-human-action` (from an older plugin) -> an ordinary counted failure; `refusal.STAGE` with a refusal -> refusal; `handbackstages.QUOTA_STAGE` -> pause; the environment stages in `handbackstages.ENVIRONMENT_STAGES` -> environment failure origin; otherwise the fallback failure stage |
-| `Failure` | the structured cause (`failurecause.stated_cause`): a cause in `RETRYABLE_CAUSES` backs off and retries, `OTHER_CAUSE` records the failure with its repository evidence; the driver decides what the failure stops: its lane, until the supervisor restarts, for a known lane-wide cause (`systemic.lane_wide_cause`, which reads `LANE_WIDE_CAUSE` as one), otherwise only its item; a fatal classification (`FATAL_CLASSES`) is never restated as a shutdown or an account-wall pause |
-| failure origin | environment vs work (`ledgerevents.FailureOrigin`), recorded on the handback event; gates quota clearing, with the dispatch's start after the hold's latest trip |
-| headline | Outcome headline; quota/API pause detection (`breaker.pause_of`: Fable wall mark, usage-limit text and reset time); the human need when no action is named |
-| `Refusal` | read by `refusal.code_of`: a code in `refusal.WAIT_CODES` -> wait, hold until the Epic's tracker facts change; a code in `refusal.NOTHING_TO_DO_CODES` -> skipped until the Epic's tracker facts change, not counted as a failure and with no notice |
-| required human actions | "needs a person" only when an entry names the account wall (`humanq.names_account_wall`, a `humanq.HUMAN_WALL_MARKERS` entry): the supervisor's `human_log` then writes one deduplicated `human_action` ledger event, and the item is not counted as a failure. Any other entry is ignored and the handback is handled as the failure it is. The driver holds no Epic for a person and keeps no owner inbox; the Epic flows return no required human actions (7.9). An ordinary item failure is recorded and excluded for the invocation; a fatal classification stops new dispatch |
-| `ArtifactReport` | **only after** the lane reads the Epic's status `done` from the tracker: `artifactio.file_in_vault(<working dir>, phases, prd, trd_target)` files the TRD (target from the report's filing entry for the TRD file, a literal key in `lane.py`, or `KEY_TRD_PATH`) and Spec documents in the vault; `lane._vault_metadata` then composes the writes of the vault-path keys of the bead schema's `ARTIFACT_KEYS` group (the TRD's on the Epic, each Spec document's on its Story, matched by the Story's `KEY_ARTIFACT_SPEC_PATH` file name; kinds and the spec-file aspect map are `ARTIFACT_KINDS` and `SPEC_ASPECT_KIND`) |
-| detail paths, sessions | failure evidence; human-action detail paths |
-| beads emitted, lifecycle done | recorded on the handback event only; read by `outcomes.py` to word the ending ("Finished: N Story and Task beads written" when the lifecycle is done, else "unfinished") |
-
-The build and deploy parts of `Handback` are recorded on the handback event or unused by this lane.
-
-**Interruption.** An item stopped by an owner stop-execution of that item, a SIGTERM to it, or a
-supervisor shutdown or drain gets a handback from `handback_contract.interrupted_failure`:
-classification `INTERRUPTED_CLASS`, cause `SHUTDOWN_CAUSE`, and stage `INTERRUPTED_STAGE` for an
-owner stop of that one item or `SHUTDOWN_STAGE` for a supervisor shutdown or drain. An interruption
-never counts toward a repeated-failure streak and never latches a fatal stop; an item the owner
-stopped is kept from being dispatched again by its active stop record, not by a recorded failure. A
-session-cleanup error caused by a `BrokenPipeError` (the supervisor stopped before the session's
-end reached it) is a supervisor shutdown, stage `SHUTDOWN_STAGE`; any other session-cleanup error
-raised while stopping is classified `DEFECT_CLASS`.
-
-"Elaboration done" is **not** taken from the handback: after every `prd-to-spec` dispatch the lane
-re-reads the Epic's beads status from the tracker (`lane._elaboration_done`); only `done` triggers the
-`elaboration_state` ledger event and vault filing.
-
-## 5. Ledger events and phase names the readers depend on
-
-Event types, field names and per-type shapes are defined only in `ledgerevents.py`. Events are
-appended to `state/ledger.jsonl` by `ledger.append`, which validates the envelope only
-(`ledger._event`): a nonempty `ts`, a `type` in `ledgerevents.EVENT_TYPES`, and a `beadId` that is
-a string or null. The per-type shapes in `ledgerevents.py` type the producers; they are not
-checked when an event is appended.
-
-Events written around an elaboration dispatch:
-
-- `EVENT_DISPATCHED`: the execution identity, the composite and the dispatch arguments.
-- `EVENT_PHASE`. Producers: (a) the driver: the orchestrator start (`orchestrated.launch`, with
-  the run log and session cwd), the interruptions, and the quota hold before dispatch
-  (`lane.QUOTA_HELD_PHASE`); (b) the orchestrator: each phase event it writes, validated against
-  the orchestrator event contract (`handback_contract.py`, through `handbackcontract`) and recorded
-  as the composites contract's `PROGRESS_PREFIX` followed by the phase (`orchestrated.Events.feed`).
-- `EVENT_VERDICT`: for each verdict event the orchestrator writes.
-- `EVENT_FAILURE`: a dispatch that raised first records `failures.failed(failures.KIND_DISPATCH,
-  ...)`.
-- `EVENT_HANDBACK`: built by `ledgerevents.handback_event` from the handback; for a dispatch that
-  raised, the handback's failure cause is `handbackcontract.wire().other_cause`.
-- `EVENT_ELABORATION_STATE` when the lane reads the Epic's status `done` after a successful
-  elaboration: a history record of that status change, with `elaborationState: "done"` and the timing
-  fields `activeSeconds`, `wallSeconds`, `dispatches`, `restarts`, `respecRestarts` and `phaseSeconds`;
-  `EVENT_ELABORATION_WAIT` on a refusal.
-- `EVENT_REFUSAL_HOLD` / `EVENT_REFUSAL_RELEASED` / `EVENT_HOLD_READ_FAILED`: holds until the
-  Epic's tracker facts (`elabstate.lifecycle_facts`: its status, its `WSJF_KEYS` metadata and its
-  prerequisites' statuses) change.
-- `EVENT_REPEAT_BACKOFF`, `EVENT_HUMAN_ACTION`, `EVENT_QUOTA_TRIPPED` / `EVENT_QUOTA_PROBED` / `EVENT_QUOTA_CLEARED`,
-  `EVENT_EXECUTION_STOPPED`, `EVENT_ATTEMPT_REOPENED`, the run events, `EVENT_HEARTBEAT`.
-
-Readers and what they need:
-
-- `outcomes.py`: `EVENT_DISPATCHED`, `EVENT_PHASE`, `EVENT_HANDBACK`, `EVENT_RUN_STARTED`,
-  `EVENT_RUN_DIED`, `EVENT_ATTEMPT_REOPENED`; a phase counts as a phase name only when its text
-  starts with `▸` or `>` (the `agent-teams-workforce:` prefix and ` #N` are stripped), so the phase
-  shown for an Epic attempt is the phase the orchestrator last reported; endings come from the
-  handback event.
-- `observe.py` (served by `dashboard.py`): the dispatch, phase, verdict, handback,
-  elaboration-state, execution, repeat, human-action, build-state, run and keeper events. For an
-  Epic it also reads, outside the ledger: the tracker export (the Epic's status, Story and Task
-  counts, TRD filed), where an Epic is "Done" when its status is `done`; and the Epic's step journal
-  (`observe.journal_progress`, which is `journalprogress.progress`): the outermost steps with
-  their status, the steps running now, the step the next run begins at, a failed step with its
-  failure text, and how many steps are done.
-- `attemptview.py`, `runview.py`: the dispatch, phase, verdict, handback and run events, plus the
-  harness workflow folders `<session>/subagents/workflows/wf_*/` (`journal.jsonl`,
-  `agent-<id>.meta.json`) and the run records in `state/phases/`.
-- `phaserec.expected_phases(composite)` reads `prd-to-spec`'s phases from
-  `handbackcontract.wire().prd_to_spec_phases` (defined in `handback_contract.py`) and every other
-  composite's from the composites contract's `PHASE_TITLES`; it reads no `.js` file.
-- `failures.py`: `EVENT_FAILURE` and `EVENT_FAILURE_CLEARED` (which it also writes),
-  `EVENT_HANDBACK` and `EVENT_RUN_STARTED`.
-
-## 6. Cost attribution (`runcost.py`, `harnesspaths.py`)
-
-- After each dispatch `headless._account` calls `runcost.record_run(bead_id, composite, out_path,
-  lines, RunOptions(handback=..., identity=...))` and folds the record into `state/budget.json` (`runbudget.fold_run`;
-  `prd-to-spec` opens an `epic`-kind budget item).
-- Sessions: for an elaboration run, the agent sessions the orchestrator registered through its
-  session events (the handback's sessions, `orchestrated.Events`), measured together
-  (`runcost.measure_sessions`). Only when the handback names no session: the first `[session] <id>`
-  line in the `.out` log, or any `"session_id": "<uuid>"` in it (`runcost.session_id_from`),
-  measured as one host session (`runcost.measure_session`).
-- Transcripts: `<CONFIG_DIR>/projects/<slug>/<session>.jsonl` (host) and every `*.jsonl` under
-  `<CONFIG_DIR>/projects/<slug>/<session>/` (subagents, workflow agents), where `<slug>` is the
-  session cwd with `/` and `.` replaced by `-` (`harnesspaths.project_dir`), falling back to a scan of
-  all project folders (`runcost.session_project`).
-- Measure and record: `runcost` measures usage from the transcripts, deduplicated per request
-  (`runcost._fold_file`). The cost sidecar, its fields, roles, weights, phase and role breakdown,
-  and its record-level deduplication are defined only in `costsidecar.py` (`CostSidecar`, `Role`,
-  `role_for`, `WEIGHTS`, `COMPONENTS`, `HOST_PHASE`, `record_key`, `newest_records`); `runcost`
-  writes it with `costsidecar.write_sidecar` at `costsidecar.sidecar_for(<run log>)`.
-- Aggregation: `runcost.records` scans the sidecars with `costsidecar.read_sidecar` and keeps the
-  newest record per `costsidecar.record_key` (`costsidecar.newest_records`); `totals_by_bead`,
-  `for_bead`, and `subtree_total([epic, *task ids])` feed the dashboard.
-- `harnesspaths.session_dir_for` finds a dispatch's session folder by the marker
-  `dispatching bead <id> to` in the first 64 KiB of a transcript born between 30 s before and 120 s
-  after the dispatch start, in the project folders of the cwds recorded for the bead.
-
-## 7. How an elaboration run differs from a build or deploy run
-
-- A build or deploy run is one host session, whose transcript tree and `subagents/workflows/wf_*`
-  folders carry its cost, phases and verdicts. An elaboration run has no host session, no Workflow
-  journal, no phase sentinel lines and no handback sentinel line: its phases and verdicts come from
-  the orchestrator's events (`orchestrated.Events.feed`) and its cost from the sessions it
-  registered (§6).
-- `phaserec.expected_phases` takes `prd-to-spec`'s phase list from `handback_contract.py`, and
-  `outcomes._phase_name` depends on the `PROGRESS_PREFIX` the driver puts before each phase.
-- `observe.py` relay-step views read `artifacts/**/relay/` files that the relay produces.
-- The relay arguments (written by `headless._dispatch_session` for every session it starts) and
-  the model fallback arguments `fableAgentTypes` and `fableFallback` (written by
-  `headless._dispatch_with_recovery`) exist only for the build and
-  deploy lanes' Workflow runtime and command runner; an orchestrated dispatch carries neither. The
-  workflow result envelope those lanes read has no single definition (§4).
-- Some classification of a build or deploy run reads text: `breaker.pause_of` parses the headline
-  for the usage wall and its reset time, `handbackio._died_of_outage` and `step_defect_origin`
-  match output and dispatch-failure message text, and `headless._resume_unavailable` matches
-  headline phrases. An elaboration handback states its cause and classification as structured
-  fields, and the driver reads those (`failurecause.pause_for`, `pluginhandback.py`): CONTEXT 7.4
-  says causes are never classified by matching error text.
-
-## 8. Session-runner rules every Epic flow cites
+## 7. Session-runner rules every Epic flow cites
 
 **Section 2 guard (hard limit, CONTEXT 6).** Every agent session of an elaboration run runs inside
 one guard, which the session runner applies (`<orch>/core/constraints.py` `Section2Guard`,
 `<orch>/DESIGN.md` section 7.3). No flow keeps a copy of its own. The guard is shared by every
-orchestrator process and keeps its state under `state/section2-guard/`, one folder per
+orchestrator process and keeps its state under `$ATW_STATE_DIR/section2-guard/`, one folder per
 architecture root.
 
 1. Before a session, when no session of any run is live: `archstate.snapshot_constraints(<arch>,
@@ -307,56 +141,42 @@ the solutions architect and the agents it starts, `architecture-maintainer`, `tr
 spec authors, `task-decomposer`, `task-dependency-mapper`) can write anywhere, and no later step
 re-reads section 2.
 
-**Step record.** A step's output is recorded in the Epic's step journal as an artifact, by file
-path or as a value, in the one journal change that marks the step done. A later step is handed
-the artifacts of the steps its `inputs` name. Nothing else records what a step produced or
-decides whether it runs again: there is no file beside an output, no input hash and no
-freshness check.
+**Step record.** What a done step produced is its completion record, and the bead's `run_progress`
+marks it done; an attempt begins at the first step not done
+([pipelines-driver.md](../../../blueprint/design/pipelines-driver.md) section 6). Nothing else
+records what a step produced or decides whether it runs again: there is no file beside an output,
+no input hash and no freshness check.
 
-## 9. Requirements that apply
+## 8. Requirements that apply
 
-- **7.18 Entry point.** The owner starts the pipeline only with `python3
-  ops/sdlc-automation/keeper.py`; the elaboration lane is the only door into `prd-to-spec`. No
-  plugin command dispatches it: `/work-bead` rules that an Epic or a Story is elaboration work
-  and then reports that the driver's elaboration lane elaborates the Epic, with the step the
-  Epic's journal names next.
+- **7.18 Entry point.** The owner starts the pipeline only with `sdlc.py`; its elaboration lane is
+  the only door into `prd-to-spec`. No plugin command starts it.
 - **7.6 and 7.17 at the boundary.** The lane's "Elaboration done" read (the Epic's status `done`)
-  now means Stories, Tasks, Task edges and Task WSJF scores all exist; the Epic's own WSJF is not
+  means Stories, Tasks, Task edges and Task WSJF scores all exist; the Epic's own WSJF is not
   rewritten by elaboration.
-
-- **7.12 Dashboard truth.** "Running" only from a live lease and a verified session process. An
-  Epic run is the orchestrator's process for the Epic, holding the Epic's lease
-  (the driver's execution identity), plus at most a few agent
-  sessions at a time, each recorded by the driver only after its process group is verified
-  (`orchestrated.Events`, `sessionregistry.record`). The Epic is
-  shown running only while that lease is live and that process is verified; an agent step is shown
-  running only while its session's process is verified. A phase or step name shown comes only from
-  an event the run wrote (no inferred phases), and no counter is shown that the records cannot
-  compute (no "Tasks built" style totals). How the run unit is recorded is an open item in
-  QUESTIONS.md.
-- **7.4 Structured causes.** The text-based classifications listed in §7 (`breaker.pause_of`,
-  `handbackio._died_of_outage`, `step_defect_origin`, `headless._resume_unavailable`) do not carry
-  into the Python run: the runner sets the cause (a `*_CAUSE` constant of `handback_contract.py`)
-  from the session's structured result (exit status, stream events), exception types and script
-  JSON fields. The remaining choices are open items in QUESTIONS.md.
-- **7.9 Who gets asked what.** No elaboration step asks a person for anything: the handback
-  never carries the stage `requires-human-action`, and `requiredHumanActions` is reserved for the
-  Anthropic account wall (`humanq.HUMAN_WALL_MARKERS`), which only the owner can fix. The
+- **7.12 Dashboard truth.** "Running" only from the SDLC process's `ItemRunner` holding the item
+  process (`state/now.json`). A phase or step name shown comes only from a `step` event the item
+  process wrote (no inferred phases), and no counter is shown that the records cannot compute.
+- **7.4 Structured causes.** The item process sets the cause (a `*_CAUSE` constant of
+  `handback_contract.py`) from the session's structured result (exit status, stream events),
+  exception types and script JSON fields, and the SDLC process reads it from the handback; no cause
+  is classified by matching error text.
+- **7.9 Who gets asked what.** No elaboration step asks a person for anything. The
   `architecture-decider` rules on every matter itself. The solutions architect's specialist
   recommendations are `recommendation:` comments on the Epic, written once by the architect step;
-  they are never a human action and never count as a failure. Every other failure carries its cause and its classification; ordinary item
-  failures are recorded, and a failure stops its lane only for a known lane-wide cause.
+  they are never a human action and never count as a failure. Every failure carries its cause and
+  its classification, and no failure stops a lane.
 - **7.9 at the build boundary.** The elaboration lane makes sure a Task is ready; the build lane
-  assumes every Task it receives is ready. Neither the driver's selection nor `task-to-deploy`
-  re-checks what elaboration guarantees (that elaboration wrote the Task, that it has acceptance
-  criteria, a spec, a parent Story and a repository, or that its spec still matches): a Task is
-  selected for build when its type is buildable, it is scored, its blockers are `built` or closed, its
-  declared producer prerequisites are met and its Epic's elaboration is done. The build verifies
-  its own work (tests, lint, quality gates, deploy verification) and its run-time environment.
+  assumes every Task it receives is ready. Neither the build lane's candidate query nor
+  `task-to-deploy` re-checks what elaboration guarantees (that elaboration wrote the Task, that it
+  has acceptance criteria, a spec, a parent Story and a repository, or that its spec still
+  matches): a Task is a build candidate when `bd ready` lists it under an in-scope Epic that is
+  `done` or `closed`. The build verifies its own work (tests, lint, quality gates, deploy
+  verification) and its run-time environment.
 - **7.2** Only the owner runs the pipeline ([requirements/pipelines.md](../../../blueprint/requirements/pipelines.md), "Who runs the pipelines").
-- **7.8** Selection filters stay in `selection.py` / `elabstate.py` (§2), and only there: the
-  driver is the only door, so `prd-to-spec` does not repeat them.
+- **7.8** Selection filters stay in the SDLC process (`scope.py`, `lanes.py`, `selection.py`, section 2),
+  and only there, so `prd-to-spec` does not repeat them.
 
-## 10. Open items
+## 9. Open items
 
 See QUESTIONS.md

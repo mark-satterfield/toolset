@@ -14,8 +14,8 @@ proceed or one directed revision on a gate whose loops are spent.
 ## The Epic pipeline does not run it
 
 No step of an Epic's journal runs `gate-enforce`, and no Epic step starts `phase-gate-enforcer`,
-`exhausted-gate-ruler`, `advantage-evaluator` or `constitutional-agent`. The driver names it in no module, and it is not a
-composite the driver dispatches.
+`exhausted-gate-ruler`, `advantage-evaluator` or `constitutional-agent`. The SDLC process names it in no module, and it is
+not a composite any lane starts.
 
 Review and approval inside elaboration are steps of the Epic's journal: the solutions architect's
 own review and approval, checked by the architecture check step, `architecture-team-lead` and

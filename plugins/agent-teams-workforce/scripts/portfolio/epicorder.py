@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compute every Epic-to-Epic edge from the judgments the matrix records, and replace the edges in beads with them.
 
-The owner runs it once, for the whole portfolio, before ``keeper.py`` runs. The Epics and
+The owner runs it once, for the whole portfolio, before ``sdlc.py`` runs. The Epics and
 everything that decides the edges are read from the matrix only. No model is called, no agent or
 workflow is started, and no edge is inferred from counts or names: each comes from a judgment
 recorded in the matrix (``matrixshared``).

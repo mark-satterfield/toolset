@@ -14,12 +14,12 @@ different contract, with its own file: :data:`HANDBACK_LINE_SCHEMA`.
 Rules beyond the field types:
 
 - ``failure.classification`` is always present. ``interrupted`` is used exactly when the item
-  stopped because of an owner stop-execution of that item, a SIGTERM to it, or a supervisor
+  stopped because of an owner stop-execution of that item, a SIGTERM to it, or an SDLC process
   shutdown or drain. An interrupted failure has cause ``shutdown`` and stage ``interrupted``
-  (owner stop-execution or SIGTERM of that one item) or ``shutdown`` (supervisor shutdown or
+  (owner stop-execution or SIGTERM of that one item) or ``shutdown`` (SDLC process shutdown or
   drain); a failure with either stop stage is classified ``interrupted``. A document whose
   ``stage`` is a stop stage carries an interrupted failure. A session-cleanup error caused by a
-  broken pipe (the supervisor stopped before the session's end reached it) is a supervisor
+  broken pipe (the SDLC process stopped before the session's end reached it) is an SDLC process
   shutdown; any other session-cleanup error raised while stopping is ``pipeline-code-defect``,
   not an interruption.
 - ``beadsEmitted`` is not negative; every number is finite; integers are never booleans.
@@ -70,7 +70,7 @@ ITEM_CLASS: Final[FailureClass] = "item"
 DEFECT_CLASS: Final[FailureClass] = "pipeline-code-defect"
 """A defect in pipeline code; a failure of the item, never restated as a stop or a pause."""
 INTERRUPTED_CLASS: Final[FailureClass] = "interrupted"
-"""An owner stop-execution, SIGTERM or supervisor shutdown; never a failure of the item."""
+"""An owner stop-execution, SIGTERM or SDLC process shutdown; never a failure of the item."""
 
 FAILURE_CLASSES: Final[frozenset[FailureClass]] = frozenset(get_args(FailureClass.__value__))
 FATAL_CLASSES: Final[frozenset[FailureClass]] = frozenset({SETUP_CLASS, DEFECT_CLASS})
@@ -87,7 +87,7 @@ CLASS_ORDER: Final[tuple[FailureClass, ...]] = (
 INTERRUPTED_STAGE: Final[StopStage] = "interrupted"
 """Stage of an owner stop-execution or SIGTERM of one item."""
 SHUTDOWN_STAGE: Final[StopStage] = "shutdown"
-"""Stage of a supervisor shutdown or drain."""
+"""Stage of an SDLC process shutdown or drain."""
 STOP_STAGES: Final[frozenset[StopStage]] = frozenset(get_args(StopStage.__value__))
 PULL_REQUEST_STAGE: Final = "waiting-for-pull-request"
 """Stage of a release Task whose pull request (``prUrl``) is open; it holds no build slot and is no failure."""
@@ -108,8 +108,8 @@ NETWORK_CAUSE: Final = "network"
 LANE_WIDE_CAUSE: Final = "lane-wide"
 """Cause of a failure every item of the lane meets: plugin code that fails to load, a pipeline checker
 that crashed or wrote no result, a deploy environment that is not configured, or a step journal or
-driver contract that drifted. The driver stops the lane until the supervisor restarts instead of
-retrying item by item."""
+driver contract that drifted. The SDLC process settles it as a failed attempt and retries it
+after the failure backoff, as any other failure."""
 ACCOUNT_CAUSES: Final[frozenset[str]] = frozenset({API_CAUSE, QUOTA_CAUSE})
 """Causes that come from the Anthropic account or API, not from the item."""
 RETRYABLE_CAUSES: Final[tuple[str, ...]] = (QUOTA_CAUSE, API_CAUSE, BD_TIMEOUT_CAUSE, CONTENTION_CAUSE)
@@ -944,11 +944,11 @@ def interrupted_failure(
     original: object = None,
     interrupted_stage: str | None = None,
 ) -> Failure:
-    """Build the failure of an owner stop-execution, SIGTERM or supervisor shutdown.
+    """Build the failure of an owner stop-execution, SIGTERM or SDLC process shutdown.
 
     Args:
         stage: ``INTERRUPTED_STAGE`` for an owner stop-execution or SIGTERM of one item,
-            ``SHUTDOWN_STAGE`` for a supervisor shutdown or drain.
+            ``SHUTDOWN_STAGE`` for an SDLC process shutdown or drain.
         diagnostic: A ``Diagnostic`` of the stopping exception, if one exists.
         original: The failure the item reported before the stop, kept as evidence.
         interrupted_stage: The stage that was running when the stop arrived.

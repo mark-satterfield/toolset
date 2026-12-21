@@ -57,7 +57,7 @@ def stop_stage(exc: BaseException) -> StopStage | None:
     """Name the stop an exception chain records, if it records one.
 
     A ``SessionCleanupError`` caused by a ``BrokenPipeError`` is the shutdown stage: persisting a
-    session's end could not reach the supervisor because it had stopped. An owner signal
+    session's end could not reach the SDLC process because it had stopped. An owner signal
     (``InterruptedError`` raised by the SIGTERM/SIGINT handler, or ``KeyboardInterrupt``) is the
     interrupted stage. Any other
     ``SessionCleanupError`` in the chain is a code defect, not a stop, and yields ``None``.
@@ -164,7 +164,7 @@ def _classification(
 def failure_for(stage: str, exc: BaseException, *, agent_started: bool, setup: bool = False) -> Failure:
     """Classify an exception without discarding its original diagnostic evidence.
 
-    An owner or supervisor stop (``stop_stage``) is an interruption: its stage is the stop stage,
+    An owner or SDLC process stop (``stop_stage``) is an interruption: its stage is the stop stage,
     its cause ``shutdown`` and its classification ``interrupted``, and the stage that was running
     is kept as ``interruptedStage``. It is never a failure of the item.
 

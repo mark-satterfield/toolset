@@ -2,9 +2,8 @@
 
 The type check runs strict mypy over the driver's Protocols against the plugin modules it loads by path;
 the plugin imports no driver module. The value check reads the driver's
-modules without importing them and compares every value they share with the plugin (the
-deploy steps the driver runs, the plugin files it loads, the bead metadata names and handback line fields
-it reads) with the plugin's definitions.
+modules without importing them and compares every value they share with the plugin (the plugin
+files it loads, the bead metadata names and handback line fields it reads) with the plugin's definitions.
 """
 
 from __future__ import annotations
@@ -54,8 +53,6 @@ SHARED_FIELD_READER: str = "line_values"
 """The ``handbackcontract`` function whose argument names a handback line schema field."""
 DRIVER_DIR_PARTS: tuple[str, ...] = ("ops", "sdlc-automation")
 """The old driver's folder in the control repository, which the cutover deletes with this check."""
-DEPLOY_PIPELINE: str = "deploy"
-DRIVER_RUNNER: str = "driver"
 
 type Constants = dict[str, str | tuple[str, ...]]
 
@@ -117,45 +114,6 @@ def _calls(tree: ast.AST, module: str, functions: frozenset[str]) -> list[ast.Ca
         and isinstance(node.func.value, ast.Name)
         and node.func.value.id == module
         and node.func.attr in functions
-    ]
-
-
-def _check_deploy_steps(drivers: Path, plugin_root: Path) -> list[str]:
-    """Compare the deploy steps the driver implements with the steps the plugin says the driver runs.
-
-    Returns:
-        A problem naming each step only one side has.
-
-    """
-    path: Path = drivers / "storydeploy.py"
-    constants: Constants = module_constants(path)
-    steps: list[ast.Dict] = [
-        statement.value
-        for statement in ast.parse(path.read_text(encoding="utf-8")).body
-        if isinstance(statement, ast.AnnAssign)
-        and isinstance(statement.target, ast.Name)
-        and statement.target.id == "STEPS"
-        and isinstance(statement.value, ast.Dict)
-    ]
-    keys: list[ast.expr] = [key for table in steps for key in table.keys if key is not None]
-    named: list[str | tuple[str, ...] | None] = [_value(key, constants) for key in keys]
-    implemented: set[str] = {name for name in named if isinstance(name, str)}
-    document = check_type(
-        json.loads((plugin_root / "skills/pipeline-contracts/schemas/pipeline-steps.json").read_text(encoding="utf-8")),
-        dict[str, object],
-    )
-    pipelines = check_type(document["pipelines"], dict[str, object])
-    kinds = check_type(check_type(pipelines[DEPLOY_PIPELINE], dict[str, object])["kinds"], dict[str, dict[str, object]])
-    declared: set[str] = {name for name, kind in kinds.items() if kind.get("runBy") == DRIVER_RUNNER}
-    return [
-        *(
-            f"storydeploy.STEPS implements {name!r}, which pipeline-steps.json gives no driver"
-            for name in sorted(implemented - declared)
-        ),
-        *(
-            f"pipeline-steps.json has the driver run {name!r}, which storydeploy.STEPS lacks"
-            for name in sorted(declared - implemented)
-        ),
     ]
 
 
@@ -318,7 +276,6 @@ def check_shared_values(drivers: Path, plugin_root: Path) -> list[str]:
 
     """
     return [
-        *_check_deploy_steps(drivers, plugin_root),
         *_check_plugin_paths(drivers, plugin_root),
         *_check_bead_metadata(drivers, plugin_root),
         *_check_handback_line(drivers, plugin_root),
@@ -346,7 +303,6 @@ def check_contracts(control_root: Path, plugin_root: Path) -> int:
     required: list[Path] = [
         drivers / f"{name}.py"
         for name in (
-            "storydeploy",
             "handbackcontract",
             "orchestrated",
             "workitems",

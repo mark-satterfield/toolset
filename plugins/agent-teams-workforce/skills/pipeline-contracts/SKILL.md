@@ -68,7 +68,7 @@ Which changed paths of a Task worktree a build checkpoint commits, and which too
 uncommitted for delivery through tier 2 `main`, is stated once, by
 `orchestrator.flows.build_workspace.classify_tooling_paths(tools, tree, paths=None)`, which returns
 `ToolingPaths(product, preserved, refused)`. The checkpoint commits by it and stops on any refused
-path. A caller outside the plugin (for example the driver's supervisor) runs the public command,
+path. A caller outside the plugin (for example the SDLC process) runs the public command,
 never the module's private functions:
 
 ```bash

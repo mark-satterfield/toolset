@@ -2,7 +2,7 @@
 
 The public, stable command for the build's tooling-path rule
 (``orchestrator.flows.build_workspace.classify_tooling_paths``), for a caller outside the plugin
-such as the control repository's supervisor::
+such as the control repository's SDLC process::
 
     python <plugin root>/orchestrator/tooling_paths.py <worktree> [<path>...]
 

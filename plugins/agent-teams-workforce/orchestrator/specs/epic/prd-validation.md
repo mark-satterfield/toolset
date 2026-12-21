@@ -18,12 +18,12 @@ technical requirement as a major finding. It runs on its own, when a person disp
 ## The Epic pipeline does not run it
 
 No step of an Epic's journal runs `prd-validation` or starts its lens specialists.
-`prd-validation-lead` is manual-only by its own definition, and nothing starts it. The driver
-names the workflow in no module.
+`prd-validation-lead` is manual-only by its own definition, and nothing starts it. The SDLC
+process names the workflow in no module.
 
 Elaboration assumes the PRD is validated. The PRD gate the Epic pipeline relies on is the Epic's
-beads status: the driver selects an Epic only when its status is `ready` or `in_progress` (see
-`<orch>/specs/epic/driver-contract.md` §2). `prd-to-spec` makes no PRD check of its own beyond
+beads status: the SDLC process's elaboration lane takes an Epic only when its status is `ready`
+(see `<orch>/specs/epic/driver-contract.md` §2). `prd-to-spec` makes no PRD check of its own beyond
 reading the file (CONTEXT 7.17).
 
 It therefore has no inputs, outputs, steps, checks or failure causes in the Epic pipeline.
@@ -31,7 +31,7 @@ It therefore has no inputs, outputs, steps, checks or failure causes in the Epic
 ## Requirements that apply
 
 CONTEXT 7.17: validating an Epic and its PRD is not part of elaboration. CONTEXT 7.18: the only
-entry into the pipeline is `keeper.py`.
+entry into the pipeline is `sdlc.py`.
 
 ## Open items
 

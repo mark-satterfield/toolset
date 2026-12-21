@@ -583,7 +583,7 @@ def runner_of(pipeline: Pipeline, kind: str) -> str:
         kind: The kind's key.
 
     Returns:
-        ``driver``, or the name of the workflow script.
+        ``story-deploy``, or the name of the flow or workflow script.
 
     Raises:
         PipelineStepsError: The pipeline defines no such kind.

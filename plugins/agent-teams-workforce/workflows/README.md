@@ -1,8 +1,8 @@
 # Optional judgment workflows
 
 Elaboration, build and deployment use the Python orchestrator and the control repository's
-Python driver. Their source is `orchestrator/`; the blueprint documents their behavior.
-The owner starts the pipelines through keeper.
+SDLC process (`sdlc.py`). Their source is `orchestrator/`; the blueprint documents their
+behavior. The owner starts the pipelines with `sdlc.py`.
 
 This folder contains the independent `adversarial` and `gate-enforce` judgment workflows.
 The Python pipelines do not dispatch either script. Their canonical shared blocks remain in

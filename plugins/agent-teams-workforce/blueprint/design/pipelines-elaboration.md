@@ -622,8 +622,7 @@ Notes on the diagram:
 - The repositories' containers under Specs and Stories run at the same time, and so do their
   containers under Tasks, at most `ATW_ORCH_SESSIONS` at once (`journal_run.concurrent_containers`),
   because no repository's specs or Tasks wait on another's and run time is a goal of the pipeline.
-  A repository's failure costs only the Epic's dispatch: it never requests the supervisor's
-  run-wide stop, the other repositories' containers run to their end, and the Epic hands back the
+  A repository's failure costs only the Epic's dispatch: it never requests a run-wide stop, the other repositories' containers run to their end, and the Epic hands back the
   repository's own failure ahead of any interruption that followed it.
 - Task decomposition is drawn in section 8.
 - Every Epic gets one Story in the system test repository (the repository of type `tests`,

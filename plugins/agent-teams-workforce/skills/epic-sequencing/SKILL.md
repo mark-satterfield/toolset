@@ -42,7 +42,7 @@ produced it.
 
 ## Where Epic order comes from
 
-The owner sets every Epic's dependencies once, before `keeper.py` runs, with
+The owner sets every Epic's dependencies once, before `sdlc.py` runs, with
 `scripts/portfolio/epicorder.py`. It reads the Epics, the shared items and the judgments from the
 matrix only (`matrixshared.py`). It orders one release at a time (`--release`, for example `mvp-1`): the Epics whose PRD is in that release's folder of the vault (`docs/sdlc/<release>/prds/`). An Epic of another release takes no part:
 what it needs makes no item shared, a judgment naming it as the Epic that goes first decides

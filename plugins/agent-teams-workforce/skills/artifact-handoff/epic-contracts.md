@@ -26,8 +26,7 @@ produces and reads it, and the typed module named is its one definition.
 | step plan: `$ATW_WORK_ROOT/<epic>/steps/<bead>/plan.json`, rebuilt at each attempt | the orchestrator; an agent only through `atw-step-journal` | the orchestrator; the build and deploy pipelines | `orchestrator/core/plan_contract.py` |
 | helper steps: the child steps a lead agent adds for its helpers, and their files | a lead agent, through `atw-step-journal` | its helpers; the script that runs the journal | `skills/pipeline-contracts/schemas/helper-steps.schema.json` |
 | handback line: the last line of a headless dispatcher session | the headless dispatcher session | the driver | `skills/pipeline-contracts/schemas/handback-line.schema.json` |
-| handback: the orchestrator's result document | `orchestrator/run.py` | the driver | `orchestrator/core/handback_contract.py` `HandbackDocument` |
-| ledger events: `state/ledger.jsonl` | the driver | the driver | `<control>/ops/sdlc-automation/ledgerevents.py` |
+| handback: the orchestrator's result document | `orchestrator/run.py` | the SDLC process (`ops/sdlc-automation/item_runner.py` in the control repository) | `orchestrator/core/handback_contract.py` `HandbackDocument` |
 
 ## Workflow relay
 

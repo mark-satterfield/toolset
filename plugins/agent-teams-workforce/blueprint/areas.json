@@ -75,7 +75,6 @@
     {
       "name": "the driver and routing",
       "paths": [
-        "workflows/route-elaboration.js",
         "workflows/ROUTING.md",
         "skills/pipeline-contracts/*",
         "skills/pipeline-contracts/**/*",

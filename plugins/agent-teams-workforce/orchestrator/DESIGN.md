@@ -13,12 +13,13 @@ Names used throughout:
 - `<plugin>` = the `agent-teams-workforce` plugin (`$ATW_PLUGIN_ROOT`)
 - `<orch>` = `<plugin>/orchestrator`
 - `<control>` = `$ATW_CONTROL_REPO`, the control repository
-- `<driver>` = `<control>/ops/sdlc-automation`
+- `<sdlc>` = `<control>/ops/sdlc-automation`, the SDLC process that starts the item processes
 - `<work>` = `<control>/.claude/workflow-runs/artifacts/<epic-id>/` (the Epic's work directory;
   `core/io.py` `work_directory`)
 - `<arch>` = `$ATW_ARCH_PATH`
 - `<config>` = `$CLAUDE_CONFIG_DIR` of the pipeline
-- `<installPath>` = the installed plugin the pipeline runs, from `pluginversion.running_dir()`
+- `<source>` = `$SKILLSPOKE_ATW_PLUGIN_SOURCE`, the plugin source folder the SDLC process starts
+  `orchestrator/run.py` from (`<sdlc>/config.py` `Config.run_py`)
 
 ## 0. Evidence used
 
@@ -103,11 +104,10 @@ and the owner's acceptance"). The only entry is the driver (CONTEXT 7.18).
 
 **Reasons and evidence.**
 - The flows call the plugin's agent definitions, skills and `scripts/portfolio/` modules, and must
-  run against the same version of them. The driver resolves the installed version
-  (`pluginversion.running_dir()` reads `installed_plugins.json` `installPath`), so a dispatch that
-  runs `<installPath>/orchestrator/run.py` gets matching code and agents.
-- A child process per dispatch keeps a crash out of the supervisor, picks up a newly installed
-  version on the next dispatch, and lets the driver stop it by process group.
+  run against the same version of them. The SDLC process starts `<source>/orchestrator/run.py`,
+  and the agents' sessions load the installed plugin through `CLAUDE_CONFIG_DIR`.
+- A child process per item keeps a crash out of the SDLC process, picks up a changed plugin source
+  on the next item, and lets the SDLC process stop it by process group.
 - The Agent SDK is not used (section 5.1), so the package needs nothing beyond the interpreter the
   driver runs.
 
@@ -413,27 +413,18 @@ of an attempt (`core/progress_run.py`). It loads no artifact code from the drive
 
 **Decision.** The orchestrator writes one JSON object per line on stdout and nothing else there
 (diagnostics go to stderr, and imported code runs with stdout redirected to stderr, section 2.2).
-The driver captures stdout to the run's `.out` file and routes each event to its own callbacks
-(`<driver>/orchestrated.py` `Events.feed`), which write the ledger's phase and verdict events.
+The SDLC process's `ItemRunner` (`<sdlc>/item_runner.py`) reads each line as it comes
+([pipelines-driver.md](../blueprint/design/pipelines-driver.md) section 5).
 
 The event names, their fields, the session states and the note kinds are defined in one place,
 `orchestrator/core/handback_contract.py` (`EventName`, `OrchestratorEvent` and its member
 TypedDicts, `validate_event`, and the event builders). `core/events.py` `ItemEventSink` maps each
 of these events onto the item event contract of `lib/atw/contracts.py` (`step`, `cost`,
-`rate-limit`) or onto a log line through `atw.log`, and that is what the item process writes. The driver loads the contract through
-`ops/sdlc-automation/handbackcontract.py`, validates every line with `validate_event`, and branches
-on the `Wire` event values. How the driver routes each event:
-
-- a phase event is announced with the composite contract's progress prefix before the phase;
-- a verdict event goes to the verdict callback with its fields;
-- a session event is announced as `agent <agent> <state>`; when a session starts and its process
-  group is verified, the driver registers the group with `childproc`, `spendguard` and
-  `sessionregistry`, and forgets it when the session ends;
-- a heartbeat is announced nowhere; it counts as progress for the dispatch's idle timeout
-  (section 9);
-- a note is announced as `note <kind>`;
-- a fable-wall event is recorded with `fablewall.record`;
-- a step event is kept in the run's `.out` file and announced nowhere.
+`rate-limit`) or onto a log line through `atw.log`, and that is what the item process writes. The
+SDLC process reads only those item events: a `step` event names the phase and step its `now.json`
+shows, a `cost` event adds to the item's cost, a `rate-limit` event pauses every lane, and a `log`
+line goes to the run log. Every line, the heartbeat included, counts as progress for the item's
+idle timeout (section 9).
 
 Each step the journal runner runs ends with a step event (`handback_contract.StepEvent`): the
 step's id, description, outermost container, script key or agent, journal file, status after the run, wall
@@ -459,7 +450,7 @@ budgets; a step over budget is never failed.
 
 A session's runner writes a heartbeat every `ATW_HEARTBEAT` seconds (default 300) while the session
 has written a stream line since its last heartbeat (`core/agent_process.py` `_StreamWatch`). Session and note
-texts carry no progress prefix, so `outcomes._phase_name` records them and counts only phases.
+texts carry no progress prefix.
 
 ### 4.2 Phase names
 
@@ -483,8 +474,8 @@ what the decider ruled are artifacts of their journal steps.
 **Decision.** The handback is a file. `run.py` writes it atomically before it exits. Its keys, value
 types and value vocabularies (failure classification, failure cause, stop stages, phase statuses,
 refusal codes) are defined in one place, `orchestrator/core/handback_contract.py`
-(`HandbackDocument`, `validate`, `Wire`); the driver loads it through
-`ops/sdlc-automation/handbackcontract.py`.
+(`HandbackDocument`, `validate`, `Wire`). The handback the SDLC process reads is the slim one of
+`lib/atw/contracts.py` (`<sdlc>/outcome.py` `from_handback`).
 
 The flow's report is projected to the wire contract by `handback_contract.wire_result`; a report
 that fails validation is saved beside the handback as `.invalid.json` and replaced by the
@@ -494,15 +485,10 @@ The session rows of an attempt (`handback_contract.Session`) are kept only in th
 (`RunContext.note_session`); no run record is written.
 
 `run.py` exits 0 whenever it wrote a handback, whatever `ok` says; a process that ended without
-one is a failed dispatch at the driver's stage `no-handback`, built from the child's last
-exception line (`orchestrated.failed_handback`). Once the dispatch-arguments contract is loaded, a
+one settles as `again` with cause `no-handback` (`<sdlc>/item_runner.py`). Once the dispatch-arguments contract is loaded, a
 command line the full parse refuses still writes a handback, classification `setup`, to the
 handback path the command line names (`run._handback_options`); only an unloadable contract or a
 command line that names no handback path leaves none.
-
-The driver sets the failure origin from the handback's structured failure
-(`<driver>/pluginhandback.py`): a cause of `api` or `quota`, and the classification `interrupted`,
-are `environment`; every other failure is `work`.
 
 The arguments the orchestrator reads are built in one place, `orchestrator/core/item_args.py`
 (`KEYS` names them, `item_arguments` builds them from the bead and the environment). The handback
@@ -512,21 +498,19 @@ onto one.
 
 ### 4.5 Cost attribution and the run unit (QUESTIONS 21)
 
-**Decision.** The run unit is one dispatch: one cost record per orchestrator run, at
-`costsidecar.sidecar_for(<run log>)`, summing every agent session that run started. Each agent
-session is its own top-level Claude Code session, so the record lists them:
+**Decision.** The run unit is one attempt: one item process run, whose cost is the sum of every
+agent session it started. Each agent session is its own top-level Claude Code session:
 
 - The journal runner chooses each session's id (`--session-id <uuid>`, section 5.2) and records it
   on the journal step; the session runner keeps its row in the run context.
   A resumed session (sections 2.1, 5.5, 6.3) keeps its id.
-- The driver measures the sessions the handback names together (`runcost.measure_sessions`), each
-  from its transcript, and builds the per-phase and per-role totals from the session rows. The
-  record's shape and its deduplication key are defined in one place,
-  `ops/sdlc-automation/costsidecar.py` (`CostSidecar`, `record_key`).
+- The item process emits a `cost` event for each session it measured; the SDLC process sums them
+  for the attempt and adds the sum to the bead's `run_cost_usd` when it settles the bead
+  (`<sdlc>/outcome.py`).
 
-**What proves a run is running (CONTEXT 7.12).** The Epic shows "running" only while the driver's
-lease is live and the orchestrator's process is verified, as for any dispatch
-(`sessionregistry`, `childproc`). An agent step shows "running" only between its `session started`
+**What proves a run is running (CONTEXT 7.12).** The Epic shows "running" only while the SDLC
+process's `ItemRunner` holds its item process (`state/now.json`, written by
+`<sdlc>/status_writer.py`). An agent step shows "running" only between its `session started`
 and `session ended` events and only while its `pid` is alive (`os.kill(pid, 0)`, with the `pgid`
 from the event matching `os.getpgid(pid)`). The phase shown is the last `phase` event the run wrote;
 no phase is inferred. No counter is shown that the records cannot compute.
@@ -914,7 +898,7 @@ of section 6.8, and the traceback file as `detailPath`, then exits 0. `SIGINT` a
 `InterruptedError` in the main thread; the run stops its sessions and reports the stop stage
 `interrupted`. Only a failure to write the handback file itself, or a failure before the handback
 path is known (the control repository variable unset, the dispatch-arguments contract unloadable),
-leaves the driver's `no-handback`.
+leaves no handback, and the SDLC process settles the item as `again` with cause `no-handback`.
 
 ### 6.8 Classification
 
@@ -923,7 +907,7 @@ vocabulary in `core/handback_contract.py`). It is decided from the exception cha
 
 | Classification | When | What the driver does |
 |---|---|---|
-| `interrupted` | a session cleanup error caused by a `BrokenPipeError` (the supervisor stopped before the session's end reached it, stage `shutdown`), or a signal or keyboard interrupt (stage `interrupted`); the stage that was running is kept as `interruptedStage` | never an item failure, never counted toward repeated failures |
+| `interrupted` | a session cleanup error caused by a `BrokenPipeError` (the SDLC process stopped before the session's end reached it, stage `shutdown`), or a signal or keyboard interrupt (stage `interrupted`); the stage that was running is kept as `interruptedStage` | never an item failure, never counted toward repeated failures |
 | `pipeline-code-defect` | a session cleanup error not caused by a `BrokenPipeError`, a runtime type check failure, a handback validation failure, a `PipelineDefectError`; a `TypeError`, `ValueError`, `AttributeError`, `KeyError`, `NameError` or `IndexError` in the chain, or the cause `lane-wide`; an `ImportError` after an agent session started; any failure that is no `StepError` and fits no other row. An exception raised `from None` ends the chain: the content failure a step found in a file or an agent's output and stated in its evidence is raised that way, so it is an `item` failure | recorded for the item; stops its lane only for a known lane-wide cause |
 | `setup` | a failure before the flow started, a session setup error, or a `StepError` at stage `input`; an `ImportError` before any agent session started | recorded for the item; stops its lane only for a known lane-wide cause |
 | `item` | a retry allowance used up; any other `StepError` whose cause is not transient | recorded for the item; other items continue |
@@ -939,11 +923,11 @@ to an exception chain holding plugin code that fails to load: an `ImportError` r
 in a plugin file or naming a plugin file, or a `SyntaxError` in a plugin file (a product file the
 plugin parses is never one).
 
-No classification requests a run-wide stop: the item process stops only on SIGTERM, and a failure of one item never stops another item's work. The driver decides what a failure
-stops from the handback: its lane, until the supervisor restarts, for a known lane-wide cause (the
-flow fails to load, the cause `lane-wide`, `bd` cannot be executed, git or GitHub authentication
-fails, a required tool is missing), otherwise only its item. Of concurrent jobs of one item (`elaboration_support.parallel`), a job's own failure is
-handed back ahead of an interruption, so the real cause reaches the ledger.
+No classification requests a run-wide stop: the item process stops only on SIGTERM, and a failure of one item never stops another item's work. The SDLC process settles the item from the
+handback's outcome and stops no lane
+([pipelines-driver.md](../blueprint/design/pipelines-driver.md) section 5.1). Of concurrent jobs of
+one item (`elaboration_support.parallel`), a job's own failure is handed back ahead of an
+interruption, so the real cause reaches the handback.
 
 ## 7. Concurrency (S02 item 7)
 
@@ -974,7 +958,7 @@ and the syncs' writers at once, and no `bd` write takes a lock.
 ### 7.3 The section 2 guard across runs (QUESTIONS 4)
 
 **Decision.** One guard per architecture root, shared by every orchestrator process
-(`core/constraints.py` `Section2Guard`), kept in `<driver>/state/section2-guard/<key>/`, where
+(`core/constraints.py` `Section2Guard`), kept in `$ATW_STATE_DIR/section2-guard/<key>/`, where
 `<key>` is the first 16 hexadecimal digits of the SHA-256 of the architecture root's path. The
 session runner puts every agent session inside it whenever the dispatch names an architecture
 root.
@@ -1053,21 +1037,14 @@ process's `--item-idle-timeout`, above the 1800 s session idle limit and the 60 
 cap: an Epic run is many sessions long, and each session is bounded by its hard limit
 (section 5.6).
 
-**The step journal.** The driver loads `<orch>/core/step_journal.py` by path
-(`<driver>/stepjournal.py`) and never restates its rules.
-
-| Driver module | What it does with a journal |
-|---|---|
-| `journalprogress.py` (`observe.journal_progress`) | reads it for the dashboard: the outermost steps, the steps running, the next step, a failed step, the counts |
-| `journalstart.py`, run by `elabmark.py --bead <id> --start-at <step>` | sets the named step and every step after it back to planned, when the owner asks for an earlier start |
-| `elabmark.py --bead <id> --steps` | lists the steps and marks the one the next run begins at |
-
-The driver changes a journal in that case only. A run begins at the first step the journal
-does not mark done; no other file, state or argument makes it begin anywhere else.
+**Where an attempt begins.** The SDLC process reads no plan file and changes no step: an attempt
+begins at the first step the bead's `run_progress` does not mark done
+([pipelines-driver.md](../blueprint/design/pipelines-driver.md) section 6); no other file, state or
+argument makes it begin anywhere else.
 
 ## 10. The matrix
 
-One JSON file, `<driver>/matrix.json`, tracked in git in the control repository, holds three
+One JSON file, `$ATW_MATRIX` (`<sdlc>/matrix.json` in the control repository, ignored by git), holds three
 members: `version`, `entries` and `relationships`. The entries are Epics and their requirements,
 features, constraints, disagreements, arc42 documents, services, components, infrastructure,
 events, stacks, packages and layers; each entry and each relationship states the side it came

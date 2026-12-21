@@ -560,7 +560,7 @@
         "deploy:mechanism": {
           "description": "Read whether the Story's repository has anything to deploy to AWS",
           "purpose": "A repository with AWS stacks deploys them and any other finishes once its code has merged, whether or not it publishes a package",
-          "runBy": "driver",
+          "runBy": "story-deploy",
           "reads": [],
           "records": [
             {"name": "mechanism", "kind": "value", "holds": "{ repository, deploys, commands, reason }: commands is [\"task deploy\"] for a repository with no root cdk.json whose Taskfile declares a deploy task, else empty"}
@@ -570,7 +570,7 @@
         "deploy:workspace": {
           "description": "Check out develop fresh",
           "purpose": "The deploy runs from develop, which holds every Task of the Story once their pull requests merged, and every other Story's merged Tasks",
-          "runBy": "driver",
+          "runBy": "story-deploy",
           "reads": ["mechanism"],
           "records": [
             {"name": "worktree", "kind": "directory", "holds": "the deploy's fresh detached checkout of origin/develop, <repository>/.worktrees/deploy-<story id>, made after a fetch and replacing a stale one"},
@@ -586,7 +586,7 @@
         "deploy:synth": {
           "description": "Synthesize the CDK app or plan `task deploy` in the checkout of develop",
           "purpose": "The cloud assembly, or with no root cdk.json the plan of the recorded commands, names the SSM parameters the deploy needs; develop already holds every merged Story's work, so nothing is brought in",
-          "runBy": "driver",
+          "runBy": "story-deploy",
           "reads": ["worktree", "mechanism"],
           "records": [
             {"name": "assembly", "kind": "directory", "holds": "the CDK cloud assembly, recorded only when the checkout has a root cdk.json"},
@@ -603,7 +603,7 @@
         "deploy:ssm-check": {
           "description": "Check that the SSM parameters the deploy reads and the CloudFormation exports it imports exist",
           "purpose": "A deploy that reads a parameter another repository's deploy writes cannot run before that parameter exists",
-          "runBy": "driver",
+          "runBy": "story-deploy",
           "reads": ["worktree", "assembly", "commandReads"],
           "records": [
             {"name": "ssmParameters", "kind": "value", "holds": "the parameter names the stacks read, all present, a list of strings"},
@@ -619,7 +619,7 @@
         "deploy:deploy": {
           "description": "Clear the stacks CloudFormation must clear first, then deploy to AWS dev with cdk, every stack tagged DeployedCommit, or by `task deploy` when the checkout has no root cdk.json",
           "purpose": "The Story's Tasks are built and its repository can be deployed",
-          "runBy": "driver",
+          "runBy": "story-deploy",
           "reads": ["worktree", "mechanism", "assembly"],
           "records": [
             {"name": "clearedOrphans", "kind": "value", "holds": "every name the Story's stack recovery cleared, this time and before, a list of strings; recorded only when this recovery cleared one"},
@@ -632,7 +632,7 @@
         "deploy:verify": {
           "description": "Verify that every stack reached a completed status and holds the deployed commit, and the deployment validation tests pass",
           "purpose": "The deploy counts only when CloudFormation reports every stack created or updated with the deployed commit in its DeployedCommit tag, or `task deploy` exited 0, and the repository's deployment validation tests, `task test:deployment ENV=<environment>`, pass against AWS dev",
-          "runBy": "driver",
+          "runBy": "story-deploy",
           "reads": ["worktree", "assembly", "deployOutput"],
           "records": [
             {"name": "stacks", "kind": "value", "holds": "the status of each stack, a list of { name, status, reason }"},
@@ -647,7 +647,7 @@
         "deploy:fix": {
           "description": "Fix the failed deploy on the deploy fix's own branch",
           "purpose": "A synth, deploy or verification of the Story failed",
-          "runBy": "driver",
+          "runBy": "story-deploy",
           "params": ["failure"],
           "reads": ["worktree", "assembly", "deployFailure", "failedHead", "fix", "fixResolution", "fixCause", "fixOwner", "clearedOrphans"],
           "records": [
@@ -719,7 +719,7 @@
         "deploy:fix-pull-request": {
           "description": "Open the deploy fix's pull request into develop with skillspoke-pr",
           "purpose": "A deploy fix lands on develop through its own pull request; the deploy itself opens none",
-          "runBy": "driver",
+          "runBy": "story-deploy",
           "reads": ["fixWorktree", "fixBranch", "fix"],
           "records": [
             {"name": "fixPullRequest", "kind": "value", "holds": "{ url }: the pull request of the fix branch into develop"}
@@ -730,7 +730,7 @@
         "deploy:fix-merge-wait": {
           "description": "Wait for the deploy fix's pull request to merge into develop, then check out develop fresh",
           "purpose": "The deploy runs again only from develop that holds the fix, from a new fresh checkout",
-          "runBy": "driver",
+          "runBy": "story-deploy",
           "reads": ["fixPullRequest", "fixWorktree", "fixBranch", "worktree"],
           "records": [
             {"name": "fixMergeCommit", "kind": "value", "holds": "the commit the pull request merged as, on origin/develop's first-parent history"},
@@ -746,7 +746,7 @@
         "deploy:built-version": {
           "description": "Record what the Story built against the effective architecture",
           "purpose": "The effective architecture describes what is deployed, read from the checkout of develop that was deployed",
-          "runBy": "driver",
+          "runBy": "story-deploy",
           "reads": ["worktree"],
           "records": [
             {"name": "built", "kind": "value", "holds": "{ stage, differences, builtFiles }: what the built-version workflow returned, with counts in place of lists; nothing is recorded in the matrix for it"}
@@ -875,7 +875,7 @@
         "deploy:mark-verified": {
           "description": "Record what the Story built and tested as verified, against the deployed develop commit",
           "purpose": "The deploy and `task test:deployment` passed against the deployed develop commit, and every Task's pull request passed CI before it merged, so no pull request check is needed",
-          "runBy": "driver",
+          "runBy": "story-deploy",
           "reads": ["worktree", "mechanism", "stacks"],
           "records": [
             {"name": "matrixVerified", "kind": "value", "holds": "{ commit }: the develop commit the checkout held; actual matrix marks are recorded at Story completion"}
@@ -885,7 +885,7 @@
         "deploy:close": {
           "description": "Record verified build completion, remove the checkout of develop and set the Story deployed",
           "purpose": "Completion records only completed contributions and fully realized features; the local matrix write must succeed before the step completes",
-          "runBy": "driver",
+          "runBy": "story-deploy",
           "reads": ["worktree", "matrixVerified"],
           "records": [
             {"name": "closed", "kind": "value", "holds": "true: the deploy is done; the deploy lane sets the Story's status to deployed when the attempt ends"},

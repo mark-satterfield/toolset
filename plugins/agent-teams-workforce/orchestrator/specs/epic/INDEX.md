@@ -3,7 +3,7 @@
 Failure handling: bounded transient retries and quota pauses remain. No check stops an item: each gets bounded correction attempts, after which the item continues and the problem is recorded as a finding comment on the bead it concerns (`core/findings.py`); a finding another Epic owns is addressed to that Epic and never counts against the one that found it. The one check that stops an item is its Task's tests: a suite still failing after its correction rounds fails the Task. An item failure is recorded; the driver backs the item off and dispatches it again, and the run resumes at the failed step keeping every earlier output, with each bounded correction counting only the rounds of the current dispatch. Setup, code, schema, and runtime type defects preserve the original diagnostic and cost only their item; the plugin requests no run-wide stop, and the driver stops a lane only for a known lane-wide cause (the flow fails to load, a handback states `LANE_WIDE_CAUSE`, `bd` cannot be executed, git or GitHub authentication fails, a required tool is missing). Failed runs do not dispatch repair or diagnosis agents.
 
 Every file, vault path and bead write the Epic flows produce, with the step that produces it and
-the steps that consume it. `driver` means the driver at `<control>/ops/sdlc-automation` as
+the steps that consume it. `driver` means the SDLC process at `<control>/ops/sdlc-automation` as
 `driver-contract.md` describes it. When a spec and this index disagree, the spec is right and this
 index is stale.
 
@@ -53,14 +53,13 @@ the same contracts by artifact, writer and reader.
 | `<work>/task-deps-inputs.json` | step `task_edges.listing` | the mapper's step (artifact `task dependency listing`) | JSON: `task-dependency-listing.schema.json` |
 | `<work>/task-deps.json` | agent `task-dependency-mapper`; its step is planned only when the span has two or more repositories, and its output is checked against `task-deps.schema.json` and then against the span's Task keys | step `beadwrite.write_all_task_edges` (artifact `task dependencies`) | JSON: `task-deps.schema.json` (`task_deps_contract.TaskDeps`) |
 | `<work>/task-edges/all.json` | step `beadwrite.write_all_task_edges` | none: retained as diagnostic evidence | JSON: `beadwrite.AllEdgeWrite` |
-| the handback (`run.py --handback`, and handbacks the driver builds) | `prd-to-spec` (`<plugin>/orchestrator/run.py`, one atomic write when the flow ends); `driver` (`orchestrated.failed_handback`, for a dispatch that raised or was interrupted) | `driver` (`orchestrated.read_handback`, validated with `handback_contract.validate`; `driver-contract.md` §4) | JSON: `<plugin>/orchestrator/core/handback_contract.py` `HandbackDocument` |
-| `<control>/ops/sdlc-automation/state/ledger.jsonl` (events appended) | `driver` (`ledger.append` in `<control>/ops/sdlc-automation/ledger.py`, called by `supervisor.py`, `keeper.py`, `storydeploy.py`, `failures.py`, `execidentity.py`, `telemetry.py`); no Epic flow writes it | `driver` (the `ledger` read functions, called by `outcomes.py`, `observe.py`, `runview.py`, `lane.py`, `repeats.py`, `repeatfail.py`, `keeper.py`, `supervisor.py`, `execidentity.py`, `dashboard.py`; `attemptview.py` interprets the events read) | JSON lines; the event set (`EventType`, `EVENT_TYPES`), the envelope and field-name constants (`KEY_*`) and the typed shape of `handback` events (`HandbackFields`) are defined only by `<control>/ops/sdlc-automation/ledgerevents.py`; the other event types have no typed field shape there |
+| the handback (`run.py --handback`) | `prd-to-spec` (`<plugin>/orchestrator/run.py`, one atomic write when the flow ends) | `driver` (`<control>/ops/sdlc-automation/outcome.py` `from_handback`; `driver-contract.md` §4) | JSON: `<plugin>/lib/atw/contracts.py`; the orchestrator's document `<plugin>/orchestrator/core/handback_contract.py` `HandbackDocument` |
 
 ### The matrix
 
 | Path pattern | Producer | Consumers | Format |
 |---|---|---|---|
-| `<control>/ops/sdlc-automation/matrix.json` | `atw-matrix` and the matrix modules: step `prd_to_spec.open_run` (the Epic's entry with its requirements, document entries, expertise), the agents of the architecture team by role (`put`, `link`, `settle`), the steps that accept their results, step `atw-matrix sync-documents` (lifecycle, the Epic's `reviewLog` link, settled disagreements, the commit); the spec and Task steps (`describedBy` for a cited heading, a dependency between stacks); the driver's Story deploy (the verified mark) | the same steps and agents; step `atw-matrix check; atw-matrix review-scope` (reads only); step `atw-matrix epic --closure` (the repository span: the stack and repository of what the architect's result says the Stories build, and the architecture-side dependencies between them) | JSON: `matrix.schema.json` with the kinds registry `matrix-kinds.json` (`matrix_contract`) |
+| `<control>/ops/sdlc-automation/matrix.json` | `atw-matrix` and the matrix modules: step `prd_to_spec.open_run` (the Epic's entry with its requirements, document entries, expertise), the agents of the architecture team by role (`put`, `link`, `settle`), the steps that accept their results, step `atw-matrix sync-documents` (lifecycle, the Epic's `reviewLog` link, settled disagreements, the commit); the spec and Task steps (`describedBy` for a cited heading, a dependency between stacks); the `story-deploy` flow's `deploy:close` step (the verified mark, `<plugin>/orchestrator/flows/story_deploy/closing.py`) | the same steps and agents; step `atw-matrix check; atw-matrix review-scope` (reads only); step `atw-matrix epic --closure` (the repository span: the stack and repository of what the architect's result says the Stories build, and the architecture-side dependencies between them) | JSON: `matrix.schema.json` with the kinds registry `matrix-kinds.json` (`matrix_contract`) |
 
 ### Architecture (the steps of the Architecture container)
 
@@ -104,7 +103,7 @@ the same contracts by artifact, writer and reader.
 | Path pattern | Producer | Consumers | Format |
 |---|---|---|---|
 | `<work>/trd.md` | step `trd.seed`: the seed, from the matrix, before the architect's step; `trd-author`: the TRD write from the architect's decisions once the check passes, and the correction `trd.confirm` asks for, in place; confirmed by step `trd.confirm` (every `decisionIds` entry resolves; path and digest on the Epic bead) | the architect and the detailed design; the spec steps and the journals of the Stories and Tasks (artifact `TRD`), whose build reads it (`trdPath` in the build contract); `driver` (lane `artifactio.file_in_vault`) | Markdown: `document-front-matter.schema.json#/$defs/TrdDocument` |
-| `<prd dir>/../trds/<stem>-trd.md` in the vault | `driver` (lane `file_in_vault`, after the Epic's status is `done`, `driver-contract.md` §4; committed and pushed by `artifactio.commit_in_vault`) | none: read by the owner in the vault | Markdown |
+| `<prd dir>/../trds/<stem>-trd.md` in the vault | step `file` (`<plugin>/orchestrator/flows/vault_filing.py` `file_in_vault`, before the finish step; committed and pushed by `vaultgit.commit_paths`) | none: read by the owner in the vault | Markdown |
 
 ### `spec-authoring`
 
@@ -123,7 +122,7 @@ the same contracts by artifact, writer and reader.
 | `<work>/spec-<slug>.<documents>.correction.json`, `spec-<slug>.<documents>.revision.json` (`<documents>` the documents of one author joined by `-`, for example `spec-criteria`) | the agent that wrote the documents, in one correction step for all of them (a document with a finding, or derived from a document that changed) or one revision step (after the ruling) | the decider (artifact `spec correction`) | JSON (`spec-correction.schema.json`, `spec_review_contract.SpecCorrection`) |
 | `<work>/spec-<slug>.ruling.json` | agent `review-dispute-decider` (its step is planned only when an author disputes a finding) | each author's revision step (artifact `spec ruling`) | JSON (`spec-ruling.schema.json`, `spec_review_contract.SpecRuling`) |
 | `<work>/story-<slug>.json` | step `spec_authoring.story_document` | step `beadwrite.write_story`; the decomposer and the Task steps (artifact `story document`); the first step of the Story's and each Task's journal | JSON: `story-document.schema.json` |
-| the filed Spec documents in the vault | `driver` (lane `file_in_vault`; committed and pushed by `artifactio.commit_in_vault`) | none: read by the owner in the vault | Markdown |
+| the filed Spec documents in the vault | step `file` (`<plugin>/orchestrator/flows/vault_filing.py` `file_in_vault`, before the finish step; committed and pushed by `vaultgit.commit_paths`) | none: read by the owner in the vault | Markdown |
 
 ### `task-decomposition`
 
@@ -181,7 +180,7 @@ allowed values are defined only in `<plugin>/skills/beads-contract/schemas/bead-
 | `scoring.score` (`depscore.py score`): `bd update --set-metadata` | the `WSJF_KEYS` the rubric's score row carries, less `scoring.SIZE_JUDGED_KEYS` (`scoring._apply`), on every open Epic and Task whose value changed | `wsjf-scoring#8` |
 | `edgeset.apply_edges` (`depscore.py apply-edges`): `bd dep add --type tracks`, conversions, removals, `bd update --set-metadata` | Epic `tracks` edges touching the Epic; on each blocked Epic `KEY_SEQ_OWNED_BLOCKERS`, `KEY_SEQ_OWNED_BLOCKERS_AT`, `KEY_SEQ_EDGE_REASONS`, `KEY_SEQ_EDGE_WITHDRAWN`; on the assessed Epic `KEY_SEQ_CONTENT_HASH`, `KEY_SEQ_ASSESSED_AT` | `dependency-assessment#8` |
 | `edgeset.apply_edges` with `level="task"` | Task `blocks` edges touching the Task and the same `KEY_SEQ_*` keys on Tasks | `task-dependency-assessment#8` |
-| `artifactio.file_in_vault` bead metadata | Epic: `artifact_key("trd", "vault_path")`; each Story: the `vault_path` artifact keys of kinds `spec`, `spec_data_model`, `spec_criteria` | `driver` (lane, after the Epic's status is `done`) |
+| `vault_filing.file_in_vault` bead metadata | Epic: `artifact_key("trd", "vault_path")`; each Story: the `vault_path` artifact keys of kinds `spec`, `spec_data_model`, `spec_criteria` | step `file` of `prd-to-spec` |
 | `bd update <id> --status ready` | Epic: beads status `ready`, to elaborate it again | the owner (`driver-contract.md` §2) |
 
 The steps of the Architecture container, the repository span step, `route-elaboration`,

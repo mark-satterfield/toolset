@@ -142,8 +142,7 @@ A `<workDir>` or `<artifacts.dir>` row belongs to an owner-run workflow and is n
 | `<work>/task-deps-inputs.json` | task-dependency-listing | python | task-dependency-mapper | artifact-handoff `schemas/task-dependency-listing.schema.json` | task-dependency-listing |
 | `<work>/task-deps.json` | task-deps | task-dependency-mapper | python | artifact-handoff `schemas/task-deps.schema.json` | task-deps (`task_deps_contract.TaskDeps`) |
 | `<work>/task-edges/all.json` | task-edges | python | python | none | `<plugin>/scripts/portfolio/beadwrite/epic_edges.py` `write_all_task_edges` |
-| the handback (`run.py --handback`, and handbacks the driver builds) | handback | python | python | none | `<plugin>/orchestrator/core/handback_contract.py` `HandbackDocument` |
-| `<control>/ops/sdlc-automation/state/ledger.jsonl` (events appended) | events | python | python | none | `<control>/ops/sdlc-automation/ledgerevents.py` |
+| the handback (`run.py --handback`) | handback | python | python | none | `<plugin>/lib/atw/contracts.py`; `<plugin>/orchestrator/core/handback_contract.py` `HandbackDocument` |
 | `<work>/repo-creation.json` | repo-creation | python | python | none | `<plugin>/orchestrator/flows/repo_scoping.py` `_create_missing` |
 | a new repository (local checkout and GitHub) | repo-creation | python | python | none | `<plugin>/orchestrator/flows/repository_creation.py` `create` |
 | `<prd dir>/../trds/<stem>-trd.md` in the vault | trd-document | python | api-specification-author,data-model-specification-author | artifact-handoff `schemas/document-front-matter.schema.json` | trd-document (`#/$defs/TrdDocument`) |
@@ -160,7 +159,7 @@ A `<workDir>` or `<artifacts.dir>` row belongs to an owner-run workflow and is n
 | `<work>/spec-<slug>.<documents>.correction.json`, `spec-<slug>.<documents>.revision.json` | spec-correction | api-specification-author,data-model-specification-author | review-dispute-decider | artifact-handoff `schemas/spec-correction.schema.json` | spec-correction (`spec_review_contract.SpecCorrection`) |
 | `<work>/spec-<slug>.ruling.json` | spec-ruling | review-dispute-decider | api-specification-author,data-model-specification-author | artifact-handoff `schemas/spec-ruling.schema.json` | spec-ruling (`spec_review_contract.SpecRuling`) |
 | `<work>/story-<slug>.json` | story | python | task-decomposer | artifact-handoff `schemas/story-document.schema.json` | story |
-| the filed Spec documents in the vault | filed-documents | python | python | none | `<control>/ops/sdlc-automation/artifactio.py` `file_in_vault` |
+| the filed Spec documents in the vault | filed-documents | python | python | none | `<plugin>/orchestrator/flows/vault_filing.py` `file_in_vault` |
 | `<work>/tasks-<slug>.context.json` | task-context | python | task-decomposer | artifact-handoff `schemas/task-context.schema.json` | task-context |
 | `<work>/tasks-<slug>.json` | tasks | task-decomposer | task-dependency-mapper | artifact-handoff `schemas/tasks.schema.json` | tasks |
 | `<work>/tasks-<slug>.correction.json` | tasks-correction | task-decomposer | python | artifact-handoff `schemas/tasks-correction.schema.json` | tasks-correction |

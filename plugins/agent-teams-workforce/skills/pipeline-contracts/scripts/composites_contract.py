@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
 #: SHA-256 of the schema and composites.json this module was generated from.
-SOURCE_SHA256: Final[str] = "b95a7e510eaed73e4703d14043aa1b3ab2e2d50a4a50db584977cd4c111ee3c2"
+SOURCE_SHA256: Final[str] = "09aa55bdc6e386777a0e82647b62c0acf4c02065cd4882a57748e13e2a371bb6"
 
 #: Every composite id, active then retired.
 type CompositeId = Literal[
@@ -88,7 +88,7 @@ type PhaseId = Literal[
 ]
 
 #: What runs a composite.
-type Runner = Literal["orchestrator", "workflow", "driver", "probe"]
+type Runner = Literal["orchestrator", "workflow", "probe"]
 
 #: The kind of bead a composite opens a run budget for.
 type OpeningKind = Literal["epic", "task"]
@@ -171,7 +171,7 @@ COMPOSITES: Final[Mapping[CompositeId, CompositeSpec]] = MappingProxyType({
         "openingKind": "task",
     },
     STORY_DEPLOY: {
-        "runner": "driver",
+        "runner": "orchestrator",
         "phases": (
             {"id": "mechanism", "title": "Mechanism"},
             {"id": "workspace", "title": "Workspace"},
@@ -185,7 +185,7 @@ COMPOSITES: Final[Mapping[CompositeId, CompositeSpec]] = MappingProxyType({
             {"id": "merge-wait", "title": "Merge Wait"},
             {"id": "close", "title": "Close"},
         ),
-        "sets": frozenset({"story"}),
+        "sets": frozenset({"orchestrated", "story"}),
     },
     STORY_DEPLOY_FIX: {
         "runner": "orchestrator",
@@ -241,6 +241,7 @@ EVENT_PHASES: Final[Mapping[CompositeId, tuple[PhaseId, ...]]] = MappingProxyTyp
 ORCHESTRATED: Final[frozenset[CompositeId]] = frozenset({
     PRD_TO_SPEC,
     TASK_TO_DEPLOY,
+    STORY_DEPLOY,
     STORY_DEPLOY_FIX,
     DEPLOY_MECHANISM,
     BUILT_VERSION,

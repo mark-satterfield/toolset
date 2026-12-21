@@ -46,8 +46,8 @@
       ]
     },
     "story-deploy": {
-      "runner": "driver",
-      "sets": ["story"],
+      "runner": "orchestrator",
+      "sets": ["orchestrated", "story"],
       "phases": [
         {"id": "mechanism", "title": "Mechanism"},
         {"id": "workspace", "title": "Workspace"},

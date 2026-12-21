@@ -1,6 +1,6 @@
 # Manual WSJF scoring
 
-The owner invokes `bin/atw-portfolio wsjf-scoring` through the supported plugin command. This manual portfolio operation is outside keeper Epic elaboration.
+The owner invokes `bin/atw-portfolio wsjf-scoring` through the supported plugin command. This manual portfolio operation is outside the SDLC process's Epic elaboration.
 
 The implementation is `orchestrator/portfolio.py`; external arguments follow `skills/pipeline-contracts/schemas/portfolio-command.schema.json`. Explicit boolean and scope validation precedes tool calls. Python directly runs existing score-plan, judge-input, record and score operations.
 

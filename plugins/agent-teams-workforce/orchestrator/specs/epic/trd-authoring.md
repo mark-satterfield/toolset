@@ -58,4 +58,5 @@ Outermost step "TRD", script `trd.confirm`, after the Architecture container. It
 The spec steps, and the first step of every Story's and Task's journal, are handed the TRD as the
 artifact `TRD`. The build puts its path in the Task's build contract (`trdPath`), and the test
 writers and the implementers are told to read it as a source of information for their decisions. The dispatch result reports the phase `trd` as passed once this step is done, and
-the driver files the TRD in the vault at the path the dispatch argument `trdPath` names.
+the step `file` (`vault_filing.file_in_vault`) files the TRD in the vault at the path the argument
+`trdPath` names.

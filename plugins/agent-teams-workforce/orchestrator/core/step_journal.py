@@ -19,7 +19,7 @@ validated. Nobody edits the
 JSON by hand; an agent session or a workflow runs the command (:func:`main`, one sub-command per
 operation, one JSON object on stdout).
 
-The step journal is not the supervisor's run log (``ledger.jsonl``).
+The step journal is not the SDLC process's run log (``ops/sdlc-automation/logs/``).
 """
 
 import argparse

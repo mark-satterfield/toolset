@@ -69,9 +69,9 @@
       "x-python": {"typeddict": "PhaseSpec", "fields": ["id", "title"]}
     },
     "runner": {
-      "description": "What runs a composite: the Python orchestrator (orchestrator/run.py FLOWS), a headless Workflow session, the driver itself (storydeploy.py), or the probe.",
+      "description": "What runs a composite: the Python orchestrator (orchestrator/run.py FLOWS), a headless Workflow session, or the probe.",
       "type": "string",
-      "enum": ["orchestrator", "workflow", "driver", "probe"],
+      "enum": ["orchestrator", "workflow", "probe"],
       "x-python": {"literal": "Runner"}
     },
     "openingKind": {
@@ -81,7 +81,7 @@
       "x-python": {"literal": "OpeningKind", "mapping": "OPENING_KIND"}
     },
     "set": {
-      "description": "A role set a composite belongs to; each driver and plugin collection of composite ids is one of these.",
+      "description": "A role set a composite belongs to; each plugin collection of composite ids is one of these.",
       "type": "string",
       "enum": [
         "orchestrated",

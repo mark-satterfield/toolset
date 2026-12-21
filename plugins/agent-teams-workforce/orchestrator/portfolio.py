@@ -327,7 +327,7 @@ async def _run(command: str, context: RunContext, tools: Tools) -> dict[str, Jso
 
 
 def main() -> int:
-    """Run an explicit owner portfolio command, never a keeper or supervisor pipeline.
+    """Run an explicit owner portfolio command, never an ``sdlc.py`` pipeline.
 
     Returns:
         Zero on successful completion; one on a recorded work failure.

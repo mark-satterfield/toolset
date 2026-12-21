@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "agent-teams-workforce/skills/pipeline-contracts/schemas/pipeline-steps.schema.json",
   "title": "Pipeline steps",
-  "description": "The shape of pipeline-steps.json, the one definition of the steps the build pipeline runs for a Task and the deploy pipeline runs for a Story: every kind of step, what it records and reads, which steps its result adds, and the steps planned up front. A step of these pipelines carries its kind as the journal step's script text. orchestrator/core/pipeline_steps.py reads the file for the plugin and the driver; scripts/shared-blocks.mjs copies it into the step-journal shared block every workflow script of these pipelines carries.",
+  "description": "The shape of pipeline-steps.json, the one definition of the steps the build pipeline runs for a Task and the deploy pipeline runs for a Story: every kind of step, what it records and reads, which steps its result adds, and the steps planned up front. A step of these pipelines carries its kind as the journal step's script text. orchestrator/core/pipeline_steps.py reads the file for the plugin; scripts/shared-blocks.mjs copies it into the step-journal shared block every workflow script of these pipelines carries.",
   "type": "object",
   "required": ["pipelines"],
   "additionalProperties": false,
@@ -31,9 +31,9 @@
       "pattern": "^(build|deploy|built):[a-z0-9]+(-[a-z0-9]+)*$"
     },
     "runner": {
-      "description": "What runs the steps of a kind: the driver, or the workflow script of that name.",
+      "description": "What runs the steps of a kind: the story-deploy flow (orchestrator/flows/story_deploy), or the flow or workflow script of that name.",
       "type": "string",
-      "enum": ["driver", "task-to-deploy", "story-deploy-fix", "built-version"]
+      "enum": ["story-deploy", "task-to-deploy", "story-deploy-fix", "built-version"]
     },
     "artifactKind": {
       "description": "The kind of an artifact, as the step journal schema names it.",

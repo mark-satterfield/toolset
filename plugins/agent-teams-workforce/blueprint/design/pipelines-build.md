@@ -210,8 +210,8 @@ synthesizes, and a defect already on develop that the Task did not write fails t
 so the build finds it before the deploy does. A `.code-checks/checks.json` that cannot be
 read records a `tooling-finding` (below) and falls back to `cdk.json`. With
 `ATW_DEPLOY_ENV` unset the synth check of a repository with a CDK app fails with the handback contract's
-lane-wide cause (`LANE_WIDE_CAUSE`); the build never guesses an environment, and the driver stops the
-build lane until the supervisor restarts, since every such Task meets the same unset variable.
+lane-wide cause (`LANE_WIDE_CAUSE`); the build never guesses an environment. The SDLC process settles the attempt as `failed` and
+retries it after the failure backoff, as any other failure.
 
 When every check passes, the build runs the SSM check (`build_checks.parameter_wait`, through
 `orchestrator/flows/story_deploy/ssm_check.py` `build_wait`, the same code as the deploy's SSM check;

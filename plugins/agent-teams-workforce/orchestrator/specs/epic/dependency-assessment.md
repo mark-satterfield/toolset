@@ -1,6 +1,6 @@
 # Manual dependency assessment
 
-The owner invokes `bin/atw-portfolio dependency-assessment` through the supported plugin command. This manual portfolio operation is outside keeper Epic elaboration.
+The owner invokes `bin/atw-portfolio dependency-assessment` through the supported plugin command. This manual portfolio operation is outside the SDLC process's Epic elaboration.
 
 The implementation is `orchestrator/portfolio.py:assess`; external arguments follow `skills/pipeline-contracts/schemas/portfolio-command.schema.json`. Scope, repository and apply/propose flags are validated before tool calls.
 
