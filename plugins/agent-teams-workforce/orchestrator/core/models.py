@@ -76,6 +76,15 @@ class StepError(Exception):
         return f"{message}: caused by {type(origin).__name__}: {origin}"
 
 
+class StepWaitError(StepError):
+    """The step cannot go on yet, and nothing is wrong: the item hands back ``again`` with reason ``backoff``."""
+
+    def __init__(self, stage: str, headline: str) -> None:
+        """Attach the step stage and what the bead waits for."""
+        super().__init__(stage, OTHER_CAUSE, (headline,))
+        self.headline: str = headline
+
+
 class RetryExhaustedError(StepError):
     """A transient operation used its complete bounded retry allowance."""
 

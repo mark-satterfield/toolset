@@ -5,10 +5,11 @@ repository. A diagnosis that names missing work, wrong specification text or wor
 the same repository hands the failure, once, to the implementers with the diagnosis as feedback: the
 Task does that work itself and departs from wrong text, and the Story's deploy records what was
 built in the architecture. A producer Task of another repository, whose work reaches this one only
-in a release, is waited for (``build_waits.wait_for``), with no failure; once it is closed the failure
+in a release, is waited for (``build_stops.wait_for``: a ``blocks`` dependency and ``again``); once it
+is built the failure
 goes to the implementers, who move the repository to its latest Published release. The repository's
 own declarations go to its declaration specialists (``build_repository_setup``), and a cause in the
-environment holds the Task at its suite (``build_held``). The suite runs again only after something
+environment stops the Task at its suite (``build_stops.stop``). The suite runs again only after something
 its failing tests depend on changed (``build_prerequisite_round``), and the same failure on unchanged
 inputs is never diagnosed again. Missing work that a review or any session that changes files reports
 (``build_reported``) is diagnosed the same way, also when the suite passes (:func:`reported`).
@@ -25,12 +26,11 @@ from typeguard import check_type
 from orchestrator.core.io import JsonValue, json_object, write_json
 from orchestrator.core.journal_steps import Completion, StepRun, value_artifact
 from orchestrator.flows import (
-    build_held,
     build_packages,
     build_prerequisite_round,
     build_reported,
     build_repository_setup,
-    build_waits,
+    build_stops,
 )
 from orchestrator.flows.build_sessions import OutputContract, latest, reasoned
 from orchestrator.flows.build_state import (
@@ -102,10 +102,10 @@ async def _stopped(run: StepRun, detail: str, *evidence: str) -> Completion:
     """Stop at a failure this Task cannot change.
 
     Returns:
-        The held suite (``build_held.stop``).
+        The stopped suite (``build_stops.stop``).
 
     """
-    return await build_held.stop(
+    return await build_stops.stop(
         run,
         check_type(run.params()["again"], str),
         (await build_prerequisite_round.story_of(run), "prerequisite-carried", detail),
@@ -144,7 +144,7 @@ async def diagnose(run: StepRun, again: str, observation: dict[str, JsonValue] |
     Returns:
         A genuine mapper session with fresh tracker and repository facts; or, for a failure on
         inputs already diagnosed, the failure handed to the implementers once when the diagnosis
-        left them something to change, else the held suite.
+        left them something to change, else the stopped suite.
 
     """
     review: dict[str, JsonValue] = observation if observation is not None else _failure_observation(run, again)
@@ -213,7 +213,7 @@ async def _already_diagnosed(run: StepRun, again: str, evidence: str, fingerprin
 
     Returns:
         The failure handed to the implementers, when they never had it and its diagnosis left them
-        something to change; else the held suite.
+        something to change; else the stopped suite.
 
     """
     owner: str = await build_prerequisite_round.story_of(run)
@@ -222,7 +222,7 @@ async def _already_diagnosed(run: StepRun, again: str, evidence: str, fingerprin
     if not handed and artifact_document(run, "prerequisiteDiagnosis")["route"] in OWNED_ROUTES:
         finding: tuple[str, FindingKind, str] = (owner, "prerequisite-carried", detail)
         return await build_prerequisite_round.hand_off(run, again, finding, (evidence,), fingerprint)
-    return await build_held.stop(run, again, (owner, "prerequisite-carried", detail), (evidence,), fingerprint)
+    return await build_stops.stop(run, again, (owner, "prerequisite-carried", detail), (evidence,), fingerprint)
 
 
 async def diagnosed(run: StepRun) -> Completion:
@@ -232,8 +232,8 @@ async def diagnosed(run: StepRun) -> Completion:
     so the same failure on unchanged inputs is never diagnosed again.
 
     Returns:
-        What :func:`_apply` says. ``TaskHeldError`` propagates while a producer of another
-        repository is open.
+        What :func:`_apply` says. ``StepWaitError`` propagates while a producer of another
+        repository is not built.
 
     """
     again: str = check_type(run.params()["again"], str)
@@ -256,9 +256,9 @@ async def _apply(run: StepRun, diagnosis: dict[str, JsonValue], again: str) -> C
     """Follow the diagnosis's route.
 
     Returns:
-        The repository's declaration specialists for ``repository``, the held suite for
+        The repository's declaration specialists for ``repository``, the stopped suite for
         ``environment``; otherwise, once no producer of another repository is open, the failure
-        handed once to the implementers. ``TaskHeldError`` propagates while one is open.
+        handed once to the implementers. ``StepWaitError`` propagates while one is open.
 
     """
     evidence: str = str(artifact_file(run, "prerequisiteDiagnosis"))
@@ -274,7 +274,7 @@ async def _apply(run: StepRun, diagnosis: dict[str, JsonValue], again: str) -> C
     )
     waited: dict[str, str] = _released_elsewhere(graph, str(run.bead), diagnosis)
     if waited:
-        build_waits.wait_for(run, graph, waited)
+        await build_stops.wait_for(run, waited)
     detail: str = (
         "its diagnosis names missing work or wrong text, which this Task builds or departs from itself"
         if diagnosis["route"] == "missing-work"

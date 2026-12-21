@@ -144,9 +144,9 @@ The order is fixed, and only the stacks of what the Stories build are reached:
 
    Two other steps make the same attempt: `spec_authoring.context`, when the repository of its
    container is unfinished, and `build:workspace`, when the repository of the Task's Story is
-   unfinished (`build_held.hold_for_repository`). While that attempt still fails, the Task is held,
-   stopped until its inputs change, with no worktree and no failure. A missing manifest entry alone
-   holds no Task.
+   unfinished (`build_stops.creation_unfinished`). While that attempt still fails, the Task's attempt
+   fails before its worktree exists and the bead is retried after its backoff. A missing manifest entry
+   alone stops no Task.
    `span-elements.json` is replaced only after the creation attempts, so a step that fails there
    leaves the items the next run compares with as they were.
 6. When the created repository's name differs from the one recorded, the step records it on each

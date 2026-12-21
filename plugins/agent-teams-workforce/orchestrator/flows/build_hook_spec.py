@@ -12,8 +12,8 @@ The build trusts the specification and builds what works: the check wins, and no
 suppressed or reconfigured. This step has the implementation lead select the specialists who change
 the code so that it passes the check, departing from the specification text where they must, and
 report each departure; the Story's deploy records what was built in the architecture. The same
-conflicts are handed over once: when the checks still report them after that, the Task is held as for
-any rejection (``build_hooks.hold``). A conflict whose finding the command evidence no longer
+conflicts are handed over once: when the checks still report them after that, the attempt fails as for
+any rejection (``build_hooks.fail_with_finding``). A conflict whose finding the command evidence no longer
 reports is left out; with none left, the step plans nothing.
 """
 
@@ -120,11 +120,11 @@ async def record(run: StepRun) -> Completion:
     findings: list[str] = sorted({check_type(conflict["finding"], str) for conflict in conflicts})
     if _handed_before(run, findings):
         headline: str = (
-            f"{run.bead} is stopped until its worktree changes: the repository's checks still reject its code "
+            f"{run.bead} cannot go on: the repository's checks still reject its code "
             "after the implementers were asked to depart from the specification:\n"
             f"{chr(10).join(report.splitlines()[: build_hooks.HEADLINE_REPORT_LINES])}"
         )
-        await build_hooks.hold(
+        await build_hooks.fail_with_finding(
             run,
             "commit-hook-rejected",
             StepError(build_hooks.SPEC_STAGE, OTHER_CAUSE, (headline, str(work))),

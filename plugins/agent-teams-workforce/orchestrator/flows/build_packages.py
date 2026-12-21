@@ -183,7 +183,7 @@ async def upgrade(run: StepRun) -> Completion:
         The releases when every lock file has them, else one upgrade session and this check again.
         A further session runs while the packages still behind are fewer than, and among, those
         the last session was handed, up to ``build_rounds()`` sessions in a dispatch; a set that
-        does not shrink holds the Task, naming each package's release Task, whose proved version
+        does not shrink fails the attempt, naming each package's release Task, whose proved version
         the package index has to serve.
 
     """
@@ -196,7 +196,7 @@ async def upgrade(run: StepRun) -> Completion:
     handed: JsonValue = latest(run, BEHIND)
     earlier: set[str] = set(check_type(handed, list[str])) if sessions and isinstance(handed, list) else set()
     if sessions and (not set(wrong) < earlier or sessions >= build_rounds()):
-        await _held(run, wrong, released)
+        await _still_behind(run, wrong, released)
     planned: Completion = reasoned(
         run,
         UPGRADER,
@@ -213,8 +213,8 @@ async def upgrade(run: StepRun) -> Completion:
     return Completion(artifacts=(value_artifact(BEHIND, list(wrong)), *planned.artifacts), add=planned.add)
 
 
-async def _held(run: StepRun, wrong: list[str], released: dict[str, PackageRelease]) -> NoReturn:
-    """Hold the Task whose lock files stay behind the proved versions, naming each package's release Task.
+async def _still_behind(run: StepRun, wrong: list[str], released: dict[str, PackageRelease]) -> NoReturn:
+    """Fail the attempt whose lock files stay behind the proved versions, naming each package's release Task.
 
     A package still behind after its session usually means the package index does not serve the
     proved version yet, which only its release can change.
@@ -225,11 +225,13 @@ async def _held(run: StepRun, wrong: list[str], released: dict[str, PackageRelea
         for task, proof in released.items()
         if any(f" {proof['distribution']} " in f" {line}" for line in wrong)
     ]
-    headline: str = (
-        f"{run.bead} is stopped until its worktree changes: {'; '.join(wrong)}; the package index must serve "
-        f"{', '.join(owners)}"
+    headline: str = f"{run.bead} cannot go on: {'; '.join(wrong)}; the package index must serve {', '.join(owners)}"
+    await build_hooks.fail_with_finding(
+        run,
+        "prerequisite-carried",
+        StepError(STAGE, OTHER_CAUSE, tuple(wrong)),
+        headline,
     )
-    await build_hooks.hold(run, "prerequisite-carried", StepError(STAGE, OTHER_CAUSE, tuple(wrong)), headline)
 
 
 HANDLERS: Final[dict[str, ScriptHandler]] = {STAGE: upgrade}

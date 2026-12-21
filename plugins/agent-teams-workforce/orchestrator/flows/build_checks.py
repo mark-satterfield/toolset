@@ -25,8 +25,8 @@ When every check passes, the build runs the SSM check (:func:`parameter_wait`,
 nothing): the SSM parameters the root CDK app's synthesized stacks read, or those the ``deploy``
 task's dry run names literally when the repository has no root app. A parameter AWS dev lacks that
 another repository publishes (the matrix), while every such repository has a Story not yet deployed
-(beads), holds the Task (``build_waits.parameters_held``): it waits for those Stories to deploy, no
-failure and no correction. Every other missing parameter is the Story deploy's to resolve, so the
+(beads), hands the Task back ``again`` with reason ``backoff``: it waits for those Stories to deploy,
+no failure and no correction. Every other missing parameter is the Story deploy's to resolve, so the
 build does not wait for it.
 
 The hooks check runs when the worktree holds a committed ``.pre-commit-config.yaml`` and the Task
@@ -35,7 +35,7 @@ on the fixed files. A non-zero exit stands in for the suite as the failing resul
 the complete findings file (``build_findings``), and ``unrunnable``, whether the checker could not
 run. A failing lint or hooks check goes to ``build_lint_fix`` with no judgment; any other goes
 through the failing-suite correction loop to the specialist that owns it, and when that loop's
-rounds are spent the Task is held, never committed. :func:`run_lint` runs the declared lint task
+rounds are spent the attempt fails, never committed. :func:`run_lint` runs the declared lint task
 alone, so ``build:tests-authored`` can hand a test writer the findings in its own test files. A
 failing check is never carried as a review finding. With ``ATW_DEPLOY_ENV`` unset the synth check of a
 repository with a CDK app fails with ``LANE_WIDE_CAUSE``: the build never guesses an environment, and
@@ -60,17 +60,16 @@ from typing import TYPE_CHECKING, Final
 
 from typeguard import check_type
 
-from orchestrator.core.handback_contract import LANE_WIDE_CAUSE, OTHER_CAUSE, ParameterHold
+from orchestrator.core.handback_contract import LANE_WIDE_CAUSE, OTHER_CAUSE
 from orchestrator.core.io import JsonValue, json_object
 from orchestrator.core.journal_steps import value_artifact
-from orchestrator.core.models import StepError
+from orchestrator.core.models import StepError, StepWaitError
 from orchestrator.flows import (
     build_carried,
     build_coverage,
     build_delivery,
     build_findings,
     build_policy,
-    build_waits,
 )
 from orchestrator.flows.build_sessions import latest
 from orchestrator.flows.build_state import argument_object, workspace_of
@@ -216,7 +215,7 @@ async def _hooks(run: StepRun, tree: Path) -> list[Check]:
     Returns:
         ``pre-commit run --files <paths>`` when the worktree holds a hook configuration that HEAD holds
         unchanged and the Task changed product paths that exist; otherwise nothing (an uncommitted hook
-        configuration holds the Task at its commit instead).
+        configuration fails the attempt at its commit instead).
 
     """
     if not (tree / HOOK_CONFIGURATION).is_file():
@@ -433,9 +432,7 @@ async def parameter_wait(run: StepRun, stage: str, apps: list[Path]) -> None:
     """Run the SSM check (``story_deploy.ssm_check.build_wait``) on the Task's worktree.
 
     The reads are the deploy's: the stacks of the root CDK app, synthesized by this stage's synth
-    check, otherwise the repository's ``deploy`` task. ``TaskHeldError`` propagates from
-    ``build_waits.parameters_held`` while AWS dev lacks a parameter another repository publishes and
-    every such repository has a Story not yet deployed.
+    check, otherwise the repository's ``deploy`` task.
 
     Args:
         run: The step whose checks all passed.
@@ -444,6 +441,8 @@ async def parameter_wait(run: StepRun, stage: str, apps: list[Path]) -> None:
 
     Raises:
         StepError: The AWS profile is unset, or AWS dev, the matrix or the dry run could not be read.
+        StepWaitError: AWS dev lacks a parameter another repository publishes, and every such
+            repository has a Story not yet deployed.
 
     """
     tree: Path = workspace_of(run).tree
@@ -466,12 +465,7 @@ async def parameter_wait(run: StepRun, stage: str, apps: list[Path]) -> None:
         raise StepError(script, OTHER_CAUSE, (str(error),)) from error
     if wait is None:
         return
-    held: ParameterHold = {
-        "parameters": list(wait.parameters),
-        "producers": list(wait.producers),
-        "state": " ".join(wait.stories),
-    }
-    await build_waits.parameters_held(run, wait.headline, held)
+    raise StepWaitError(script, f"{run.bead} {wait.headline}")
 
 
 def _reused(prior: JsonValue, identity: dict[str, JsonValue]) -> Checks | None:
@@ -498,7 +492,7 @@ async def run_checks(run: StepRun, stage: str) -> Checks:
     Returns:
         The checks, with the first failing check's suite-shaped result as ``failure``.
 
-    ``TaskHeldError`` propagates from :func:`parameter_wait` when every check passed and the
+    ``StepWaitError`` propagates from :func:`parameter_wait` when every check passed and the
     repository's deploy waits for another repository's SSM parameters.
 
     """

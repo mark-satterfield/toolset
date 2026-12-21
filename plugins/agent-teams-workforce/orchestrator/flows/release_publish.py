@@ -6,10 +6,10 @@ can leave files behind. It checks the receipt the command writes and then proves
 (``release_proof``). The publish command keeps its own lock, version and hash checks, and running
 it again on the same commit uploads nothing new, so a stopped step runs again safely. Only a proof
 completes the release. Without one, a further round starts from the integration branch as it is
-now; the same outcome on the same version, commit and tag holds the Task instead. Tests that fail
+now; the same outcome on the same version, commit and tag fails the attempt instead. Tests that fail
 on the merged commit end the round the same way, since running them again on that commit has no
 reason to pass. A publish command that fails for the network or its sign-in fails the step with
-cause ``network``, which clears with time; any other failure of it holds the Task with a finding
+cause ``network``, which clears with time; any other failure of it fails the attempt with a finding
 that names the repository's publish task.
 """
 
@@ -32,7 +32,6 @@ from orchestrator.flows.build_workspace import git_operation
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from orchestrator.core.handback_contract import Hold
     from orchestrator.core.plan_contract import ValueArtifact
     from orchestrator.core.tools import CommandResult
 
@@ -150,8 +149,7 @@ async def _published(run: StepRun, tree: Path, commit: str, command: str) -> dic
         StepError: The network or the sign-in failed, with cause ``network``; the next dispatch
             runs the command again on the same commit.
 
-    ``TaskHeldError`` propagates when the command itself failed: the Task is held with a finding
-    that names the publish task, until the integration branch or the publish worktree changes.
+    ``StepError`` propagates when the command itself failed, after a finding that names the publish task.
 
     """
     path: Path = run.context.work / "build" / str(run.step["id"]) / "receipt.json"
@@ -174,22 +172,15 @@ async def _published(run: StepRun, tree: Path, commit: str, command: str) -> dic
         failed: str = f"`{command}` exited {done.exit} on {commit}: {printed}"
         if any(sign in printed.lower() for sign in TRANSIENT_SIGNS):
             raise StepError(STAGE, NETWORK_CAUSE, (failed,))
-        await _publish_held(run, tree, failed)
+        await _publish_failed(run, failed)
     return read_receipt(path, commit, json_object(latest(run, build_release.VERSION)))
 
 
-async def _publish_held(run: StepRun, tree: Path, failed: str) -> NoReturn:
-    """Hold the release whose publish command itself failed, naming the task that owns the fix.
-
-    The command is the repository's publish task, so the hold lasts until the integration branch
-    (where a correction of that task lands) or the publish worktree changes.
-
-    """
-    base: str = check_type(latest(run, "defaultBranch"), str)
+async def _publish_failed(run: StepRun, failed: str) -> NoReturn:
+    """Fail the release whose publish command itself failed, naming the task that owns the fix."""
     reason: str = f"the repository's publish task failed, so its Taskfile `publish` task needs correcting: {failed}"
-    until: Hold = {"worktree": str(tree), "refs": [f"refs/remotes/origin/{base}"]}
     headline: str = f"{run.bead} cannot publish its package: {reason}"
-    await build_hooks.hold(run, "release-held", StepError(STAGE, OTHER_CAUSE, (reason,)), headline, until)
+    await build_hooks.fail_with_finding(run, "release-held", StepError(STAGE, OTHER_CAUSE, (reason,)), headline)
 
 
 def _record_failed_tests(run: StepRun, commit: str, failed: dict[str, JsonValue]) -> None:
@@ -202,15 +193,12 @@ async def _another_round(run: StepRun, commit: str, facts: dict[str, JsonValue])
 
     Returns:
         Why this round proved nothing, and the next round's first step. The same outcome on the
-        same version, commit and tag holds the Task until the integration branch or a tag changes.
+        same version, commit and tag fails the attempt.
 
     """
     if latest(run, UNPROVED) == facts:
-        base: str = check_type(latest(run, "defaultBranch"), str)
         reason: str = f"{run.bead} published nothing that holds its code, twice on the same inputs: {facts}"
-        tree: Path = await _checked_out(run, TREE_PREFIX, commit)
-        until: Hold = {"worktree": str(tree), "refs": [f"refs/remotes/origin/{base}", "refs/tags"]}
-        await build_hooks.hold(run, "release-held", StepError(STAGE, OTHER_CAUSE, (reason,)), reason, until)
+        await build_hooks.fail_with_finding(run, "release-held", StepError(STAGE, OTHER_CAUSE, (reason,)), reason)
     number: int = check_type(latest(run, build_release.ROUND), int)
     return Completion(
         artifacts=(value_artifact(UNPROVED, facts), *await _cleaned(run, commit, number)),

@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Final
 import beadgraph
 from typeguard import check_type
 
-from orchestrator.core import held_inputs, step_journal
+from orchestrator.core import step_journal, task_inputs
 from orchestrator.core.findings import record_for_run
 from orchestrator.core.journal_steps import UNDER_CONTAINER, Completion, NewStep, StepGroup, StepRun, value_artifact
 from orchestrator.core.tools import env_path
@@ -93,7 +93,7 @@ async def problem_fingerprint(
         run.ports.beads,
         with_description=True,
     )
-    inputs: str = held_inputs.task_inputs(graph, str(run.bead), env_path(env.Var.PROJECT_ROOT))
+    inputs: str = task_inputs.task_inputs(graph, str(run.bead), env_path(env.Var.PROJECT_ROOT))
     failing: list[str] = [] if again == BASELINE else failure_ids(failed or latest_suite(run))[1]
     subject: tuple[str, JsonValue | list[str]] = (again, failing or tree["treeDigest"])
     if again in build_reported.REPORTS:

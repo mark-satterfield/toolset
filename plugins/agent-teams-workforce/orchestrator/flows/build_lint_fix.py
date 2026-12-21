@@ -15,7 +15,7 @@ hook or check, file, line, rule, message).
   a traceback): the worktree's environment is repaired once per failure, in any dispatch
   (``build_hooks.run_repair``, recorded as ``checkRepair``), and the check runs again. When the same
   failure comes back after that repair, a ``tooling-finding`` names the check and its output, and
-  the Task is held until its worktree changes: only the repository's tooling owner can correct it.
+  the attempt fails: only the repository's tooling owner can correct it.
 - The first failure since the implementers were last handed the specification conflicts:
   ``build:lint-fix`` (:func:`fix`) hands every finding to ``lint-finding-fixer`` with the request
   the hook fixer gets (``build_hooks.fix_request``), then the check runs again.
@@ -27,7 +27,7 @@ hook or check, file, line, rule, message).
   selects the specialists that own them and their code work runs; otherwise the fixer gets another
   round. Then the check runs again.
 - Otherwise the step records a ``check-rejected`` finding listing every remaining finding and the
-  Task is held until its worktree changes, with no failure.
+  attempt fails.
 """
 
 from __future__ import annotations
@@ -101,8 +101,8 @@ async def _repair(run: StepRun, failed: dict[str, JsonValue], again: NewStep) ->
 
     Returns:
         The recorded repair and the check again. When the same failure was repaired before, in any
-        dispatch, a ``tooling-finding`` names the check and its output, and ``TaskHeldError``
-        propagates from ``build_hooks.held``.
+        dispatch, a ``tooling-finding`` names the check and its output, and ``StepError``
+        propagates from ``build_hooks.fail``.
 
     """
     check: str = check_type(failed["check"], str)
@@ -117,11 +117,11 @@ async def _repair(run: StepRun, failed: dict[str, JsonValue], again: NewStep) ->
             (evidence,),
         )
         headline: str = (
-            f"{run.bead} is stopped until its worktree changes: the repository's {check} check `{failed['command']}` "
+            f"{run.bead} cannot go on: the repository's {check} check `{failed['command']}` "
             f"still cannot run after its environment was repaired, which the repository's tooling owner must "
             f"correct:\n{tail}"
         )
-        build_hooks.held(run, StepError(str(run.step["script"]), OTHER_CAUSE, (headline, evidence)), headline)
+        build_hooks.fail(StepError(str(run.step["script"]), OTHER_CAUSE, (headline, evidence)), headline)
     repaired: dict[str, JsonValue] = {
         "digest": digest,
         "check": check,
@@ -154,19 +154,19 @@ def _selection(run: StepRun, again: NewStep) -> Completion:
     return Completion(artifacts=selected.artifacts, add=(*selected.add, StepGroup((again,))))
 
 
-async def _held(run: StepRun, failed: dict[str, JsonValue], findings: tuple[build_findings.Finding, ...]) -> None:
-    """Hold the Task whose check findings no round reduces any more, listing every remaining finding.
+async def _rejected(run: StepRun, failed: dict[str, JsonValue], findings: tuple[build_findings.Finding, ...]) -> None:
+    """Fail the attempt whose check findings no round reduces any more, listing every remaining finding.
 
-    ``TaskHeldError`` always propagates from ``build_hooks.hold``.
+    ``StepError`` always propagates from ``build_hooks.fail_with_finding``.
 
     """
     headline: str = (
-        f"{run.bead} is stopped until its worktree changes: the repository's {failed['check']} check "
+        f"{run.bead} cannot go on: the repository's {failed['check']} check "
         f"`{failed['command']}` still fails and its correction rounds no longer reduce its findings:\n"
         f"{build_findings.listing(findings)}"
     )
     cause: StepError = StepError(str(run.step["script"]), OTHER_CAUSE, (headline, check_type(failed["findings"], str)))
-    await build_hooks.hold(run, "check-rejected", cause, headline)
+    await build_hooks.fail_with_finding(run, "check-rejected", cause, headline)
 
 
 async def route(run: StepRun, failed: dict[str, JsonValue], check_again: str) -> Completion:
@@ -183,7 +183,7 @@ async def route(run: StepRun, failed: dict[str, JsonValue], check_again: str) ->
 
     Returns:
         The recorded ``checkFindings`` and the round's steps, then ``check_again``. A Task whose
-        findings no round reduces is held (``TaskHeldError`` propagates).
+        findings no round reduces fails the attempt (``StepError`` propagates).
 
     """
     again: NewStep = _new(check_again, "Run the whole suite and checks after the lint findings are fixed")
@@ -209,7 +209,7 @@ async def route(run: StepRun, failed: dict[str, JsonValue], check_again: str) ->
         return Completion(artifacts=artifacts, add=(StepGroup((spec,)),))
     previous: list[str] = check_type(rounds[-1].get("keys", []), list[str])
     if len(rounds) >= build_rounds() or not build_findings.shrank(previous, keys):
-        await _held(run, failed, findings)
+        await _rejected(run, failed, findings)
     if _reported(run, build_hooks.BEHAVIOR):
         selected: Completion = _selection(run, again)
         return Completion(artifacts=(*artifacts, *selected.artifacts), add=selected.add)

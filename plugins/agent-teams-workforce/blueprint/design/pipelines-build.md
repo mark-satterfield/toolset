@@ -5,7 +5,7 @@ Parent: [The pipelines: overview](pipelines.md)
 The build takes a Task under a Story and produces code and tests committed in the Task's own
 worktree on the Task's own branch, with its complete repository suite passing, and lands them in
 `develop` through the Task's own pull request. Each Task's branch `task/<task id>` is cut from
-`origin/develop`; workspace provisioning refreshes origin/HEAD and rejects another integration base before creating a worktree. A Task whose repository's creation is unfinished makes the creation attempt itself (`repository_creation`) before its worktree exists; a failed attempt records a `repository-creation-failed` finding and holds the Task with no worktree. The Python orchestrator owns ordering,
+`origin/develop`; workspace provisioning refreshes origin/HEAD and rejects another integration base before creating a worktree. A Task whose repository's creation is unfinished makes the creation attempt itself (`repository_creation`) before its worktree exists; a failed attempt records a `repository-creation-failed` finding and fails the Task's attempt with no worktree. The Python orchestrator owns ordering,
 subprocesses, artifacts, correction bounds and journal transitions. Headless agent sessions do
 reasoning, code, test and documentation work. No model session relays a command or parses its
 exit status.
@@ -240,12 +240,12 @@ build resumes at its green judgment. Every implementer and the refactoring are a
 (`build_hooks.CONFLICTS_REQUEST`). A failing `lint` or `hooks` check (`build_checks.LINT_KINDS`) needs no
 judgment: `build_lint_fix.route` records `checkFindings` and corrects it in rounds. A checker that could not run gets
 one repair of the worktree's environment per failure in any dispatch (`checkRepair`), and the same failure
-after that repair records a `tooling-finding` and holds the Task. Otherwise the first failure plans `build:lint-fix`, which hands the findings file,
+after that repair records a `tooling-finding` and fails the attempt. Otherwise the first failure plans `build:lint-fix`, which hands the findings file,
 every finding and the `specConflicts` and `behaviorChanges` it must report to `lint-finding-fixer`, then
 the check again. A later failure plans `build:hook-spec` when the fixer reported `specConflicts`; another
 round (after an implementation-lead selection when it reported `behaviorChanges`) while each round leaves
 fewer distinct findings than the round before (the line number left out), within `build_rounds()`; else a
-`check-rejected` finding listing every remaining finding and the Task held until its worktree changes. Any
+`check-rejected` finding listing every remaining finding and the attempt failed. Any
 failing synth or template check whose checker ran (exit status 1, `build_checks.ASSEMBLY_KINDS`) needs no
 judgment either: it is the Task's own work even when the failing code predates the Task, so it goes
 straight to the implementation lead's selection of the CDK implementer (`_assembly_routed` in
@@ -256,8 +256,8 @@ the suite judge and, routed to implementation, to the implementation lead, which
 specialist that owns it (the CDK implementer for a synth, template check or cdk-nag failure); each selected
 implementer is given the check's command, evidence and findings file (`failedCheck`), and a failing
 delivery entry point's work is given its dry run's output. Then the suite and the checks run again,
-within the build correction allowance. When the allowance is spent the Task
-is held and not committed, as for a failing suite. A failing deterministic check is never carried
+within the build correction allowance. When the allowance is spent the attempt
+fails and nothing is committed, as for a failing suite. A failing deterministic check is never carried
 as a tooling or contract review finding; only findings whose correction lies outside the build
 are carried. Checks that passed on a content tree, with its SSM check, are recorded and reused while the
 tree, the environment, the delivery entry points and whether the coverage gate ran are unchanged.
@@ -319,8 +319,9 @@ only while it shrinks the failures: a green run of this dispatch that, after a t
 implementation round, fails on the same failing tests or findings as the previous green run of the
 dispatch, or more, whatever the round changed in the tree, and a test repair round after which the
 red suite fails on as many tests or more, record a `rounds-without-progress` finding that names them and
-hold the Task at `build:prerequisites-suite`: each later dispatch runs the
-suite again, and an agent judges it only when its failures or the Task's inputs changed. A runner that
+stop the Task at `build:prerequisites-suite` (`build_stops.stop`): that step fails the attempt while the
+suite fails as before on unchanged inputs, each later attempt runs the suite again after the bead's
+backoff, and an agent judges it only when its failures or the Task's inputs changed. A runner that
 names no failing test is compared by its whole evidence identity. When a step's correction rounds, or
 this dispatch's diagnoses, are spent, the step fails with the message `correction rounds spent;
 failing tests: <sorted ids>` (or `findings: <sorted ids>`) and the evidence path, never an agent's
@@ -334,8 +335,8 @@ accepted before the latest suite judgment or code review is replaced by one fres
 the current failures and findings. An empty implementation selection made for the current
 judgment and review while the suite fails goes back to the implementation lead once, which is asked
 to select at least one specialist; when it selects none again, no agent in the roster covers the
-failing tests: a `roster-finding` names them and the Task is held until an agent definition under
-`agents/`, its inputs or its worktree changes (`build_waits.roster_held`). The repository-setup
+failing tests: a `roster-finding` names them and the attempt fails (`build_stops.no_specialist`); the bead is
+retried after its backoff. The repository-setup
 selection is asked again the same way. With the whole suite passing, what remains is review findings, so the implementation findings are
 carried with that rationale and the build continues to Green. Passing tests alone do not override
 an unapproved review while an implementer is selected for its implementation findings.
@@ -410,9 +411,10 @@ one-way"), and it writes no dependency, Task, score, design or specification.
   where a text is wrong, and report each deviation from the specification or the architecture in
   their result. The Story's deploy records what was built in the architecture through its
   built-architecture steps ([pipelines-deploy](pipelines-deploy.md)).
-- A producer in another repository that is not `built` holds the Task until it is
-  (`build_waits.wait_for`): a build-to-build wait that hands back `stopped-until-changed` with
-  `holdInputs` naming those Tasks, no failure and no build slot, while the step stays planned. The
+- A producer in another repository that is not `built` blocks the Task until it is
+  (`build_stops.wait_for`): the step writes a `blocks` dependency on each such producer and hands back
+  `again` with reason `backoff`, no failure, while the step stays planned; `bd ready` releases the Task
+  once every producer is `built`. The
   Task keeps its bead, journal, branch and work. Once the producer is `built`, the same step plans the
   upgrade to a released package and continues at the step that failed.
 
@@ -433,10 +435,10 @@ repository's declarations, the package upgrade and the release correction. The f
 suite. `build:commit` commits nothing while one of them has reported something since the latest
 final suite: the final suite runs first, then the commit. Once the Task is being released,
 `build:release-checks` takes it, after it commits any correction and before it tests. Such a report
-is taken once (`reportTaken`), except one that holds the Task. Where nothing is reported, no
+is taken once (`reportTaken`), except one that stops the Task. Where nothing is reported, no
 session, review or suite is added.
 
-A wait for a producer in another repository holds the Task through `build_waits.wait_for`. Afterwards the implementers
+A wait for a producer in another repository blocks the Task through `build_stops.wait_for`. Afterwards the implementers
 continue, or the suite and the review that reported it run again; the suite, the code review and the
 final review follow a refactoring's report, and those and then the final suite follow a report the
 final suite takes. After a report the release checks take, they run again. A diagnosis says that
@@ -454,7 +456,7 @@ something this Task can change (a `prerequisites`, `missing-work` or `repository
 the implementers with the diagnosis as feedback, recorded as `prerequisiteHandoff`: the implementers
 already selected, or the implementation lead's selection; in Red, before any implementer is
 selected, the build continues to its own selection. When it leaves nothing this Task can change,
-the finding is recorded and the Task is held at `build:prerequisites-suite`: each later dispatch
+the finding is recorded and the Task is stopped at `build:prerequisites-suite`: each later attempt
 runs the suite again, and an agent judges it only when its result or the Task's inputs changed. A
 failing install with nothing left to correct does not stop the build: the baseline is measured
 without it.
@@ -482,14 +484,14 @@ changed the work tree, and is handed to the implementers when it changed no file
 (`repositorySetupTree`), which tells whether the correction changed a file. When the content changed, or a journal recorded none, the Task continues as
 it does when missing work has arrived, so the changed tree is reviewed and its suite is run before
 it counts as reviewed. Unchanged content is handed off as when nothing is missing. An empty
-selection is asked again for at least one specialist, and a second one holds the Task with a
+selection is asked again for at least one specialist, and a second one fails the attempt with a
 `roster-finding`. `environment` remains for a cause outside the repository (a missing tool
 or runtime, credentials, network or service availability); it is a `prerequisite-carried` finding
-and the Task is held at `build:prerequisites-suite`, with no implementer, until its inputs change. An
+and the Task is stopped at `build:prerequisites-suite`, with no implementer, until its inputs change. An
 install failure at the baseline on inputs already diagnosed is a `prerequisite-carried` finding,
 and the baseline is measured without it.
 
-A producer whose output must be built or published holds the Task until the producer Task is
+A producer whose output must be built or published blocks the Task until the producer Task is
 `built` (or closed by the owner): a release Task is set `built` only on the proof of what its
 published version holds ("Releasing a package"). The build's tests need nothing deployed, so no
 deployment holds a Task. Accepted history is retained.
@@ -504,7 +506,7 @@ Structured `buildPrerequisites.producers` from decomposition is stored as the ca
 `build_prerequisites` metadata object, the evidence of the dependencies elaboration writes for the
 Task. The dependencies alone decide when the Task can be selected. Older Tasks without that field
 are not retroactively assigned guessed dependencies; a diagnosis that finds a producer in another
-repository waits for it through `build_waits.wait_for`, and the Task builds work its own repository lacks itself.
+repository waits for it through `build_stops.wait_for`, and the Task builds work its own repository lacks itself.
 
 Build artifact readers expose recorded facts from completed steps and running structural
 ancestors only, through one accepted view per journal revision and step
@@ -601,9 +603,8 @@ step records `commitHookRejection` (the failing hook ids, their trimmed output, 
   `build:green-reviewed`.
 - `build_rounds()` rounds are spent, or the last round left no fewer distinct findings than the round
   before it (the line number left out): nothing is committed, the step records a `commit-hook-rejected`
-  finding listing every remaining finding, and the Task hands back `stopped-until-changed`, no failure,
-  with its `hold`: the worktree the step uses and any refs that also matter. The driver holds it until one
-  of them changes, and the next dispatch runs the step again.
+  finding listing every remaining finding, and the attempt fails. The bead is retried after its backoff,
+  and the next attempt runs the step again.
 - The fixer reported `behaviorChanges` (findings whose only fix changes tested behavior or a public
   contract): the implementation lead selects the specialists that own them, `build:plan-code` runs their
   work, and the step commits again.
@@ -621,7 +622,7 @@ pre-commit cannot find, or pre-commit's own error. No fixer works on it: the com
 then `pre-commit install-hooks`) and commits again. Each failure (the hooks and their output) is repaired
 once in the Task's whole journal, in any dispatch. When the same hooks still cannot run with the same
 output after that repair, the step records a `tooling-finding` naming the hooks and their output and the
-Task is held until its worktree changes: only the repository's tooling owner can correct it.
+attempt fails: only the repository's tooling owner can correct it.
 
 A `tooling-finding` (`build_carried.record_tooling`) is the finding of a problem only the repository's
 tooling owner can correct: a hook or check that still cannot run after its repair, an uncommitted hook
@@ -629,9 +630,9 @@ configuration, a `.code-checks/checks.json` that cannot be read, and a review fi
 the tooling. It names the repository, the subject, the problem and the evidence, and is recorded once as a
 comment on the Task.
 A check configuration committed broken is repaired only by
-`polyrepo checks-sync`, so such a Task holds on its `tooling-finding` until its worktree changes. An
+`polyrepo checks-sync`, so such a Task fails on its `tooling-finding`, retried after its backoff. An
 uncommitted change to a tracked `.pre-commit-config.yaml` makes pre-commit refuse every commit, and no fixer
-may change that file, so the checkpoint stages and commits nothing and the Task is held the same way at once,
+may change that file, so the checkpoint stages and commits nothing and the attempt fails the same way at once,
 with a `tooling-finding` holding the configuration's diff and naming the file and the route its change
 takes. An implementer never edits a tooling file, and a check's finding is fixed in
 the code, never by changing a check. Any other git failure of the commit, remaining
@@ -736,12 +737,12 @@ never a deployment, and nothing here waits for a Story.
    the remote's tags again. It accepts a version only when it is above every version the registry holds,
    keeps a pending version the rules keep, has no tag yet, and the session changed only the version and
    the package's own lock entry. A refused result is corrected once in a dispatch. What the rules say to
-   report holds the Task; no version is ever guessed.
+   report fails the attempt; no version is ever guessed.
 3. **The checks.** `task test` when the tree's Taskfile declares `test` (else the suite command the build resolved) and the
    deterministic checks run on exactly the tree to be merged. A failure goes to the implementation lead's
    selection; a further correction runs while the failing check's problems (its failing tests, else the
    command) are fewer than, and among, those the last correction was handed, up to `build_rounds()`
-   corrections in a dispatch, and a set that does not shrink holds the Task.
+   corrections in a dispatch, and a set that does not shrink fails the attempt.
 4. **The pull request.** The project's command (`prCommand`) opens it. GitHub is asked for an open or
    merged one first and again afterwards, so none is opened twice. While it is open the Task hands back
    `waiting-for-pull-request` with `prUrl`, no failure, and holds no build slot. A closed one fails the
@@ -753,8 +754,7 @@ never a deployment, and nothing here waits for a Story.
    Taskfile declares no `publish` task fails the step. The receipt it writes is checked. A `task publish`
    that fails for the network or its sign-in (an unresolved host, a refused or reset connection, an
    expired token) fails the step with cause `network`, which clears with time. Any other failure of it
-   holds the Task with a `release-held` finding that names the repository's `publish` task, until the
-   integration branch or the publish worktree changes.
+   fails the attempt with a `release-held` finding that names the repository's `publish` task.
 6. **Proof.** A release is proved only when the remote's `v<version>` tag is on the integration branch's
    first-parent history, declares that version of that package and contains the merge commit, and
    CodeArtifact reports the version Published now. The newest such version is recorded as
@@ -763,7 +763,7 @@ never a deployment, and nothing here waits for a Story.
 
 When another release took the version and lacks this code, or the merged commit's tests fail, a
 further round starts on `release/<task>-<round>` from the integration branch as it is then. The
-same outcome on the same version, commit and tag holds the Task until that branch or a tag changes.
+same outcome on the same version, commit and tag fails the attempt with a `release-held` finding.
 Parallel releases of one package need no lease: the publish command serializes uploads, and a commit that
 is not in the version another release published takes a further round. Every step reads its own result
 first, so a stopped release resumes where it stopped.
@@ -779,5 +779,5 @@ A consumer Task builds with the proved version of each release it depends on dir
 anywhere but a package index. It checks before the Task's first baseline, where a wait ends, and at
 `build:commit`, the last check. The upgrade session is handed the packages still behind, recorded as
 `packagesBehind`; a further session runs while that list shrinks, up to `build_rounds()` sessions in a
-dispatch. A list that does not shrink holds the Task, naming each package's release Task, because the
+dispatch. A list that does not shrink fails the attempt, naming each package's release Task, because the
 package index then does not serve the proved version.

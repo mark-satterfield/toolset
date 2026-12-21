@@ -29,7 +29,7 @@ from orchestrator.core.journal_steps import (
     file_artifact,
     value_artifact,
 )
-from orchestrator.core.models import RunContext, StepError
+from orchestrator.core.models import RunContext, StepError, StepWaitError
 from orchestrator.core.plan_contract import BEAD_TYPE_TASK, PIPELINE_BUILD, Journal, Step, ValueArtifact
 from orchestrator.core.progress_plan import Identity
 from orchestrator.core.progress_run import FlowPlan, ProgressRun
@@ -42,7 +42,6 @@ from orchestrator.flows import (
     build_findings,
     build_follow,
     build_gate,
-    build_held,
     build_hook_spec,
     build_hooks,
     build_lint_fix,
@@ -54,7 +53,7 @@ from orchestrator.flows import (
     build_release,
     build_reported,
     build_repository_setup,
-    build_waits,
+    build_stops,
     gitrefs,
     release_proof,
     release_publish,
@@ -533,12 +532,12 @@ async def _workspace_step(run: StepRun) -> Completion:
     Returns:
         The actual tree and branch artifacts.
 
-    ``TaskHeldError`` propagates while the repository's creation is unfinished.
+    ``StepError`` propagates while the repository's creation is unfinished.
 
     """
     bead: dict[str, JsonValue] = _object(run, "bead")
     repository: Path = Path(check_type(bead["repoPath"], str))
-    await build_held.hold_for_repository(run, repository, str(run.bead))
+    await build_stops.creation_unfinished(run, repository)
     workspace: Workspace = await provision(run.tools, repository, str(run.bead))
     additions: list[NewStep] = []
     if bead.get("cdsDesignSource") in {"bundle", "cds"}:
@@ -1157,7 +1156,7 @@ async def _suite_repair(run: StepRun, review: dict[str, JsonValue]) -> Completio
     ``StepError`` propagates from :func:`_spend` when the repair rounds are spent.
 
     Returns:
-        The test plan that repairs exactly the judged defects, or the held suite of a repair that
+        The test plan that repairs exactly the judged defects, or the stopped suite of a repair that
         did not shrink the failing tests (:func:`_repair_stalled`).
 
     """
@@ -1179,7 +1178,7 @@ async def _repair_stalled(run: StepRun, ids: list[str], suite: dict[str, JsonVal
     """Stop test repair whose last round of this dispatch did not shrink the failing tests.
 
     Returns:
-        The held suite with a ``rounds-without-progress`` finding (:func:`_stalled`); None when no
+        The stopped suite with a ``rounds-without-progress`` finding (:func:`_stalled`); None when no
         earlier repair of this dispatch names its failing tests, or the failing tests shrank.
 
     """
@@ -1193,13 +1192,14 @@ async def _repair_stalled(run: StepRun, ids: list[str], suite: dict[str, JsonVal
 
 
 async def _stalled(run: StepRun, again: str, suite: dict[str, JsonValue], evidence: tuple[str, ...]) -> Completion:
-    """Hold a Task whose correction round left the same failures, or more, until its inputs change.
+    """Stop a Task whose correction round left the same failures, or more, until its inputs change.
 
-    The finding names the failures; the held suite runs again in a later dispatch and is judged
-    only when its failures or the Task's inputs changed (``build_held.stop``).
+    The finding names the failures; the stopped suite fails the attempt while nothing changed, and
+    in a later attempt it is judged only when its failures or the Task's inputs changed
+    (``build_stops.stop``).
 
     Returns:
-        The held suite.
+        The stopped suite.
 
     """
     label, ids = failure_ids(suite)
@@ -1207,7 +1207,7 @@ async def _stalled(run: StepRun, again: str, suite: dict[str, JsonValue], eviden
         f"correction rounds no longer reduce the {label} ({', '.join(ids) or 'none named'}): the Task waits until "
         "its specification, its inputs or the plugin's specialists change"
     )
-    return await build_held.stop(
+    return await build_stops.stop(
         run,
         again,
         (await build_prerequisite_round.story_of(run), NO_PROGRESS, detail),
@@ -1516,14 +1516,14 @@ async def _reselect(run: StepRun, suite: dict[str, JsonValue], rationale: tuple[
         The lead's selection and the planning of the selected code work.
 
     The lead is asked once more, for at least one specialist; when it again selects none, no agent in
-    the roster covers the failing tests, and the Task is held until the roster changes with a
-    ``roster-finding`` (``build_waits.roster_held``).
+    the roster covers the failing tests, and the attempt fails with a ``roster-finding``
+    (``build_stops.no_specialist``).
 
     """
     if _started_with(run, "build:plan-code", EMPTY_SELECTION) >= 1:
         label, ids = failure_ids(suite)
         work: str = f"the {label} {', '.join(ids) or suite.get('evidence')} ({' '.join(rationale)})"
-        await build_waits.roster_held(run, "implementation-lead", work)
+        await build_stops.no_specialist(run, "implementation-lead", work)
     selected: Completion = reasoned(
         run,
         "implementation-lead",
@@ -1696,7 +1696,7 @@ async def _green_check(run: StepRun) -> Completion:
     A deterministic check that fails on a passing suite goes to ``build:hook-spec`` when the
     implementers reported its findings as forced by the specification, and a failing lint or hooks
     check to the lint finding fixer (:func:`_check_routed`), with no suite judgment. A failing suite
-    whose correction round left the same failures, or more, holds the Task (:func:`_without_progress`).
+    whose correction round left the same failures, or more, stops the Task (:func:`_without_progress`).
 
     Returns:
         Accepted suite evidence, another selected implementation round, the diagnosis of a
@@ -1740,14 +1740,14 @@ def _made_in_dispatch(run: StepRun, step_id: str) -> bool:
 
 
 async def _without_progress(run: StepRun, suite: dict[str, JsonValue]) -> Completion | None:
-    """Hold the Task when a correction round of this dispatch left the same failures, or more.
+    """Stop the Task when a correction round of this dispatch left the same failures, or more.
 
     The failures are compared with the previous green run of this dispatch, whatever the round
     changed in the tree: the same failing tests or findings, or a superset of them, end the rounds.
     A runner that names no failure is compared by its whole evidence identity.
 
     Returns:
-        The held suite with a ``rounds-without-progress`` finding (:func:`_stalled`); None when the
+        The stopped suite with a ``rounds-without-progress`` finding (:func:`_stalled`); None when the
         round made progress or no correction round of this dispatch precedes the suite.
 
     """
@@ -1926,9 +1926,9 @@ async def _prerequisites_suite(run: StepRun) -> Completion:
     previous: JsonValue = latest(run, "testPrint")
     if again == "build:green-reviewed" and isinstance(previous, dict) and previous.get("files") != fingerprint["files"]:
         return _rule_changed_tests(run, previous, fingerprint)
-    await build_held.before_suite(run, again)
+    await build_stops.before_suite(run, again)
     suite: dict[str, JsonValue] = await _suite(run, "prerequisites", fresh=True)
-    await build_held.hold_if_unchanged(run, again, suite, latest_suite(run))
+    await build_stops.fail_if_unchanged(run, again, suite, latest_suite(run))
     return Completion(
         artifacts=(
             *_suite_artifacts("greenRun" if again == "build:green-reviewed" else "redRun", suite, "prerequisites"),
@@ -2010,7 +2010,7 @@ async def _snapshot(run: StepRun) -> Completion:
     try:
         await checkpoint(run.tools, workspace, _message(run, f"feat(build): checkpoint {run.bead}"))
     except HookConfigurationError as blocked:
-        await build_hooks.configuration_held(run, blocked)
+        await build_hooks.configuration_failed(run, blocked)
     except HookFailureError as failure:
         return await build_hooks.correction(run, failure)
     snapshot: dict[str, JsonValue] = await git_operation(
@@ -2314,7 +2314,7 @@ async def _commit(run: StepRun) -> Completion:
     try:
         commit: str = await checkpoint(run.tools, _workspace(run), _message(run, f"feat(build): {run.bead} {title}"))
     except HookConfigurationError as blocked:
-        await build_hooks.configuration_held(run, blocked)
+        await build_hooks.configuration_failed(run, blocked)
     except HookFailureError as failure:
         return await build_hooks.correction(run, failure)
     return Completion(
@@ -2404,7 +2404,7 @@ async def run(context: RunContext) -> Handback:
 
     Returns:
         ``advanced`` once the Task's pull request has merged (and a release Task's release is
-        proved); ``again`` while it waits for a pull request or is held.
+        proved); ``again`` while it waits for a pull request or another Task.
 
     Raises:
         TypeError: The context violates the shared contract.
@@ -2534,10 +2534,11 @@ async def _run_next(runner: JournalRunner) -> Handback | bool:
     """Run the journal's next step, or hand the Task back when the step cannot go on yet.
 
     Returns:
-        The handback of a Task that is held until something changes, else whether a step ran.
+        ``again`` with reason ``backoff`` for a Task that waits for another Task or for SSM
+        parameters, else whether a step ran.
 
     """
     try:
         return await runner.run_next()
-    except build_hooks.TaskHeldError as stopped:
-        return build_hooks.held_handback(stopped)
+    except StepWaitError as waiting:
+        return Handback(outcome="again", stage=waiting.stage, message=waiting.headline, reason="backoff")

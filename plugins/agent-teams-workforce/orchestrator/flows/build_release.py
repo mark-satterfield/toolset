@@ -417,7 +417,7 @@ async def version_checked(run: StepRun) -> Completion:
     Returns:
         The committed version and the checks; or the session again, for a result refused for the
         first time in this dispatch and for a problem reported in an earlier one. A problem reported
-        in this dispatch, and a result refused again, hold the Task; no version is ever guessed.
+        in this dispatch, and a result refused again, fail the attempt; no version is ever guessed.
 
     """
     work: dict[str, JsonValue] = artifact_document(run, VERSION_WORK)
@@ -425,7 +425,7 @@ async def version_checked(run: StepRun) -> Completion:
     if stated and not count_in_dispatch(run, VERSION_STAGE, VERSION_WORK):
         return await _version_again(run, f"an earlier dispatch reported this, so read the registry again: {stated}")
     if stated:
-        await _held(run, stated)
+        await _cannot_release(run, stated)
     distribution, chosen = check_type(work["distribution"], str), check_type(work["version"], str)
     registry: PackageRegistry = check_type(work["registry"], PackageRegistry)
     held: dict[str, str] = await release_proof.version_statuses(
@@ -436,7 +436,7 @@ async def version_checked(run: StepRun) -> Completion:
     )
     unsupported: list[str] = [found for found in held if release_proof.version_key(found) is None]
     if unsupported:
-        await _held(run, f"the registry holds unsupported versions: {unsupported}")
+        await _cannot_release(run, f"the registry holds unsupported versions: {unsupported}")
     before: str = await _at(run, check_type(latest(run, BASIS), str), release_proof.PYPROJECT)
     pending: release_proof.Declared | None = release_proof.declared(before)
     problem: str | None = await _edit_problem(run, distribution, chosen) or await _number_problem(
@@ -451,7 +451,7 @@ async def version_checked(run: StepRun) -> Completion:
     try:
         commit: str = await checkpoint(run.tools, workspace_of(run), _message(run, subject))
     except HookConfigurationError as blocked:
-        await build_hooks.configuration_held(run, blocked)
+        await build_hooks.configuration_failed(run, blocked)
     except HookFailureError as failure:
         return await build_hooks.correction(run, failure)
     recorded: dict[str, JsonValue] = {
@@ -464,21 +464,21 @@ async def version_checked(run: StepRun) -> Completion:
     return Completion(artifacts=(value_artifact(VERSION, recorded),), add=(StepGroup((checks,)),))
 
 
-async def _held(run: StepRun, reason: str, *evidence: str) -> NoReturn:
-    """Hold the release until its worktree changes."""
+async def _cannot_release(run: StepRun, reason: str, *evidence: str) -> NoReturn:
+    """Fail the release's attempt with a ``release-held`` finding."""
     cause: StepError = StepError(run.step["script"], OTHER_CAUSE, (reason, *evidence))
-    await build_hooks.hold(run, "release-held", cause, f"{run.bead} cannot release its package: {reason}")
+    await build_hooks.fail_with_finding(run, "release-held", cause, f"{run.bead} cannot release its package: {reason}")
 
 
 async def _version_again(run: StepRun, problem: str) -> Completion:
-    """Give a refused version back to its session once in a dispatch; refused again, it holds the Task.
+    """Give a refused version back to its session once in a dispatch; refused again, the attempt fails.
 
     Returns:
         The refusal and the version step again.
 
     """
     if count_in_dispatch(run, VERSION_CHECKED_STAGE, VERSION_PROBLEM):
-        await _held(run, problem)
+        await _cannot_release(run, problem)
     again: NewStep = new_step(VERSION_STAGE, "Correct the refused release version", {"problem": problem})
     return Completion(artifacts=(value_artifact(VERSION_PROBLEM, problem),), add=(StepGroup((again,)),))
 
@@ -500,7 +500,7 @@ async def checks(run: StepRun) -> Completion:
         message: str = _message(run, f"fix(release): {run.bead} passes its checks on the release branch")
         head: str = await checkpoint(run.tools, workspace, message)
     except HookConfigurationError as blocked:
-        await build_hooks.configuration_held(run, blocked)
+        await build_hooks.configuration_failed(run, blocked)
     except HookFailureError as hooks:
         return await build_hooks.correction(run, hooks)
     missing: Completion | None = await build_prerequisites.reported(run, build_reported.RELEASE_CHECKS)
@@ -550,7 +550,7 @@ async def _correct_once(run: StepRun, failed: dict[str, JsonValue]) -> Completio
     """
     corrected: int = count_in_dispatch(run, CHECKS_STAGE, SELECTION)
     if corrected and (not _problems(failed) < _problems(latest(run, FAILURE)) or corrected >= build_rounds()):
-        await _held(run, f"`{failed['command']}` still fails after a correction", str(failed["evidence"]))
+        await _cannot_release(run, f"`{failed['command']}` still fails after a correction", str(failed["evidence"]))
     planned: Completion = reasoned(
         run,
         "implementation-lead",
@@ -577,7 +577,11 @@ async def correct(run: StepRun) -> Completion:
     if not agents and not count_in_dispatch(run, CHECKS_STAGE, SELECTION):
         return Completion(add=(StepGroup((new_step(CHECKS_STAGE, "Run the release checks again"),)),))
     if not agents:
-        await _held(run, "no specialist was selected to correct its failing checks", str(latest(run, SELECTION)))
+        await _cannot_release(
+            run,
+            "no specialist was selected to correct its failing checks",
+            str(latest(run, SELECTION)),
+        )
     work = tuple(
         new_step(CORRECT_WORK_STAGE, f"Correct the release checks with {agent}", {"implementer": agent})
         for agent in agents

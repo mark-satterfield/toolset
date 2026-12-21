@@ -1191,8 +1191,8 @@ earlier failed `create` left is `create`'s own output, which the next `create` r
 finishes. The span, the repository's first specification step and the build of a Task of the
 repository each attempt the creation while it is unfinished (`flows/repository_creation.py`,
 under one file lock): a failed attempt is a `repository-creation-failed` finding, the span goes on
-with the folder it left, and a Task of the repository is held, stopped until its inputs change,
-while the creation still fails (`build_held.hold_for_repository`).
+with the folder it left, and a Task's build attempt fails while the creation still fails
+(`build_stops.creation_unfinished`).
 The tool records the stack the new repository holds in the matrix.
 
 - **The template** is the type of the repository's stacks, the last token of a stack's name

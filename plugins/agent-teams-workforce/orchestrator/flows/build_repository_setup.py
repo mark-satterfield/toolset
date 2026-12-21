@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Final
 from typeguard import check_type
 
 from orchestrator.core.journal_steps import Completion, ScriptHandler, StepGroup, StepRun, value_artifact
-from orchestrator.flows import build_policy, build_prerequisite_round, build_waits
+from orchestrator.flows import build_policy, build_prerequisite_round, build_stops
 from orchestrator.flows.build_sessions import OutputContract, latest, reasoned
 from orchestrator.flows.build_state import CONTRACTS, artifact_document, new_step
 
@@ -92,7 +92,7 @@ async def _plan(run: StepRun) -> Completion:
     """Plan one correction step per selected specialist, then the step that resumes the build.
 
     An empty selection is asked for once more, for at least one specialist; a second empty selection
-    holds the Task until the agent roster changes (``build_waits.roster_held``).
+    fails the attempt with a ``roster-finding`` (``build_stops.no_specialist``).
 
     Returns:
         The correction steps and the resuming step, or the reselection.
@@ -101,7 +101,7 @@ async def _plan(run: StepRun) -> Completion:
     again: str = check_type(run.params()["again"], str)
     agents: list[str] = check_type(artifact_document(run, SELECTION)["agents"], list[str])
     if not agents and run.params().get(RESELECTED) is True:
-        await build_waits.roster_held(run, LEAD, "the repository declarations the latest prerequisiteDiagnosis names")
+        await build_stops.no_specialist(run, LEAD, "the repository declarations the latest prerequisiteDiagnosis names")
     if not agents:
         request: str = f"{SELECT_REQUEST}. The earlier selection named none: select at least one specialist"
         return _selection(run, again, request, reselected=True)

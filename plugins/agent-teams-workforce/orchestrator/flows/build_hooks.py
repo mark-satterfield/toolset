@@ -20,21 +20,19 @@ ids, their trimmed output and the command evidence) and acts on it (:func:`corre
   fix changes tested behavior or a public contract (``behaviorChanges``), the implementation lead
   selects the specialists that own them and their code work runs before the step commits again;
   otherwise the fixer gets another round.
-- Otherwise nothing is committed: the step records a ``commit-hook-rejected`` finding listing every
-  remaining finding and raises :class:`TaskHeldError`, which :func:`held_handback` turns into the
-  Task's ``stopped-until-changed`` handback. That handback is no failure; the driver holds the Task
-  until what its ``hold`` names changes (the worktree the step uses, unless the step names more),
-  and the next dispatch runs the step again.
+- Otherwise nothing is committed: the step records a ``commit-hook-rejected`` finding comment listing
+  every remaining finding and fails the attempt (:func:`fail_with_finding`). The bead is retried
+  after its backoff, and the next attempt runs the step again.
 
-An uncommitted hook configuration in the worktree, which makes pre-commit refuse every commit, holds
-the Task at once (:func:`configuration_held`) and records a ``tooling-finding`` with its diff: no
+An uncommitted hook configuration in the worktree, which makes pre-commit refuse every commit, fails
+the attempt at once (:func:`configuration_failed`) and records a ``tooling-finding`` with its diff: no
 fixer may change it.
 
 A hook that could not run reported no finding, so no fixer works on it: the step repairs the
 worktree's environment and commits again (:func:`repair`). Each failure (the hooks and their output)
 is repaired once, in any dispatch; when the same hooks still cannot run with the same output after
-that repair, the step records a ``tooling-finding`` naming the hooks and their output and holds the
-Task until its worktree changes.
+that repair, the step records a ``tooling-finding`` naming the hooks and their output and fails the
+attempt.
 """
 
 from __future__ import annotations
@@ -49,7 +47,7 @@ from typeguard import check_type
 
 from orchestrator.core import step_journal
 from orchestrator.core.findings import record_for_run
-from orchestrator.core.handback_contract import HELD_STAGE, OTHER_CAUSE
+from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.io import JsonValue, json_object
 from orchestrator.core.journal_steps import Completion, StepGroup, StepRun, value_artifact
 from orchestrator.core.models import StepError
@@ -60,12 +58,9 @@ from orchestrator.flows.build_state import new_step as _new
 from orchestrator.flows.build_suite import declared_task, run_suite
 from orchestrator.flows.build_workspace import HOOK_CONFIGURATION, HookAutoFixedError, HookUnrunnableError
 
-from atw.contracts import Handback  # isort: skip - the orchestrator package puts lib/ on sys.path
-
 if TYPE_CHECKING:
     from finding_contract import FindingKind
 
-    from orchestrator.core.handback_contract import Hold, HoldInputs
     from orchestrator.core.journal_steps import NewStep
     from orchestrator.core.plan_contract import Step, ValueArtifact
     from orchestrator.flows.build_workspace import HookConfigurationError, HookFailureError
@@ -104,77 +99,56 @@ INSTALL_HOOKS: Final = "pre-commit install-hooks"
 HEADLINE_REPORT_LINES: Final = 12
 
 
-def held_headline(bead: str, rejection: HookFailureError) -> str:
+def rejected_headline(bead: str, rejection: HookFailureError) -> str:
     """Name the Task, the hooks that still fail and every finding they still report.
 
     Returns:
-        The held Task's headline.
+        The failed attempt's headline.
 
     """
     listed: str = build_findings.listing(rejection.findings) or rejection.report
     return (
-        f"{bead} is stopped until its worktree changes: the repository's commit hooks still reject its commit "
+        f"{bead} cannot commit: the repository's commit hooks still reject its commit "
         f"and its correction rounds no longer reduce their findings ({', '.join(rejection.hooks)}):\n{listed}"
     )
 
 
-class TaskHeldError(StepError):
-    """The Task cannot go on until its worktree, a ref its hold names, or one of its hold inputs changes."""
-
-    def __init__(self, headline: str, cause: StepError, hold: Hold, inputs: HoldInputs | None = None) -> None:
-        """Attach the held Task's headline, what must change, and the last evidence of what prevents the step."""
-        self.headline: str = headline
-        self.hold: Hold = hold
-        self.inputs: HoldInputs | None = inputs
-        super().__init__(cause.stage, OTHER_CAUSE, (headline, *cause.evidence[-1:]))
-
-
-async def hold(
-    run: StepRun,
-    finding: FindingKind,
-    cause: StepError,
-    headline: str,
-    changes: Hold | None = None,
-) -> NoReturn:
-    """Record why a Task cannot go on as a finding, and hold the Task with no failure.
+async def fail_with_finding(run: StepRun, finding: FindingKind, cause: StepError, headline: str) -> NoReturn:
+    """Record why a Task cannot go on as a finding comment, and fail the attempt.
 
     Args:
         run: The step that cannot go on.
         finding: The kind of finding.
         cause: What prevents the step, with its evidence.
-        headline: The held Task's headline.
-        changes: What must change; None for the step's own worktree.
+        headline: The failed attempt's headline.
 
-    ``TaskHeldError`` always propagates from :func:`held`.
+    ``StepError`` always propagates from :func:`fail`.
 
     """
     await record_for_run(run, str(run.bead), kind=finding, detail=headline, evidence=tuple(cause.evidence[-1:]))
-    held(run, cause, headline, changes)
+    fail(cause, headline)
 
 
-def held(run: StepRun, cause: StepError, headline: str, changes: Hold | None = None) -> NoReturn:
-    """Hold the Task with no failure, its finding already recorded.
+def fail(cause: StepError, headline: str) -> NoReturn:
+    """Fail the attempt, its finding already recorded.
 
     Args:
-        run: The step that cannot go on.
         cause: What prevents the step, with its evidence.
-        headline: The held Task's headline.
-        changes: What must change; None for the step's own worktree.
+        headline: The failed attempt's headline.
 
     Raises:
-        TaskHeldError: Always.
+        StepError: Always, naming the headline and the last evidence of the cause.
 
     """
-    until: Hold = {"worktree": str(workspace_of(run).tree), "refs": []} if changes is None else changes
-    raise TaskHeldError(headline, cause, until) from cause
+    raise StepError(cause.stage, OTHER_CAUSE, (headline, *cause.evidence[-1:])) from cause
 
 
-async def configuration_held(run: StepRun, blocked: HookConfigurationError) -> NoReturn:
-    """Hold the Task whose worktree's uncommitted hook configuration prevents its commit, as a tooling finding.
+async def configuration_failed(run: StepRun, blocked: HookConfigurationError) -> NoReturn:
+    """Fail the attempt whose worktree's uncommitted hook configuration prevents its commit, as a tooling finding.
 
     The finding (:func:`build_carried.record_tooling`) names the configuration file and its
-    uncommitted diff, written beside the step's other evidence. ``TaskHeldError`` always
-    propagates from :func:`held`.
+    uncommitted diff, written beside the step's other evidence. ``StepError`` always propagates
+    from :func:`fail`.
 
     """
     tree: Path = workspace_of(run).tree
@@ -190,7 +164,7 @@ async def configuration_held(run: StepRun, blocked: HookConfigurationError) -> N
     (await asyncio.to_thread(path.write_text, diff, encoding="utf-8"))
     problem: str = f"an uncommitted change prevents every product commit of this Task branch ({path})"
     await build_carried.record_tooling(run, HOOK_CONFIGURATION, problem, (str(path),))
-    held(run, blocked, f"{run.bead} is stopped until its worktree changes: {blocked.reason}")
+    fail(blocked, f"{run.bead} cannot commit: {blocked.reason}")
 
 
 def since_specification(run: StepRun) -> list[Step]:
@@ -315,7 +289,7 @@ def _selection(run: StepRun, script: str) -> Completion:
 
 
 async def correction(run: StepRun, failure: HookFailureError) -> Completion:
-    """Act on the hooks' failure of this step's commit: repair, commit again, fix, correct the specification, or hold.
+    """Act on the hooks' failure of this step's commit: repair, commit again, fix, correct the specification, or fail.
 
     Args:
         run: The committing step.
@@ -352,7 +326,7 @@ async def correction(run: StepRun, failure: HookFailureError) -> Completion:
         return Completion(artifacts=rejection, add=_again(run, script, corrected, spec_step))
     current: list[str] = build_findings.keys(failure.findings)
     if len(rounds) >= build_rounds() or not build_findings.shrank(_keys(rounds[-1]), current):
-        await hold(run, "commit-hook-rejected", failure, held_headline(str(run.bead), failure))
+        await fail_with_finding(run, "commit-hook-rejected", failure, rejected_headline(str(run.bead), failure))
     if _reported(run, script, BEHAVIOR):
         selected: Completion = _selection(run, script)
         return Completion(artifacts=(*rejection, *selected.artifacts), add=selected.add)
@@ -423,8 +397,7 @@ async def repair(run: StepRun, failure: HookUnrunnableError) -> Completion:
     Returns:
         The recorded repair and this step again. When the same hooks still cannot run, with the same
         output, after a repair this step's script made in any dispatch, a ``tooling-finding`` names
-        them and their output, and ``TaskHeldError`` propagates from :func:`held`: the Task is held
-        until its worktree changes.
+        them and their output, and ``StepError`` propagates from :func:`fail`.
 
     """
     script: str = check_type(run.step["script"], str)
@@ -434,11 +407,11 @@ async def repair(run: StepRun, failure: HookUnrunnableError) -> Completion:
         problem: str = f"still cannot run after the repair of their environment: {failure.report}"
         await build_carried.record_tooling(run, subject, problem, (failure.evidence[-1],))
         headline: str = (
-            f"{run.bead} is stopped until its worktree changes: the repository's commit hooks "
+            f"{run.bead} cannot commit: the repository's commit hooks "
             f"{', '.join(failure.hooks)} still cannot run after their environment was repaired, which their "
             f"tooling owner must correct:\n{failure.report}"
         )
-        held(run, failure, headline)
+        fail(failure, headline)
     repaired: dict[str, JsonValue] = {
         "digest": digest,
         "hooks": list(failure.hooks),
@@ -499,13 +472,3 @@ def fix(run: StepRun) -> Completion:
         OutputContract(CONTRACTS / "build-implementation.schema.json", FIX_WORK),
         fix_request(path, "The repository's commit hooks rejected the Task's commit", evidence),
     )
-
-
-def held_handback(held: TaskHeldError) -> Handback:
-    """State that the Task is held until what its hold names changes, with no failure.
-
-    Returns:
-        ``again`` with reason ``backoff`` (step 4a replaces holds with ``again`` outcomes and ``blocks`` edges).
-
-    """
-    return Handback(outcome="again", stage=HELD_STAGE, message=held.headline, reason="backoff")
