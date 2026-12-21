@@ -26,7 +26,6 @@ from orchestrator.core.journal_steps import Completion, StepRun, value_artifact
 from orchestrator.core.models import StepError
 from orchestrator.flows.architecture_files import matrix_file
 from orchestrator.flows.build_state import workspace_of
-from orchestrator.flows.elaboration_files import control_repository
 
 if TYPE_CHECKING:
     from matrixstore import Matrix
@@ -85,7 +84,7 @@ async def follow(run: StepRun) -> Completion:
     ids: tuple[EntryId, ...] = tuple(EntryId(entry_id) for entry_id in check_type(bead.get(ELEMENTS, []), list[str]))
     workspace: Workspace = workspace_of(run)
     await run.tools.git(workspace.tree, ["fetch", "origin"], stage=STAGE)
-    tasks: list[TaskBead] = await run.tools.portfolio_read(STAGE, read_tasks, control_repository())
+    tasks: list[TaskBead] = await run.tools.beads(STAGE, read_tasks, run.ports.beads)
     scope: FollowScope = FollowScope(run.bead, ids, workspace.tree, await _own_files(run, workspace), tuple(tasks))
 
     def change(matrix: Matrix) -> FollowResult:

@@ -8,9 +8,7 @@ import sys
 import time
 import traceback
 from collections.abc import Awaitable, Callable, Coroutine, Sequence
-from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from functools import partial
-from operator import itemgetter
 from pathlib import Path
 from typing import Concatenate, ParamSpec, TypeVar
 
@@ -141,49 +139,6 @@ def failed(stage: str, exc: Exception, repository: str = "", *, agent_started: b
     })
 
 
-@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def parallel[T](context: RunContext, jobs: list[Callable[[], T]]) -> list[T]:
-    """Run independent jobs from a bounded ready queue and join their results.
-
-    At most ``ATW_ORCH_SESSIONS`` jobs (:func:`session_cap`) run at once; the others wait in the
-    queue, not in a thread of their own, and the job's agent sessions still take the dispatch's
-    session slots. Results are collected as each job ends; every job runs to its end whatever a
-    sibling did, and the dominant failure is raised after all have ended (:func:`_parallel_results`).
-    A job's failure is this item's alone and stops no other item's work. Live groups are terminated
-    only on interruption. The time each job waited in the queue is recorded in the work directory's
-    wait metrics (:func:`wait_meter`).
-
-    Returns:
-        Job results in the original submission order.
-
-    Raises:
-        TypeError: An argument violates the declared input contract.
-        InterruptedError: The owner sent a termination signal.
-        KeyboardInterrupt: The owner interrupted the process.
-        SystemExit: The process requested immediate termination.
-
-    """
-    cleanup: Callable[[], None]
-    if not (isinstance(context, RunContext)) or not (isinstance(jobs, list)):
-        raise TypeError(_ARGUMENT_ERROR)
-    meter: WaitMeter = wait_meter(context.work)
-
-    def invoke(job: Callable[[], T], queued: float) -> T:
-        meter.waited("job-queue", time.monotonic() - queued)
-        return job()
-
-    pool: ThreadPoolExecutor = ThreadPoolExecutor(max_workers=max(1, min(len(jobs), session_cap())))
-    try:
-        futures: list[Future[T]] = [pool.submit(invoke, job, time.monotonic()) for job in jobs]
-        return _parallel_results(context, futures)
-    except InterruptedError, KeyboardInterrupt, SystemExit:
-        for cleanup in reversed(context.cleanup):
-            cleanup()
-        raise
-    finally:
-        pool.shutdown(wait=True, cancel_futures=True)
-
-
 def _dominance(context: RunContext, error: BaseException) -> tuple[bool, int]:
     """Rank a concurrent job's failure: its own failure above an interruption, then by severity.
 
@@ -195,24 +150,6 @@ def _dominance(context: RunContext, error: BaseException) -> tuple[bool, int]:
         "classification"
     ]
     return classification != INTERRUPTED_CLASS, CLASS_ORDER.index(classification)
-
-
-def _parallel_results[T](context: RunContext, futures: list[Future[T]]) -> list[T]:
-    """Collect each job's outcome as it ends, then raise the dominant failure or return the results.
-
-    Returns:
-        The results in submission order.
-
-    """
-    position: dict[Future[T], int] = {future: index for index, future in enumerate(futures)}
-    failed: list[tuple[int, BaseException]] = []
-    future: Future[T]
-    for future in as_completed(futures):
-        error: BaseException | None = future.exception()
-        if error is not None:
-            failed.append((position[future], error))
-    _raise_dominant(context, [error for _, error in sorted(failed, key=itemgetter(0))])
-    return [future.result() for future in futures]
 
 
 def _raise_dominant(context: RunContext, errors: Sequence[BaseException]) -> None:

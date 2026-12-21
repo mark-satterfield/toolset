@@ -23,7 +23,6 @@ document entry's ``lifecycle`` only mirrors that line. Git is the only program r
 read through ``beadgraph``.
 """
 
-import asyncio
 import hashlib
 import re
 import shutil
@@ -40,6 +39,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "artifact-handoff" / "scripts"))
 import beadgraph
 from atw.adapters.bd import BdError
+from atw.ports import Beads
 from matrix_contract import (
     AUTHORITY_SIDE,
     KIND_COMPONENT,
@@ -952,12 +952,11 @@ def _prd_stems(record: JsonObject) -> tuple[str, ...]:
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def read_epics(control: Path | None = None, bead: str | None = None) -> list[EpicBead]:
+async def read_epics(beads: Beads, bead: str | None = None) -> list[EpicBead]:
     """Ask beads for the open Epics, or for one Epic.
 
     Args:
-        control: The control repository, whose beads database holds the Epics; None reads the
-            one the driver's environment names.
+        beads: The beads port of the control repository, whose beads database holds the Epics.
         bead: The one Epic to read, whatever its status; None reads every Epic whose status is not closed.
 
     Returns:
@@ -970,7 +969,7 @@ def read_epics(control: Path | None = None, bead: str | None = None) -> list[Epi
     """
     message: str
     try:
-        graph: beadgraph.Graph = asyncio.run(beadgraph.load(beadgraph.bd_port(control)))
+        graph: beadgraph.Graph = await beadgraph.load(beads)
     except (beadgraph.GraphError, BdError) as error:
         message = f"cannot read the Epic beads: {error}"
         raise MatrixError(message) from error

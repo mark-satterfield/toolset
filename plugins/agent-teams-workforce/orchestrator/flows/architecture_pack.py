@@ -45,7 +45,7 @@ from matrix_contract import (
 from matrixheadings import heading_ref
 from matrixquery import epic_view
 from matrixstore import read_matrix
-from matrixtasks import read_tasks
+from matrixtasks import TaskBead, read_tasks
 from matrixtraverse import constraints_for, epic_id, reach_rows
 
 from orchestrator.core.io import JsonValue, json_object, write_json
@@ -65,6 +65,8 @@ from orchestrator.flows.architecture_files import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from matrix_contract import Entry, EntryId, Relationship
     from matrixstore import Matrix
     from matrixtraverse import ConstraintReach, ReachRow
@@ -249,13 +251,12 @@ def _constraints(matrix: Matrix, scope: list[EntryId]) -> list[PackConstraint]:
     return [_constraint(matrix, matrix.entry(entry_id), binding[entry_id]) for entry_id in sorted(binding)]
 
 
-def matrix_part(bead: str, control: Path | None = None) -> MatrixPart:
+def matrix_part(bead: str, tasks: Sequence[TaskBead]) -> MatrixPart:
     """Read from the matrix, and who builds each entry from beads, what the pack and its constraints file hold.
 
     Args:
         bead: The Epic's beads id.
-        control: The control repository whose beads hold the Tasks; None reads the one the
-            driver's environment names.
+        tasks: Every Task bead (``matrixtasks.read_tasks``), from which the builders of each entry come.
 
     Returns:
         The Epic's view, its reach rows with the Tasks of another Epic that build each and the
@@ -265,7 +266,7 @@ def matrix_part(bead: str, control: Path | None = None) -> MatrixPart:
     matrix: Matrix = read_matrix(matrix_file())
     epic: EntryId = epic_id(bead)
     rows: list[ReachRow] = reach_rows(matrix, epic)
-    owners: buildowner.BuilderIndex = buildowner.builders(read_tasks(control))
+    owners: buildowner.BuilderIndex = buildowner.builders(tasks)
     reach: list[PackRow] = [
         {
             "id": row.id,
@@ -320,7 +321,8 @@ async def assemble(run: StepRun) -> Completion:
 
     """
     context: ArchitectureContext = read_context(run)
-    part: MatrixPart = await run.tools.portfolio(PACK, matrix_part, str(run.bead))
+    tasks: list[TaskBead] = await run.tools.beads(PACK, read_tasks, run.ports.beads)
+    part: MatrixPart = await run.tools.portfolio(PACK, matrix_part, str(run.bead), tasks)
     written: Path
     constraints: Path
     written, constraints = write_pack(
@@ -349,7 +351,8 @@ async def pack_file(run: StepRun) -> Path:
     if await asyncio.to_thread(written.is_file):
         return written
     context: ArchitectureContext = read_context(run)
-    part: MatrixPart = await run.tools.portfolio(run.inputs.stage, matrix_part, str(run.bead))
+    tasks: list[TaskBead] = await run.tools.beads(run.inputs.stage, read_tasks, run.ports.beads)
+    part: MatrixPart = await run.tools.portfolio(run.inputs.stage, matrix_part, str(run.bead), tasks)
     return write_pack(architecture_folder(run.context.work), str(run.bead), Path(context["prdPath"]), part)[0]
 
 

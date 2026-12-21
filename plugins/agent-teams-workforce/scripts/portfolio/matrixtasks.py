@@ -14,7 +14,6 @@ stores nothing. It answers three questions, each one ``atw-matrix`` command:
 - :func:`affected` (``affected --id``): the open Tasks a change to an entry affects.
 """
 
-import asyncio
 import json
 import sys
 from collections.abc import Collection, Mapping, Sequence
@@ -31,6 +30,7 @@ import beadgraph
 import beads_contract
 import buildowner
 from atw.adapters.bd import BdError
+from atw.ports import Beads
 from bead_metadata import BUILD_LIFECYCLE_KEYS, KEY_BUILDS_ENTRIES
 from contracts import BuiltBy
 from matrix_contract import (
@@ -314,25 +314,24 @@ def entry_builders(tasks: Sequence[TaskBead], ids: Sequence[str], epic: str | No
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def read_tasks(control: Path | None = None) -> list[TaskBead]:
+async def read_tasks(beads: Beads) -> list[TaskBead]:
     """Read every Task from beads, with its Story, its Epic and the ids it carries.
 
-    One ``bd list`` call reads the tracker (``beadgraph.load``), and the ids come from each
+    One ``bd list`` call reads the tracker (:func:`load_graph`), and the ids come from each
     record through ``beads_contract.read_contract``, the one reader of the build contract.
 
     Args:
-        control: The control repository, whose beads database holds the Tasks; None reads the
-            one the driver's environment names.
+        beads: The beads port of the control repository, whose beads database holds the Tasks.
 
     Returns:
         The Tasks, closed ones included, in id order. Beads that cannot be read, or a Task whose
         metadata is not readable, raises ``MatrixError``.
 
     """
-    return tasks_of(_load(control))
+    return tasks_of(await load_graph(beads))
 
 
-def _load(control: Path | None) -> beadgraph.Graph:
+async def load_graph(beads: Beads) -> beadgraph.Graph:
     """Read the tracker once.
 
     Returns:
@@ -343,7 +342,7 @@ def _load(control: Path | None) -> beadgraph.Graph:
 
     """
     try:
-        return asyncio.run(beadgraph.load(beadgraph.bd_port(control)))
+        return await beadgraph.load(beads)
     except (beadgraph.GraphError, BdError) as error:
         message: str = f"cannot read the Task beads: {error}"
         raise MatrixError(message) from error
@@ -411,13 +410,12 @@ def tasks_of(graph: beadgraph.Graph) -> list[TaskBead]:
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def epic_work(story: str, control: Path | None = None) -> EpicWork:
+async def epic_work(story: str, beads: Beads) -> EpicWork:
     """Read the Epic above a Story, with every Story and Task of it, from one read of beads.
 
     Args:
         story: The Story's beads id.
-        control: The control repository, whose beads database holds them; None reads the one
-            the driver's environment names.
+        beads: The beads port of the control repository, whose beads database holds them.
 
     Returns:
         The Epic, each of its Stories with whether it is closed, and every Task.
@@ -426,7 +424,7 @@ def epic_work(story: str, control: Path | None = None) -> EpicWork:
         MatrixRefusedError: The Story is not in beads, or has no Epic above it.
 
     """
-    graph: beadgraph.Graph = _load(control)
+    graph: beadgraph.Graph = await load_graph(beads)
     wanted: str = story.strip()
     message: str
     if wanted not in graph.beads:

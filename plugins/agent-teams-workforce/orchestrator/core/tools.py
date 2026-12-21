@@ -3,21 +3,19 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import json
 import logging
 import os
 import shutil
-import sys
-import threading
 import time
 import traceback
 import uuid
-from collections.abc import Callable, Coroutine, Generator, Mapping, Sequence
+import weakref
+from collections.abc import Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from typing import Final, ParamSpec, TextIO, TypeVar
+from typing import Final, ParamSpec, TypeVar
 
 from . import portfolio_bootstrap  # ruff: ignore[unused-import] - Imported for its sys.path setup.
 
@@ -53,48 +51,20 @@ base does not class it as a code defect, and their traceback is kept in the evid
 """
 _LOG = logging.getLogger(__name__)
 _MAX_ATTEMPTS = 3
-_PORTFOLIO_LOCK = threading.RLock()
-"""Serializes the portfolio operations that may change shared state (tracker, matrix, vault, journals)."""
+_PORTFOLIO_LOCKS: Final[weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock]] = (
+    weakref.WeakKeyDictionary()
+)
+"""One lock per event loop that serializes the portfolio operations that may change shared state (matrix, vault)."""
 
 
-class _StdoutDiversion:
-    """Sends ``sys.stdout`` to ``sys.stderr`` while any thread runs a portfolio operation.
+def _portfolio_lock() -> asyncio.Lock:
+    """Return the running loop's portfolio lock.
 
-    ``sys.stdout`` is process-global, so the diversion is counted: the first operation to enter
-    diverts it and the last to leave restores it. The count's lock is held only to enter and
-    leave, never for an operation, so a diverted read does not wait for another thread's write.
+    Returns:
+        The lock :meth:`Tools.portfolio` takes before its operation's worker thread starts.
+
     """
-
-    def __init__(self) -> None:
-        """Start undiverted."""
-        self._lock: threading.Lock = threading.Lock()
-        self._depth: int = 0
-        self._saved: TextIO | None = None
-
-    @contextlib.contextmanager
-    def diverted(self) -> Generator[None]:
-        """Divert stdout to stderr for the body.
-
-        Yields:
-            Nothing; diagnostics the body prints go to stderr.
-
-        """
-        with self._lock:
-            if self._depth == 0:
-                self._saved = sys.stdout
-                sys.stdout = sys.stderr
-            self._depth += 1
-        try:
-            yield
-        finally:
-            with self._lock:
-                self._depth -= 1
-                if self._depth == 0 and self._saved is not None:
-                    sys.stdout = self._saved
-                    self._saved = None
-
-
-_STDOUT: Final = _StdoutDiversion()
+    return _PORTFOLIO_LOCKS.setdefault(asyncio.get_running_loop(), asyncio.Lock())
 
 
 def _reported_error(stdout: JsonInput) -> str:
@@ -453,9 +423,9 @@ class Tools:
         """Call a statically selected portfolio operation, serialized, on a worker thread.
 
         The operation is synchronous code that reads and writes files and may run programs, so it
-        runs on ``asyncio.to_thread`` and the loop keeps running. It runs under the process's
-        portfolio lock, because it may change shared state; a call that only reads goes through
-        :meth:`portfolio_read`. The time spent waiting
+        runs on ``asyncio.to_thread`` and the loop keeps running. The loop's portfolio lock is taken
+        before the thread starts and held until it ends, because the operation may change shared
+        state; a call that only reads goes through :meth:`portfolio_read`. The time spent waiting
         for the lock is recorded in the work directory's wait metrics (the directory that holds
         this boundary's evidence directory).
 
@@ -470,13 +440,15 @@ class Tools:
             message: str = "Portfolio dispatch requires a string stage and a callable operation"
             raise TypeError(message)
 
-        def serialized() -> R:
-            asked: float = time.monotonic()
-            with _PORTFOLIO_LOCK:
-                wait_meter(self.evidence.parent).waited("portfolio-lock", time.monotonic() - asked)
-                return operation(*args, **kwargs)
-
-        return await asyncio.to_thread(self._call, stage, repr(operation), serialized)
+        asked: float = time.monotonic()
+        async with _portfolio_lock():
+            wait_meter(self.evidence.parent).waited("portfolio-lock", time.monotonic() - asked)
+            return await asyncio.to_thread(
+                self._call,
+                stage,
+                repr(operation),
+                partial(operation, *args, **kwargs),
+            )
 
     @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
     async def beads(
@@ -538,7 +510,7 @@ class Tools:
         return await asyncio.to_thread(self._call, stage, repr(operation), partial(operation, *args, **kwargs))
 
     def _call[T](self, stage: str, operation: str, call: Callable[[], T]) -> T:
-        """Run a portfolio call with its diagnostics on stderr and its failure classified.
+        """Run a portfolio call with its failure classified.
 
         ``operation`` describes the operation in the failure's evidence.
 
@@ -551,8 +523,7 @@ class Tools:
 
         """
         try:
-            with _STDOUT.diverted():
-                return call()
+            return call()
         except StepError, TypeCheckError:
             raise
         except Exception as exc:

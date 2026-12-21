@@ -369,10 +369,9 @@ async def open_run(run: StepRun) -> Completion:
         Path(check_type(json_object(args[dispatch.KEY_PRD])[dispatch.PRD_PATH], str)).resolve,
     )
     arch: Path = await asyncio.to_thread(Path(check_type(args[dispatch.KEY_ARCH_PATH], str)).resolve)
-    control: Path = env_path(env.Var.CONTROL_REPO)
 
     async def read() -> list[EpicBead]:
-        return await run.tools.portfolio(OPEN_RUN, read_epics, control, run.bead)
+        return await run.tools.beads(OPEN_RUN, read_epics, run.ports.beads, run.bead)
 
     epics: list[EpicBead] = await run.tools.retried(OPEN_RUN, read)
     commit: str = await run.tools.portfolio(OPEN_RUN, _sync_matrix, epics, prd, arch)

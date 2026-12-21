@@ -14,6 +14,7 @@ per attribute the kinds registry declares, in the form the registry's type of th
 calls for (:func:`attribute_options`).
 """
 
+import asyncio
 import re
 import sys
 from dataclasses import dataclass
@@ -24,6 +25,7 @@ from typing import TYPE_CHECKING, Final, Literal, TypedDict, assert_never
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "artifact-handoff" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "pipeline-contracts" / "scripts"))
+import beadgraph
 from driver_surface_types import ARCH_PATH_ENV, CONTROL_REPO_ENV, DOCS_ROOT_ENV
 from matrix_contract import (
     ENTRY_KINDS,
@@ -102,6 +104,7 @@ from matrixtasks import (
     affected,
     built,
     entry_builders,
+    epic_work,
     read_tasks,
     work,
     work_batch,
@@ -126,6 +129,8 @@ from matrixwrite import (
 if TYPE_CHECKING:
     import argparse
     from collections.abc import Callable, Mapping
+
+    from atw.ports import Beads
 
 type AttributeForm = Literal["text", "number", "many", "parts", "json"]
 """How an attribute is stated on the command line: one string, one whole number, several strings,
@@ -348,6 +353,19 @@ def _control(call: Call) -> Path:
     return call.required_folder("control", CONTROL_VARIABLES)
 
 
+def _beads(call: Call) -> Beads:
+    """Reach the beads of the control repository ``--control`` or the environment names.
+
+    The command line is synchronous, so a command that reads beads runs the async read with
+    ``asyncio.run``.
+
+    Returns:
+        The beads port; with no control repository named, the one ``ATW_CONTROL_REPO`` names.
+
+    """
+    return beadgraph.bd_port(call.folder("control", CONTROL_VARIABLES))
+
+
 def _run_put(call: Call) -> Outcome:
     """Run ``put``.
 
@@ -532,7 +550,7 @@ def _run_sync_epics(call: Call) -> Outcome:
 
     """
     prd_dir: Path = call.required_folder("prd_dir", [DOCS_ROOT_ENV])
-    epics: list[EpicBead] = read_epics(call.folder("control", CONTROL_VARIABLES), call.text("bead"))
+    epics: list[EpicBead] = asyncio.run(read_epics(_beads(call), call.text("bead")))
 
     def change(matrix: Matrix) -> EpicsSynced:
         return sync_epics(matrix, epics, prd_dir, prd=call.text("prd"))
@@ -587,6 +605,7 @@ def _run_seed(call: Call) -> Outcome:
         seed(
             call.matrix(),
             control=control,
+            epics=asyncio.run(read_epics(beadgraph.bd_port(control))),
             arch=call.required_folder("arch", [ARCH_PATH_ENV]),
             prd_dir=call.required_folder("prd_dir", [DOCS_ROOT_ENV]),
             environ=call.environ,
@@ -740,7 +759,7 @@ def _run_verify(call: Call) -> Outcome:
             call.matrix(),
             call.required("story"),
             role_of(call.environ),
-            call.folder("control", CONTROL_VARIABLES),
+            asyncio.run(epic_work(call.required("story"), _beads(call))),
         ),
     )
 
@@ -753,7 +772,7 @@ def _run_built(call: Call) -> Outcome:
 
     """
     matrix: Matrix = read_matrix(call.matrix())
-    return Outcome(built(matrix, read_tasks(call.folder("control", CONTROL_VARIABLES)), call.required("story")))
+    return Outcome(built(matrix, asyncio.run(read_tasks(_beads(call))), call.required("story")))
 
 
 def _run_work(call: Call) -> Outcome:
@@ -768,7 +787,7 @@ def _run_work(call: Call) -> Outcome:
     stated: list[str] = call.texts("ids")
     entry_id: EntryId | None = None if stated else call.entry("id")
     matrix: Matrix = read_matrix(call.matrix())
-    tasks: list[TaskBead] = read_tasks(call.folder("control", CONTROL_VARIABLES))
+    tasks: list[TaskBead] = asyncio.run(read_tasks(_beads(call)))
     if entry_id is not None:
         return Outcome(work(matrix, tasks, entry_id, call.text("not_epic")))
     batch: WorkBatch = work_batch(matrix, tasks, stated, call.text("not_epic"))
@@ -784,7 +803,7 @@ def _run_affected(call: Call) -> Outcome:
     """
     matrix: Matrix = read_matrix(call.matrix())
     entry_id: EntryId = call.entry("id")
-    tasks: list[TaskBead] = read_tasks(call.folder("control", CONTROL_VARIABLES))
+    tasks: list[TaskBead] = asyncio.run(read_tasks(_beads(call)))
     return Outcome(affected(matrix, tasks, entry_id, impact_view(matrix, entry_id)["ids"]))
 
 
@@ -795,7 +814,7 @@ def _run_builders(call: Call) -> Outcome:
         For each entry, the Epic that owns it and the Tasks that build it, from one read of beads.
 
     """
-    tasks: list[TaskBead] = read_tasks(call.folder("control", CONTROL_VARIABLES))
+    tasks: list[TaskBead] = asyncio.run(read_tasks(_beads(call)))
     return Outcome(entry_builders(tasks, call.texts("ids"), call.text("epic")))
 
 
@@ -831,7 +850,7 @@ def _run_follow_code(call: Call) -> Outcome:
         entry_ids=tuple(call.entries("ids")),
         worktree=worktree,
         files=tuple(call.texts("files")),
-        tasks=tuple(read_tasks(call.folder("control", CONTROL_VARIABLES))),
+        tasks=tuple(asyncio.run(read_tasks(_beads(call)))),
     )
 
     def change(matrix: Matrix) -> FollowResult:

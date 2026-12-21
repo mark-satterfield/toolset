@@ -111,7 +111,6 @@ from matrixsync import (
     EpicBead,
     EpicsSynced,
     program_output,
-    read_epics,
     sync_documents,
     sync_epics,
     vault_root,
@@ -1267,7 +1266,7 @@ def _stack_groups(
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def seed_inputs(  # ruff: ignore[too-many-arguments] - One place per source the batches are cut from.
+def seed_inputs(  # ruff: ignore[too-many-parameters] - One place per source the batches are cut from.
     matrix: Matrix,
     *,
     arch: Path,
@@ -2156,10 +2155,11 @@ def seed_apply(matrix: Matrix, step: SeedStep, results: Sequence[Path], merge: P
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def seed(  # ruff: ignore[too-many-arguments] - One place per source seeding reads.
+def seed(  # ruff: ignore[too-many-parameters] - One place per source seeding reads.
     path: Path,
     *,
     control: Path,
+    epics: Sequence[EpicBead],
     arch: Path,
     prd_dir: Path,
     environ: Mapping[str, str],
@@ -2177,8 +2177,8 @@ def seed(  # ruff: ignore[too-many-arguments] - One place per source seeding rea
 
     Args:
         path: The matrix file to write.
-        control: The control repository: its beads hold the Epics, and the ``polyrepo`` tool is
-            run in it.
+        control: The control repository the ``polyrepo`` tool is run in.
+        epics: The open Epics, read from beads by the caller (``matrixsync.read_epics``).
         arch: The architecture root inside the vault.
         prd_dir: The folder of the vault the PRD files are under.
         environ: The environment the naming command is read from (:func:`repository_types`).
@@ -2196,7 +2196,6 @@ def seed(  # ruff: ignore[too-many-arguments] - One place per source seeding rea
     if path.exists() and not replace_existing:
         message: str = f"a matrix already exists at {path}; seeding replaces it only when told to"
         raise MatrixRefusedError(message)
-    epics: list[EpicBead] = read_epics(control)
     repositories: list[Repository] = read_repositories(control)
     types: dict[str, str] = repository_types(repositories, environ)
     vault: Path = vault_root(prd_dir)

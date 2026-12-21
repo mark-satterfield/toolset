@@ -284,10 +284,17 @@ an adapter of its own.
   code that reads and writes files, runs on `asyncio.to_thread` so the loop keeps running. An exception that is not a `StepError`
   becomes `StepError(<stage>, <cause>, <path of an evidence file holding the traceback>)`; the
   cause is the `GraphError`'s own, and `other` for every other exception (section 6.1).
-- `Tools.portfolio` calls run one at a time under the process's portfolio lock (`_PORTFOLIO_LOCK`);
+- `Tools.portfolio` calls run one at a time: each takes the loop's portfolio lock (an
+  `asyncio.Lock`) before its worker thread starts and holds it until the thread ends.
   `Tools.portfolio_read` calls take no lock, so a read never waits for another call's write.
-  `run.py` sends stdout to stderr for the whole run; events and log lines go to the process's own
-  stdout, so nothing a module prints can enter the event channel (section 4.1).
+  `run.py` sends stdout to stderr for the whole run (a process-wide redirect that worker threads
+  share); events go to the process's own stdout (`sys.__stdout__`), so nothing a module prints can
+  enter the event channel (section 4.1).
+- A module function that reads beads is a coroutine over the `Beads` port (`matrixtasks.read_tasks`,
+  `epic_work`, `matrixsync.read_epics`); a step awaits it through `Tools.beads` with
+  `run.ports.beads`, and a synchronous module function that needs beads (`architecture_pack.matrix_part`,
+  `matrixseed.seed`, `matrixcode.record_verified`) is handed what the caller read. Only the
+  command lines (`matrixcli`) run such a read with `asyncio.run`.
 - A beads operation, a coroutine over the `atw.ports.Beads` port, is awaited through
   `Tools.beads` (classified as `Tools.portfolio` classifies a failure, no lock: `bd` serializes its
   own writes), and a whole operation that re-reads its inputs is retried through `Tools.retried`.

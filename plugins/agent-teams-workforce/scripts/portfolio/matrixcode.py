@@ -40,7 +40,7 @@ from matrix_contract import (
     relationship_json,
 )
 from matrixstore import DEFAULT_LOCK_WAIT, Matrix, MatrixRefusedError, matrix_path, require_role, update_matrix
-from matrixtasks import BuiltEntry, BuiltRead, EpicWork, built, epic_work
+from matrixtasks import BuiltEntry, BuiltRead, EpicWork, built
 
 COMMAND_VERIFY: Final = "verify"
 
@@ -128,7 +128,7 @@ def record_verified(
     path: Path,
     story: str,
     role: Role,
-    control: Path | None = None,
+    work: EpicWork,
 ) -> StoryVerified:
     """Record the verified mark on what one Story built, when its test has passed.
 
@@ -142,8 +142,8 @@ def record_verified(
         path: The matrix file.
         story: The Story's beads id.
         role: Who records it.
-        control: The control repository, whose beads database holds the Story, its Epic and its
-            Tasks; None reads the one the driver's environment names.
+        work: The Story's Epic with every Story and Task of it, read from beads by the caller
+            (``matrixtasks.epic_work``).
 
     Returns:
         What took the mark, and the ids that matched no entry.
@@ -156,7 +156,6 @@ def record_verified(
     if not story.strip():
         message: str = "verify needs the Story's beads id"
         raise MatrixRefusedError(message)
-    work: EpicWork = epic_work(story, control)
 
     def change(matrix: Matrix) -> StoryVerified:
         read: BuiltRead = built(matrix, work.tasks, story)
