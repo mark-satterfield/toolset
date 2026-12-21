@@ -15,6 +15,7 @@ that names the repository's publish task.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import TYPE_CHECKING, Final, NoReturn
 
@@ -22,7 +23,7 @@ from typeguard import TypeCheckError, check_type
 
 from orchestrator.core.handback_contract import NETWORK_CAUSE, OTHER_CAUSE, PackageRegistry, PackageRelease
 from orchestrator.core.io import JsonValue, json_object, write_json
-from orchestrator.core.journal_steps import Completion, StepGroup, StepRun, value_artifact
+from orchestrator.core.journal_steps import Completion, ScriptHandler, StepGroup, StepRun, value_artifact
 from orchestrator.core.models import StepError
 from orchestrator.flows import build_hooks, build_release, release_proof
 from orchestrator.flows.build_sessions import latest
@@ -78,7 +79,7 @@ def _detached(run: StepRun, prefix: str, commit: str) -> Path:
     return build_release.repository_of(run) / WORKTREES / f"{prefix}-{run.bead}-{commit}"
 
 
-def _checked_out(run: StepRun, prefix: str, commit: str) -> Path:
+async def _checked_out(run: StepRun, prefix: str, commit: str) -> Path:
     """Check the exact merged commit out, detached, in a worktree of its own.
 
     Returns:
@@ -91,14 +92,14 @@ def _checked_out(run: StepRun, prefix: str, commit: str) -> Path:
     """
     repository: Path = build_release.repository_of(run)
     base: str = check_type(latest(run, "defaultBranch"), str)
-    run.tools.git(repository, ["fetch", "origin"], stage=STAGE)
-    if commit not in release_proof.first_parents(run.tools, repository, base, STAGE):
+    await run.tools.git(repository, ["fetch", "origin"], stage=STAGE)
+    if commit not in await release_proof.first_parents(run.tools, repository, base, STAGE):
         raise StepError(STAGE, OTHER_CAUSE, (f"{commit} is not on the first-parent history of origin/{base}",))
     tree: Path = _detached(run, prefix, commit)
-    if not tree.exists():
-        run.tools.git(repository, ["worktree", "add", "--detach", str(tree), commit], stage=STAGE)
-    held: str = run.tools.git(tree, ["rev-parse", "HEAD"], stage=STAGE).stdout.strip()
-    named: str = run.tools.git(tree, ["rev-parse", "--abbrev-ref", "HEAD"], stage=STAGE).stdout.strip()
+    if not (await asyncio.to_thread(tree.exists)):
+        await run.tools.git(repository, ["worktree", "add", "--detach", str(tree), commit], stage=STAGE)
+    held: str = (await run.tools.git(tree, ["rev-parse", "HEAD"], stage=STAGE)).stdout.strip()
+    named: str = (await run.tools.git(tree, ["rev-parse", "--abbrev-ref", "HEAD"], stage=STAGE)).stdout.strip()
     if held != commit or named != "HEAD":
         raise StepError(STAGE, OTHER_CAUSE, (f"{tree} does not hold exactly the merged commit {commit}",))
     return tree
@@ -139,7 +140,7 @@ def read_receipt(path: Path, commit: str, expected: dict[str, JsonValue]) -> dic
     return receipt
 
 
-def _published(run: StepRun, tree: Path, commit: str, command: str) -> dict[str, JsonValue]:
+async def _published(run: StepRun, tree: Path, commit: str, command: str) -> dict[str, JsonValue]:
     """Run the publish command on exactly one commit and read its receipt.
 
     Returns:
@@ -155,17 +156,17 @@ def _published(run: StepRun, tree: Path, commit: str, command: str) -> dict[str,
     """
     path: Path = run.context.work / "build" / str(run.step["id"]) / "receipt.json"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.unlink(missing_ok=True)
-    done: CommandResult = run.tools.command(
+    (await asyncio.to_thread(path.unlink, missing_ok=True))
+    done: CommandResult = await run.tools.command(
         [
             "env",
             f"{COMMIT_VARIABLE}={commit}",
-            f"{RECEIPT_VARIABLE}={path.resolve()}",
+            f"{RECEIPT_VARIABLE}={(await asyncio.to_thread(path.resolve))}",
             *("/bin/sh", "-c", command),
         ],
         stage=STAGE,
         cwd=tree,
-        timeout=PUBLISH_SECONDS,
+        time_limit=PUBLISH_SECONDS,
         check=False,
     )
     if done.exit:
@@ -173,11 +174,11 @@ def _published(run: StepRun, tree: Path, commit: str, command: str) -> dict[str,
         failed: str = f"`{command}` exited {done.exit} on {commit}: {printed}"
         if any(sign in printed.lower() for sign in TRANSIENT_SIGNS):
             raise StepError(STAGE, NETWORK_CAUSE, (failed,))
-        _publish_held(run, tree, failed)
+        await _publish_held(run, tree, failed)
     return read_receipt(path, commit, json_object(latest(run, build_release.VERSION)))
 
 
-def _publish_held(run: StepRun, tree: Path, failed: str) -> NoReturn:
+async def _publish_held(run: StepRun, tree: Path, failed: str) -> NoReturn:
     """Hold the release whose publish command itself failed, naming the task that owns the fix.
 
     The command is the repository's publish task, so the hold lasts until the integration branch
@@ -188,7 +189,7 @@ def _publish_held(run: StepRun, tree: Path, failed: str) -> NoReturn:
     reason: str = f"the repository's publish task failed, so its Taskfile `publish` task needs correcting: {failed}"
     until: Hold = {"worktree": str(tree), "refs": [f"refs/remotes/origin/{base}"]}
     headline: str = f"{run.bead} cannot publish its package: {reason}"
-    build_hooks.hold(run, "release-held", StepError(STAGE, OTHER_CAUSE, (reason,)), headline, until)
+    await build_hooks.hold(run, "release-held", StepError(STAGE, OTHER_CAUSE, (reason,)), headline, until)
 
 
 def _record_failed_tests(run: StepRun, commit: str, failed: dict[str, JsonValue]) -> None:
@@ -196,7 +197,7 @@ def _record_failed_tests(run: StepRun, commit: str, failed: dict[str, JsonValue]
     write_json(run.context.work / "build" / str(run.step["id"]) / f"tests-failed-{commit}.json", failed)
 
 
-def _another_round(run: StepRun, commit: str, facts: dict[str, JsonValue]) -> Completion:
+async def _another_round(run: StepRun, commit: str, facts: dict[str, JsonValue]) -> Completion:
     """Start a further round from the integration branch as it is now, unless the last round ended the same way.
 
     Returns:
@@ -207,17 +208,17 @@ def _another_round(run: StepRun, commit: str, facts: dict[str, JsonValue]) -> Co
     if latest(run, UNPROVED) == facts:
         base: str = check_type(latest(run, "defaultBranch"), str)
         reason: str = f"{run.bead} published nothing that holds its code, twice on the same inputs: {facts}"
-        tree: Path = _checked_out(run, TREE_PREFIX, commit)
+        tree: Path = await _checked_out(run, TREE_PREFIX, commit)
         until: Hold = {"worktree": str(tree), "refs": [f"refs/remotes/origin/{base}", "refs/tags"]}
-        build_hooks.hold(run, "release-held", StepError(STAGE, OTHER_CAUSE, (reason,)), reason, until)
+        await build_hooks.hold(run, "release-held", StepError(STAGE, OTHER_CAUSE, (reason,)), reason, until)
     number: int = check_type(latest(run, build_release.ROUND), int)
     return Completion(
-        artifacts=(value_artifact(UNPROVED, facts), *_cleaned(run, commit, number)),
+        artifacts=(value_artifact(UNPROVED, facts), *await _cleaned(run, commit, number)),
         add=(StepGroup((build_release.first_step(number + 1),)),),
     )
 
 
-def publish(run: StepRun) -> Completion:
+async def publish(run: StepRun) -> Completion:
     """Test and publish exactly the merged commit, and complete the release only on proof.
 
     Args:
@@ -231,9 +232,9 @@ def publish(run: StepRun) -> Completion:
 
     """
     commit: str = check_type(latest(run, build_release.MERGE), str)
-    checked: Path = _checked_out(run, TEST_PREFIX, commit)
+    checked: Path = await _checked_out(run, TEST_PREFIX, commit)
     command, test = build_release.commands_of(run, checked)
-    failed: dict[str, JsonValue] | None = build_release.tested(
+    failed: dict[str, JsonValue] | None = await build_release.tested(
         run,
         checked,
         test,
@@ -243,8 +244,8 @@ def publish(run: StepRun) -> Completion:
     if failed is not None:
         _record_failed_tests(run, commit, failed)
         facts: dict[str, JsonValue] = {"reason": "tests", "version": released["version"], "commit": commit}
-        return _another_round(run, commit, facts)
-    receipt: dict[str, JsonValue] = _published(run, _checked_out(run, TREE_PREFIX, commit), commit, command)
+        return await _another_round(run, commit, facts)
+    receipt: dict[str, JsonValue] = await _published(run, await _checked_out(run, TREE_PREFIX, commit), commit, command)
     wanted: release_proof.Wanted = release_proof.Wanted(
         package=build_release.package_of(run.context),
         distribution=check_type(released["distribution"], str),
@@ -252,29 +253,29 @@ def publish(run: StepRun) -> Completion:
         commit=commit,
         base=check_type(latest(run, "defaultBranch"), str),
     )
-    proof: PackageRelease | None = release_proof.prove(run.tools, build_release.repository_of(run), wanted, STAGE)
+    proof: PackageRelease | None = await release_proof.prove(run.tools, build_release.repository_of(run), wanted, STAGE)
     if proof is None:
         taken: str = check_type(receipt["version"], str)
-        tags: dict[str, str] = release_proof.remote_tags(run.tools, build_release.repository_of(run), STAGE)
+        tags: dict[str, str] = await release_proof.remote_tags(run.tools, build_release.repository_of(run), STAGE)
         unproved: dict[str, JsonValue] = {
             "reason": "another release's version",
             "version": taken,
             "commit": commit,
             "tag": tags.get(taken),
         }
-        return _another_round(run, commit, unproved)
+        return await _another_round(run, commit, unproved)
     release_proof.record(str(run.bead), proof)
     number: int = check_type(latest(run, build_release.ROUND), int)
     return Completion(
         artifacts=(
             value_artifact(release_proof.RELEASE, json_object(proof)),
             value_artifact("publicationReceipt", receipt),
-            *_cleaned(run, commit, number),
+            *await _cleaned(run, commit, number),
         ),
     )
 
 
-def _cleaned(run: StepRun, commit: str, number: int) -> tuple[ValueArtifact, ...]:
+async def _cleaned(run: StepRun, commit: str, number: int) -> tuple[ValueArtifact, ...]:
     """Remove this round's worktrees, and its branches once they hold nothing unmerged.
 
     The two detached worktrees hold a merged commit and what its commands generated, so they are
@@ -288,7 +289,7 @@ def _cleaned(run: StepRun, commit: str, number: int) -> tuple[ValueArtifact, ...
     repository: Path = build_release.repository_of(run)
     trees: list[Path] = [_detached(run, prefix, commit) for prefix in (TEST_PREFIX, TREE_PREFIX)]
     removals: list[CommandResult] = [
-        run.tools.command(
+        await run.tools.command(
             ["git", "worktree", "remove", "--force", str(tree)],
             stage=STAGE,
             cwd=repository,
@@ -300,12 +301,12 @@ def _cleaned(run: StepRun, commit: str, number: int) -> tuple[ValueArtifact, ...
     left: list[JsonValue] = [removal.stderr.strip() for removal in removals if removal.exit]
     name: str = str(run.bead) if number == 1 else f"{run.bead}-{number}"
     release: Path = repository / WORKTREES / f"{build_release.TREE_PREFIX}-{name}-{repository.name}"
-    if release.is_dir():
-        left.extend(_release_removed(run, repository, release, f"{build_release.RELEASE_PREFIX}{name}"))
+    if await asyncio.to_thread(release.is_dir):
+        left.extend(await _release_removed(run, repository, release, f"{build_release.RELEASE_PREFIX}{name}"))
     return (value_artifact(CLEANUP, left),) if left else ()
 
 
-def _release_removed(run: StepRun, repository: Path, release: Path, branch: str) -> list[JsonValue]:
+async def _release_removed(run: StepRun, repository: Path, release: Path, branch: str) -> list[JsonValue]:
     """Remove one release worktree and its branches.
 
     ``gitutils`` removes them when their pull request merged and holds all of them. A release that
@@ -318,10 +319,10 @@ def _release_removed(run: StepRun, repository: Path, release: Path, branch: str)
     """
     arguments: list[str] = ["cleanup-merged-pr", "--worktree", str(release), "--wait", "0"]
     try:
-        result: dict[str, JsonValue] = git_operation(run.tools, STAGE, arguments)
+        result: dict[str, JsonValue] = await git_operation(run.tools, STAGE, arguments)
     except StepError as error:
         return [f"{release}: {error}"]
-    if not release.is_dir():
+    if not (await asyncio.to_thread(release.is_dir)):
         return check_type(result["failures"], list[JsonValue])
     if result["pr"] is not None:
         return [f"{release}: {result['notes']} {result['failures']}"]
@@ -329,10 +330,12 @@ def _release_removed(run: StepRun, repository: Path, release: Path, branch: str)
         ["worktree", "remove", "--force", str(release)],
         ["branch", "-D", branch],
     ]
-    results = (run.tools.command(["git", *removal], stage=STAGE, cwd=repository, check=False) for removal in commands)
-    failed = next((done for done in results if done.exit), None)
-    return [] if failed is None else [f"{release}: {failed.stderr.strip()}"]
+    for removal in commands:
+        done: CommandResult = await run.tools.command(["git", *removal], stage=STAGE, cwd=repository, check=False)
+        if done.exit:
+            return [f"{release}: {done.stderr.strip()}"]
+    return []
 
 
-HANDLERS: Final = {STAGE: publish}
+HANDLERS: Final[dict[str, ScriptHandler]] = {STAGE: publish}
 """The build script keys this module handles."""

@@ -39,6 +39,7 @@ Task until its worktree changes.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from pathlib import Path
@@ -46,7 +47,7 @@ from typing import TYPE_CHECKING, Final, NoReturn
 
 from typeguard import check_type
 
-from orchestrator.core import item_loop, step_journal
+from orchestrator.core import step_journal
 from orchestrator.core.findings import record_for_run
 from orchestrator.core.handback_contract import HELD_STAGE, OTHER_CAUSE
 from orchestrator.core.io import JsonValue, json_object
@@ -128,7 +129,13 @@ class TaskHeldError(StepError):
         super().__init__(cause.stage, OTHER_CAUSE, (headline, *cause.evidence[-1:]))
 
 
-def hold(run: StepRun, finding: FindingKind, cause: StepError, headline: str, changes: Hold | None = None) -> NoReturn:
+async def hold(
+    run: StepRun,
+    finding: FindingKind,
+    cause: StepError,
+    headline: str,
+    changes: Hold | None = None,
+) -> NoReturn:
     """Record why a Task cannot go on as a finding, and hold the Task with no failure.
 
     Args:
@@ -141,9 +148,7 @@ def hold(run: StepRun, finding: FindingKind, cause: StepError, headline: str, ch
     ``TaskHeldError`` always propagates from :func:`held`.
 
     """
-    item_loop.wait(
-        record_for_run(run, str(run.bead), kind=finding, detail=headline, evidence=tuple(cause.evidence[-1:])),
-    )
+    await record_for_run(run, str(run.bead), kind=finding, detail=headline, evidence=tuple(cause.evidence[-1:]))
     held(run, cause, headline, changes)
 
 
@@ -164,7 +169,7 @@ def held(run: StepRun, cause: StepError, headline: str, changes: Hold | None = N
     raise TaskHeldError(headline, cause, until) from cause
 
 
-def configuration_held(run: StepRun, blocked: HookConfigurationError) -> NoReturn:
+async def configuration_held(run: StepRun, blocked: HookConfigurationError) -> NoReturn:
     """Hold the Task whose worktree's uncommitted hook configuration prevents its commit, as a tooling finding.
 
     The finding (:func:`build_carried.record_tooling`) names the configuration file and its
@@ -173,16 +178,18 @@ def configuration_held(run: StepRun, blocked: HookConfigurationError) -> NoRetur
 
     """
     tree: Path = workspace_of(run).tree
-    diff: str = run.tools.git(
-        tree,
-        ["diff", "--no-ext-diff", "HEAD", "--", f":(literal){HOOK_CONFIGURATION}"],
-        stage=str(run.step["script"]),
+    diff: str = (
+        await run.tools.git(
+            tree,
+            ["diff", "--no-ext-diff", "HEAD", "--", f":(literal){HOOK_CONFIGURATION}"],
+            stage=str(run.step["script"]),
+        )
     ).stdout
     path: Path = run.context.work / "build" / str(run.step["id"]) / "hook-configuration.diff"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(diff, encoding="utf-8")
+    (await asyncio.to_thread(path.write_text, diff, encoding="utf-8"))
     problem: str = f"an uncommitted change prevents every product commit of this Task branch ({path})"
-    build_carried.record_tooling(run, HOOK_CONFIGURATION, problem, (str(path),))
+    await build_carried.record_tooling(run, HOOK_CONFIGURATION, problem, (str(path),))
     held(run, blocked, f"{run.bead} is stopped until its worktree changes: {blocked.reason}")
 
 
@@ -307,7 +314,7 @@ def _selection(run: StepRun, script: str) -> Completion:
     return Completion(artifacts=selected.artifacts, add=(*selected.add, *_again(run, script, again)))
 
 
-def correction(run: StepRun, failure: HookFailureError) -> Completion:
+async def correction(run: StepRun, failure: HookFailureError) -> Completion:
     """Act on the hooks' failure of this step's commit: repair, commit again, fix, correct the specification, or hold.
 
     Args:
@@ -320,7 +327,7 @@ def correction(run: StepRun, failure: HookFailureError) -> Completion:
 
     """
     if isinstance(failure, HookUnrunnableError):
-        return repair(run, failure)
+        return await repair(run, failure)
     script: str = check_type(run.step["script"], str)
     fixed: bool = isinstance(failure, HookAutoFixedError) and not _auto_fixed(run, script)
     recorded: dict[str, JsonValue] = {
@@ -345,7 +352,7 @@ def correction(run: StepRun, failure: HookFailureError) -> Completion:
         return Completion(artifacts=rejection, add=_again(run, script, corrected, spec_step))
     current: list[str] = build_findings.keys(failure.findings)
     if len(rounds) >= build_rounds() or not build_findings.shrank(_keys(rounds[-1]), current):
-        hold(run, "commit-hook-rejected", failure, held_headline(str(run.bead), failure))
+        await hold(run, "commit-hook-rejected", failure, held_headline(str(run.bead), failure))
     if _reported(run, script, BEHAVIOR):
         selected: Completion = _selection(run, script)
         return Completion(artifacts=(*rejection, *selected.artifacts), add=selected.add)
@@ -377,7 +384,7 @@ def repaired_before(run: StepRun, name: str, digest: str) -> bool:
     )
 
 
-def run_repair(run: StepRun, *, hooks: bool, tree: Path | None = None) -> list[JsonValue]:
+async def run_repair(run: StepRun, *, hooks: bool, tree: Path | None = None) -> list[JsonValue]:
     """Repair the worktree's environment: its Taskfile's ``install`` task, and for hooks ``pre-commit install-hooks``.
 
     Each command's result is recorded whether or not it succeeds; no rule and no configuration changes.
@@ -397,12 +404,12 @@ def run_repair(run: StepRun, *, hooks: bool, tree: Path | None = None) -> list[J
     commands: list[str] = [*([install] if install is not None else []), *([INSTALL_HOOKS] if hooks else [])]
     script: str = check_type(run.step["script"], str)
     return [
-        run_suite(run.tools, repaired, command, folder / f"repair-{index}.json", script).document()
+        (await run_suite(run.tools, repaired, command, folder / f"repair-{index}.json", script)).document()
         for index, command in enumerate(commands)
     ]
 
 
-def repair(run: StepRun, failure: HookUnrunnableError) -> Completion:
+async def repair(run: StepRun, failure: HookUnrunnableError) -> Completion:
     """Repair the environment of hooks that could not run, then commit again.
 
     The repair installs what the repository declares (its Taskfile's ``install`` task) and the hooks'
@@ -425,7 +432,7 @@ def repair(run: StepRun, failure: HookUnrunnableError) -> Completion:
     if repaired_before(run, REPAIR, digest):
         subject: str = f"commit hooks {', '.join(failure.hooks)}"
         problem: str = f"still cannot run after the repair of their environment: {failure.report}"
-        build_carried.record_tooling(run, subject, problem, (failure.evidence[-1],))
+        await build_carried.record_tooling(run, subject, problem, (failure.evidence[-1],))
         headline: str = (
             f"{run.bead} is stopped until its worktree changes: the repository's commit hooks "
             f"{', '.join(failure.hooks)} still cannot run after their environment was repaired, which their "
@@ -437,7 +444,7 @@ def repair(run: StepRun, failure: HookUnrunnableError) -> Completion:
         "hooks": list(failure.hooks),
         "output": failure.report,
         "evidence": failure.evidence[-1],
-        "commands": run_repair(run, hooks=True),
+        "commands": await run_repair(run, hooks=True),
     }
     again: str = "Commit again after the hooks' environment is repaired"
     return Completion(

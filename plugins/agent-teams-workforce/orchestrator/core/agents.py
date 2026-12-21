@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import inspect
 import json
 import math
 import os
@@ -146,7 +147,7 @@ def strict_json(path: Path) -> dict[str, JsonValue]:
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def validate_output(step: AgentStep) -> dict[str, JsonValue] | None:
+async def validate_output(step: AgentStep) -> dict[str, JsonValue] | None:
     """Validate an agent output against its declared schema or document check.
 
     A failure of the output itself (unreadable, not strict JSON, or failing the schema) is the
@@ -181,6 +182,9 @@ def validate_output(step: AgentStep) -> dict[str, JsonValue] | None:
     if not step.output.read_text(encoding="utf-8").strip():
         message = f"empty document: {step.output}"
         raise ValueError(message)
+    if inspect.iscoroutinefunction(step.validate):
+        await step.validate(step.output)
+        return None
     step.validate(step.output)
     return None
 
@@ -944,7 +948,7 @@ class AgentRunner:
 
         """
         try:
-            validate_output(step)
+            await validate_output(step)
         except CONTENT_FAILURES as exc:
             if not repair or step.repair is None:
                 return exc
@@ -964,7 +968,7 @@ class AgentRunner:
             evidence=(str(step.output),),
         )
         try:
-            validate_output(step)
+            await validate_output(step)
         except CONTENT_FAILURES as again:
             return again
         return None

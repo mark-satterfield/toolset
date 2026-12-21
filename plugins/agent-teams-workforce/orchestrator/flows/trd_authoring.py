@@ -11,6 +11,7 @@ found, then itself again. Nothing is recorded in the matrix.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import os
 import re
@@ -32,7 +33,7 @@ from matrix_contract import KIND_CONSTRAINT, KIND_DOCUMENT, Entry, EntryId, Matr
 from matrixstore import Matrix, make_id, matrix_path, name_key, read_matrix, slug
 from typeguard import CollectionCheckStrategy, check_type, typechecked
 
-from orchestrator.core import item_loop, step_journal
+from orchestrator.core import step_journal
 from orchestrator.core.agents import strict_json
 from orchestrator.core.findings import record_for_run
 from orchestrator.core.handback_contract import TRD_PHASE, verdict_event
@@ -379,28 +380,28 @@ def unresolved_requirements(
     return problems
 
 
-def _mark_trd(context: RunContext, tools: Tools, output: Path) -> str:
+async def _mark_trd(context: RunContext, tools: Tools, output: Path) -> str:
     """Record the TRD's path and digest on the Epic bead, unless the bead already holds them.
 
     Returns:
         The SHA-256 digest of the TRD.
 
     """
-    digest: str = hashlib.sha256(output.read_bytes()).hexdigest()
-    relative: str = str(output.resolve().relative_to(env_path(env.Var.PROJECT_ROOT)))
+    digest: str = hashlib.sha256(await asyncio.to_thread(output.read_bytes)).hexdigest()
+    relative: str = str((await asyncio.to_thread(output.resolve)).relative_to(env_path(env.Var.PROJECT_ROOT)))
     beads: Beads = context.ports.beads
 
-    def mark() -> None:
-        epic: Bead = item_loop.wait(tools.beads(TRD_PHASE, beads.show, context.bead))
+    async def mark() -> None:
+        epic: Bead = await tools.beads(TRD_PHASE, beads.show, context.bead)
         pairs: dict[str, str] = {
             KEY_ARTIFACT_TRD_PATH: relative,
             KEY_ARTIFACT_TRD_SHA256: digest,
         }
         if all(epic.meta(key) == value for key, value in pairs.items()):
             return
-        item_loop.wait(tools.beads(TRD_PHASE, beadgraph.write_metadata, beads, context.bead, pairs))
+        await tools.beads(TRD_PHASE, beadgraph.write_metadata, beads, context.bead, pairs)
 
-    tools.operation(TRD_PHASE, mark)
+    await tools.retried(TRD_PHASE, mark)
     return digest
 
 
@@ -503,7 +504,7 @@ def _summary(run: StepRun, verdict: str, detail: str) -> None:
 
 
 @script_step(CONFIRM_TRD)
-def confirm(run: StepRun) -> Completion:
+async def confirm(run: StepRun) -> Completion:
     """Confirm the reviewed TRD: the matrix holds every source it cites, and the Epic bead carries it.
 
     A TRD whose front matter or a citation is invalid, or that has no heading for a requirement a
@@ -523,9 +524,9 @@ def confirm(run: StepRun) -> Completion:
     enter_phase(run.context, run.agents.emit, TRD_AUTHORING_PHASE, CONFIRM_TRD)
     context: ArchitectureContext = read_context(run)
     trd: Path = Path(context["trdPath"])
-    matrix: Matrix = run.tools.portfolio(CONFIRM_TRD, read_matrix, matrix_path(None, os.environ))
+    matrix: Matrix = await run.tools.portfolio(CONFIRM_TRD, read_matrix, matrix_path(None, os.environ))
     try:
-        text: str = trd.read_text(encoding="utf-8")
+        text: str = await asyncio.to_thread(trd.read_text, encoding="utf-8")
     except (OSError, UnicodeError) as exc:
         raise ArchitectureStepError(run, f"{trd}: {exc}") from None
     cited: list[str] = []
@@ -545,11 +546,9 @@ def confirm(run: StepRun) -> Completion:
             return _correction(run, context, changes)
         statement: str
         for statement in (change["statement"] for change in changes):
-            item_loop.wait(
-                record_for_run(run, str(run.bead), kind="trd-carried", detail=statement, evidence=(str(trd),)),
-            )
+            await record_for_run(run, str(run.bead), kind="trd-carried", detail=statement, evidence=(str(trd),))
             warnings.append(statement)
-    digest: str = _mark_trd(run.context, run.tools, trd)
+    digest: str = await _mark_trd(run.context, run.tools, trd)
     _summary(
         run,
         "carried" if changes else "passed",

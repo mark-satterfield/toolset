@@ -6,6 +6,7 @@ runs on a worker thread; the session it guards runs on the item's loop between t
 
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING, Final
 
 if TYPE_CHECKING:
@@ -13,12 +14,11 @@ if TYPE_CHECKING:
 
     from orchestrator.core.tools import CommandResult
 
-import asyncio
 import hashlib
 import json
 import os
 import shutil
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Coroutine
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -29,10 +29,10 @@ from typeguard import CollectionCheckStrategy, TypeCheckError, check_type, typec
 from .handback_contract import CONTENTION_CAUSE, OTHER_CAUSE
 from .io import JsonValue, json_object, write_json
 from .models import StepError
-from .tool_locks import LockTimeoutError, file_lock
 from .tools import Tools
 
 from atw import env  # isort: skip - the orchestrator package puts lib/ on sys.path
+from atw.locks import LockTimeoutError, file_lock  # isort: skip - the orchestrator package puts lib/ on sys.path
 
 SECTION2_GUARD: Final = "section2-guard"
 """The folder, in ``ATW_STATE_DIR``, of the guard that keeps agents from writing section 2."""
@@ -64,22 +64,29 @@ class Section2Guard:
         self.live: Path = self.root / "live"
         self.live.mkdir(parents=True, exist_ok=True)
 
-    def _git(self, *args: str) -> str:
-        return self.tools.command(
-            ["git", "-C", str(self.arch), *args],
-            stage="constraints-written",
+    async def _git(self, *args: str) -> str:
+        return (
+            await self.tools.command(
+                ["git", "-C", str(self.arch), *args],
+                stage="constraints-written",
+            )
         ).stdout.strip()
 
-    def _take(self) -> dict[str, JsonValue]:
+    async def _take(self) -> dict[str, JsonValue]:
         stage: str = "constraints-written"
         value: dict[str, JsonValue] = json_object(
-            self.tools.portfolio("constraints-written", archstate.snapshot_constraints, str(self.arch), keep=True),
+            await self.tools.portfolio(
+                "constraints-written",
+                archstate.snapshot_constraints,
+                str(self.arch),
+                keep=True,
+            ),
         )
         if value.get("error") or value.get("gitError"):
             raise self.tools.failure(stage, OTHER_CAUSE, value)
-        value["head"] = self._git("rev-parse", "HEAD")
+        value["head"] = await self._git("rev-parse", "HEAD")
         kept: Path = self.root / "kept"
-        if kept.exists():
+        if await asyncio.to_thread(kept.exists):
             shutil.rmtree(kept)
         shutil.move(check_type(value["kept"], str), kept)
         value["kept"] = str(kept)
@@ -95,26 +102,26 @@ class Section2Guard:
             except ProcessLookupError:
                 path.unlink()
 
-    def _check(self) -> None:
+    async def _check(self) -> None:
         stage: str = "constraints-written"
         saved: dict[str, JsonValue] = json_object(json.loads((self.root / "snapshot.json").read_text(encoding="utf-8")))
         now: dict[str, JsonValue] = json_object(
-            self.tools.portfolio("constraints-written", archstate.snapshot_constraints, str(self.arch)),
+            await self.tools.portfolio("constraints-written", archstate.snapshot_constraints, str(self.arch)),
         )
         if now.get("error") or now.get("gitError"):
             raise self.tools.failure(stage, OTHER_CAUSE, now)
         if all(saved.get(key) == now.get(key) for key in ("digest", "exists", "gitStatus")):
             return
-        head: str = self._git("rev-parse", "HEAD")
+        head: str = await self._git("rev-parse", "HEAD")
         folder: str = str(self.arch / "arc42/02-architecture-constraints")
-        commits: str = self._git(
+        commits: str = await self._git(
             "log",
             "--format=%B%x00",
             f"{saved['head']}..{head}",
             "--",
             folder,
         )
-        ancestor: CommandResult = self.tools.command(
+        ancestor: CommandResult = await self.tools.command(
             [
                 "git",
                 "-C",
@@ -134,18 +141,18 @@ class Section2Guard:
             and commits
             and not any(line.startswith("Pipeline-Run:") for line in commits.splitlines())
         ):
-            self._take()
+            await self._take()
             return
         changed: Path = self.root / ("changed-" + datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ"))
         source: Path = Path(check_type(now["folder"], str))
-        if source.exists():
+        if await asyncio.to_thread(source.exists):
             shutil.copytree(source, changed)
         else:
-            changed.mkdir()
+            (await asyncio.to_thread(changed.mkdir))
         sessions: dict[str, dict[str, JsonValue]] = {
             p.name: json_object(json.loads(p.read_text(encoding="utf-8"))) for p in self.live.iterdir()
         }
-        result: contracts.ConstraintRestore | contracts.FileError = self.tools.portfolio(
+        result: contracts.ConstraintRestore | contracts.FileError = await self.tools.portfolio(
             "constraints-written",
             archstate.restore_constraints,
             str(self.arch),
@@ -165,8 +172,12 @@ class Section2Guard:
                 "deleted": list(result["deleted"]),
                 "summary": dict(result["summary"]),
             }
-        if not saved["exists"] and source.exists() and not any(source.iterdir()):
-            source.rmdir()
+        if (
+            not saved["exists"]
+            and (await asyncio.to_thread(source.exists))
+            and not any(await asyncio.to_thread(source.iterdir))
+        ):
+            (await asyncio.to_thread(source.rmdir))
         raise ConstraintsWrittenError(
             stage,
             OTHER_CAUSE,
@@ -205,8 +216,13 @@ class Section2Guard:
                 self.stop()
                 raise
 
-    async def _guarded(self, operation: Callable[[Path, float], None], marker: Path, wait: float) -> None:
-        """Run one blocking operation of the guard on a worker thread, its failures as ``StepError``.
+    async def _guarded(
+        self,
+        operation: Callable[[Path, float], Coroutine[object, object, None]],
+        marker: Path,
+        wait: float,
+    ) -> None:
+        """Run one operation of the guard, its failures as ``StepError``.
 
         Raises:
             StepError: A lock wait timed out (``contention``) or the operation failed.
@@ -215,7 +231,7 @@ class Section2Guard:
         """
         stage: str = "constraints-written"
         try:
-            await asyncio.to_thread(operation, marker, wait)
+            await operation(marker, wait)
         except LockTimeoutError as exc:
             raise StepError(stage, CONTENTION_CAUSE, (str(exc),)) from exc
         except StepError, TypeCheckError:
@@ -223,16 +239,16 @@ class Section2Guard:
         except Exception as exc:
             raise self.tools.failure(stage, OTHER_CAUSE, {"error": repr(exc)}) from exc
 
-    def _register(self, marker: Path, wait: float) -> None:
-        with file_lock(self.root / "guard.lock", wait):
+    async def _register(self, marker: Path, wait: float) -> None:
+        async with file_lock(self.root / "guard.lock", wait):
             self._prune()
             if not any(self.live.iterdir()):
-                self._take()
+                await self._take()
             write_json(marker, {"pid": os.getpid()})
 
-    def _finish(self, marker: Path, wait: float) -> None:
-        with file_lock(self.root / "guard.lock", wait):
+    async def _finish(self, marker: Path, wait: float) -> None:
+        async with file_lock(self.root / "guard.lock", wait):
             try:
-                self._check()
+                await self._check()
             finally:
-                marker.unlink(missing_ok=True)
+                (await asyncio.to_thread(marker.unlink, missing_ok=True))

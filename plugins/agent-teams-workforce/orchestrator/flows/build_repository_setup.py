@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Final
 
 from typeguard import check_type
 
-from orchestrator.core.journal_steps import Completion, StepGroup, StepRun, value_artifact
+from orchestrator.core.journal_steps import Completion, ScriptHandler, StepGroup, StepRun, value_artifact
 from orchestrator.flows import build_policy, build_prerequisite_round, build_waits
 from orchestrator.flows.build_sessions import OutputContract, latest, reasoned
 from orchestrator.flows.build_state import CONTRACTS, artifact_document, new_step
@@ -57,7 +57,7 @@ def start(again: str) -> Completion:
     )
 
 
-def _select(run: StepRun) -> Completion:
+async def _select(run: StepRun) -> Completion:
     """Have the implementation lead select the specialists that correct the repository's declarations.
 
     Returns:
@@ -66,7 +66,7 @@ def _select(run: StepRun) -> Completion:
 
     """
     again: str = check_type(run.params()["again"], str)
-    before = value_artifact(TREE, build_policy.content_tree(run))
+    before = value_artifact(TREE, await build_policy.content_tree(run))
     planned: Completion = _selection(run, again, SELECT_REQUEST)
     return Completion(artifacts=(*planned.artifacts, before), add=planned.add)
 
@@ -88,7 +88,7 @@ def _selection(run: StepRun, again: str, request: str, *, reselected: bool = Fal
     )
 
 
-def _plan(run: StepRun) -> Completion:
+async def _plan(run: StepRun) -> Completion:
     """Plan one correction step per selected specialist, then the step that resumes the build.
 
     An empty selection is asked for once more, for at least one specialist; a second empty selection
@@ -101,7 +101,7 @@ def _plan(run: StepRun) -> Completion:
     again: str = check_type(run.params()["again"], str)
     agents: list[str] = check_type(artifact_document(run, SELECTION)["agents"], list[str])
     if not agents and run.params().get(RESELECTED) is True:
-        build_waits.roster_held(run, LEAD, "the repository declarations the latest prerequisiteDiagnosis names")
+        await build_waits.roster_held(run, LEAD, "the repository declarations the latest prerequisiteDiagnosis names")
     if not agents:
         request: str = f"{SELECT_REQUEST}. The earlier selection named none: select at least one specialist"
         return _selection(run, again, request, reselected=True)
@@ -138,7 +138,7 @@ def _work(run: StepRun) -> Completion:
     )
 
 
-def _unchanged(run: StepRun) -> bool:
+async def _unchanged(run: StepRun) -> bool:
     """Tell whether the correction changed no file.
 
     The work tree is compared with the one recorded before the correction: a failure's fingerprint
@@ -149,10 +149,10 @@ def _unchanged(run: StepRun) -> bool:
         True when the work tree is the one the correction started from.
 
     """
-    return latest(run, TREE) == build_policy.content_tree(run)
+    return latest(run, TREE) == await build_policy.content_tree(run)
 
 
-def _done(run: StepRun) -> Completion:
+async def _done(run: StepRun) -> Completion:
     """Resume the build where the setup failed, on the corrected declarations.
 
     A failure found at the baseline reruns the baseline, whose install task installs the now-declared
@@ -170,17 +170,17 @@ def _done(run: StepRun) -> Completion:
     if again == BASELINE:
         return Completion(add=(StepGroup((new_step(BASELINE, purpose),)),))
     diagnosed: str = build_prerequisite_round.diagnosis_fingerprint(run)
-    if _unchanged(run):
+    if await _unchanged(run):
         finding: tuple[str, FindingKind, str] = (
-            build_prerequisite_round.story_of(run),
+            await build_prerequisite_round.story_of(run),
             "prerequisite-carried",
             "the repository-setup correction changed no file",
         )
-        return build_prerequisite_round.hand_off(run, again, finding, (), diagnosed)
+        return await build_prerequisite_round.hand_off(run, again, finding, (), diagnosed)
     return build_prerequisite_round.continuation(run, again)
 
 
-HANDLERS: Final = {
+HANDLERS: Final[dict[str, ScriptHandler]] = {
     "build:repository-setup": _select,
     "build:repository-setup-plan": _plan,
     "build:repository-setup-work": _work,

@@ -8,8 +8,6 @@ import json
 import logging
 import os
 import shutil
-import signal
-import subprocess  # ruff: ignore[suspicious-subprocess-import] - Fixed argv, no shell.
 import sys
 import threading
 import time
@@ -26,6 +24,7 @@ from . import portfolio_bootstrap  # ruff: ignore[unused-import] - Imported for 
 # isort: split
 import beadgraph
 import portfolio_path  # ruff: ignore[unused-import] - Puts the artifact-handoff contract modules on the path first.
+from atw import command as command_runner
 from atw import env
 from atw.adapters import bd as bd_adapter
 from atw.adapters.bd import BdError
@@ -145,46 +144,8 @@ P = ParamSpec("P")
 R = TypeVar("R")
 
 
-@typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def retry_call[T](
-    action: Callable[[], T],
-    *,
-    sleep: Callable[[float], None] = time.sleep,
-) -> T:
-    """Retry measured transient errors with three total attempts.
-
-    Returns:
-        The action result.
-
-    Raises:
-        StepError: A non-retryable step failure occurred.
-        RetryExhaustedError: All transient attempts failed.
-        RuntimeError: The retry configuration allowed no attempts.
-        TypeError: The action or sleeper is not callable.
-
-    """
-    attempt: int
-    if not callable(action) or not callable(sleep):
-        message: str = "Retry action and sleeper must be callable"
-        raise TypeError(message)
-    delay: float = 30.0
-    for attempt in range(_MAX_ATTEMPTS):
-        try:
-            return action()
-        except StepError as exc:
-            if exc.cause not in RETRY_CAUSES:
-                raise
-            if attempt + 1 == _MAX_ATTEMPTS:
-                raise RetryExhaustedError(exc.stage, exc.cause, exc.evidence, resume_at=exc.resume_at) from exc
-            _LOG.warning("%s: %s; retry in %ss", exc.stage, exc.cause, delay)
-            sleep(delay)
-            delay *= 2
-    message = "retry attempt loop did not execute"
-    raise RuntimeError(message)
-
-
 async def retry_async[T](action: Callable[[], Coroutine[object, object, T]]) -> T:
-    """Retry measured transient errors with three total attempts, as :func:`retry_call` does, waiting on the loop.
+    """Retry measured transient errors with three total attempts, waiting on the loop.
 
     Returns:
         The action result.
@@ -292,32 +253,6 @@ class CommandResult:
         return {"argv": json_value(self.argv), "exit": self.exit, "stdout": self.stdout, "stderr": self.stderr}
 
 
-@dataclass(frozen=True)
-class DeploymentTarget:
-    """Repository, explicit AWS profile and target environment for a deployment command."""
-
-    repository: Path
-    profile: str
-    environment: str
-
-    @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-    def __post_init__(self) -> None:
-        """Validate every constructed field, including nested collection entries.
-
-        Raises:
-            TypeError: A field violates its declared type.
-
-        """
-        if not isinstance(self.repository, Path) or not isinstance(self.profile, str):
-            message: str = "Deployment target requires a repository Path and profile string"
-            raise TypeError(message)
-        if not isinstance(self.environment, str) or not self.environment.strip():
-            missing: str = "Deployment target requires a non-empty environment name"
-            raise TypeError(missing)
-        check_type(self.repository, Path, collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-        check_type(self.profile, str, collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-
-
 def _command_arguments(arguments: Sequence[str], timeout: float) -> None:
     """Validate argv and a finite timeout consistently before wrapper expansion.
 
@@ -387,92 +322,6 @@ class Tools:
             raise TypeError(message)
         self.evidence: Path = evidence
         self.plugin: Path = Path(__file__).resolve().parents[2]
-        self._commands_lock: threading.Lock = threading.Lock()
-        self._commands: dict[int, subprocess.Popen[str]] = {}
-        self._commands_stopped: bool = False
-
-    @staticmethod
-    def _kill_command(process: subprocess.Popen[str]) -> None:
-        """Kill only the process group created for this owned deterministic command."""
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(process.pid, signal.SIGKILL)
-
-    def stop_all(self) -> None:
-        """Cancel owned deterministic commands and prevent further launches in this dispatch.
-
-        Their executing threads drain and reap the children before returning.
-        """
-        with self._commands_lock:
-            self._commands_stopped = True
-            for process in self._commands.values():
-                self._kill_command(process)
-
-    def _spawn_command(self, argv: Sequence[str], cwd: Path | None) -> subprocess.Popen[str]:
-        """Launch and register one owned POSIX session atomically with cancellation.
-
-        Returns:
-            The registered process whose group belongs to this tool boundary.
-
-        Raises:
-            OSError: Process-group cleanup is unavailable on the host.
-            InterruptedError: The dispatch already cancelled its commands.
-
-        """
-        if os.name != "posix":
-            message = "Deterministic commands require POSIX process-group cleanup"
-            raise OSError(message)
-        with self._commands_lock:
-            if self._commands_stopped:
-                message = "Deterministic commands were cancelled"
-                raise InterruptedError(message)
-            process: subprocess.Popen[str] = subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] - Resolved argv; no shell.
-                argv,
-                cwd=cwd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                start_new_session=True,
-            )
-            self._commands[process.pid] = process
-        return process
-
-    def _ensure_running(self) -> None:
-        """Refuse to report a cancelled command as successful.
-
-        Raises:
-            InterruptedError: The dispatch cancelled its commands.
-
-        """
-        with self._commands_lock:
-            stopped = self._commands_stopped
-        if stopped:
-            message = "Deterministic commands were cancelled"
-            raise InterruptedError(message)
-
-    def _execute_command(
-        self,
-        argv: Sequence[str],
-        cwd: Path | None,
-        timeout: float,
-    ) -> subprocess.CompletedProcess[str]:
-        """Capture an owned command and reap its entire group on timeout or interruption.
-
-        Returns:
-            Its captured output and exit status.
-
-        """
-        process = self._spawn_command(argv, cwd)
-        try:
-            stdout, stderr = process.communicate(timeout=timeout)
-            self._ensure_running()
-            return subprocess.CompletedProcess(list(argv), process.wait(), stdout, stderr)
-        except BaseException:
-            self._kill_command(process)
-            process.communicate()
-            raise
-        finally:
-            with self._commands_lock:
-                self._commands.pop(process.pid, None)
 
     @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
     def failure(self, stage: str, cause: str, facts: Mapping[str, JsonInput]) -> StepError:
@@ -517,16 +366,16 @@ class Tools:
         return self.failure(stage, cause, {**facts, "traceback": traceback.format_exc()})
 
     @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-    def command(
+    async def command(
         self,
         argv: Sequence[str],
         *,
         stage: str,
         cwd: Path | None = None,
-        timeout: float = 120,
+        time_limit: float = 120,
         check: bool = True,
     ) -> CommandResult:
-        """Run an executable with a finite timeout and bounded transient retries.
+        """Run an executable through ``atw.command.run_command`` with a finite time limit and bounded retries.
 
         Returns:
             The executable result.
@@ -538,51 +387,50 @@ class Tools:
         if not (isinstance(stage, str)) or not (isinstance(cwd, Path) or cwd is None) or not (isinstance(check, bool)):
             argument_error: str = "command: arguments do not satisfy the declared input contract"
             raise TypeError(argument_error)
-        _command_arguments(argv, timeout)
-        done: subprocess.CompletedProcess[str] = retry_call(lambda: self._attempt(argv, stage, cwd, timeout))
+        _command_arguments(argv, time_limit)
+        done: command_runner.CommandResult = await retry_async(lambda: self._attempt(argv, stage, cwd, time_limit))
         return self._finished(argv, stage, done, check=check)
 
-    def _attempt(
+    async def _attempt(
         self,
         argv: Sequence[str],
         stage: str,
         cwd: Path | None,
-        timeout: float,
-    ) -> subprocess.CompletedProcess[str]:
-        """Run an executable once.
+        time_limit: float,
+    ) -> command_runner.CommandResult:
+        """Run an executable once; a command killed at its time limit fails with a retryable timeout.
 
         Returns:
-            The completed process, whatever its exit status.
+            The command's result, whatever its exit status.
 
         Raises:
             FileNotFoundError: The executable cannot be resolved.
-            InterruptedError: The dispatch cancelled its commands.
 
         """
         resolved: str | None = shutil.which(argv[0]) if argv else None
         if resolved is None:
             message = f"executable not found: {argv[0] if argv else '<empty argv>'}"
             raise FileNotFoundError(message)
-        try:
-            return self._execute_command([resolved, *argv[1:]], cwd, timeout)
-        except InterruptedError:
-            raise
-        except subprocess.TimeoutExpired as exc:
-            raise self.failure(stage, TOOL_TIMEOUT_CAUSE, {"argv": list(argv), "exception": repr(exc)}) from exc
-        except ConnectionError as exc:
-            raise self.failure(stage, NETWORK_CAUSE, {"argv": list(argv), "exception": repr(exc)}) from exc
-        except OSError as exc:
-            raise self.failure(stage, OTHER_CAUSE, {"argv": list(argv), "exception": repr(exc)}) from exc
+        done: command_runner.CommandResult = await command_runner.run_command(
+            [resolved, *argv[1:]],
+            time_limit=time_limit,
+            cwd=cwd,
+            ok_codes=frozenset(range(256)),
+        )
+        if done.timed_out:
+            facts: dict[str, JsonInput] = {"argv": list(argv), "timeLimit": time_limit, "stderr": done.stderr}
+            raise self.failure(stage, TOOL_TIMEOUT_CAUSE, facts)
+        return done
 
     def _finished(
         self,
         argv: Sequence[str],
         stage: str,
-        done: subprocess.CompletedProcess[str],
+        done: command_runner.CommandResult,
         *,
         check: bool,
     ) -> CommandResult:
-        """Record a completed process as a command result; with ``check``, a non-zero exit fails the step.
+        """Record a finished command as a command result; with ``check``, a non-zero exit fails the step.
 
         Returns:
             The result.
@@ -594,7 +442,7 @@ class Tools:
         return result
 
     @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-    def portfolio(
+    async def portfolio(
         self,
         stage: str,
         operation: Callable[P, R],
@@ -602,10 +450,12 @@ class Tools:
         *args: P.args,
         **kwargs: P.kwargs,
     ) -> R:
-        """Call a statically selected portfolio operation with its actual signature, serialized.
+        """Call a statically selected portfolio operation, serialized, on a worker thread.
 
-        The operation runs under the process's portfolio lock, because it may change shared
-        state; a call that only reads goes through :meth:`portfolio_read`. The time spent waiting
+        The operation is synchronous code that reads and writes files and may run programs, so it
+        runs on ``asyncio.to_thread`` and the loop keeps running. It runs under the process's
+        portfolio lock, because it may change shared state; a call that only reads goes through
+        :meth:`portfolio_read`. The time spent waiting
         for the lock is recorded in the work directory's wait metrics (the directory that holds
         this boundary's evidence directory).
 
@@ -626,7 +476,7 @@ class Tools:
                 wait_meter(self.evidence.parent).waited("portfolio-lock", time.monotonic() - asked)
                 return operation(*args, **kwargs)
 
-        return self._call(stage, repr(operation), serialized)
+        return await asyncio.to_thread(self._call, stage, repr(operation), serialized)
 
     @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
     async def beads(
@@ -661,7 +511,7 @@ class Tools:
             raise failure from exc
 
     @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-    def portfolio_read(
+    async def portfolio_read(
         self,
         stage: str,
         operation: Callable[P, R],
@@ -669,7 +519,7 @@ class Tools:
         *args: P.args,
         **kwargs: P.kwargs,
     ) -> R:
-        """Call a read-only portfolio operation and return its value, without the portfolio lock.
+        """Call a read-only portfolio operation on a worker thread, without the portfolio lock.
 
         For an operation that only reads (a tracker or matrix file read, or a computation over
         values it is handed) and changes no shared state; anything that may write goes through
@@ -685,7 +535,7 @@ class Tools:
         if not isinstance(stage, str) or not callable(operation):
             message: str = "Portfolio read requires a string stage and a callable operation"
             raise TypeError(message)
-        return self._call(stage, repr(operation), partial(operation, *args, **kwargs))
+        return await asyncio.to_thread(self._call, stage, repr(operation), partial(operation, *args, **kwargs))
 
     def _call[T](self, stage: str, operation: str, call: Callable[[], T]) -> T:
         """Run a portfolio call with its diagnostics on stderr and its failure classified.
@@ -712,7 +562,7 @@ class Tools:
             raise failure from exc
 
     @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-    def git(
+    async def git(
         self,
         repo: Path,
         args: list[str],
@@ -740,17 +590,17 @@ class Tools:
             argument_error: str = "git: arguments do not satisfy the declared input contract"
             raise TypeError(argument_error)
 
-        def attempt() -> CommandResult:
-            result: CommandResult = self.command(
+        async def attempt() -> CommandResult:
+            result: CommandResult = await self.command(
                 ["git", *args],
                 stage=stage,
                 cwd=repo,
-                timeout=env.seconds(env.Var.GIT_TIMEOUT),
+                time_limit=env.seconds(env.Var.GIT_TIMEOUT),
                 check=False,
             )
             if not result.exit:
                 return result
-            lock: CommandResult = self.command(
+            lock: CommandResult = await self.command(
                 ["git", "rev-parse", "--git-path", "index.lock"],
                 stage=stage,
                 cwd=repo,
@@ -758,13 +608,13 @@ class Tools:
             if (repo / lock.stdout.strip()).exists():
                 raise self.failure(stage, CONTENTION_CAUSE, result.to_json())
             if args and args[0] == "push":
-                self.command(
+                await self.command(
                     ["git", "fetch", remote],
                     stage=stage,
                     cwd=repo,
-                    timeout=env.seconds(env.Var.GIT_TIMEOUT),
+                    time_limit=env.seconds(env.Var.GIT_TIMEOUT),
                 )
-                ancestor: CommandResult = self.command(
+                ancestor: CommandResult = await self.command(
                     [
                         "git",
                         "merge-base",
@@ -777,49 +627,20 @@ class Tools:
                     check=False,
                 )
                 if ancestor.exit == 1:
-                    self.git(repo, ["pull", "--rebase", "--autostash", remote, branch], stage=stage)
+                    await self.git(repo, ["pull", "--rebase", "--autostash", remote, branch], stage=stage)
                     raise self.failure(stage, CONTENTION_CAUSE, result.to_json())
                 if ancestor.exit:
                     raise self.failure(stage, OTHER_CAUSE, ancestor.to_json())
             raise self.failure(stage, OTHER_CAUSE, result.to_json())
 
-        return retry_call(attempt)
-
-    @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-    def operation[T](self, stage: str, action: Callable[[], T]) -> T:
-        """Retry a whole operation whose body refreshes its inputs before writing.
-
-        For a Story write the body loads beadgraph first, then calls write_story;
-        this avoids retrying a create whose first attempt may already have applied.
-
-        Returns:
-            The successful operation result.
-
-        Raises:
-            TypeError: An argument violates the declared input contract.
-
-        """
-        if not (isinstance(stage, str)) or not (callable(action)):
-            argument_error: str = "operation: arguments do not satisfy the declared input contract"
-            raise TypeError(argument_error)
-
-        def attempt() -> T:
-            try:
-                return action()
-            except StepError, TypeCheckError:
-                raise
-            except Exception as exc:
-                failure: StepError = self._raised(stage, exc, {})
-                if _content_error(exc):
-                    raise failure from None
-                raise failure from exc
-
-        return retry_call(attempt)
+        return await retry_async(attempt)
 
     async def retried[T](self, stage: str, action: Callable[[], Coroutine[object, object, T]]) -> T:
-        """Retry a whole async operation whose body refreshes its inputs before writing, as :meth:`operation` does.
+        """Retry a whole async operation whose body refreshes its inputs before writing.
 
-        A failure that is not a ``StepError`` is raised as one; a transient one is retried (:func:`retry_async`).
+        For a Story write the body loads beadgraph first, then calls write_story; this avoids retrying
+        a create whose first attempt may already have applied. A failure that is not a ``StepError``
+        is raised as one; a transient one is retried (:func:`retry_async`).
 
         Returns:
             The successful operation result.
@@ -840,12 +661,12 @@ class Tools:
         return await retry_async(attempt)
 
     @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-    def polyrepo(
+    async def polyrepo(
         self,
         args: Sequence[str],
         *,
         stage: str,
-        timeout: float = 300,
+        time_limit: float = 300,
         retry: bool = True,
         check: bool = True,
     ) -> CommandResult:
@@ -861,46 +682,12 @@ class Tools:
             TypeError: An argument violates the declared input contract.
 
         """
-        _command_arguments(args, timeout)
+        _command_arguments(args, time_limit)
         if not isinstance(stage, str) or not isinstance(retry, bool) or not isinstance(check, bool):
             argument_error: str = "polyrepo: arguments do not satisfy the declared input contract"
             raise TypeError(argument_error)
         script: Path = self.plugin / "skills/polyrepo-repo/scripts/polyrepo.py"
         argv: list[str] = ["uv", "run", str(script), *args, "--json"]
         if retry:
-            return self.command(argv, stage=stage, timeout=timeout, check=check)
-        return self._finished(argv, stage, self._attempt(argv, stage, None, timeout), check=check)
-
-    @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-    def cdk(
-        self,
-        subcommand: str,
-        args: Sequence[str],
-        *,
-        target: DeploymentTarget,
-        stage: str,
-        timeout: float = 300,
-    ) -> CommandResult:
-        """Keep the AWS profile explicit and immediately after the subcommand, then the target environment.
-
-        Returns:
-            The CDK command result.
-
-        Raises:
-            TypeError: An argument violates the declared input contract.
-
-        """
-        if (
-            not (isinstance(subcommand, str))
-            or not isinstance(target, DeploymentTarget)
-            or not (isinstance(stage, str))
-        ):
-            argument_error: str = "cdk: arguments do not satisfy the declared input contract"
-            raise TypeError(argument_error)
-        _command_arguments(args, timeout)
-        return self.command(
-            ["cdk", subcommand, "--profile", target.profile, "--context", f"env={target.environment}", *args],
-            cwd=target.repository,
-            stage=stage,
-            timeout=timeout,
-        )
+            return await self.command(argv, stage=stage, time_limit=time_limit, check=check)
+        return self._finished(argv, stage, await self._attempt(argv, stage, None, time_limit), check=check)

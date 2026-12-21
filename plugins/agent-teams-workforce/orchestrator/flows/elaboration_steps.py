@@ -130,7 +130,12 @@ async def apply_done_rule(run: StepRun) -> Completion:
     """
     enter_phase(run.context, run.agents.emit, FINISH_PHASE, DONE_RULE_STEP)
     graph: beadgraph.Graph = await run.tools.beads(FINISH_PHASE, beadgraph.load, run.ports.beads)
-    empty: list[str] = run.tools.portfolio_read(FINISH_PHASE, beadwrite.stories_without_tasks, graph, str(run.bead))
+    empty: list[str] = await run.tools.portfolio_read(
+        FINISH_PHASE,
+        beadwrite.stories_without_tasks,
+        graph,
+        str(run.bead),
+    )
     for story_id in empty:
         await record_for_run(
             run,

@@ -260,7 +260,9 @@ The dispatch result (the handback, section 4.4) is assembled from the journal's 
 `hierarchy`, `elaboration`, `cdsbundles`, `specui`, `archstate`).
 Subprocess, argv list, no shell, with a timeout, for executables: `bd` (through the
 `atw.ports.Beads` port), `git`, `gh`, `uv run <plugin>/skills/polyrepo-repo/scripts/polyrepo.py <cmd>
---json`, `cdk` (`core/tools.py` `Tools.command`, `git`, `polyrepo`, `cdk`).
+--json` (`core/tools.py` `Tools.command`, `git`, `polyrepo`, coroutines over
+`atw.command.run_command`, which kills the command's process group at its time limit or when the
+awaiting step is cancelled), and `cdk` (through the `atw.ports.Cdk` port).
 
 **Ports.** `run.py` builds one `core/step_context.py` `StepContext` (`live_ports`: the `Beads`,
 `Git`, `ClaudeSessions`, `Cdk`, `Aws` and `GitHub` adapters of `lib/atw/adapters/`, `bd` in
@@ -277,13 +279,13 @@ an adapter of its own.
   of the control repository.
 
 **What an in-process call handles.**
-- A step calls a module function through `Tools.portfolio` (one call that may write),
-  `Tools.portfolio_read` (one read-only call: a tracker or matrix read) or `Tools.operation` (a
-  whole operation that re-reads its inputs before it writes). An exception that is not a `StepError`
+- A step awaits a module function through `Tools.portfolio` (one call that may write) or
+  `Tools.portfolio_read` (one read-only call: a tracker or matrix read); the function, synchronous
+  code that reads and writes files, runs on `asyncio.to_thread` so the loop keeps running. An exception that is not a `StepError`
   becomes `StepError(<stage>, <cause>, <path of an evidence file holding the traceback>)`; the
   cause is the `GraphError`'s own, and `other` for every other exception (section 6.1).
 - `Tools.portfolio` calls run one at a time under the process's portfolio lock (`_PORTFOLIO_LOCK`);
-  `Tools.portfolio_read` calls take no lock, so a read never waits for another thread's write.
+  `Tools.portfolio_read` calls take no lock, so a read never waits for another call's write.
   `run.py` sends stdout to stderr for the whole run; events and log lines go to the process's own
   stdout, so nothing a module prints can enter the event channel (section 4.1).
 - A beads operation, a coroutine over the `atw.ports.Beads` port, is awaited through
@@ -291,11 +293,11 @@ an adapter of its own.
   own writes), and a whole operation that re-reads its inputs is retried through `Tools.retried`.
 - **One event loop.** `run.py` awaits the flow on the item process's loop; the journal runner's
   methods are coroutines, steps that run together are tasks (`elaboration_support.run_together`, at
-  most `ATW_ORCH_SESSIONS` at once). A script step whose handler is a coroutine function is awaited
-  on the loop, and so is every agent session. A synchronous handler, an agent step's launch and its
-  accept function run on a worker thread (`asyncio.to_thread`) until they are coroutines; such code
-  reaches an async port through `core/item_loop.py` `wait`, which runs the coroutine on the item's
-  loop.
+  most `ATW_ORCH_SESSIONS` at once). A script step's handler, an agent step's launch builder and
+  its accept function are called on the loop and awaited when they are coroutine functions
+  (`journal_steps.settled`); one that awaits nothing (it only computes) stays a plain function. Every
+  port call, command, portfolio call and agent session is awaited; a blocking file call inside a
+  coroutine runs on `asyncio.to_thread`. No step code runs on a worker thread of its own.
 - **Sessions.** `AgentRunner.run_session` is a coroutine: it holds one of the dispatch's session
   slots (an `asyncio.BoundedSemaphore` of `ATW_ORCH_SESSIONS`), starts the session through the
   `claude` port (`atw.adapters.claude.ClaudeCli`) and reads its stream events as they arrive
@@ -304,7 +306,8 @@ an adapter of its own.
   the account wall end it, and leaving the port's context ends its process group (SIGTERM, SIGKILL
   after 10 seconds). `SessionProcesses.stop_all` sends SIGTERM to every live session's group and
   keeps the first cancellation cause. The section 2 guard (`constraints.Section2Guard.session`) is
-  an async context; its `flock` wait, snapshot and check run on a worker thread.
+  an async context; its `flock` wait runs on the executor (`atw.locks.file_lock`), and its snapshot
+  and check are coroutines.
 - `run.py`'s top-level handler catches `BaseException` (section 6.7), so `SystemExit` or
   `KeyboardInterrupt` raised in a worker thread and re-raised by `future.result()` still produces a
   handback.
@@ -821,8 +824,8 @@ coroutines, and an orchestrator step awaits one through `Tools.beads` (section 2
 ### 6.3 Retry policy
 
 - **`contention`, `bd-timeout`, `tool-timeout` and `network`**: retried at the call site
-  (`core/tools.py` `retry_call`), the same call or the same whole operation again, three attempts
-  in all, waiting 30 s and then 60 s. A write is retried as a whole operation (`Tools.operation`)
+  (`core/tools.py` `retry_async`), the same call or the same whole operation again, three attempts
+  in all, waiting 30 s and then 60 s. A write is retried as a whole operation (`Tools.retried`)
   whose body reads the beads again before it writes, so an applied write is updated, never created
   twice (the bead writes are keyed by the elaboration key, `bead_metadata.KEY_ELAB_KEY` in the
   beads-contract schema). Exhaustion is a `RetryExhaustedError`, classified `item`.

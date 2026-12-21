@@ -107,7 +107,7 @@ def _is_ui_item(value: object, errors: list[str]) -> TypeIs[UiItem]:
     return not found
 
 
-def _bundle_problem(
+async def _bundle_problem(
     row: dict[str, JsonValue],
     artifact: UiArtifact,
     supplied: dict[str, Bundle],
@@ -129,7 +129,7 @@ def _bundle_problem(
     ):
         return "not a supplied matching bundle"
     return check_type(
-        tools.portfolio(
+        await tools.portfolio(
             "author",
             cdsbundles.bundle_problem,
             bundle_path,
@@ -139,7 +139,7 @@ def _bundle_problem(
     )
 
 
-def _normalized_item(
+async def _normalized_item(
     row: dict[str, JsonValue],
     item: str,
     supplied: dict[str, Bundle],
@@ -160,7 +160,7 @@ def _normalized_item(
         None if source == DESIGN_SOURCE_NONE else _artifact(row.get(KEY_ARTIFACT), item, warnings)
     )
     if source == DESIGN_SOURCE_BUNDLE and artifact is not None:
-        problem: str | None = _bundle_problem(row, artifact, supplied, tools)
+        problem: str | None = await _bundle_problem(row, artifact, supplied, tools)
         if problem:
             warnings.append(f"{item}: {problem}; using {DESIGN_SOURCE_CDS}")
             source = DESIGN_SOURCE_CDS
@@ -182,7 +182,7 @@ def _normalized_item(
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def normalize_ui(
+async def normalize_ui(
     candidate: dict[str, JsonValue],
     built_ids: set[str],
     bundles: dict[str, JsonValue],
@@ -219,7 +219,7 @@ def normalize_ui(
         if item not in built_ids:
             warnings.append(f"{item}: not something the Story builds; removed")
             continue
-        rows.append(_normalized_item(original, item, supplied, tools, warnings))
+        rows.append(await _normalized_item(original, item, supplied, tools, warnings))
     return json_object({KEY_UI_ITEMS: rows, _WARNINGS_KEY: warnings})
 
 

@@ -613,7 +613,7 @@ for (const entry of table.pairings) {
   for (const anchor of entry.anchors) if (!code.includes(anchor)) fail(where, `${entry.code} no longer holds ${anchor}`)
   if (entry.locator) covered.add(entry.locator)
   for (const launch of entry.launches || []) {
-    if (!new RegExp(`^def ${launch}\\(`, 'm').test(code)) fail(where, `${entry.code} has no function ${launch}`)
+    if (!new RegExp(`^(?:async )?def ${launch}\\(`, 'm').test(code)) fail(where, `${entry.code} has no function ${launch}`)
     launches.add(`${entry.code}:${launch}`)
   }
   if (entry.pointer === BRIEF) {
@@ -631,7 +631,7 @@ for (const file of readdirSync(path.join(ROOT, FLOWS)).filter(f => f.endsWith('.
   const src = read(rel)
   for (const match of src.matchAll(/\bAgentLaunch\(/g)) {
     const before = src.slice(0, match.index)
-    const def = [...before.matchAll(/^def (\w+)\(/gm)].pop()
+    const def = [...before.matchAll(/^(?:async )?def (\w+)\(/gm)].pop()
     const line = before.split('\n').length
     if (!def) { fail(`${rel}:${line}`, 'an AgentLaunch outside any function'); continue }
     if (!launches.has(`${rel}:${def[1]}`)) fail(`${rel}:${line}`, `the session ${def[1]} launches is validated, and no ${TABLE_PATH} entry names ${def[1]} in its launches`)

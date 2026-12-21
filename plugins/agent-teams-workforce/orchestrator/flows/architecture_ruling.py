@@ -22,7 +22,7 @@ from architecture_work_contract import (
 from matrix_contract import KIND_DISAGREEMENT, REL_DISPUTES
 from matrixstore import read_matrix
 
-from orchestrator.core import item_loop, step_journal
+from orchestrator.core import step_journal
 from orchestrator.core.findings import record_for_run
 from orchestrator.core.journal_registry import agent_step
 from orchestrator.core.journal_steps import (
@@ -74,7 +74,7 @@ ID_LENGTH: Final = 8
 
 
 @agent_step(LEAD)
-def lead(run: StepRun) -> AgentLaunch:
+async def lead(run: StepRun) -> AgentLaunch:
     """Build the session of the lead: its routing of the unsettled matters, or its "Finish" after the steps it added.
 
     The lead adds the steps its routing calls for under its own step, so its session normally
@@ -96,7 +96,7 @@ def lead(run: StepRun) -> AgentLaunch:
     finishing: bool = is_finish(run)
     bounded: bool = finishing and finish_generation(run) > MAX_FINISH_GENERATIONS
     if bounded:
-        _carry(
+        await _carry(
             run,
             f"the lead has finished {MAX_FINISH_GENERATIONS} times and each added more steps; "
             "the routing is accepted as it stands",
@@ -104,13 +104,16 @@ def lead(run: StepRun) -> AgentLaunch:
     owner: Step | None = step_journal.parent_step(run.journal(), run.step["id"]) if finishing else run.step
     owner_id: str = run.step["id"] if owner is None else owner["id"]
 
-    def accept(accepted: StepRun, output: Path) -> Completion:
+    async def accept(accepted: StepRun, output: Path) -> Completion:
         routing: LeadRouting = checked_file(accepted, output, validate_lead_routing)
         waiting: list[str] = [item["item"] for item in routing["items"] if item["routing"] != ROUTING_REJECT]
         if finishing and not accepted.step["artifacts"]:
-            _carry(accepted, "the lead neither recorded that every item is resolved nor added a step for what remains")
+            await _carry(
+                accepted,
+                "the lead neither recorded that every item is resolved nor added a step for what remains",
+            )
         if not finishing and waiting:
-            _carry(accepted, f"the routing sends {waiting} to further work and adds no step", *waiting)
+            await _carry(accepted, f"the routing sends {waiting} to further work and adds no step", *waiting)
         return Completion(artifacts=(file_artifact(ROUTING, output), value_artifact(ARTIFACT_RESOLVED, True)))
 
     return AgentLaunch(
@@ -126,11 +129,9 @@ def lead(run: StepRun) -> AgentLaunch:
     )
 
 
-def _carry(run: StepRun, detail: str, *evidence: str) -> None:
+async def _carry(run: StepRun, detail: str, *evidence: str) -> None:
     """Record a routing problem as a finding for the Epic; the routing is accepted as it stands."""
-    item_loop.wait(
-        record_for_run(run, str(run.bead), kind="architecture-check-carried", detail=detail, evidence=evidence),
-    )
+    await record_for_run(run, str(run.bead), kind="architecture-check-carried", detail=detail, evidence=evidence)
 
 
 def _disagreements(arch: Path, matter: UnsettledMatter) -> tuple[list[JsonValue], list[str]]:
@@ -188,11 +189,11 @@ def decider(run: StepRun) -> AgentLaunch:
     matter: UnsettledMatter = checked_file(run, question, validate_architecture_question)
     arch: Path = Path(context["architectureRoot"])
 
-    def accept(accepted: StepRun, output: Path) -> Completion:
+    async def accept(accepted: StepRun, output: Path) -> Completion:
         ruling: ArchitectureRuling = checked_file(accepted, output, validate_architecture_ruling)
         settled: list[JsonValue]
         unset: list[str]
-        settled, unset = accepted.tools.portfolio(accepted.inputs.stage, _disagreements, arch, matter)
+        settled, unset = await accepted.tools.portfolio(accepted.inputs.stage, _disagreements, arch, matter)
         if unset:
             raise ArchitectureStepError(
                 accepted,

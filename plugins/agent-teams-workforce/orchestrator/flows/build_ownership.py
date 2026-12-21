@@ -30,7 +30,7 @@ from matrixtasks import TaskBead, tasks_of
 from target_contract import KEY_MATRIX_ID
 from typeguard import check_type
 
-from orchestrator.core import item_loop, step_journal
+from orchestrator.core import step_journal
 from orchestrator.core.agents import strict_json
 from orchestrator.core.findings import record_for_run
 from orchestrator.core.handback_contract import OTHER_CAUSE
@@ -57,7 +57,7 @@ _RAISED: Final[dict[str, int]] = {}
 _RAISED_LOCK: Final = threading.Lock()
 
 
-def _race(run: StepRun, changed: OwnershipChangedError) -> None:
+async def _race(run: StepRun, changed: OwnershipChangedError) -> None:
     """Raise an ownership or scope change, until this dispatch has raised enough of them for the span step.
 
     The change is raised while this dispatch raised fewer than ``OWNERSHIP_REPLANS`` for the span
@@ -69,14 +69,12 @@ def _race(run: StepRun, changed: OwnershipChangedError) -> None:
         _RAISED[changed.writer] = raised + 1
     if raised < OWNERSHIP_REPLANS:
         raise changed
-    item_loop.wait(
-        record_for_run(
-            run,
-            str(run.bead),
-            kind="ownership-race",
-            detail="the ownership of the span's entries kept changing; the step continues with it as it stands",
-            evidence=changed.evidence,
-        ),
+    await record_for_run(
+        run,
+        str(run.bead),
+        kind="ownership-race",
+        detail="the ownership of the span's entries kept changing; the step continues with it as it stands",
+        evidence=changed.evidence,
     )
 
 
@@ -106,7 +104,7 @@ def span_writer(run: StepRun) -> StepId:
     )
 
 
-def refuse_ownership_drift(run: StepRun, stage: str) -> None:
+async def refuse_ownership_drift(run: StepRun, stage: str) -> None:
     """Check the span's ``builtBy`` against a fresh read of beads.
 
     An item whose owner Epic is no longer the one the span recorded is an ``OwnershipChangedError``
@@ -117,21 +115,19 @@ def refuse_ownership_drift(run: StepRun, stage: str) -> None:
         stage: The step's script key, for the reads' diagnostics.
 
     """
-    items: dict[str, StoryBuild] = run.tools.portfolio_read(stage, hierarchy.story_builds, span_files(run.inputs))
-    graph: beadgraph.Graph = item_loop.wait(
-        run.tools.beads(
-            stage,
-            beadgraph.load,
-            run.ports.beads,
-        ),
+    items: dict[str, StoryBuild] = await run.tools.portfolio_read(stage, hierarchy.story_builds, span_files(run.inputs))
+    graph: beadgraph.Graph = await run.tools.beads(
+        stage,
+        beadgraph.load,
+        run.ports.beads,
     )
-    tasks: list[TaskBead] = run.tools.portfolio_read(stage, tasks_of, graph)
+    tasks: list[TaskBead] = await run.tools.portfolio_read(stage, tasks_of, graph)
     drifted: list[str] = buildowner.ownership_drift(list(items.values()), buildowner.builders(tasks), str(run.bead))
     if drifted:
-        _race(run, OwnershipChangedError(stage, span_writer(run), tuple(drifted)))
+        await _race(run, OwnershipChangedError(stage, span_writer(run), tuple(drifted)))
 
 
-def refuse_scope_drift(run: StepRun, stage: str) -> None:
+async def refuse_scope_drift(run: StepRun, stage: str) -> None:
     """Check the elements the span step read against the architect's result as it stands.
 
     A result changed after the span step ran can add an element the Epic builds, or drop one; the
@@ -147,8 +143,8 @@ def refuse_scope_drift(run: StepRun, stage: str) -> None:
         stage: The step's script key.
 
     """
-    result: ArchitectureResult = read_result(run, read_context(run))
-    matrix: Matrix = run.tools.portfolio_read(stage, read_matrix, matrix_path(None, os.environ))
+    result: ArchitectureResult = await read_result(run, read_context(run))
+    matrix: Matrix = await run.tools.portfolio_read(stage, read_matrix, matrix_path(None, os.environ))
     stated: set[str] = {
         entry
         for entry in story_build_entries([*result["addedOrChangedElements"], *result["unchangedWorkElements"]])
@@ -165,4 +161,4 @@ def refuse_scope_drift(run: StepRun, stage: str) -> None:
             for entry in sorted(spanned - stated)
         ),
     )
-    _race(run, ScopeChangedError(stage, span_writer(run), evidence))
+    await _race(run, ScopeChangedError(stage, span_writer(run), evidence))

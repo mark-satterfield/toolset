@@ -38,7 +38,7 @@ from matrixstore import Matrix, matrix_path, read_matrix
 from matrixtasks import WorkBatch, tasks_of, work_batch
 from typeguard import CollectionCheckStrategy, check_type
 
-from orchestrator.core import item_loop, step_journal
+from orchestrator.core import step_journal
 from orchestrator.core.agents import CONTENT_FAILURES, strict_json
 from orchestrator.core.findings import record_for_run, record_skipped_cycles
 from orchestrator.core.handback_contract import OTHER_CAUSE
@@ -255,7 +255,7 @@ def remediation(graph: beadgraph.Graph, repository: str, story: str) -> dict[str
     }
 
 
-def _write_context(run: StepRun, held: Repository, story_id: str, existing: list[JsonValue]) -> Path:
+async def _write_context(run: StepRun, held: Repository, story_id: str, existing: list[JsonValue]) -> Path:
     """Write the task context file of one repository's Story, from one read of beads and the matrix.
 
     The system test repository's Story (handed the tests span, ``system_tests``) holds no legacy
@@ -266,18 +266,16 @@ def _write_context(run: StepRun, held: Repository, story_id: str, existing: list
 
     """
     every: dict[str, JsonValue] = json_object(
-        run.tools.portfolio(TASK_CONTEXT, hierarchy.story_builds, span_files(run.inputs)),
+        await run.tools.portfolio(TASK_CONTEXT, hierarchy.story_builds, span_files(run.inputs)),
     )
-    matrix: Matrix = run.tools.portfolio_read(TASK_CONTEXT, read_matrix, matrix_path(None, os.environ))
-    graph: beadgraph.Graph = item_loop.wait(
-        run.tools.beads(
-            TASK_CONTEXT,
-            beadgraph.load,
-            run.ports.beads,
-        ),
+    matrix: Matrix = await run.tools.portfolio_read(TASK_CONTEXT, read_matrix, matrix_path(None, os.environ))
+    graph: beadgraph.Graph = await run.tools.beads(
+        TASK_CONTEXT,
+        beadgraph.load,
+        run.ports.beads,
     )
     story: StoryPlan = StoryPlan(str(run.bead), held.path, held.slug, held.frontend, matrix, every)
-    stated: dict[str, JsonValue] = run.tools.portfolio(
+    stated: dict[str, JsonValue] = await run.tools.portfolio(
         TASK_CONTEXT,
         story_task_context,
         story,
@@ -292,7 +290,7 @@ def _write_context(run: StepRun, held: Repository, story_id: str, existing: list
 
 
 @script_step(TASK_CONTEXT)
-def context(run: StepRun) -> Completion:
+async def context(run: StepRun) -> Completion:
     """Gather what one repository's Tasks are decomposed from, and plan the decomposition.
 
     The Tasks that exist under the Story and that are started, or that elaboration did not
@@ -312,27 +310,25 @@ def context(run: StepRun) -> Completion:
     """
     held: Repository = repository_of(dict(run.params()), TASK_CONTEXT)
     enter_phase(run.context, run.agents.emit, TASK_DECOMPOSITION_PHASE, TASK_CONTEXT, held.path)
-    refuse_ownership_drift(run, TASK_CONTEXT)
+    await refuse_ownership_drift(run, TASK_CONTEXT)
     story: str = check_type(json_object(run.inputs.value(STORY))["id"], str)
 
-    def read() -> list[dict[str, JsonValue]]:
-        return item_loop.wait(
-            run.tools.beads(
-                TASK_CONTEXT,
-                beadgraph.children,
-                run.ports.beads,
-                story,
-                "task",
-            ),
+    async def read() -> list[dict[str, JsonValue]]:
+        return await run.tools.beads(
+            TASK_CONTEXT,
+            beadgraph.children,
+            run.ports.beads,
+            story,
+            "task",
         )
 
-    records: list[dict[str, JsonValue]] = run.tools.operation(TASK_CONTEXT, read) if story else []
+    records: list[dict[str, JsonValue]] = await run.tools.retried(TASK_CONTEXT, read) if story else []
     existing: list[JsonValue] = [
         task_facts(bead)
         for bead in (beadgraph.bead_of(record) for record in records)
         if beadwrite.task_started(bead) or not str(bead.metadata.get(KEY_ELAB_KEY, "")).startswith("task:")
     ]
-    facts: Path = _write_context(run, held, story, existing)
+    facts: Path = await _write_context(run, held, story, existing)
     name: str = Path(held.path).name
     upstream: list[str] = list(run.step.get("inputs", []))
     decompose: StepPlan = {
@@ -810,7 +806,7 @@ def _gap_detail(planned: TaskPlan, name: str) -> str:
     return f"{name} after {CORRECTIONS} corrections: {'; '.join(gaps)}"
 
 
-def _carry_gaps(run: StepRun, planned: TaskPlan, name: str, tasks: Path) -> str:
+async def _carry_gaps(run: StepRun, planned: TaskPlan, name: str, tasks: Path) -> str:
     """Record the gaps a plan still has after its last correction as a finding for the Epic.
 
     Returns:
@@ -818,13 +814,11 @@ def _carry_gaps(run: StepRun, planned: TaskPlan, name: str, tasks: Path) -> str:
 
     """
     detail: str = _gap_detail(planned, name)
-    item_loop.wait(
-        record_for_run(run, str(run.bead), kind="task-decomposition-carried", detail=detail, evidence=(str(tasks),)),
-    )
+    await record_for_run(run, str(run.bead), kind="task-decomposition-carried", detail=detail, evidence=(str(tasks),))
     return detail
 
 
-def _empty_with_work(run: StepRun, files: hierarchy.StoryFiles, planned: TaskPlan) -> bool:
+async def _empty_with_work(run: StepRun, files: hierarchy.StoryFiles, planned: TaskPlan) -> bool:
     """Report whether a plan holds no Task while its Story has work (``hierarchy.work_items``).
 
     Returns:
@@ -832,10 +826,10 @@ def _empty_with_work(run: StepRun, files: hierarchy.StoryFiles, planned: TaskPla
         as another Epic's Task builds it (the Story document's ``usedAsBuilt``).
 
     """
-    return not planned["tasks"] and bool(run.tools.portfolio_read(TASK_PLAN, hierarchy.work_items, files))
+    return not planned["tasks"] and bool(await run.tools.portfolio_read(TASK_PLAN, hierarchy.work_items, files))
 
 
-def _plan_gaps(run: StepRun, files: hierarchy.StoryFiles, planned: TaskPlan) -> dict[str, JsonValue] | None:
+async def _plan_gaps(run: StepRun, files: hierarchy.StoryFiles, planned: TaskPlan) -> dict[str, JsonValue] | None:
     """Collect what a plan leaves for the decomposer's correction to fill.
 
     Returns:
@@ -845,14 +839,14 @@ def _plan_gaps(run: StepRun, files: hierarchy.StoryFiles, planned: TaskPlan) -> 
     found: dict[str, JsonValue] = {
         "uncited": list(planned["uncited"]),
         "unsized": list(planned["unsized"]),
-        "empty": _empty_with_work(run, files, planned),
+        "empty": await _empty_with_work(run, files, planned),
         "remediation": planned["remediationMissing"],
     }
     return found if any(found.values()) else None
 
 
 @script_step(TASK_PLAN)
-def plan(run: StepRun) -> Completion:
+async def plan(run: StepRun) -> Completion:
     """Read the Tasks the decomposer wrote and plan what they call for.
 
     The Tasks file and the corrections are checked against their current contracts first
@@ -883,9 +877,9 @@ def plan(run: StepRun) -> Completion:
     merged: dict[str, JsonValue] = {}
     if correction is not None:
         merged = json_object(
-            run.tools.portfolio(TASK_PLAN, beadwrite.add_corrective_tasks, files, correction=correction),
+            await run.tools.portfolio(TASK_PLAN, beadwrite.add_corrective_tasks, files, correction=correction),
         )
-    planned: TaskPlan = run.tools.portfolio(
+    planned: TaskPlan = await run.tools.portfolio(
         TASK_PLAN,
         beadwrite.plan_story_tasks,
         files,
@@ -896,9 +890,9 @@ def plan(run: StepRun) -> Completion:
     unsized: list[JsonValue] = list(planned["unsized"])
     name: str = Path(held.path).name
     carried: list[JsonValue] = []
-    found: dict[str, JsonValue] | None = _plan_gaps(run, files, planned)
+    found: dict[str, JsonValue] | None = await _plan_gaps(run, files, planned)
     if found is not None and len(run.inputs.files(TASK_CORRECTION)) >= CORRECTIONS:
-        carried.append(_carry_gaps(run, planned, name, files.tasks_file))
+        carried.append(await _carry_gaps(run, planned, name, files.tasks_file))
     elif found is not None:
         return Completion(
             artifacts=(
@@ -929,7 +923,7 @@ def plan(run: StepRun) -> Completion:
     )
 
 
-def _write_tasks(run: StepRun, stage: str, keys: list[str] | None) -> Completion:
+async def _write_tasks(run: StepRun, stage: str, keys: list[str] | None) -> Completion:
     """Write the chosen Task beads of a Story, every one when ``keys`` is None.
 
     Each Task is found by its elaboration key under the Story, so a second run of the step
@@ -950,25 +944,23 @@ def _write_tasks(run: StepRun, stage: str, keys: list[str] | None) -> Completion
     refuse_stale_tasks(run)
     files: hierarchy.StoryFiles = story_files(run.inputs)
 
-    def attempt() -> dict[str, JsonValue]:
+    async def attempt() -> dict[str, JsonValue]:
         writer: beadgraph.Writer = beadgraph.Writer(run.ports.beads)
-        refuse_ownership_drift(run, stage)
+        await refuse_ownership_drift(run, stage)
         return json_object(
-            item_loop.wait(
-                run.tools.beads(
-                    stage,
-                    beadwrite.write_story_tasks,
-                    writer,
-                    run.bead,
-                    files,
-                    root=project_root(),
-                    keys=keys,
-                    packages_dir=_packages(run),
-                ),
+            await run.tools.beads(
+                stage,
+                beadwrite.write_story_tasks,
+                writer,
+                run.bead,
+                files,
+                root=project_root(),
+                keys=keys,
+                packages_dir=_packages(run),
             ),
         )
 
-    written: dict[str, JsonValue] = run.tools.operation(stage, attempt)
+    written: dict[str, JsonValue] = await run.tools.retried(stage, attempt)
     tasks: list[dict[str, JsonValue]] = objects(written["tasks"])
     story_id: str = check_type(written["story"], str)
     return Completion(
@@ -981,25 +973,25 @@ def _write_tasks(run: StepRun, stage: str, keys: list[str] | None) -> Completion
 
 
 @script_step(TASKS_WRITE)
-def write_tasks(run: StepRun) -> Completion:
+async def write_tasks(run: StepRun) -> Completion:
     """Write every Task bead of a Story at once and create each Task's journal (:func:`_write_tasks`).
 
     Returns:
         One value ``task`` per Task, and the write's warnings.
 
     """
-    return _write_tasks(run, TASKS_WRITE, None)
+    return await _write_tasks(run, TASKS_WRITE, None)
 
 
 @script_step(TASK_WRITE)
-def write_task(run: StepRun) -> Completion:
+async def write_task(run: StepRun) -> Completion:
     """Write the one Task bead of a step a journal planned per Task, and create its journal (:func:`_write_tasks`).
 
     Returns:
         The value ``task``, and the write's warnings.
 
     """
-    return _write_tasks(run, TASK_WRITE, [check_type(run.params().get("key"), str)])
+    return await _write_tasks(run, TASK_WRITE, [check_type(run.params().get("key"), str)])
 
 
 @script_step(TASK_RETIRE)

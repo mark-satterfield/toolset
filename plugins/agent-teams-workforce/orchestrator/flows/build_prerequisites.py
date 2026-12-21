@@ -18,11 +18,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Final
 
-from orchestrator.core import (
-    item_loop,
-    portfolio_bootstrap,  # ruff: ignore[unused-import] - Install shared contract paths.
-)
-
 # isort: split
 import beadgraph
 from typeguard import check_type
@@ -69,7 +64,7 @@ def _failure_observation(run: StepRun, again: str) -> dict[str, JsonValue]:
     return artifact_document(run, "suiteReview")
 
 
-def exhausted(run: StepRun, again: str) -> bool:
+async def exhausted(run: StepRun, again: str) -> bool:
     """Tell whether the build already diagnosed a failure on the current inputs.
 
     Args:
@@ -83,43 +78,43 @@ def exhausted(run: StepRun, again: str) -> bool:
     return build_prerequisite_round.recorded(
         run,
         build_prerequisite_round.FINGERPRINT,
-        build_prerequisite_round.problem_fingerprint(run, again)[0],
+        (await build_prerequisite_round.problem_fingerprint(run, again))[0],
     )
 
 
-def _unchanged(run: StepRun, kind: FindingKind, detail: str, *evidence: str) -> Completion:
+async def _unchanged(run: StepRun, kind: FindingKind, detail: str, *evidence: str) -> Completion:
     """Record a prerequisite problem for the consumer Task's Story; its diagnosis changed nothing.
 
     Returns:
         The failure handed to the implementers (``build_prerequisite_round.hand_off``).
 
     """
-    return build_prerequisite_round.hand_off(
+    return await build_prerequisite_round.hand_off(
         run,
         check_type(run.params()["again"], str),
-        (build_prerequisite_round.story_of(run), kind, detail),
+        (await build_prerequisite_round.story_of(run), kind, detail),
         evidence,
         build_prerequisite_round.diagnosis_fingerprint(run),
     )
 
 
-def _stopped(run: StepRun, detail: str, *evidence: str) -> Completion:
+async def _stopped(run: StepRun, detail: str, *evidence: str) -> Completion:
     """Stop at a failure this Task cannot change.
 
     Returns:
         The held suite (``build_held.stop``).
 
     """
-    return build_held.stop(
+    return await build_held.stop(
         run,
         check_type(run.params()["again"], str),
-        (build_prerequisite_round.story_of(run), "prerequisite-carried", detail),
+        (await build_prerequisite_round.story_of(run), "prerequisite-carried", detail),
         evidence,
         build_prerequisite_round.diagnosis_fingerprint(run),
     )
 
 
-def reported(run: StepRun, again: str) -> Completion | None:
+async def reported(run: StepRun, again: str) -> Completion | None:
     """Diagnose the missing work that is reported, once, before the build goes on without it.
 
     Args:
@@ -132,13 +127,13 @@ def reported(run: StepRun, again: str) -> Completion | None:
     """
     if not build_reported.rows(run, again):
         return None
-    fingerprint: str = build_prerequisite_round.problem_fingerprint(run, again)[0]
+    fingerprint: str = (await build_prerequisite_round.problem_fingerprint(run, again))[0]
     if build_prerequisite_round.recorded(run, build_prerequisite_round.FINGERPRINT, fingerprint):
         return None
-    return diagnose(run, again)
+    return await diagnose(run, again)
 
 
-def diagnose(run: StepRun, again: str, observation: dict[str, JsonValue] | None = None) -> Completion:
+async def diagnose(run: StepRun, again: str, observation: dict[str, JsonValue] | None = None) -> Completion:
     """Append one evidence-based diagnosis of a failure on inputs no diagnosis saw.
 
     Args:
@@ -156,10 +151,10 @@ def diagnose(run: StepRun, again: str, observation: dict[str, JsonValue] | None 
     fingerprint: str
     tree: dict[str, JsonValue]
     graph: beadgraph.Graph
-    fingerprint, tree, graph = build_prerequisite_round.problem_fingerprint(run, again)
+    fingerprint, tree, graph = await build_prerequisite_round.problem_fingerprint(run, again)
     evidence: str = str(review.get("evidence", review))
     if build_prerequisite_round.recorded(run, build_prerequisite_round.FINGERPRINT, fingerprint):
-        return _already_diagnosed(run, again, evidence, fingerprint)
+        return await _already_diagnosed(run, again, evidence, fingerprint)
     path: Path = run.context.work / "build" / str(run.step["id"]) / "prerequisite-context.json"
     context: dict[str, JsonValue] = {
         "consumer": str(run.bead),
@@ -213,7 +208,7 @@ def diagnose(run: StepRun, again: str, observation: dict[str, JsonValue] | None 
     )
 
 
-def _already_diagnosed(run: StepRun, again: str, evidence: str, fingerprint: str) -> Completion:
+async def _already_diagnosed(run: StepRun, again: str, evidence: str, fingerprint: str) -> Completion:
     """Follow a failure that persists on inputs already diagnosed.
 
     Returns:
@@ -221,16 +216,16 @@ def _already_diagnosed(run: StepRun, again: str, evidence: str, fingerprint: str
         something to change; else the held suite.
 
     """
-    owner: str = build_prerequisite_round.story_of(run)
+    owner: str = await build_prerequisite_round.story_of(run)
     handed: bool = build_prerequisite_round.recorded(run, build_prerequisite_round.HANDOFF, fingerprint)
     detail: str = "the failure persists on inputs already diagnosed"
     if not handed and artifact_document(run, "prerequisiteDiagnosis")["route"] in OWNED_ROUTES:
         finding: tuple[str, FindingKind, str] = (owner, "prerequisite-carried", detail)
-        return build_prerequisite_round.hand_off(run, again, finding, (evidence,), fingerprint)
-    return build_held.stop(run, again, (owner, "prerequisite-carried", detail), (evidence,), fingerprint)
+        return await build_prerequisite_round.hand_off(run, again, finding, (evidence,), fingerprint)
+    return await build_held.stop(run, again, (owner, "prerequisite-carried", detail), (evidence,), fingerprint)
 
 
-def diagnosed(run: StepRun) -> Completion:
+async def diagnosed(run: StepRun) -> Completion:
     """Follow a diagnosis: wait for a producer of another repository, or fix the cause in this Task.
 
     Every applied diagnosis records its inputs fingerprint here, the one place it is recorded,
@@ -244,7 +239,7 @@ def diagnosed(run: StepRun) -> Completion:
     again: str = check_type(run.params()["again"], str)
     diagnosis: dict[str, JsonValue] = artifact_document(run, "prerequisiteDiagnosis")
     fingerprint: str = check_type(run.params()["fingerprint"], str)
-    applied: Completion = _apply(run, diagnosis, again)
+    applied: Completion = await _apply(run, diagnosis, again)
     taken: bool = again in build_reported.OTHERS
     return Completion(
         artifacts=(
@@ -257,7 +252,7 @@ def diagnosed(run: StepRun) -> Completion:
     )
 
 
-def _apply(run: StepRun, diagnosis: dict[str, JsonValue], again: str) -> Completion:
+async def _apply(run: StepRun, diagnosis: dict[str, JsonValue], again: str) -> Completion:
     """Follow the diagnosis's route.
 
     Returns:
@@ -270,14 +265,12 @@ def _apply(run: StepRun, diagnosis: dict[str, JsonValue], again: str) -> Complet
     if diagnosis["route"] == "repository":
         return build_repository_setup.start(again)
     if diagnosis["route"] == "environment":
-        return _stopped(run, "the reported cause is in the environment, where no Task builds anything", evidence)
-    graph: beadgraph.Graph = item_loop.wait(
-        run.tools.beads(
-            run.step["script"],
-            beadgraph.load,
-            run.ports.beads,
-            with_description=True,
-        ),
+        return await _stopped(run, "the reported cause is in the environment, where no Task builds anything", evidence)
+    graph: beadgraph.Graph = await run.tools.beads(
+        run.step["script"],
+        beadgraph.load,
+        run.ports.beads,
+        with_description=True,
     )
     waited: dict[str, str] = _released_elsewhere(graph, str(run.bead), diagnosis)
     if waited:
@@ -287,7 +280,7 @@ def _apply(run: StepRun, diagnosis: dict[str, JsonValue], again: str) -> Complet
         if diagnosis["route"] == "missing-work"
         else "every producer it names is finished or is this repository's own work"
     )
-    return _unchanged(run, "prerequisite-carried", detail, evidence)
+    return await _unchanged(run, "prerequisite-carried", detail, evidence)
 
 
 def _released_elsewhere(graph: beadgraph.Graph, task: str, diagnosis: dict[str, JsonValue]) -> dict[str, str]:

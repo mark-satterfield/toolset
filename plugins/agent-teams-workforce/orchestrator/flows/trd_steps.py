@@ -19,6 +19,7 @@ answer are ``architecture.trd_author``.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
 from dataclasses import dataclass
@@ -334,7 +335,7 @@ def write_seed(bead: str, reach: list[str], arch: Path) -> Seed:
 
 
 @script_step(SEED_TRD)
-def seed(run: StepRun) -> Completion:
+async def seed(run: StepRun) -> Completion:
     """Write the Epic's TRD seed at the context file's ``trdPath``.
 
     Returns:
@@ -344,15 +345,21 @@ def seed(run: StepRun) -> Completion:
     """
     context: ArchitectureContext = read_context(run)
     rows: list[dict[str, JsonValue]] = check_type(
-        strict_json(pack_file(run))["reach"],
+        strict_json(await pack_file(run))["reach"],
         list[dict[str, JsonValue]],
         collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS,
     )
     reach: list[str] = [check_type(row["id"], str) for row in rows]
-    written: Seed = run.tools.portfolio(SEED_TRD, write_seed, str(run.bead), reach, Path(context["architectureRoot"]))
+    written: Seed = await run.tools.portfolio(
+        SEED_TRD,
+        write_seed,
+        str(run.bead),
+        reach,
+        Path(context["architectureRoot"]),
+    )
     trd: Path = Path(context["trdPath"])
     trd.parent.mkdir(parents=True, exist_ok=True)
-    trd.write_text(written.text, encoding="utf-8")
+    (await asyncio.to_thread(trd.write_text, written.text, encoding="utf-8"))
     cleared: list[JsonValue] = [*written.cleared]
     return Completion(
         artifacts=(
@@ -392,7 +399,7 @@ def write_current(run: StepRun, result: ArchitectureResult) -> bool:
     )
 
 
-def write_request(run: StepRun) -> Path:
+async def write_request(run: StepRun) -> Path:
     """Write the request of the TRD write from the architect's result.
 
     Returns:
@@ -401,7 +408,7 @@ def write_request(run: StepRun) -> Path:
 
     """
     context: ArchitectureContext = read_context(run)
-    result: ArchitectureResult = read_result(run, context)
+    result: ArchitectureResult = await read_result(run, context)
     helpers: Path = Path(context["helpersFolder"])
     asked: Path = helpers / (WRITE_FILE + REQUEST_SUFFIX)
     request: TrdRequest = validate_trd_request(

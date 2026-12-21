@@ -43,7 +43,7 @@ def arguments(context: RunContext, definition: str) -> dict[str, JsonValue]:
     return selected
 
 
-def command(tools: Tools, stage: str, argv: list[str]) -> dict[str, JsonValue]:
+async def command(tools: Tools, stage: str, argv: list[str]) -> dict[str, JsonValue]:
     """Run a deterministic command once through the shared retry and evidence boundary.
 
     Returns:
@@ -53,14 +53,14 @@ def command(tools: Tools, stage: str, argv: list[str]) -> dict[str, JsonValue]:
         StepError: The process fails.
 
     """
-    done = tools.command(argv, stage=stage)
+    done = await tools.command(argv, stage=stage)
     document = json_object(json.loads(done.stdout))
     if document.get("error"):
         raise StepError(stage, OTHER_CAUSE, (str(document["error"]),))
     return document
 
 
-def depscore(tools: Tools, stage: str, args: dict[str, JsonValue], tail: list[str]) -> dict[str, JsonValue]:
+async def depscore(tools: Tools, stage: str, args: dict[str, JsonValue], tail: list[str]) -> dict[str, JsonValue]:
     """Call the declared portfolio CLI directly without a model relay.
 
     Returns:
@@ -68,7 +68,7 @@ def depscore(tools: Tools, stage: str, args: dict[str, JsonValue], tail: list[st
 
     """
     reference = json_object(args["depscore"])
-    return command(
+    return await command(
         tools,
         stage,
         [sys.executable, check_type(reference["script"], str), "-C", check_type(reference["repo"], str), *tail],

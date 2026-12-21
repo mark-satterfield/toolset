@@ -19,6 +19,7 @@ touched.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -88,7 +89,7 @@ from target_contract import (
 )
 from typeguard import CollectionCheckStrategy, check_type, typechecked
 
-from orchestrator.core import item_loop, step_journal
+from orchestrator.core import step_journal
 from orchestrator.core.agent_context import SessionSetupError
 from orchestrator.core.findings import record_for_run
 from orchestrator.core.handback_contract import OTHER_CAUSE
@@ -801,7 +802,7 @@ def repository_stacks(matrix: Matrix, items: Sequence[DeltaItem]) -> dict[str, R
     return grouped
 
 
-def _missing(run: StepRun, home: RepositoryStacks, built: list[str]) -> MissingRepo | None:
+async def _missing(run: StepRun, home: RepositoryStacks, built: list[str]) -> MissingRepo | None:
     """Describe a repository to create, from the stacks that name it.
 
     Stacks that name more than one app are created in the first app in name order, and stacks that
@@ -822,7 +823,7 @@ def _missing(run: StepRun, home: RepositoryStacks, built: list[str]) -> MissingR
                 else "it cannot be created and nothing is placed in it"
             )
         )
-        item_loop.wait(record_for_run(run, str(run.bead), kind="span-problem", detail=evidence, evidence=home.stacks))
+        await record_for_run(run, str(run.bead), kind="span-problem", detail=evidence, evidence=home.stacks)
     if not home.apps:
         return None
     return {
@@ -832,7 +833,7 @@ def _missing(run: StepRun, home: RepositoryStacks, built: list[str]) -> MissingR
     }
 
 
-def _ruling(
+async def _ruling(
     run: StepRun,
     items: list[DeltaItem],
     homes: Mapping[str, RepositoryStacks],
@@ -854,7 +855,7 @@ def _ruling(
     """
     live: dict[str, dict[str, JsonValue]] = {check_type(repo["name"], str).casefold(): repo for repo in repositories}
     control: Path = env_path(env.Var.CONTROL_REPO)
-    arch: Path = Path(check_type(run.context.args[KEYS.KEY_ARCH_PATH], str)).resolve()
+    arch: Path = await asyncio.to_thread(Path(check_type(run.context.args[KEYS.KEY_ARCH_PATH], str)).resolve)
     grouped: dict[str, list[str]] = {}
     for item in items:
         grouped.setdefault(check_type(item.get("repository"), str), []).append(item["id"])
@@ -867,19 +868,17 @@ def _ruling(
     for name, built in grouped.items():
         row: dict[str, JsonValue] = live.get(name.casefold(), {})
         known: str | None = existing_path(row)
-        path: str | None = str(Path(known).resolve()) if known else None
+        path: str | None = str(await asyncio.to_thread(Path(known).resolve)) if known else None
         if path is not None and forbidden(Path(path), control, arch):
-            item_loop.wait(
-                record_for_run(
-                    run,
-                    str(run.bead),
-                    kind="span-problem",
-                    detail=f"{name} at {path} may hold no product entry; nothing is placed in it",
-                    evidence=(path,),
-                ),
+            await record_for_run(
+                run,
+                str(run.bead),
+                kind="span-problem",
+                detail=f"{name} at {path} may hold no product entry; nothing is placed in it",
+                evidence=(path,),
             )
             continue
-        missing: MissingRepo | None = None if path is not None else _missing(run, homes[name], built)
+        missing: MissingRepo | None = None if path is not None else await _missing(run, homes[name], built)
         if path is None and missing is None:
             continue
         placement: Placement = {
@@ -905,7 +904,7 @@ def _story_keys(repos: Sequence[str]) -> dict[str, str]:
     return {repo: f"S{index}" for index, repo in enumerate(repos, 1)}
 
 
-def _spec_steps(
+async def _spec_steps(
     run: StepRun,
     ruling: PlacementRuling,
     repos: list[str],
@@ -926,7 +925,7 @@ def _spec_steps(
 
     """
     slugs: dict[str, str] = check_type(
-        run.tools.portfolio(SPAN, hierarchy.repo_slugs, repos),
+        await run.tools.portfolio(SPAN, hierarchy.repo_slugs, repos),
         dict[str, str],
         collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS,
     )
@@ -1062,7 +1061,7 @@ def _earlier_items(path: Path) -> list[dict[str, JsonValue]]:
     return [json_object(item) for item in held]
 
 
-def _containers(
+async def _containers(
     run: StepRun,
     ruling: PlacementRuling,
     repos: list[str],
@@ -1101,7 +1100,7 @@ def _containers(
     records, rekeyed = _kept_records(held, keys)
     return Completion(
         artifacts=(*written, *records),
-        add=_spec_steps(run, ruling, [repo for repo in repos if repo not in held.firsts], keys),
+        add=await _spec_steps(run, ruling, [repo for repo in repos if repo not in held.firsts], keys),
         again=tuple(
             held.firsts[repo]
             for repo in repos
@@ -1111,7 +1110,7 @@ def _containers(
     )
 
 
-def _read_story_builds(run: StepRun) -> tuple[Matrix, list[DeltaItem], list[str]]:
+async def _read_story_builds(run: StepRun) -> tuple[Matrix, list[DeltaItem], list[str]]:
     """Read what the Epic's Stories build, and name the repository of each stack that names none.
 
     What the Stories build is what the architect's result adds or changes
@@ -1130,11 +1129,11 @@ def _read_story_builds(run: StepRun) -> tuple[Matrix, list[DeltaItem], list[str]
         one warning per started build of an item's entry by a third Epic and per problem recorded.
 
     """
-    result: ArchitectureResult = read_result(run, read_context(run))
-    matrix: Matrix = run.tools.portfolio(SPAN, read_matrix, matrix_path(None, os.environ))
+    result: ArchitectureResult = await read_result(run, read_context(run))
+    matrix: Matrix = await run.tools.portfolio(SPAN, read_matrix, matrix_path(None, os.environ))
     items: list[DeltaItem]
     problems: list[str]
-    items, problems = run.tools.portfolio(
+    items, problems = await run.tools.portfolio(
         SPAN,
         story_builds,
         matrix,
@@ -1151,26 +1150,22 @@ def _read_story_builds(run: StepRun) -> tuple[Matrix, list[DeltaItem], list[str]
     for problem in problems:
         named: re.Match[str] | None = EPIC_NAMED.search(problem)
         owner: str = str(run.bead) if named is None else named.group(1)
-        item_loop.wait(
-            record_for_run(
-                run,
-                owner,
-                kind="span-problem",
-                detail=problem,
-                evidence=(str(read_context(run)["resultPath"]),),
-            ),
+        await record_for_run(
+            run,
+            owner,
+            kind="span-problem",
+            detail=problem,
+            evidence=(str(read_context(run)["resultPath"]),),
         )
-    graph: beadgraph.Graph = item_loop.wait(
-        run.tools.beads(
-            SPAN,
-            beadgraph.load,
-            run.ports.beads,
-        ),
+    graph: beadgraph.Graph = await run.tools.beads(
+        SPAN,
+        beadgraph.load,
+        run.ports.beads,
     )
-    tasks: list[TaskBead] = run.tools.portfolio_read(SPAN, tasks_of, graph)
+    tasks: list[TaskBead] = await run.tools.portfolio_read(SPAN, tasks_of, graph)
     duplicates: list[str] = buildowner.mark_built_by(items, buildowner.builders(tasks), str(run.bead))
-    run.tools.portfolio(SPAN, _record_repository_names, items)
-    return run.tools.portfolio(SPAN, read_matrix, matrix_path(None, os.environ)), items, [*duplicates, *problems]
+    await run.tools.portfolio(SPAN, _record_repository_names, items)
+    return await run.tools.portfolio(SPAN, read_matrix, matrix_path(None, os.environ)), items, [*duplicates, *problems]
 
 
 def _creation_error(creation: Creation | None, name: str) -> str | None:
@@ -1185,7 +1180,7 @@ def _creation_error(creation: Creation | None, name: str) -> str | None:
     return creation.error
 
 
-def _create_missing(run: StepRun, matrix: Matrix, ruling: PlacementRuling) -> Path:
+async def _create_missing(run: StepRun, matrix: Matrix, ruling: PlacementRuling) -> Path:
     """Make the creation attempt of each missing repository, and give its placement the repository's path.
 
     A repository whose creation stopped part way has its folder, so its Story is specified there,
@@ -1200,12 +1195,14 @@ def _create_missing(run: StepRun, matrix: Matrix, ruling: PlacementRuling) -> Pa
 
     """
     items: dict[str, list[JsonValue]] = {repo[KEY_NAME]: list(repo[KEY_ITEM_IDS]) for repo in ruling[KEY_MISSING_REPOS]}
-    tried: dict[str, Creation | None] = {name: attempt_for(run, matrix, name) for name in items}
+    tried: dict[str, Creation | None] = {name: await attempt_for(run, matrix, name) for name in items}
     made: dict[str, Made] = {name: held.made for name, held in tried.items() if held and held.made}
     found: dict[str, JsonValue] = {
-        name: made[name].path if name in made else inventory_row(run.tools, name).get("path") for name in items
+        name: made[name].path if name in made else (await inventory_row(run.tools, name)).get("path") for name in items
     }
-    paths: dict[str, str] = {name: str(Path(path).resolve()) for name, path in found.items() if isinstance(path, str)}
+    paths: dict[str, str] = {
+        name: str(await asyncio.to_thread(Path(path).resolve)) for name, path in found.items() if isinstance(path, str)
+    }
     errors: dict[str, str | None] = {name: _creation_error(held, name) for name, held in tried.items()}
     written: Path = run.context.work / "repo-creation.json"
     record: dict[str, JsonValue] = json_object({
@@ -1233,7 +1230,7 @@ def _create_missing(run: StepRun, matrix: Matrix, ruling: PlacementRuling) -> Pa
 
 
 @script_step(SPAN)
-def span(run: StepRun) -> Completion:
+async def span(run: StepRun) -> Completion:
     """Read what the Epic's Stories build from the architect's result and plan one spec step per repository.
 
     What the Stories build is the architect's ``addedOrChangedElements`` and the existing elements
@@ -1267,12 +1264,12 @@ def span(run: StepRun) -> Completion:
     matrix: Matrix
     items: list[DeltaItem]
     duplicates: list[str]
-    matrix, items, duplicates = _read_story_builds(run)
+    matrix, items, duplicates = await _read_story_builds(run)
     work: Path = run.context.work
     earlier: list[dict[str, JsonValue]] = _earlier_items(work / ELEMENTS_FILE)
-    homes: dict[str, RepositoryStacks] = run.tools.portfolio(SPAN, repository_stacks, matrix, items)
-    repositories: list[dict[str, JsonValue]] = objects(inventory(run.tools)["repos"])
-    ruling: PlacementRuling = _ruling(run, items, homes, repositories)
+    homes: dict[str, RepositoryStacks] = await run.tools.portfolio(SPAN, repository_stacks, matrix, items)
+    repositories: list[dict[str, JsonValue]] = objects((await inventory(run.tools))["repos"])
+    ruling: PlacementRuling = await _ruling(run, items, homes, repositories)
     elements: DeltaResult = {
         "ok": True,
         "refusals": [],
@@ -1282,13 +1279,13 @@ def span(run: StepRun) -> Completion:
     }
     artifacts: list[Artifact] = [file_artifact(ARTIFACT_ELEMENTS, work / ELEMENTS_FILE)]
     if ruling[KEY_MISSING_REPOS]:
-        artifacts.append(file_artifact(ARTIFACT_CREATION, _create_missing(run, matrix, ruling)))
+        artifacts.append(file_artifact(ARTIFACT_CREATION, await _create_missing(run, matrix, ruling)))
     write_json(work / ELEMENTS_FILE, elements)
     span_path: Path = work / SPAN_FILE
     write_json(span_path, ruling)
     repos: list[str] = list(dict.fromkeys(check_type(p[KEY_REPO_PATH], str) for p in ruling[KEY_PLACEMENTS]))
     kept: list[JsonValue] = list(repos)
-    return _containers(
+    return await _containers(
         run,
         ruling,
         repos,

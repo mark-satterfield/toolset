@@ -17,11 +17,6 @@ import hashlib
 import json
 from typing import TYPE_CHECKING, Final
 
-from orchestrator.core import (
-    item_loop,
-    portfolio_bootstrap,  # ruff: ignore[unused-import] - Install shared contract paths.
-)
-
 # isort: split
 import beadgraph
 from typeguard import check_type
@@ -61,7 +56,7 @@ ROUND_SCRIPTS: Final = (
 """The script prefixes of the steps a prerequisite round plans; a new round goes beside them, not inside."""
 
 
-def problem_fingerprint(
+async def problem_fingerprint(
     run: StepRun,
     again: str,
     failed: dict[str, JsonValue] | None = None,
@@ -87,18 +82,16 @@ def problem_fingerprint(
         The fingerprint, the tree digest record and the tracker graph it was taken from.
 
     """
-    tree: dict[str, JsonValue] = git_operation(
+    tree: dict[str, JsonValue] = await git_operation(
         run.tools,
         run.step["script"],
         ["hash-files", "--tree", str(workspace_of(run).tree)],
     )
-    graph: beadgraph.Graph = item_loop.wait(
-        run.tools.beads(
-            run.step["script"],
-            beadgraph.load,
-            run.ports.beads,
-            with_description=True,
-        ),
+    graph: beadgraph.Graph = await run.tools.beads(
+        run.step["script"],
+        beadgraph.load,
+        run.ports.beads,
+        with_description=True,
     )
     inputs: str = held_inputs.task_inputs(graph, str(run.bead), env_path(env.Var.PROJECT_ROOT))
     failing: list[str] = [] if again == BASELINE else failure_ids(failed or latest_suite(run))[1]
@@ -134,19 +127,17 @@ def diagnosis_fingerprint(run: StepRun) -> str:
     return check_type(named if named is not None else latest(run, FINGERPRINT), str)
 
 
-def story_of(run: StepRun) -> str:
+async def story_of(run: StepRun) -> str:
     """Name the consumer Task's Story, the owner of its prerequisite findings.
 
     Returns:
         The Task's parent, or the Task itself when the tracker names none.
 
     """
-    graph: beadgraph.Graph = item_loop.wait(
-        run.tools.beads(
-            run.step["script"],
-            beadgraph.load,
-            run.ports.beads,
-        ),
+    graph: beadgraph.Graph = await run.tools.beads(
+        run.step["script"],
+        beadgraph.load,
+        run.ports.beads,
     )
     held: beadgraph.Bead | None = graph.beads.get(str(run.bead))
     return str(run.bead) if held is None or held.parent is None else held.parent
@@ -209,7 +200,7 @@ def continuation(run: StepRun, again: str, *first: NewStep) -> Completion:
     return Completion(add=(round_group(run, (*first, step), again),))
 
 
-def hand_off(
+async def hand_off(
     run: StepRun,
     again: str,
     finding: tuple[str, FindingKind, str],
@@ -240,7 +231,7 @@ def hand_off(
     owner, kind, detail = finding
     stated: str = f"{detail}; the diagnosis changed nothing the failing tests depend on, so the suite is not rerun"
     diagnosis: str = str(latest(run, "prerequisiteDiagnosis"))
-    item_loop.wait(record_for_run(run, owner, kind=kind, detail=stated, evidence=(*evidence, diagnosis)))
+    await record_for_run(run, owner, kind=kind, detail=stated, evidence=(*evidence, diagnosis))
     handed: tuple[ValueArtifact, ...] = (value_artifact(HANDOFF, fingerprint),)
     if again in {BASELINE, build_reported.PLAN_CODE}:
         return Completion(artifacts=handed, add=continuation(run, again).add)

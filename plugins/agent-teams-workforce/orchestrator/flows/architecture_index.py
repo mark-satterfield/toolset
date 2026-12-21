@@ -88,7 +88,7 @@ def _last_indexed(run: StepRun) -> str | None:
 
 
 @script_step(INDEX)
-def reindex(run: StepRun) -> Completion:
+async def reindex(run: StepRun) -> Completion:
     """Run the project's index command when the documents changed since the last index.
 
     Returns:
@@ -106,7 +106,7 @@ def reindex(run: StepRun) -> Completion:
     outcome: dict[str, JsonValue]
     indexed: bool
     try:
-        done: CommandResult = run.tools.command([command], stage=INDEX, timeout=INDEX_TIMEOUT, check=False)
+        done: CommandResult = await run.tools.command([command], stage=INDEX, time_limit=INDEX_TIMEOUT, check=False)
         outcome = {"argv": [command], "exit": done.exit, "stdout": done.stdout, "stderr": done.stderr}
         indexed = done.exit == 0
     except StepError as exc:

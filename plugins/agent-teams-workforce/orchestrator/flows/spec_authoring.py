@@ -32,6 +32,7 @@ design documents of the component it covers, written by :func:`story_document`.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -492,7 +493,7 @@ def document_file(run: StepRun, held: Repository, name: str) -> Path:
     return spec_document_path(run.context.work, held.slug, name)
 
 
-def document_check(run: StepRun, name: str) -> OutputValidator:
+async def document_check(run: StepRun, name: str) -> OutputValidator:
     """Give the check a spec document must pass each time its author has written it.
 
     Returns:
@@ -506,7 +507,7 @@ def document_check(run: StepRun, name: str) -> OutputValidator:
     obligations: dict[str, list[str]] | None = None if pack is None else pack_obligations(pack)
     if name == CRITERIA:
         return document_checker(name, additions, None, architecture_root(run), obligations=obligations)
-    matrix: Matrix = run.tools.portfolio_read(name, read_matrix, matrix_path(None, os.environ))
+    matrix: Matrix = await run.tools.portfolio_read(name, read_matrix, matrix_path(None, os.environ))
     return document_checker(name, additions, matrix, architecture_root(run), obligations=obligations)
 
 
@@ -1207,7 +1208,7 @@ def story_facts(story: StoryPlan, arch: Path, sources: Mapping[str, JsonValue]) 
     )
 
 
-def _write_pack(
+async def _write_pack(
     run: StepRun,
     held: Repository,
     matrix: Matrix,
@@ -1230,24 +1231,24 @@ def _write_pack(
     """
     constraints: list[JsonValue]
     capabilities: list[JsonValue]
-    constraints, capabilities = run.tools.portfolio(SPEC_CONTEXT, scope_bindings, scopes)
+    constraints, capabilities = await run.tools.portfolio(SPEC_CONTEXT, scope_bindings, scopes)
     trd: Path = run.inputs.file(ARTIFACT_TRD)
-    requirements: list[JsonValue] = run.tools.portfolio(
+    requirements: list[JsonValue] = await run.tools.portfolio(
         SPEC_CONTEXT,
         trd_requirements,
         matrix,
         str(run.bead),
-        trd.read_text(encoding="utf-8"),
+        (await asyncio.to_thread(trd.read_text, encoding="utf-8")),
         constraints,
     )
-    files: list[JsonValue] = list(run.tools.portfolio(SPEC_CONTEXT, contract_files, Path(held.path)))
+    files: list[JsonValue] = list(await run.tools.portfolio(SPEC_CONTEXT, contract_files, Path(held.path)))
     return write_contract(
         pack_path(spec_context_path(run.context.work, held.slug)),
         {
             "epic": str(run.bead),
             "repoPath": held.path,
             "slug": held.slug,
-            "entries": run.tools.portfolio(SPEC_CONTEXT, entry_rows, matrix, ids),
+            "entries": await run.tools.portfolio(SPEC_CONTEXT, entry_rows, matrix, ids),
             "constraints": constraints,
             "capabilities": capabilities,
             "trd": {"path": str(trd), "requirements": requirements},
@@ -1258,7 +1259,7 @@ def _write_pack(
 
 
 @script_step(SPEC_CONTEXT)
-def context(run: StepRun) -> Completion:
+async def context(run: StepRun) -> Completion:
     """Gather what one repository builds, and plan the steps that specify it.
 
     The context file (``spec-context.schema.json``) holds pointers, never a copy of what the
@@ -1294,16 +1295,16 @@ def context(run: StepRun) -> Completion:
     """
     held: Repository = repository_of(dict(run.params()), SPEC_CONTEXT)
     enter_phase(run.context, run.agents.emit, SPEC_AUTHORING_PHASE, SPEC_CONTEXT, held.path)
-    refuse_ownership_drift(run, SPEC_CONTEXT)
-    refuse_scope_drift(run, SPEC_CONTEXT)
-    finish_if_unfinished(run, Path(held.path).name)
+    await refuse_ownership_drift(run, SPEC_CONTEXT)
+    await refuse_scope_drift(run, SPEC_CONTEXT)
+    await finish_if_unfinished(run, Path(held.path).name)
     every_build: dict[str, JsonValue] = json_object(
-        run.tools.portfolio(SPEC_CONTEXT, hierarchy.story_builds, span_files(run.inputs)),
+        await run.tools.portfolio(SPEC_CONTEXT, hierarchy.story_builds, span_files(run.inputs)),
     )
     if all(json_object(item)["slug"] != held.slug for item in every_build.values()):
         raise StepError(SPEC_CONTEXT, OTHER_CAUSE, (f"the span places no item in {held.path}",))
-    matrix: Matrix = run.tools.portfolio_read(SPEC_CONTEXT, read_matrix, matrix_path(None, os.environ))
-    found: StoryFacts = run.tools.portfolio(
+    matrix: Matrix = await run.tools.portfolio_read(SPEC_CONTEXT, read_matrix, matrix_path(None, os.environ))
+    found: StoryFacts = await run.tools.portfolio(
         SPEC_CONTEXT,
         story_facts,
         StoryPlan(str(run.bead), held.path, held.slug, held.frontend, matrix, every_build),
@@ -1319,15 +1320,15 @@ def context(run: StepRun) -> Completion:
             file_artifact(DESIGN_VALUES, design_values(documents, design_values_path(path))),
             file_artifact(
                 SPEC_PACK,
-                _write_pack(run, held, matrix, ids=[*found.stacks, *found.entries], scopes=found.scopes),
+                await _write_pack(run, held, matrix, ids=[*found.stacks, *found.entries], scopes=found.scopes),
             ),
         ),
         add=(
             _repository_steps(
                 run,
                 held,
-                run.tools.portfolio(SPEC_CONTEXT, story_surfaces, matrix, found.entries, frontend=held.frontend),
-                dynamodb=run.tools.portfolio(SPEC_CONTEXT, holds_dynamodb, matrix, list(found.stacks)),
+                await run.tools.portfolio(SPEC_CONTEXT, story_surfaces, matrix, found.entries, frontend=held.frontend),
+                dynamodb=await run.tools.portfolio(SPEC_CONTEXT, holds_dynamodb, matrix, list(found.stacks)),
             ),
         ),
     )
@@ -1399,7 +1400,7 @@ def not_applicable_text(
 
 
 @script_step(UI_BUNDLES)
-def bundles(run: StepRun) -> Completion:
+async def bundles(run: StepRun) -> Completion:
     """List the UI bundles the owner supplied, for the author that chooses design sources.
 
     Returns:
@@ -1409,7 +1410,7 @@ def bundles(run: StepRun) -> Completion:
     held: Repository = repository(run.inputs)
     dispatch: ArgumentKeys = KEYS
     packages: str | None = check_type(design_system(run).get(dispatch.DS_PACKAGES_DIR), str | None)
-    listed: dict[str, JsonValue] = json_object(run.tools.portfolio(UI_BUNDLES, cdsbundles.list_bundles, packages))
+    listed: dict[str, JsonValue] = json_object(await run.tools.portfolio(UI_BUNDLES, cdsbundles.list_bundles, packages))
     path: Path = write_contract(run.context.work / f"spec-{held.slug}.bundles.json", listed, UI_BUNDLES_SCHEMA)
     return Completion(artifacts=(file_artifact(UI_BUNDLE_LIST, path),))
 
@@ -1444,7 +1445,7 @@ def ui_sources(run: StepRun) -> AgentLaunch:
 
 
 @script_step(UI_NORMALIZE)
-def normalize(run: StepRun) -> Completion:
+async def normalize(run: StepRun) -> Completion:
     """Keep the UI choices of what the Story builds and replace a bundle that cannot be built from.
 
     Returns:
@@ -1455,7 +1456,7 @@ def normalize(run: StepRun) -> Completion:
     every_build: set[str] = {
         check_type(item[KEY_ID], str) for item in objects(strict_json(run.inputs.file(CONTEXT))["items"])
     }
-    normalized: dict[str, JsonValue] = normalize_ui(
+    normalized: dict[str, JsonValue] = await normalize_ui(
         strict_json(run.inputs.file(UI_CANDIDATE)),
         every_build,
         strict_json(run.inputs.file(UI_BUNDLE_LIST)),
@@ -1484,7 +1485,7 @@ def author_documents(run: StepRun) -> list[str]:
     return [check_type(name, str) for name in named]
 
 
-def documents_check(run: StepRun, held: Repository, names: Sequence[str]) -> OutputValidator:
+async def documents_check(run: StepRun, held: Repository, names: Sequence[str]) -> OutputValidator:
     """Give the check every spec document a session works on must pass each time it has written them.
 
     Returns:
@@ -1496,7 +1497,7 @@ def documents_check(run: StepRun, held: Repository, names: Sequence[str]) -> Out
 
     """
     checks: list[tuple[Path, OutputValidator]] = [
-        (document_file(run, held, name), document_check(run, name)) for name in names
+        (document_file(run, held, name), await document_check(run, name)) for name in names
     ]
 
     def check(_output: Path) -> tuple[list[str], list[str]] | None:
@@ -1509,7 +1510,7 @@ def documents_check(run: StepRun, held: Repository, names: Sequence[str]) -> Out
     return check
 
 
-def spec_document(run: StepRun) -> AgentLaunch:
+async def spec_document(run: StepRun) -> AgentLaunch:
     """Build the session that writes the spec documents an author step names, in order.
 
     The data-model author writes the data model. The contracts author writes the contracts, when
@@ -1533,7 +1534,7 @@ def spec_document(run: StepRun) -> AgentLaunch:
     written: str = "; then ".join(f"{WRITTEN_AS[name]} at {document_file(run, held, name)}" for name in names)
     return AgentLaunch(
         output=document_file(run, held, names[-1]),
-        validate=documents_check(run, held, names),
+        validate=await documents_check(run, held, names),
         outcome=" ".join(OUTCOME[name] for name in names),
         accept=accept,
         add_dirs=author_dirs(run, held),
@@ -1544,7 +1545,7 @@ def spec_document(run: StepRun) -> AgentLaunch:
 
 
 @script_step(UI_APPEND)
-def ui_section(run: StepRun) -> Completion:
+async def ui_section(run: StepRun) -> Completion:
     """Write the UI design sources section at the end of a frontend repository's contracts.
 
     Returns:
@@ -1552,7 +1553,7 @@ def ui_section(run: StepRun) -> Completion:
 
     """
     spec: Path = run.inputs.file(SPEC)
-    run.tools.portfolio(UI_APPEND, specui.spec_ui_append, spec, run.inputs.file(UI_SOURCES))
+    await run.tools.portfolio(UI_APPEND, specui.spec_ui_append, spec, run.inputs.file(UI_SOURCES))
     return Completion(artifacts=(file_artifact(SPEC, spec),))
 
 
@@ -1643,7 +1644,7 @@ def story_contents(
 
 
 @script_step(STORY_DOCUMENT_STEP)
-def story_document(run: StepRun) -> Completion:
+async def story_document(run: StepRun) -> Completion:
     """Write the Story document of one repository from its reviewed spec documents.
 
     Each spec document first gets its last section, the links to the architecture and design
@@ -1656,7 +1657,7 @@ def story_document(run: StepRun) -> Completion:
     held: Repository = repository(run.inputs)
     documents: list[Path] = [run.inputs.file(name) for name in (SPEC, DATA_MODEL, CRITERIA)]
     dispatch: ArgumentKeys = KEYS
-    matrix: Matrix = run.tools.portfolio_read(STORY_DOCUMENT_STEP, read_matrix, matrix_path(None, os.environ))
+    matrix: Matrix = await run.tools.portfolio_read(STORY_DOCUMENT_STEP, read_matrix, matrix_path(None, os.environ))
     prd: dict[str, JsonValue] = json_object(run.context.args[dispatch.KEY_PRD])
     stated: dict[str, JsonValue] = story_contents(
         documents,

@@ -111,7 +111,7 @@ def declared(text: str) -> Declared | None:
     return Declared(normalized(name), version) if isinstance(name, str) and isinstance(version, str) else None
 
 
-def version_statuses(tools: Tools, registry: PackageRegistry, distribution: str, stage: str) -> dict[str, str]:
+async def version_statuses(tools: Tools, registry: PackageRegistry, distribution: str, stage: str) -> dict[str, str]:
     """Read every version of a package CodeArtifact holds, whatever its status. It changes nothing.
 
     Args:
@@ -131,7 +131,7 @@ def version_statuses(tools: Tools, registry: PackageRegistry, distribution: str,
     if not profile:
         unset: str = f"{env.Var.DEPLOY_ENV.value} is unset, so no AWS profile can read CodeArtifact"
         raise StepError(stage, OTHER_CAUSE, (unset,))
-    read: CommandResult = tools.command(
+    read: CommandResult = await tools.command(
         [
             *("aws", "codeartifact", "list-package-versions", "--profile", profile),
             *("--region", registry["region"], "--domain", registry["domain"]),
@@ -152,20 +152,20 @@ def version_statuses(tools: Tools, registry: PackageRegistry, distribution: str,
     return dict(rows)
 
 
-def remote_tags(tools: Tools, repository: Path, stage: str) -> dict[str, str]:
+async def remote_tags(tools: Tools, repository: Path, stage: str) -> dict[str, str]:
     """Read the remote's version tags; a local tag proves nothing.
 
     Returns:
         Version -> the commit its tag names.
 
     """
-    listed: str = tools.git(repository, ["ls-remote", "--tags", "origin", "refs/tags/v*"], stage=stage).stdout
+    listed: str = (await tools.git(repository, ["ls-remote", "--tags", "origin", "refs/tags/v*"], stage=stage)).stdout
     found: list[tuple[str, str, str]] = TAG_REF.findall(listed)
     peeled: list[tuple[str, str, str]] = sorted(found, key=lambda row: bool(row[2]))
     return {version: commit for commit, version, _ in peeled}
 
 
-def first_parents(tools: Tools, repository: Path, base: str, stage: str) -> frozenset[str]:
+async def first_parents(tools: Tools, repository: Path, base: str, stage: str) -> frozenset[str]:
     """List the integration branch's first-parent history, as last fetched.
 
     Returns:
@@ -173,12 +173,12 @@ def first_parents(tools: Tools, repository: Path, base: str, stage: str) -> froz
 
     """
     return frozenset(
-        tools.git(repository, ["rev-list", "--first-parent", f"origin/{base}"], stage=stage).stdout.split(),
+        (await tools.git(repository, ["rev-list", "--first-parent", f"origin/{base}"], stage=stage)).stdout.split(),
     )
 
 
-def _declared_at(tools: Tools, repository: Path, commit: str, stage: str) -> Declared | None:
-    shown: CommandResult = tools.command(
+async def _declared_at(tools: Tools, repository: Path, commit: str, stage: str) -> Declared | None:
+    shown: CommandResult = await tools.command(
         ["git", "show", f"{commit}:{PYPROJECT}"],
         stage=stage,
         cwd=repository,
@@ -187,7 +187,7 @@ def _declared_at(tools: Tools, repository: Path, commit: str, stage: str) -> Dec
     return None if shown.exit else declared(shown.stdout)
 
 
-def prove(tools: Tools, repository: Path, wanted: Wanted, stage: str) -> PackageRelease | None:
+async def prove(tools: Tools, repository: Path, wanted: Wanted, stage: str) -> PackageRelease | None:
     """Find the newest published version that holds a release's merged code.
 
     Args:
@@ -202,20 +202,20 @@ def prove(tools: Tools, repository: Path, wanted: Wanted, stage: str) -> Package
     ``StepError`` propagates when git or CodeArtifact cannot be read; it never answers the question.
 
     """
-    history: frozenset[str] = first_parents(tools, repository, wanted.base, stage)
+    history: frozenset[str] = await first_parents(tools, repository, wanted.base, stage)
     if wanted.commit not in history:
         return None
     holding: dict[str, str] = {
         version: commit
-        for version, commit in remote_tags(tools, repository, stage).items()
+        for version, commit in (await remote_tags(tools, repository, stage)).items()
         if version_key(version) is not None
         and commit in history
-        and is_ancestor(tools, repository, wanted.commit, commit)
-        and _declared_at(tools, repository, commit, stage) == Declared(normalized(wanted.distribution), version)
+        and await is_ancestor(tools, repository, wanted.commit, commit)
+        and await _declared_at(tools, repository, commit, stage) == Declared(normalized(wanted.distribution), version)
     }
     if not holding:
         return None
-    statuses: dict[str, str] = version_statuses(tools, wanted.registry, wanted.distribution, stage)
+    statuses: dict[str, str] = await version_statuses(tools, wanted.registry, wanted.distribution, stage)
     published: list[str] = [version for version in holding if statuses.get(version) == PUBLISHED]
     if not published:
         return None

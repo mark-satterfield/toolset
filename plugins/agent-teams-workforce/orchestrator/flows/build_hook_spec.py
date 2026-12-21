@@ -27,7 +27,7 @@ from typeguard import check_type
 
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.io import JsonValue, json_object
-from orchestrator.core.journal_steps import Completion, StepRun, value_artifact
+from orchestrator.core.journal_steps import Completion, ScriptHandler, StepRun, value_artifact
 from orchestrator.core.models import StepError
 from orchestrator.flows import build_findings, build_hooks
 from orchestrator.flows.build_sessions import OutputContract, accepted_steps, latest, reasoned
@@ -91,7 +91,7 @@ def _handed_before(run: StepRun, findings: list[str]) -> bool:
     )
 
 
-def record(run: StepRun) -> Completion:
+async def record(run: StepRun) -> Completion:
     """Hand the conflicts the checks still report to the implementers, once.
 
     Args:
@@ -124,7 +124,7 @@ def record(run: StepRun) -> Completion:
             "after the implementers were asked to depart from the specification:\n"
             f"{chr(10).join(report.splitlines()[: build_hooks.HEADLINE_REPORT_LINES])}"
         )
-        build_hooks.hold(
+        await build_hooks.hold(
             run,
             "commit-hook-rejected",
             StepError(build_hooks.SPEC_STAGE, OTHER_CAUSE, (headline, str(work))),
@@ -145,5 +145,5 @@ def record(run: StepRun) -> Completion:
     return Completion(artifacts=(value_artifact(HANDED, handed), *selected.artifacts), add=selected.add)
 
 
-HANDLERS: Final = {build_hooks.SPEC_STAGE: record}
+HANDLERS: Final[dict[str, ScriptHandler]] = {build_hooks.SPEC_STAGE: record}
 """The build script keys this module handles."""

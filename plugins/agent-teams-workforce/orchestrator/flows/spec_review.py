@@ -44,7 +44,6 @@ from spec_review_contract import (
     validate_spec_ruling,
 )
 
-from orchestrator.core import item_loop
 from orchestrator.core.agents import check_files, strict_json
 from orchestrator.core.findings import record_for_run
 from orchestrator.core.handback_contract import OTHER_CAUSE
@@ -291,7 +290,7 @@ def settle(run: StepRun) -> Completion:
     return Completion(add=(StepGroup((NewStep(plan, {WORK: "ruling"}),)),))
 
 
-def _carry(run: StepRun, finding: Finding, review: Path) -> str:
+async def _carry(run: StepRun, finding: Finding, review: Path) -> str:
     """Record a competitive review finding as a finding of the Epic, carried forward with no round.
 
     Returns:
@@ -302,7 +301,7 @@ def _carry(run: StepRun, finding: Finding, review: Path) -> str:
         f"competitive spec review finding {finding['id']} ({finding['criterion']}) on the {finding['document']} "
         f"document at {finding['location']}: {finding['observation']} Suggested: {finding['correction']}"
     )
-    item_loop.wait(record_for_run(run, str(run.bead), kind="contract-finding", detail=detail, evidence=(str(review),)))
+    await record_for_run(run, str(run.bead), kind="contract-finding", detail=detail, evidence=(str(review),))
     return finding["id"]
 
 
@@ -357,7 +356,7 @@ def reviewer(run: StepRun) -> AgentLaunch:
     enter_phase(run.context, run.agents.emit, SPEC_AUTHORING_PHASE, REVIEWER, held.path)
     criteria: Path = run.tools.plugin / CRITERIA_FILE
 
-    def accept(accepted: StepRun, output: Path) -> Completion:
+    async def accept(accepted: StepRun, output: Path) -> Completion:
         review: SpecReview = validate_spec_review(strict_json(output), str(output))
         data_model: Path | None = accepted.inputs.optional_file(DATA_MODEL_REVIEW)
         found: list[Finding] = [
@@ -372,7 +371,7 @@ def reviewer(run: StepRun) -> AgentLaunch:
             _finding(finding["id"], finding["document"]) for finding in held if finding["constitutive"]
         ]
         carried: list[JsonValue] = [
-            _carry(accepted, finding, output) for finding in held if not finding["constitutive"]
+            await _carry(accepted, finding, output) for finding in held if not finding["constitutive"]
         ]
         dropped: list[JsonValue] = [finding["id"] for finding in found if finding["criterion"] not in allowed]
         return Completion(
@@ -454,7 +453,7 @@ def _data_model_review(run: StepRun) -> tuple[tuple[str, Path], ...]:
     return () if path is None else ((DATA_MODEL_REVIEW, path),)
 
 
-def correction(run: StepRun) -> AgentLaunch:
+async def correction(run: StepRun) -> AgentLaunch:
     """Build the session in which an author works on its documents again, after the review or the ruling.
 
     The session continues the one in which the author wrote the documents, when the journal holds
@@ -489,7 +488,7 @@ def correction(run: StepRun) -> AgentLaunch:
     if phase == WORK_REVISION:
         basis.append((RULING, run.inputs.file(RULING)))
 
-    documents: OutputValidator = documents_check(run, held, names)
+    documents: OutputValidator = await documents_check(run, held, names)
 
     def account_check(output: Path) -> None:
         validate_spec_correction(strict_json(output), str(output))
@@ -586,7 +585,7 @@ def decider(run: StepRun) -> AgentLaunch:
 
 
 @agent_step(AUTHOR_CONTRACTS, AUTHOR_DATA_MODEL)
-def author(run: StepRun) -> AgentLaunch:
+async def author(run: StepRun) -> AgentLaunch:
     """Build the session of any step an author of a spec document performs.
 
     The parameters the planning step handed say which: writing the document, correcting it after
@@ -601,8 +600,8 @@ def author(run: StepRun) -> AgentLaunch:
     """
     work: JsonValue = run.params().get(WORK)
     if work == WORK_DOCUMENT:
-        return spec_document(run)
+        return await spec_document(run)
     if work in {WORK_CORRECTION, WORK_REVISION}:
-        return correction(run)
+        return await correction(run)
     evidence: str = f"step {run.step['id']} ({run.step['description']}) is handed no work for its agent: {work!r}"
     raise StepError(run.inputs.stage, OTHER_CAUSE, (evidence,))

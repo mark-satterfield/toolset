@@ -37,14 +37,14 @@ NO_DEPLOY_TASK: Final = "no-deploy-task"
 """The cause of a repository that must deploy and has neither a root CDK app nor a ``deploy`` task."""
 
 
-def _has(tools: Tools, tree: Path, revision: str) -> bool:
+async def _has(tools: Tools, tree: Path, revision: str) -> bool:
     """Tell whether a repository holds an object.
 
     Returns:
         True when git resolves the revision.
 
     """
-    found = tools.command(
+    found = await tools.command(
         ["git", "rev-parse", "--verify", "--quiet", revision],
         stage=STAGE,
         cwd=tree,
@@ -127,16 +127,16 @@ class Code:
     declared: frozenset[str]
 
 
-def read_code(tools: Tools, tree: Path) -> Code:
+async def read_code(tools: Tools, tree: Path) -> Code:
     """Read the code a Story deploys: ``origin/develop``, after a fetch.
 
     Returns:
         What it holds.
 
     """
-    tools.git(tree, ["fetch", "origin"], stage=STAGE)
+    await tools.git(tree, ["fetch", "origin"], stage=STAGE)
     revisions: tuple[str, ...] = (INTEGRATION_REF,)
-    app: bool = any(_has(tools, tree, f"{revision}:{CDK_APP_FILE}") for revision in revisions)
+    app: bool = any([await _has(tools, tree, f"{revision}:{CDK_APP_FILE}") for revision in revisions])
     return Code(revisions, app, _declared(tree, revisions))
 
 
@@ -158,7 +158,7 @@ def _missing(context: RunContext, repository: str, story: str, code: Code, why: 
     return f"{_statement(repository, why)} (evidence {evidence})"
 
 
-def run(context: RunContext) -> dict[str, JsonValue]:
+async def run(context: RunContext) -> dict[str, JsonValue]:
     """Resolve whether the Story's repository deploys, and how, from the code it deploys.
 
     Returns:
@@ -171,7 +171,7 @@ def run(context: RunContext) -> dict[str, JsonValue]:
     story: str = check_type(json_object(args["story"])["id"], str)
     tools = Tools(context.work / "evidence")
     repository: str = build_delivery.repository_name(tree, STAGE)
-    code: Code = read_code(tools, tree)
+    code: Code = await read_code(tools, tree)
     task: bool = declaredtasks.DEPLOY in code.declared
     found: list[str] = [*(["a CDK app"] if code.app else []), *([f"a `{declaredtasks.DEPLOY}` task"] if task else [])]
     mechanism: dict[str, JsonValue] = {

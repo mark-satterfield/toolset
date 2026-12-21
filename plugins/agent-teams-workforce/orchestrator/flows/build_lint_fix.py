@@ -42,7 +42,7 @@ from typeguard import check_type
 from orchestrator.core import step_journal
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.io import JsonValue, json_object
-from orchestrator.core.journal_steps import Completion, StepGroup, StepRun, value_artifact
+from orchestrator.core.journal_steps import Completion, ScriptHandler, StepGroup, StepRun, value_artifact
 from orchestrator.core.models import StepError
 from orchestrator.flows import build_carried, build_findings, build_hook_spec, build_hooks
 from orchestrator.flows.build_sessions import OutputContract, latest, reasoned
@@ -96,7 +96,7 @@ def _reported(run: StepRun, field: str) -> bool:
     return bool(check_type(artifact_document(run, WORK).get(field, []), list[JsonValue]))
 
 
-def _repair(run: StepRun, failed: dict[str, JsonValue], again: NewStep) -> Completion:
+async def _repair(run: StepRun, failed: dict[str, JsonValue], again: NewStep) -> Completion:
     """Repair the environment of a check that could not run, once per failure, then run it again.
 
     Returns:
@@ -110,7 +110,7 @@ def _repair(run: StepRun, failed: dict[str, JsonValue], again: NewStep) -> Compl
     digest: str = hashlib.sha256(json.dumps([check, failed["command"], tail]).encode()).hexdigest()
     evidence: str = check_type(failed["evidence"], str)
     if build_hooks.repaired_before(run, REPAIR, digest):
-        build_carried.record_tooling(
+        await build_carried.record_tooling(
             run,
             f"check {check}",
             f"cannot run after its environment was repaired: {tail}",
@@ -127,7 +127,7 @@ def _repair(run: StepRun, failed: dict[str, JsonValue], again: NewStep) -> Compl
         "check": check,
         "command": failed["command"],
         "evidence": evidence,
-        "commands": build_hooks.run_repair(run, hooks=check == "hooks"),
+        "commands": await build_hooks.run_repair(run, hooks=check == "hooks"),
     }
     return Completion(artifacts=(value_artifact(REPAIR, repaired),), add=(StepGroup((again,)),))
 
@@ -154,7 +154,7 @@ def _selection(run: StepRun, again: NewStep) -> Completion:
     return Completion(artifacts=selected.artifacts, add=(*selected.add, StepGroup((again,))))
 
 
-def _held(run: StepRun, failed: dict[str, JsonValue], findings: tuple[build_findings.Finding, ...]) -> None:
+async def _held(run: StepRun, failed: dict[str, JsonValue], findings: tuple[build_findings.Finding, ...]) -> None:
     """Hold the Task whose check findings no round reduces any more, listing every remaining finding.
 
     ``TaskHeldError`` always propagates from ``build_hooks.hold``.
@@ -166,10 +166,10 @@ def _held(run: StepRun, failed: dict[str, JsonValue], findings: tuple[build_find
         f"{build_findings.listing(findings)}"
     )
     cause: StepError = StepError(str(run.step["script"]), OTHER_CAUSE, (headline, check_type(failed["findings"], str)))
-    build_hooks.hold(run, "check-rejected", cause, headline)
+    await build_hooks.hold(run, "check-rejected", cause, headline)
 
 
-def route(run: StepRun, failed: dict[str, JsonValue], check_again: str) -> Completion:
+async def route(run: StepRun, failed: dict[str, JsonValue], check_again: str) -> Completion:
     """Plan the next round for a failing lint or hooks check, as the module's docstring states.
 
     Args:
@@ -188,7 +188,7 @@ def route(run: StepRun, failed: dict[str, JsonValue], check_again: str) -> Compl
     """
     again: NewStep = _new(check_again, "Run the whole suite and checks after the lint findings are fixed")
     if failed.get("unrunnable") is True:
-        return _repair(run, failed, again)
+        return await _repair(run, failed, again)
     check: str = check_type(failed["check"], str)
     findings: tuple[build_findings.Finding, ...] = build_findings.read(Path(check_type(failed["findings"], str)))
     keys: list[str] = build_findings.keys(findings)
@@ -209,7 +209,7 @@ def route(run: StepRun, failed: dict[str, JsonValue], check_again: str) -> Compl
         return Completion(artifacts=artifacts, add=(StepGroup((spec,)),))
     previous: list[str] = check_type(rounds[-1].get("keys", []), list[str])
     if len(rounds) >= build_rounds() or not build_findings.shrank(previous, keys):
-        _held(run, failed, findings)
+        await _held(run, failed, findings)
     if _reported(run, build_hooks.BEHAVIOR):
         selected: Completion = _selection(run, again)
         return Completion(artifacts=(*artifacts, *selected.artifacts), add=selected.add)
@@ -240,5 +240,5 @@ def fix(run: StepRun) -> Completion:
     )
 
 
-HANDLERS: Final = {STAGE: fix}
+HANDLERS: Final[dict[str, ScriptHandler]] = {STAGE: fix}
 """The build script keys this module handles."""

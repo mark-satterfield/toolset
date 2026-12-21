@@ -21,7 +21,6 @@ from matrixwrite import put
 from naming_command import NamingCommandError, check_repository
 from typeguard import CollectionCheckStrategy, check_type, typechecked
 
-from orchestrator.core import item_loop
 from orchestrator.core.agent_context import SessionSetupError
 from orchestrator.core.findings import record_for_run
 from orchestrator.core.handback import failure_for
@@ -92,7 +91,7 @@ def objects(value: object) -> list[dict[str, JsonValue]]:
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-def inventory(tools: Tools, name: str | None = None) -> dict[str, JsonValue]:
+async def inventory(tools: Tools, name: str | None = None) -> dict[str, JsonValue]:
     """Read the repository inventory and validate its row collection, without fetching any repository.
 
     Args:
@@ -105,13 +104,13 @@ def inventory(tools: Tools, name: str | None = None) -> dict[str, JsonValue]:
 
     """
     named: list[str] = ["--all", "--name", name] if name else []
-    result = tools.polyrepo(["inventory", "--no-fetch", *named], stage=REPO_SCOPING_PHASE)
+    result = await tools.polyrepo(["inventory", "--no-fetch", *named], stage=REPO_SCOPING_PHASE)
     value = json_object(json.loads(result.stdout))
     objects(value["repos"])
     return value
 
 
-def inventory_row(tools: Tools, name: str) -> dict[str, JsonValue]:
+async def inventory_row(tools: Tools, name: str) -> dict[str, JsonValue]:
     """Read one repository's inventory row now, wherever the repository is present.
 
     Args:
@@ -122,7 +121,7 @@ def inventory_row(tools: Tools, name: str) -> dict[str, JsonValue]:
         Its row; empty when it is nowhere.
 
     """
-    rows: list[dict[str, JsonValue]] = objects(inventory(tools, name)["repos"])
+    rows: list[dict[str, JsonValue]] = objects((await inventory(tools, name))["repos"])
     return next((row for row in rows if check_type(row["name"], str).casefold() == name.casefold()), {})
 
 
@@ -237,18 +236,18 @@ def out_of_scope() -> frozenset[str]:
     return frozenset(name for name in names if isinstance(name, str)) if isinstance(names, list) else frozenset()
 
 
-def _preflight(tools: Tools, owner: str) -> None:
+async def _preflight(tools: Tools, owner: str) -> None:
     """Check that the GitHub CLI is signed in as an active member of the organisation.
 
     Raises:
         SessionSetupError: It is not: this machine is not set up to create a repository.
 
     """
-    signed_in = tools.command(["gh", "auth", "status"], stage=CREATION_STAGE, check=False)
+    signed_in = await tools.command(["gh", "auth", "status"], stage=CREATION_STAGE, check=False)
     if signed_in.exit:
         message: str = f"the GitHub CLI is not signed in on this machine: {signed_in.stderr.strip()}"
         raise SessionSetupError(message)
-    membership = tools.command(
+    membership = await tools.command(
         ["gh", "api", f"user/memberships/orgs/{owner}", "--jq", ".state"],
         stage=CREATION_STAGE,
         check=False,
@@ -274,7 +273,7 @@ def _record_repository(stacks: Sequence[EntryId], created: str) -> None:
     update_matrix(matrix_path(None, os.environ), change)
 
 
-def _create(name: str, tools: Tools, stacks: Sequence[EntryId], app: str) -> Made:
+async def _create(name: str, tools: Tools, stacks: Sequence[EntryId], app: str) -> Made:
     """Create one repository with the ``polyrepo`` tool, in the app space its stacks name.
 
     The tool runs once, with no retry: a second attempt finds the repository it half made. Its
@@ -293,10 +292,10 @@ def _create(name: str, tools: Tools, stacks: Sequence[EntryId], app: str) -> Mad
         StepError: The creation is not finished; its first evidence says why.
 
     """
-    result = tools.polyrepo(
+    result = await tools.polyrepo(
         ["create", name, "--space", app],
         stage=CREATION_STAGE,
-        timeout=env.seconds(env.Var.REPO_CREATE_TIMEOUT),
+        time_limit=env.seconds(env.Var.REPO_CREATE_TIMEOUT),
         retry=False,
         check=False,
     )
@@ -312,7 +311,7 @@ def _create(name: str, tools: Tools, stacks: Sequence[EntryId], app: str) -> Mad
         raise StepError(CREATION_STAGE, OTHER_CAUSE, (why, *kept.evidence))
     created = check_type(value.get("repo"), str | None)
     if created and created != name:
-        tools.portfolio(CREATION_STAGE, _record_repository, stacks, created)
+        await tools.portfolio(CREATION_STAGE, _record_repository, stacks, created)
     problems: tuple[str, ...] = tuple(f"{key}: {value[key]}" for key in CREATE_PROBLEMS if value.get(key))
     return Made(path, existed=False, problems=problems)
 
@@ -327,7 +326,7 @@ def _creation_lock(name: str) -> Path:
     return matrix_path(None, os.environ).parent / LOCK_DIRECTORY / f"{CREATE_LOCK_PREFIX}{name.casefold()}{LOCK_SUFFIX}"
 
 
-def _ensure(name: str, tools: Tools, entries: Sequence[Entry | None]) -> Made:
+async def _ensure(name: str, tools: Tools, entries: Sequence[Entry | None]) -> Made:
     """Use the repository when it exists in full, or create it.
 
     Any other repository is created, since ``polyrepo create`` completes one an earlier run made
@@ -342,7 +341,7 @@ def _ensure(name: str, tools: Tools, entries: Sequence[Entry | None]) -> Made:
             creation fails.
 
     """
-    existing: str | None = existing_path(inventory_row(tools, name))
+    existing: str | None = existing_path(await inventory_row(tools, name))
     if existing is not None:
         return Made(existing, existed=True, problems=())
     try:
@@ -359,8 +358,8 @@ def _ensure(name: str, tools: Tools, entries: Sequence[Entry | None]) -> Made:
     apps: list[str] = [app for stack in stacks if isinstance(app := stack.attributes.get(ATTR_APP), str) and app]
     if not apps:
         raise StepError(CREATION_STAGE, OTHER_CAUSE, (f"no stack that names {name} has an app to create it in",))
-    _preflight(tools, github_organisation())
-    return _create(name, tools, [stack.id for stack in stacks], min(apps))
+    await _preflight(tools, github_organisation())
+    return await _create(name, tools, [stack.id for stack in stacks], min(apps))
 
 
 def _stacks_of(matrix: Matrix, name: str) -> list[Entry]:
@@ -377,7 +376,7 @@ def _stacks_of(matrix: Matrix, name: str) -> list[Entry]:
     ]
 
 
-def create(tools: Tools, matrix: Matrix, name: str) -> Creation | None:
+async def create(tools: Tools, matrix: Matrix, name: str) -> Creation | None:
     """Make one attempt to create a repository, under the lock of its creation.
 
     Every caller makes the whole attempt inside the lock, so no two run ``polyrepo create`` on
@@ -403,14 +402,14 @@ def create(tools: Tools, matrix: Matrix, name: str) -> Creation | None:
     key: str = min(str(stack.attributes[ATTR_REPOSITORY]) for stack in stacks)
     with file_lock(_creation_lock(key), env.seconds(env.Var.REPO_CREATE_TIMEOUT) * 2):
         try:
-            return Creation(_ensure(key, tools, stacks), None)
+            return Creation(await _ensure(key, tools, stacks), None)
         except StepError as exc:
             if failure_for(CREATION_STAGE, exc, agent_started=False)["classification"] != "item":
                 raise
             return Creation(None, str(exc))
 
 
-def attempt_for(run: StepRun, matrix: Matrix, name: str, owner: str | None = None) -> Creation | None:
+async def attempt_for(run: StepRun, matrix: Matrix, name: str, owner: str | None = None) -> Creation | None:
     """Make the attempt a step needs, and record a failed creation as a finding.
 
     Args:
@@ -423,22 +422,20 @@ def attempt_for(run: StepRun, matrix: Matrix, name: str, owner: str | None = Non
         What the attempt came to; None when no stack names the repository.
 
     """
-    creation: Creation | None = create(run.tools, matrix, name)
+    creation: Creation | None = await create(run.tools, matrix, name)
     if creation is not None and creation.error is not None:
         detail: str = " ".join(f"the creation of {name} failed: {creation.error}".split())
-        item_loop.wait(
-            record_for_run(
-                run,
-                owner or str(run.bead),
-                kind="repository-creation-failed",
-                detail=detail,
-                evidence=(),
-            ),
+        await record_for_run(
+            run,
+            owner or str(run.bead),
+            kind="repository-creation-failed",
+            detail=detail,
+            evidence=(),
         )
     return creation
 
 
-def finish_if_unfinished(run: StepRun, name: str) -> None:
+async def finish_if_unfinished(run: StepRun, name: str) -> None:
     """Make the creation attempt of a repository whose creation is unfinished, before it is specified.
 
     Args:
@@ -446,5 +443,9 @@ def finish_if_unfinished(run: StepRun, name: str) -> None:
         name: The repository.
 
     """
-    if unfinished(inventory_row(run.tools, name)):
-        attempt_for(run, run.tools.portfolio_read(CREATION_STAGE, read_matrix, matrix_path(None, os.environ)), name)
+    if unfinished(await inventory_row(run.tools, name)):
+        await attempt_for(
+            run,
+            await run.tools.portfolio_read(CREATION_STAGE, read_matrix, matrix_path(None, os.environ)),
+            name,
+        )

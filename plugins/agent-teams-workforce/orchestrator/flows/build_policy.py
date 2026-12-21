@@ -18,6 +18,7 @@ stands when its key equals this run's with any installed plugin version in the c
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
@@ -359,7 +360,7 @@ def decide(run: StepRun, stage: str) -> Decision:
     return Decision(stage, action, check_type(entry["reason"], str), step)
 
 
-def content_tree(run: StepRun) -> str:
+async def content_tree(run: StepRun) -> str:
     """Identify the work tree's content, untracked files included, without touching its index.
 
     A copy of the worktree's index takes every change with ``git add -A``; ``git write-tree`` then
@@ -371,7 +372,7 @@ def content_tree(run: StepRun) -> str:
     """
     tree: Path = workspace_of(run).tree
     stage: str = run.step.get("script", "build:evidence")
-    located = run.tools.command(
+    located = await run.tools.command(
         ["git", "rev-parse", "--path-format=absolute", "--git-path", "index"],
         stage=stage,
         cwd=tree,
@@ -379,14 +380,14 @@ def content_tree(run: StepRun) -> str:
     index: Path = Path(located.stdout.strip())
     scratch: Path = run.context.work / "build" / str(run.step["id"]) / "content-index"
     scratch.parent.mkdir(parents=True, exist_ok=True)
-    if index.is_file():
+    if await asyncio.to_thread(index.is_file):
         shutil.copyfile(index, scratch)
     else:
-        scratch.unlink(missing_ok=True)
+        (await asyncio.to_thread(scratch.unlink, missing_ok=True))
     environment: list[str] = ["env", f"GIT_INDEX_FILE={scratch}", "git"]
-    run.tools.command([*environment, "add", "-A"], stage=stage, cwd=tree)
-    written = run.tools.command([*environment, "write-tree"], stage=stage, cwd=tree)
-    scratch.unlink(missing_ok=True)
+    await run.tools.command([*environment, "add", "-A"], stage=stage, cwd=tree)
+    written = await run.tools.command([*environment, "write-tree"], stage=stage, cwd=tree)
+    (await asyncio.to_thread(scratch.unlink, missing_ok=True))
     return written.stdout.strip()
 
 
@@ -440,7 +441,7 @@ def _same_digest(recorded: JsonValue, key: dict[str, JsonValue]) -> bool:
     return recorded == digest or (isinstance(recorded, str) and recorded in earlier)
 
 
-def evidence_key(run: StepRun, command: str) -> dict[str, JsonValue]:
+async def evidence_key(run: StepRun, command: str) -> dict[str, JsonValue]:
     """Identify a whole-suite result by everything that can change it.
 
     Args:
@@ -452,7 +453,7 @@ def evidence_key(run: StepRun, command: str) -> dict[str, JsonValue]:
 
     """
     view: AcceptedView = view_of(run)
-    tree: str = content_tree(run)
+    tree: str = await content_tree(run)
     environment: dict[str, JsonValue] = {
         "tree": tree,
         "command": command,

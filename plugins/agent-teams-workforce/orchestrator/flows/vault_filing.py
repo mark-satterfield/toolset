@@ -168,7 +168,7 @@ async def file_in_vault(run: StepRun) -> Completion:
     for bead, pairs in metadata.items():
         await run.tools.beads(FINISH_PHASE, port.update, bead, BeadChange(set_metadata=pairs))
     if filings:
-        run.tools.portfolio(
+        await run.tools.portfolio(
             FINISH_PHASE,
             commit_paths,
             env_path(env.Var.DOCS_ROOT),

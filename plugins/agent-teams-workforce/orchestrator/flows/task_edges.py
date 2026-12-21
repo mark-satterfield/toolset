@@ -78,7 +78,7 @@ SEVERAL: Final = 2
 
 
 @script_step(EDGE_CLOSURE)
-def closure(run: StepRun) -> Completion:
+async def closure(run: StepRun) -> Completion:
     """Derive the edges the items' requirements make between Tasks of different Stories.
 
     An item requires another where the matrix holds a dependency relationship between what the
@@ -92,7 +92,9 @@ def closure(run: StepRun) -> Completion:
     """
     enter_phase(run.context, run.agents.emit, TASK_EDGES_PHASE, EDGE_CLOSURE)
     span: hierarchy.SpanStories = span_stories(run, None)
-    found: dict[str, JsonValue] = json_object(run.tools.portfolio(EDGE_CLOSURE, beadwrite.closure_task_edges, span))
+    found: dict[str, JsonValue] = json_object(
+        await run.tools.portfolio(EDGE_CLOSURE, beadwrite.closure_task_edges, span),
+    )
     path: Path = write_contract(run.context.work / "closure-edges.json", found, CLOSURE_EDGES_SCHEMA)
     if found.get("ok") is False or found.get("warnings") or json_object(found.get("summary", {})).get("warnings"):
         raise run.tools.failure(EDGE_CLOSURE, OTHER_CAUSE, found)
@@ -197,7 +199,7 @@ def _loop_line(loop: list[str]) -> str:
 
 
 @agent_step(MAPPER)
-def mapper(run: StepRun) -> AgentLaunch:
+async def mapper(run: StepRun) -> AgentLaunch:
     """Build the session that maps the dependencies between Tasks of different Stories.
 
     Accepting the mapper's result writes nothing into the matrix: the edges reach beads in the
@@ -220,7 +222,7 @@ def mapper(run: StepRun) -> AgentLaunch:
 
     return AgentLaunch(
         output=run.context.work / "task-deps.json",
-        validate=run.tools.portfolio(MAPPER, task_deps_check, span),
+        validate=await run.tools.portfolio(MAPPER, task_deps_check, span),
         outcome="Cross-Story Task dependencies for the supplied Stories.",
         accept=accept,
         add_dirs=(run.context.work,),

@@ -16,6 +16,7 @@ configuration file it cannot read or decode is such a case, never a refused path
 
 from __future__ import annotations
 
+import asyncio
 import configparser
 import json
 import sys
@@ -54,7 +55,7 @@ def main(argv: Sequence[str]) -> int:
     paths: list[str] | None = list(argv[1:]) or None
     try:
         with tempfile.TemporaryDirectory() as evidence:
-            found: ToolingPaths = classify_tooling_paths(Tools(Path(evidence)), tree, paths)
+            found: ToolingPaths = asyncio.run(classify_tooling_paths(Tools(Path(evidence)), tree, paths))
     except (OSError, ValueError, KeyError, TypeCheckError, configparser.Error, yaml.YAMLError) as error:
         sys.stderr.write(f"the tooling-path rule on {tree} did not run: {error}\n")
         return FAILURE_EXIT

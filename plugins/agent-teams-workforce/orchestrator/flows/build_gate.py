@@ -37,7 +37,7 @@ def _tests_written(run: StepRun) -> bool:
     )
 
 
-def passed(
+async def passed(
     run: StepRun,
     suite: dict[str, JsonValue],
     stage: str,
@@ -56,12 +56,12 @@ def passed(
 
     """
     key: JsonValue = suite.get("evidenceKey")
-    tree: str = build_policy.content_tree(run)
+    tree: str = await build_policy.content_tree(run)
     if suite.get("exitCode") != 0 or not isinstance(key, dict) or key.get("tree") != tree:
         return None
     if not _tests_written(run):
         return None
-    verified: build_checks.Checks = checks if checks is not None else build_checks.run_checks(run, stage)
+    verified: build_checks.Checks = checks if checks is not None else await build_checks.run_checks(run, stage)
     if verified.failure is not None or not verified.lint_declared:
         return None
     commands: str = ", ".join(f"`{command}`" for command in verified.commands)

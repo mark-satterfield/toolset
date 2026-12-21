@@ -22,10 +22,9 @@ twice in one dispatch fails the step.
 A session is continued only when its agent definition and contracts are unchanged since it
 started (``AgentRunner.resumable``, by fingerprint); otherwise the step starts a new one.
 
-Every method that runs steps is a coroutine on the item's loop. A script step whose handler is a
-coroutine function is awaited there, and so is every agent session; a synchronous handler, an agent
-step's launch and its accept function run on a worker thread (``asyncio.to_thread``) until they are
-coroutines too.
+Every method that runs steps is a coroutine on the item's loop. A script step's handler, an agent
+step's launch builder and its accept function are called there and awaited when they are coroutine
+functions (``journal_steps.settled``); every agent session is a coroutine awaited there.
 
 Steps run in walk order. Consecutive sibling steps that each have an agent, have no child steps
 and whose inputs are all done run as concurrent sessions under the dispatch's session slots. The
@@ -62,15 +61,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import inspect
 import json
 import time
-from collections.abc import Callable, Coroutine, Sequence
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
-from typing import Final, TypeIs
+from typing import Final
 from uuid import uuid4
 
 from typeguard import CollectionCheckStrategy, check_type, typechecked
@@ -118,6 +116,7 @@ from .journal_steps import (
     StepInputs,
     StepRun,
     is_finish_of,
+    settled,
     stage_of,
 )
 from .journal_views import JournalIndex, index_journal
@@ -357,7 +356,7 @@ def _written_since_start(step: Step, output: Path) -> bool:
     return output.stat().st_mtime >= began
 
 
-def _finished_output(step: Step, launch: AgentLaunch) -> bool:
+async def _finished_output(step: Step, launch: AgentLaunch) -> bool:
     """Tell whether an agent step's output is already its finished work.
 
     Only a JSON output is reused: an agent writes it whole, while a document may be part
@@ -388,7 +387,7 @@ def _finished_output(step: Step, launch: AgentLaunch) -> bool:
         journal_step=step["id"],
     )
     try:
-        validate_output(request)
+        await validate_output(request)
     except CONTENT_FAILURES:
         return False
     return True
@@ -882,16 +881,6 @@ def _reset_stale(
         step_journal.replan_step(journal, writer, moment)
 
 
-def _awaited_handler(handler: ScriptHandler) -> TypeIs[Callable[[StepRun], Coroutine[object, object, Completion]]]:
-    """Tell a coroutine-function handler, awaited on the loop, from one that runs on a worker thread.
-
-    Returns:
-        Whether the handler is a coroutine function.
-
-    """
-    return inspect.iscoroutinefunction(handler)
-
-
 class JournalRunner:
     """Runs the steps of one bead's journal, in order, from the first that is not done."""
 
@@ -915,8 +904,6 @@ class JournalRunner:
         self.path: Path = path
         self.agents: AgentRunner = agents
         self.tools: Tools = tools
-        if tools.stop_all not in agents.context.cleanup:
-            agents.context.cleanup.append(tools.stop_all)
         self.registry: Registry = registry
         self.bead: BeadId = step_journal.read_journal(self.path)["bead"]
         self.replanned: set[StepId] = set()
@@ -1181,7 +1168,7 @@ class JournalRunner:
                 )
             elif "agent" in step and finish is not None and "session" not in finish:
                 try:
-                    await asyncio.to_thread(self._accept_finish, step_id, finish["id"])
+                    await self._accept_finish(step_id, finish["id"])
                 except Exception as exc:
                     self._record_failure(step_id, stage_of(finish), exc)
                     raise
@@ -1192,7 +1179,7 @@ class JournalRunner:
                 )
             await self._save()
 
-    def _accept_finish(self, step_id: StepId, finish_id: StepId) -> None:
+    async def _accept_finish(self, step_id: StepId, finish_id: StepId) -> None:
         """Accept the "Finish" an agent closed in its own session, and record it on the agent's step.
 
         The launch and acceptance retain the original agent step's semantic context. Its output
@@ -1207,8 +1194,8 @@ class JournalRunner:
         finish: Step = step_journal.find_step(journal, finish_id)
         inputs: StepInputs = _inputs(journal, finish)
         run: StepRun = self._agent_run(finish, inputs, tuple(finish["artifacts"]))
-        launch: AgentLaunch = check_type(self.registry.agent(run.step)(run), AgentLaunch)
-        validate_output(
+        launch: AgentLaunch = check_type(await settled(self.registry.agent(run.step)(run)), AgentLaunch)
+        await validate_output(
             AgentStep(
                 stage=stage_of(finish),
                 agent=finish.get("agent", ""),
@@ -1219,7 +1206,7 @@ class JournalRunner:
                 journal_step=finish_id,
             ),
         )
-        self._complete(step_id, launch.accept(run, launch.output))
+        self._complete(step_id, await settled(launch.accept(run, launch.output)))
 
     async def _run_step(self, step_id: StepId) -> None:
         """Run one step (:meth:`_attempt`), then report its wall time and tokens against its budgets (:meth:`_report`).
@@ -1584,18 +1571,13 @@ class JournalRunner:
         )
 
     async def _run_script(self, journal: Journal, step: Step) -> None:
-        """Run a script step: start it, await or call its handler, record what the handler returns.
-
-        A handler that is a coroutine function is awaited on the loop; any other runs on a worker thread.
-        """
+        """Run a script step: start it, await its handler, record what the handler returns."""
         handler: ScriptHandler = self.registry.script(step)
         inputs: StepInputs = _inputs(journal, step)
         saved: tuple[Artifact, ...] = tuple(step["artifacts"])
         running: Step = self._start(step["id"])
         run: StepRun = self._step_run(running, inputs, saved)
-        completion: Completion = (
-            await handler(run) if _awaited_handler(handler) else await asyncio.to_thread(handler, run)
-        )
+        completion: Completion = await settled(handler(run))
         self._complete(step["id"], check_type(completion, Completion))
 
     async def _run_agent(self, journal: Journal, step: Step) -> None:
@@ -1615,13 +1597,13 @@ class JournalRunner:
         saved: tuple[Artifact, ...] = tuple(step["artifacts"])
         semantic: StepRun = self._agent_run(step, inputs, saved)
         builder: AgentBuilder = self.registry.agent(semantic.step)
-        launch: AgentLaunch = check_type(await asyncio.to_thread(builder, semantic), AgentLaunch)
+        launch: AgentLaunch = check_type(await settled(builder(semantic)), AgentLaunch)
         held: str | None = _held_session(journal, step, launch)
         if held is not None and not self.agents.resumable(held):
             held = None
-        if held is None and _finished_output(step, launch):
+        if held is None and await _finished_output(step, launch):
             reused: StepRun = self._agent_run(self._start(step["id"], None, launch.keep), inputs, saved)
-            self._complete(step["id"], await asyncio.to_thread(launch.accept, reused, launch.output))
+            self._complete(step["id"], await settled(launch.accept(reused, launch.output)))
             return
         session: str = held or str(uuid4())
         handed: list[tuple[str, Path]] = [
@@ -1648,17 +1630,13 @@ class JournalRunner:
         await self._session(request, labelled, session, launch, resume=held is not None, before=step)
         after: Step = index_journal(step_journal.read_journal(self.path)).step(step["id"])
         if after["status"] != STATUS_DONE and not after["steps"]:
-            accepted: Completion = await asyncio.to_thread(
-                launch.accept,
-                self._agent_run(after, inputs, saved),
-                launch.output,
-            )
+            accepted: Completion = await settled(launch.accept(self._agent_run(after, inputs, saved), launch.output))
             self._complete(step["id"], accepted)
             return
         finish: Step | None = _done_finish(after)
-        settled: bool = all(child["status"] == STATUS_DONE for child in after["steps"])
-        if after["status"] == STATUS_RUNNING and settled and finish is not None:
-            await asyncio.to_thread(self._accept_finish, step["id"], finish["id"])
+        children_done: bool = all(child["status"] == STATUS_DONE for child in after["steps"])
+        if after["status"] == STATUS_RUNNING and children_done and finish is not None:
+            await self._accept_finish(step["id"], finish["id"])
 
     def _count_handed(self, step_id: StepId, labelled: Sequence[tuple[str, Path]]) -> None:
         """Record how many files a step's session is handed and their total size, for its report."""
@@ -1688,7 +1666,7 @@ class JournalRunner:
         try:
             return await self._launch(request, labelled, session, launch, resume=resume)
         except SessionNotResumedError:
-            if _finished_output(before, launch):
+            if await _finished_output(before, launch):
                 return launch.output
             return await self._launch(request, labelled, self._new_session(request), launch, resume=False)
 

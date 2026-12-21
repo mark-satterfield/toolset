@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import configparser
 import fnmatch
 import hashlib
@@ -181,7 +182,7 @@ class Workspace:
     default_branch: str
 
 
-def git_operation(tools: Tools, stage: str, arguments: list[str]) -> dict[str, JsonValue]:
+async def git_operation(tools: Tools, stage: str, arguments: list[str]) -> dict[str, JsonValue]:
     """Call the existing git utilities directly and validate their object result.
 
     The utilities run under a deadline GIT_OPERATION_MARGIN_SECONDS short of the command's own time
@@ -208,10 +209,10 @@ def git_operation(tools: Tools, stage: str, arguments: list[str]) -> dict[str, J
         message = "git operation requires nonempty string arguments"
         raise TypeError(message)
     deadline: str = str(GIT_OPERATION_SECONDS - GIT_OPERATION_MARGIN_SECONDS)
-    result = tools.command(
+    result = await tools.command(
         [sys.executable, str(GITUTILS), "--deadline-seconds", deadline, *arguments],
         stage=stage,
-        timeout=GIT_OPERATION_SECONDS,
+        time_limit=GIT_OPERATION_SECONDS,
     )
     document: dict[str, JsonValue] = json_object(json.loads(result.stdout))
     if document.get("error"):
@@ -234,7 +235,7 @@ def tree_name(repository: Path, task_id: str) -> str:
     return PATH_COMPONENT.sub("-", f"{task_id}-{repository.name}")
 
 
-def provision(tools: Tools, repository: Path, task_id: str) -> Workspace:
+async def provision(tools: Tools, repository: Path, task_id: str) -> Workspace:
     """Create, or reuse on resume, the Task's own worktree cut from develop, and verify its git identity.
 
     Args:
@@ -253,13 +254,17 @@ def provision(tools: Tools, repository: Path, task_id: str) -> Workspace:
     if not isinstance(repository, Path) or not isinstance(task_id, str):
         message: str = "workspace provision requires a repository Path and Task id"
         raise TypeError(message)
-    if not repository.is_absolute() or not repository.is_dir() or not task_id.startswith("ssbd-"):
+    if (
+        not repository.is_absolute()
+        or not (await asyncio.to_thread(repository.is_dir))
+        or not task_id.startswith("ssbd-")
+    ):
         message = "workspace provision requires an absolute repository and a Task id"
         msg = "build:workspace"
         raise StepError(msg, OTHER_CAUSE, (message,))
-    tools.git(repository, ["fetch", "origin"], stage="build:workspace")
-    tools.git(repository, ["remote", "set-head", "origin", "--auto"], stage="build:workspace")
-    integration = tools.git(
+    await tools.git(repository, ["fetch", "origin"], stage="build:workspace")
+    await tools.git(repository, ["remote", "set-head", "origin", "--auto"], stage="build:workspace")
+    integration = await tools.git(
         repository,
         ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
         stage="build:workspace",
@@ -270,7 +275,7 @@ def provision(tools: Tools, repository: Path, task_id: str) -> Workspace:
         raise StepError(stage, OTHER_CAUSE, (message,))
     name: str = tree_name(repository, task_id)
     branch: str = f"{WORKTREE_PREFIX}/{task_id}"
-    planned: dict[str, JsonValue] = git_operation(
+    planned: dict[str, JsonValue] = await git_operation(
         tools,
         "build:workspace",
         ["provision", "--repo", str(repository), "--branch", branch, "--name", name],
@@ -280,7 +285,7 @@ def provision(tools: Tools, repository: Path, task_id: str) -> Workspace:
         msg = "build:workspace"
         raise StepError(msg, OTHER_CAUSE, (message,))
     tree: Path = Path(check_type(planned["worktree"], str))
-    facts: dict[str, JsonValue] = git_operation(
+    facts: dict[str, JsonValue] = await git_operation(
         tools,
         "build:workspace",
         ["facts", "--path", str(tree), "--repo", str(repository)],
@@ -330,7 +335,7 @@ def _ownership() -> ToolingOwnership:
     )
 
 
-def _status_entries(tools: Tools, tree: Path) -> list[str]:
+async def _status_entries(tools: Tools, tree: Path) -> list[str]:
     """Read every porcelain status entry without rename pairing or quoted filename ambiguity.
 
     Returns:
@@ -341,10 +346,12 @@ def _status_entries(tools: Tools, tree: Path) -> list[str]:
         ValueError: Git reports an unresolved merge.
 
     """
-    raw: str = tools.git(
-        tree,
-        ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"],
-        stage="build:commit",
+    raw: str = (
+        await tools.git(
+            tree,
+            ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"],
+            stage="build:commit",
+        )
     ).stdout
     entries: list[str] = [entry for entry in raw.split("\0") if entry]
     conflicts: set[str] = {"DD", "AU", "UD", "UA", "DU", "AA", "UU"}
@@ -354,24 +361,24 @@ def _status_entries(tools: Tools, tree: Path) -> list[str]:
     return entries
 
 
-def _changed_paths(tools: Tools, tree: Path) -> tuple[str, ...]:
+async def _changed_paths(tools: Tools, tree: Path) -> tuple[str, ...]:
     """Read all changed paths.
 
     Returns:
         Index, worktree and untracked paths, including both sides of renames.
 
     """
-    return tuple(sorted(entry[3:] for entry in _status_entries(tools, tree)))
+    return tuple(sorted(entry[3:] for entry in await _status_entries(tools, tree)))
 
 
-def _staged_deletions(tools: Tools, tree: Path) -> frozenset[str]:
+async def _staged_deletions(tools: Tools, tree: Path) -> frozenset[str]:
     """Read the paths whose deletion is already staged, which ``git add`` no longer matches.
 
     Returns:
         The paths whose index status is a deletion.
 
     """
-    return frozenset(entry[3:] for entry in _status_entries(tools, tree) if entry[0] == "D")
+    return frozenset(entry[3:] for entry in await _status_entries(tools, tree) if entry[0] == "D")
 
 
 def _tooling_path(path: str, ownership: ToolingOwnership) -> bool:
@@ -450,7 +457,7 @@ def _configuration_parts(path: str, text: str, ownership: ToolingOwnership) -> t
     return document, _pop_table(document, "tasks.lint")
 
 
-def _revision_text(tools: Tools, tree: Path, revision: str, path: str) -> str:
+async def _revision_text(tools: Tools, tree: Path, revision: str, path: str) -> str:
     """Read an existing revision blob; an absent path has empty configuration content.
 
     Returns:
@@ -460,10 +467,10 @@ def _revision_text(tools: Tools, tree: Path, revision: str, path: str) -> str:
     arguments: list[str] = ["ls-tree", "-z", revision, "--", f":(literal){path}"]
     if not revision:
         arguments = ["ls-files", "--stage", "-z", "--", f":(literal){path}"]
-    listed: str = tools.git(tree, arguments, stage="build:commit").stdout
+    listed: str = (await tools.git(tree, arguments, stage="build:commit")).stdout
     if not listed:
         return ""
-    return tools.git(tree, ["show", f"{revision}:{path}"], stage="build:commit").stdout
+    return (await tools.git(tree, ["show", f"{revision}:{path}"], stage="build:commit")).stdout
 
 
 def _checker_present(path: str, value: JsonValue) -> bool:
@@ -488,7 +495,7 @@ class OwnershipRefusedError(ValueError):
     """
 
 
-def _product_path(tools: Tools, tree: Path, path: str, ownership: ToolingOwnership) -> bool:
+async def _product_path(tools: Tools, tree: Path, path: str, ownership: ToolingOwnership) -> bool:
     """Classify a changed file, refusing to hide product edits inside a mixed file.
 
     Returns:
@@ -505,12 +512,16 @@ def _product_path(tools: Tools, tree: Path, path: str, ownership: ToolingOwnersh
     if (tree / path).is_symlink():
         problem: str = f"Cannot assign mixed configuration ownership through symlink {path}; resolve its owning flow"
         raise OwnershipRefusedError(problem)
-    previous_text: str = _revision_text(tools, tree, "HEAD", path)
+    previous_text: str = await _revision_text(tools, tree, "HEAD", path)
     before: tuple[JsonValue, JsonValue] = _configuration_parts(path, previous_text, ownership)
     current: Path = tree / path
-    text: str = current.read_text(encoding="utf-8") if current.exists() else ""
+    text: str = (
+        (await asyncio.to_thread(current.read_text, encoding="utf-8"))
+        if (await asyncio.to_thread(current.exists))
+        else ""
+    )
     after: tuple[JsonValue, JsonValue] = _configuration_parts(path, text, ownership)
-    indexed_text: str = _revision_text(tools, tree, "", path)
+    indexed_text: str = await _revision_text(tools, tree, "", path)
     indexed: tuple[JsonValue, JsonValue] = _configuration_parts(path, indexed_text, ownership)
     tooling_changed: bool = before[1] != after[1] or before[1] != indexed[1]
     product_changed: bool = before[0] != after[0] or before[0] != indexed[0]
@@ -540,7 +551,7 @@ class ToolingPaths:
     """Each path whose ownership it refuses to assign, as ``<path>: <reason>``; a checkpoint with one stops."""
 
 
-def _verdict(tools: Tools, tree: Path, path: str, ownership: ToolingOwnership) -> bool | str:
+async def _verdict(tools: Tools, tree: Path, path: str, ownership: ToolingOwnership) -> bool | str:
     """Classify one changed path, turning a refused ownership into its reason.
 
     A configuration file that cannot be read or decoded is not a refusal: its error propagates.
@@ -550,12 +561,12 @@ def _verdict(tools: Tools, tree: Path, path: str, ownership: ToolingOwnership) -
 
     """
     try:
-        return _product_path(tools, tree, path, ownership)
+        return await _product_path(tools, tree, path, ownership)
     except OwnershipRefusedError as error:
         return str(error)
 
 
-def classify_tooling_paths(tools: Tools, tree: Path, paths: Sequence[str] | None = None) -> ToolingPaths:
+async def classify_tooling_paths(tools: Tools, tree: Path, paths: Sequence[str] | None = None) -> ToolingPaths:
     """Classify the changed paths of a worktree by the rule the build checkpoint commits by.
 
     This is the plugin's one public statement of which changes a build commits and which tooling it
@@ -576,8 +587,8 @@ def classify_tooling_paths(tools: Tools, tree: Path, paths: Sequence[str] | None
 
     """
     ownership: ToolingOwnership = _ownership()
-    listed: tuple[str, ...] = _changed_paths(tools, tree) if paths is None else tuple(paths)
-    verdicts: list[tuple[str, bool | str]] = [(path, _verdict(tools, tree, path, ownership)) for path in listed]
+    listed: tuple[str, ...] = await _changed_paths(tools, tree) if paths is None else tuple(paths)
+    verdicts: list[tuple[str, bool | str]] = [(path, await _verdict(tools, tree, path, ownership)) for path in listed]
     return ToolingPaths(
         product=tuple(path for path, verdict in verdicts if verdict is True),
         preserved=tuple(path for path, verdict in verdicts if verdict is False),
@@ -585,7 +596,7 @@ def classify_tooling_paths(tools: Tools, tree: Path, paths: Sequence[str] | None
     )
 
 
-def _preserved_state(tools: Tools, tree: Path, paths: tuple[str, ...]) -> str:
+async def _preserved_state(tools: Tools, tree: Path, paths: tuple[str, ...]) -> str:
     """Fingerprint preserved files and their exact index changes, including symlinks and modes.
 
     Returns:
@@ -598,21 +609,27 @@ def _preserved_state(tools: Tools, tree: Path, paths: tuple[str, ...]) -> str:
     for path in paths:
         full: Path = tree / path
         digest.update(path.encode())
-        if not full.exists() and not full.is_symlink():
+        if not (await asyncio.to_thread(full.exists)) and not (await asyncio.to_thread(full.is_symlink)):
             digest.update(b"missing")
             continue
-        digest.update(str(full.lstat().st_mode).encode())
-        digest.update(str(full.readlink()).encode() if full.is_symlink() else full.read_bytes())
-    indexed: str = tools.git(
-        tree,
-        ["diff", "--cached", "--binary", "--no-ext-diff", "--", *[f":(literal){path}" for path in paths]],
-        stage="build:commit",
+        digest.update(str((await asyncio.to_thread(full.lstat)).st_mode).encode())
+        digest.update(
+            str(await asyncio.to_thread(full.readlink)).encode()
+            if (await asyncio.to_thread(full.is_symlink))
+            else (await asyncio.to_thread(full.read_bytes)),
+        )
+    indexed: str = (
+        await tools.git(
+            tree,
+            ["diff", "--cached", "--binary", "--no-ext-diff", "--", *[f":(literal){path}" for path in paths]],
+            stage="build:commit",
+        )
     ).stdout
     digest.update(indexed.encode())
     return digest.hexdigest()
 
 
-def _require_committed_hooks(tools: Tools, tree: Path) -> None:
+async def _require_committed_hooks(tools: Tools, tree: Path) -> None:
     """Refuse a product commit that pre-commit would refuse because of its own uncommitted configuration.
 
     The commit takes only the product paths from HEAD, so staging the configuration makes no difference. A
@@ -622,16 +639,26 @@ def _require_committed_hooks(tools: Tools, tree: Path) -> None:
         HookConfigurationError: The tracked hook configuration differs from HEAD.
 
     """
-    changed: str = tools.git(
-        tree,
-        ["diff", "--name-only", "--no-ext-diff", "--diff-filter=MDT", "HEAD", "--", f":(literal){HOOK_CONFIGURATION}"],
-        stage=CHECKPOINT_STAGE,
+    changed: str = (
+        await tools.git(
+            tree,
+            [
+                "diff",
+                "--name-only",
+                "--no-ext-diff",
+                "--diff-filter=MDT",
+                "HEAD",
+                "--",
+                f":(literal){HOOK_CONFIGURATION}",
+            ],
+            stage=CHECKPOINT_STAGE,
+        )
     ).stdout
     if changed.strip():
         raise HookConfigurationError(tree)
 
 
-def hook_commit(tools: Tools, tree: Path, arguments: list[str]) -> None:
+async def hook_commit(tools: Tools, tree: Path, arguments: list[str]) -> None:
     """Run one ``git commit`` through the repository's hooks.
 
     Args:
@@ -646,7 +673,7 @@ def hook_commit(tools: Tools, tree: Path, arguments: list[str]) -> None:
 
     """
     try:
-        tools.git(tree, arguments, stage=CHECKPOINT_STAGE)
+        await tools.git(tree, arguments, stage=CHECKPOINT_STAGE)
     except StepError as error:
         failure: HookFailureError | None = hook_failure(error)
         if failure is None:
@@ -654,7 +681,13 @@ def hook_commit(tools: Tools, tree: Path, arguments: list[str]) -> None:
         raise failure from error
 
 
-def _commit_product(tools: Tools, tree: Path, message: str, product: Sequence[str], staged: Sequence[str]) -> None:
+async def _commit_product(
+    tools: Tools,
+    tree: Path,
+    message: str,
+    product: Sequence[str],
+    staged: Sequence[str],
+) -> None:
     """Commit exactly the product paths through the repository's hooks.
 
     Args:
@@ -671,14 +704,14 @@ def _commit_product(tools: Tools, tree: Path, message: str, product: Sequence[st
     """
     pathspecs: list[str] = [f":(literal){path}" for path in product]
     try:
-        hook_commit(tools, tree, ["commit", "--only", "-m", message, "--", *pathspecs])
+        await hook_commit(tools, tree, ["commit", "--only", "-m", message, "--", *pathspecs])
     except HookRejectionError:
         if staged:
-            tools.git(tree, ["add", "--", *staged], stage=CHECKPOINT_STAGE)
+            await tools.git(tree, ["add", "--", *staged], stage=CHECKPOINT_STAGE)
         raise
 
 
-def checkpoint(tools: Tools, workspace: Workspace, message: str) -> str:
+async def checkpoint(tools: Tools, workspace: Workspace, message: str) -> str:
     """Commit product paths through normal hooks while preserving unrelated tooling edits.
 
     Args:
@@ -700,7 +733,7 @@ def checkpoint(tools: Tools, workspace: Workspace, message: str) -> str:
     if not isinstance(workspace, Workspace) or not isinstance(message, str):
         problem: str = "checkpoint requires a Workspace and commit message"
         raise TypeError(problem)
-    facts: dict[str, JsonValue] = git_operation(tools, "build:commit", ["facts", "--path", str(workspace.tree)])
+    facts: dict[str, JsonValue] = await git_operation(tools, "build:commit", ["facts", "--path", str(workspace.tree)])
     if facts.get("branch") != workspace.branch or workspace.branch in {workspace.default_branch, "HEAD"}:
         problem = "checkpoint worktree is no longer on its branch"
         msg = "build:commit"
@@ -709,9 +742,9 @@ def checkpoint(tools: Tools, workspace: Workspace, message: str) -> str:
         return check_type(facts["head"], str)
     stage: str = "build:commit"
     try:
-        classified: ToolingPaths = classify_tooling_paths(tools, workspace.tree)
-        fingerprint: str = _preserved_state(tools, workspace.tree, classified.preserved)
-        deleted: frozenset[str] = _staged_deletions(tools, workspace.tree)
+        classified: ToolingPaths = await classify_tooling_paths(tools, workspace.tree)
+        fingerprint: str = await _preserved_state(tools, workspace.tree, classified.preserved)
+        deleted: frozenset[str] = await _staged_deletions(tools, workspace.tree)
     except (OSError, ValueError, KeyError, TypeCheckError, configparser.Error, yaml.YAMLError) as error:
         raise PipelineDefectError(stage, error) from error
     if classified.refused:
@@ -719,15 +752,15 @@ def checkpoint(tools: Tools, workspace: Workspace, message: str) -> str:
     product: tuple[str, ...] = classified.product
     preserved: tuple[str, ...] = classified.preserved
     if product:
-        _require_committed_hooks(tools, workspace.tree)
+        await _require_committed_hooks(tools, workspace.tree)
     additions: list[str] = [f":(literal){path}" for path in product if path not in deleted]
     if additions:
-        tools.git(workspace.tree, ["add", "--", *additions], stage="build:commit")
+        await tools.git(workspace.tree, ["add", "--", *additions], stage="build:commit")
     if product:
-        _commit_product(tools, workspace.tree, message, product, additions)
-    after: dict[str, JsonValue] = git_operation(tools, "build:commit", ["facts", "--path", str(workspace.tree)])
-    remaining: tuple[str, ...] = _changed_paths(tools, workspace.tree)
-    unchanged: bool = _preserved_state(tools, workspace.tree, preserved) == fingerprint
+        await _commit_product(tools, workspace.tree, message, product, additions)
+    after: dict[str, JsonValue] = await git_operation(tools, "build:commit", ["facts", "--path", str(workspace.tree)])
+    remaining: tuple[str, ...] = await _changed_paths(tools, workspace.tree)
+    unchanged: bool = await _preserved_state(tools, workspace.tree, preserved) == fingerprint
     if after.get("branch") != workspace.branch or remaining != preserved or not unchanged:
         problem = "checkpoint changed preserved tooling or left product changes in the worktree"
         msg = "build:commit"

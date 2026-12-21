@@ -50,22 +50,24 @@ def _own_commit_pattern(bead: str) -> str:
     return rf"^feat\(build\): (checkpoint )?{literal}( |$)"
 
 
-def _own_files(run: StepRun, workspace: Workspace) -> tuple[str, ...]:
+async def _own_files(run: StepRun, workspace: Workspace) -> tuple[str, ...]:
     """List the files the Task's own commits changed.
 
     Returns:
         Each path once, relative to the worktree, in the order git first names it.
 
     """
-    printed: str = run.tools.git(
-        workspace.tree,
-        ["log", "-E", f"--grep={_own_commit_pattern(run.bead)}", "--format=", "--name-only", "HEAD"],
-        stage=STAGE,
+    printed: str = (
+        await run.tools.git(
+            workspace.tree,
+            ["log", "-E", f"--grep={_own_commit_pattern(run.bead)}", "--format=", "--name-only", "HEAD"],
+            stage=STAGE,
+        )
     ).stdout
     return tuple(dict.fromkeys(line.strip() for line in printed.splitlines() if line.strip()))
 
 
-def follow(run: StepRun) -> Completion:
+async def follow(run: StepRun) -> Completion:
     """Correct the matrix from the Task's committed code and record what changed.
 
     Args:
@@ -82,9 +84,9 @@ def follow(run: StepRun) -> Completion:
     bead: dict[str, JsonValue] = json_object(run.context.args["bead"])
     ids: tuple[EntryId, ...] = tuple(EntryId(entry_id) for entry_id in check_type(bead.get(ELEMENTS, []), list[str]))
     workspace: Workspace = workspace_of(run)
-    run.tools.git(workspace.tree, ["fetch", "origin"], stage=STAGE)
-    tasks: list[TaskBead] = run.tools.portfolio_read(STAGE, read_tasks, control_repository())
-    scope: FollowScope = FollowScope(run.bead, ids, workspace.tree, _own_files(run, workspace), tuple(tasks))
+    await run.tools.git(workspace.tree, ["fetch", "origin"], stage=STAGE)
+    tasks: list[TaskBead] = await run.tools.portfolio_read(STAGE, read_tasks, control_repository())
+    scope: FollowScope = FollowScope(run.bead, ids, workspace.tree, await _own_files(run, workspace), tuple(tasks))
 
     def change(matrix: Matrix) -> FollowResult:
         return follow_code(matrix, scope)

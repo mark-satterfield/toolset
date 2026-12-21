@@ -26,6 +26,7 @@ arc42 section 2, which binds every Epic, and every constraint the pack's ``const
 
 from __future__ import annotations
 
+import asyncio
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, TypedDict
@@ -311,7 +312,7 @@ def write_pack(folder: Path, bead: str, prd: Path, part: MatrixPart) -> tuple[Pa
 
 
 @script_step(PACK)
-def assemble(run: StepRun) -> Completion:
+async def assemble(run: StepRun) -> Completion:
     """Assemble the Epic's architecture pack beside the context file.
 
     Returns:
@@ -319,7 +320,7 @@ def assemble(run: StepRun) -> Completion:
 
     """
     context: ArchitectureContext = read_context(run)
-    part: MatrixPart = run.tools.portfolio(PACK, matrix_part, str(run.bead))
+    part: MatrixPart = await run.tools.portfolio(PACK, matrix_part, str(run.bead))
     written: Path
     constraints: Path
     written, constraints = write_pack(
@@ -333,7 +334,7 @@ def assemble(run: StepRun) -> Completion:
     )
 
 
-def pack_file(run: StepRun) -> Path:
+async def pack_file(run: StepRun) -> Path:
     """Name the Epic's architecture pack, which the pack step wrote before the TRD and the architect.
 
     A pack that is missing was never assembled for this run, as in a journal opened before the
@@ -345,10 +346,10 @@ def pack_file(run: StepRun) -> Path:
 
     """
     written: Path = architecture_folder(run.context.work) / PACK_FILE
-    if written.is_file():
+    if await asyncio.to_thread(written.is_file):
         return written
     context: ArchitectureContext = read_context(run)
-    part: MatrixPart = run.tools.portfolio(run.inputs.stage, matrix_part, str(run.bead))
+    part: MatrixPart = await run.tools.portfolio(run.inputs.stage, matrix_part, str(run.bead))
     return write_pack(architecture_folder(run.context.work), str(run.bead), Path(context["prdPath"]), part)[0]
 
 

@@ -10,7 +10,7 @@ import os
 import threading
 import time
 import uuid
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Coroutine
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -31,6 +31,8 @@ from orchestrator.core.step_context import StepContext, live_ports
 
 type ValidationResult = dict[str, JsonValue] | tuple[list[str], list[str]] | None
 type OutputValidator = Callable[[Path], ValidationResult]
+type SessionCheck = Callable[[Path], Coroutine[object, object, ValidationResult]]
+"""The check of an agent session's output that runs commands, awaited on the item's loop."""
 type OutputRepair = Callable[[Path], list[str]]
 """A deterministic repair of an output file in place; it returns one line per change it made."""
 
@@ -195,7 +197,7 @@ class AgentStep:
     inputs: tuple[str, ...]
     output: Path
     outcome: str
-    validate: Path | OutputValidator
+    validate: Path | OutputValidator | SessionCheck
     add_dirs: tuple[Path, ...] = ()
     corrective: bool = True
     request: str | None = None
@@ -225,7 +227,7 @@ class AgentStep:
         check_type(self.outcome, str, collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
         check_type(
             self.validate,
-            Path | OutputValidator,
+            Path | OutputValidator | SessionCheck,
             collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS,
         )
         check_type(self.add_dirs, tuple[Path, ...], collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)

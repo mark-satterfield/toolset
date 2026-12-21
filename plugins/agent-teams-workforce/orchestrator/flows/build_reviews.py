@@ -8,7 +8,7 @@ from typeguard import check_type
 
 from orchestrator.core.io import JsonValue, json_object
 from orchestrator.core.journal_registry import Registry
-from orchestrator.core.journal_steps import Completion, NewStep, StepGroup, StepRun, value_artifact
+from orchestrator.core.journal_steps import Completion, NewStep, ScriptHandler, StepGroup, StepRun, value_artifact
 from orchestrator.flows import build_carried, build_policy, build_reuse
 from orchestrator.flows.build_sessions import OutputContract, reasoned
 from orchestrator.flows.build_state import CONTRACTS, build_rounds
@@ -114,7 +114,7 @@ def _infrastructure(run: StepRun) -> Completion:
     )
 
 
-def audit_reviewed(run: StepRun) -> Completion:
+async def audit_reviewed(run: StepRun) -> Completion:
     """Correct the review's findings within the allowance, and never stop on a finding.
 
     Findings owned by the contract or the tooling are carried at once; findings still open when
@@ -137,7 +137,7 @@ def audit_reviewed(run: StepRun) -> Completion:
     required: list[JsonValue] = build_carried.required(check_type(review["findings"], list[JsonValue]))
     work: list[JsonValue] = build_carried.owned_here(required)
     reason: str = "its correction belongs to the contract or the tooling, or its correction allowance is spent"
-    carried: tuple[ValueArtifact, ...] = (build_carried.carry(run, name, required, reason),) if required else ()
+    carried: tuple[ValueArtifact, ...] = (await build_carried.carry(run, name, required, reason),) if required else ()
     if not work and (review["approved"] is True or required):
         return Completion(artifacts=carried)
     again: str = check_type(params["again"], str)
@@ -296,7 +296,7 @@ def attach_reviews(registry: Registry) -> None:
     if not isinstance(registry, Registry):
         message: str = "build reviews require Registry"
         raise TypeError(message)
-    handlers = {
+    handlers: dict[str, ScriptHandler] = {
         "build:reuse-audit": _reuse,
         "build:cds-audit": _cds,
         "build:design-source": _design,

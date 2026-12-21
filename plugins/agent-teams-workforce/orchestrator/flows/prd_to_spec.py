@@ -351,7 +351,7 @@ def _sync_matrix(epics: list[EpicBead], prd: Path, arch: Path) -> str:
 
 
 @script_step(OPEN_RUN)
-def open_run(run: StepRun) -> Completion:
+async def open_run(run: StepRun) -> Completion:
     """Open the run: the matrix work, the context file, and the first architecture steps.
 
     Beads that does not hold the bead as an Epic fails the step.
@@ -365,15 +365,17 @@ def open_run(run: StepRun) -> Completion:
     enter_phase(run.context, run.agents.emit, ARCHITECTURE_PHASE, OPEN_RUN)
     dispatch: ArgumentKeys = KEYS
     args: JsonObject = run.context.args
-    prd: Path = Path(check_type(json_object(args[dispatch.KEY_PRD])[dispatch.PRD_PATH], str)).resolve()
-    arch: Path = Path(check_type(args[dispatch.KEY_ARCH_PATH], str)).resolve()
+    prd: Path = await asyncio.to_thread(
+        Path(check_type(json_object(args[dispatch.KEY_PRD])[dispatch.PRD_PATH], str)).resolve,
+    )
+    arch: Path = await asyncio.to_thread(Path(check_type(args[dispatch.KEY_ARCH_PATH], str)).resolve)
     control: Path = env_path(env.Var.CONTROL_REPO)
 
-    def read() -> list[EpicBead]:
-        return run.tools.portfolio(OPEN_RUN, read_epics, control, run.bead)
+    async def read() -> list[EpicBead]:
+        return await run.tools.portfolio(OPEN_RUN, read_epics, control, run.bead)
 
-    epics: list[EpicBead] = run.tools.operation(OPEN_RUN, read)
-    commit: str = run.tools.portfolio(OPEN_RUN, _sync_matrix, epics, prd, arch)
+    epics: list[EpicBead] = await run.tools.retried(OPEN_RUN, read)
+    commit: str = await run.tools.portfolio(OPEN_RUN, _sync_matrix, epics, prd, arch)
     path: Path = context_path(run.context.work)
     write_json(path, new_context(run.bead, prd, arch, run.context.work, commit))
     architect: str = ARCHITECT

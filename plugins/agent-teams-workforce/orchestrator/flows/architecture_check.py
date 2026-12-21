@@ -67,7 +67,7 @@ from review_log import ReviewLogError, read_log
 from review_log import problems as review_log_problems
 from typeguard import CollectionCheckStrategy, TypeCheckError, check_type
 
-from orchestrator.core import item_loop, step_journal
+from orchestrator.core import step_journal
 from orchestrator.core.findings import record_for_run
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.io import JsonValue, json_object, write_json
@@ -608,7 +608,7 @@ def _value_write(bead: str, facts: list[FactEntry], folder: Path) -> NewStep:
     return NewStep(plan, {PARAM_REQUEST: str(asked)})
 
 
-def _checklist(
+async def _checklist(
     run: StepRun,
     result: ArchitectureResult,
     checked: CheckResult,
@@ -632,7 +632,7 @@ def _checklist(
     context: ArchitectureContext = read_context(run)
     expected: list[ExpectedValue]
     unfilled: list[UnfilledValue]
-    expected, unfilled = run.tools.portfolio(
+    expected, unfilled = await run.tools.portfolio(
         CHECK,
         _element_checklist,
         result,
@@ -699,7 +699,7 @@ def _promotion(run: StepRun, result: ArchitectureResult) -> Completion:
     return Completion(add=(StepGroup(steps),))
 
 
-def record_matrix_problem(run: StepRun, owner: str, problem: str) -> None:
+async def record_matrix_problem(run: StepRun, owner: str, problem: str) -> None:
     """Record one matrix problem as a ``matrix-problem`` finding for the Epic whose architecture it is.
 
     Its evidence is the matrix file, which every finding shares. The check goes on: the solutions
@@ -711,10 +711,10 @@ def record_matrix_problem(run: StepRun, owner: str, problem: str) -> None:
         problem: The problem as ``atw-matrix check`` reports it.
 
     """
-    item_loop.wait(record_for_run(run, owner, kind="matrix-problem", detail=problem, evidence=(str(matrix_file()),)))
+    await record_for_run(run, owner, kind="matrix-problem", detail=problem, evidence=(str(matrix_file()),))
 
 
-def _spent(run: StepRun, check: CheckResult, path: Path) -> CheckResult:
+async def _spent(run: StepRun, check: CheckResult, path: Path) -> CheckResult:
     """Settle the problems left once the corrections are spent.
 
     Each problem of the matrix file that is this Epic's becomes a ``matrix-problem`` finding for
@@ -732,7 +732,7 @@ def _spent(run: StepRun, check: CheckResult, path: Path) -> CheckResult:
     matrix_problems: set[str] = set(_matrix(matrix_file())[1])
     recordable: list[str] = [problem for problem in check["problems"] if problem in matrix_problems]
     for problem in recordable:
-        record_matrix_problem(run, str(run.bead), problem)
+        await record_matrix_problem(run, str(run.bead), problem)
     left: list[str] = [problem for problem in check["problems"] if problem not in matrix_problems]
     if left:
         stopped: str = (
@@ -791,7 +791,7 @@ def _review_files(folder: Path, scope: ReviewScope, unlinked: EpicView) -> list[
 
 
 @script_step(CHECK)
-def check(run: StepRun) -> Completion:
+async def check(run: StepRun) -> Completion:
     """Check what code can check, list what is in review, and plan what follows by rule.
 
     A matrix problem of another Epic is recorded as a ``matrix-problem`` finding for that Epic
@@ -808,12 +808,12 @@ def check(run: StepRun) -> Completion:
 
     """
     context: ArchitectureContext = read_context(run)
-    result: ArchitectureResult = read_result(run, context)
+    result: ArchitectureResult = await read_result(run, context)
     criteria: Criteria = load_criteria(run.tools.plugin / CRITERIA_FILE)
     folder: Path = run.context.work / ARCHITECTURE_FOLDER / "checks" / run.step["id"]
     checked: CheckResult
     others: list[tuple[str, str]]
-    checked, others = run.tools.portfolio(
+    checked, others = await run.tools.portfolio(
         CHECK,
         _mechanical,
         run,
@@ -823,22 +823,22 @@ def check(run: StepRun) -> Completion:
     )
     listed: list[Artifact]
     unstated: list[FactEntry]
-    checked, listed, unstated = _checklist(run, result, checked, folder)
+    checked, listed, unstated = await _checklist(run, result, checked, folder)
     check_path: Path = folder / "check.json"
     owner: str
     problem: str
     for owner, problem in others:
-        record_matrix_problem(run, owner, problem)
+        await record_matrix_problem(run, owner, problem)
     if not checked["valid"] and checked["corrections"] >= MAX_CORRECTIONS:
         write_json(check_path, checked)
-        checked = _spent(run, checked, check_path)
+        checked = await _spent(run, checked, check_path)
     write_json(check_path, checked)
     recorded: list[Artifact] = [file_artifact(ARTIFACT_CHECK, check_path), *listed]
     if not checked["valid"]:
         return Completion(artifacts=tuple(recorded), add=_correction(run, checked, unstated, folder).add)
     scope: ReviewScope
     unlinked: EpicView
-    scope, unlinked = run.tools.portfolio(
+    scope, unlinked = await run.tools.portfolio(
         CHECK,
         _open_review,
         str(run.bead),

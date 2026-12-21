@@ -34,7 +34,7 @@ from matrix_contract import KIND_DOCUMENT, EntryId, MatrixError
 from matrixstore import ID_SEPARATOR, make_id, matrix_path
 from matrixsync import folder_index, program_output, vault_root
 
-from orchestrator.core import item_loop, step_journal
+from orchestrator.core import step_journal
 from orchestrator.core.agents import strict_json
 from orchestrator.core.findings import record_for_run
 from orchestrator.core.handback_contract import OTHER_CAUSE
@@ -437,7 +437,7 @@ def repair_architecture_result(path: Path) -> list[str]:
     return [f"unsettled id {old!r} is now {new!r}" for old, new in renames.items()]
 
 
-def read_result(run: StepRun, context: ArchitectureContext) -> ArchitectureResult:
+async def read_result(run: StepRun, context: ArchitectureContext) -> ArchitectureResult:
     """Read the solutions architect's result.
 
     The result is first repaired in place (:func:`repair_architecture_result`); a repair that
@@ -453,14 +453,12 @@ def read_result(run: StepRun, context: ArchitectureContext) -> ArchitectureResul
     path: Path = Path(context["resultPath"])
     renamed: list[str] = repair_architecture_result(path)
     if renamed:
-        item_loop.wait(
-            record_for_run(
-                run,
-                str(run.bead),
-                kind="output-schema-carried",
-                detail=f"{path.name} repaired: {'; '.join(renamed)}",
-                evidence=(str(path),),
-            ),
+        await record_for_run(
+            run,
+            str(run.bead),
+            kind="output-schema-carried",
+            detail=f"{path.name} repaired: {'; '.join(renamed)}",
+            evidence=(str(path),),
         )
     writer: Step | None = None
     step: Step

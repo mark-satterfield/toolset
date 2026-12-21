@@ -7,8 +7,7 @@ line. A recommendation (the solutions architect's recommendation to create or up
 agent) becomes a comment on the Epic, once.
 
 Every function is a coroutine over the beads port the caller hands it (the running step's
-``ports.beads``). Step code that still runs on a worker thread reaches them through
-``item_loop.wait``.
+``ports.beads``).
 """
 
 from __future__ import annotations

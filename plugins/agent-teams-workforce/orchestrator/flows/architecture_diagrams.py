@@ -13,6 +13,7 @@ by syntax only.
 
 from __future__ import annotations
 
+import asyncio
 import re
 from typing import TYPE_CHECKING, Final
 
@@ -145,7 +146,7 @@ def sequence_text_problems(relative: str, number: int, source: str) -> list[str]
     return problems
 
 
-def syntax_problems(run: StepRun, arch: Path, documents: Sequence[str], folder: Path) -> list[str]:
+async def syntax_problems(run: StepRun, arch: Path, documents: Sequence[str], folder: Path) -> list[str]:
     """Render each changed Mermaid block of some documents once and name each that does not render.
 
     Args:
@@ -165,17 +166,17 @@ def syntax_problems(run: StepRun, arch: Path, documents: Sequence[str], folder: 
     if not blocks:
         return []
     texts: list[str] = [problem for block in blocks for problem in sequence_text_problems(*block)]
-    folder.mkdir(parents=True, exist_ok=True)
+    (await asyncio.to_thread(folder.mkdir, parents=True, exist_ok=True))
     sources: dict[str, tuple[str, int]] = {}
     for index, (relative, number, source) in enumerate(blocks, start=1):
         written: Path = folder / f"diagram-{index}.mmd"
-        written.write_text(source + "\n", encoding="utf-8")
+        (await asyncio.to_thread(written.write_text, source + "\n", encoding="utf-8"))
         sources[str(written)] = (relative, number)
     script: Path = run.tools.plugin / RENDER_CHECK
-    done: CommandResult = run.tools.command(
+    done: CommandResult = await run.tools.command(
         ["bash", str(script), str(folder / "rendered"), *sources],
         stage=STAGE,
-        timeout=RENDER_TIMEOUT,
+        time_limit=RENDER_TIMEOUT,
         check=False,
     )
     if done.exit == 0:

@@ -29,7 +29,7 @@ DEPSCORE: Final = PLUGIN / "scripts" / "portfolio" / "depscore.py"
 SCHEMAS: Final = PLUGIN / "skills" / "artifact-handoff" / "schemas"
 
 
-def _command(context: RunContext, tools: Tools, arguments: list[str]) -> dict[str, JsonValue]:
+async def _command(context: RunContext, tools: Tools, arguments: list[str]) -> dict[str, JsonValue]:
     """Run one existing depscore operation directly and retain its factual result.
 
     Returns:
@@ -37,7 +37,7 @@ def _command(context: RunContext, tools: Tools, arguments: list[str]) -> dict[st
 
     """
     repository: str = check_type(context.args["repoPath"], str)
-    result = tools.command(
+    result = await tools.command(
         [sys.executable, str(DEPSCORE), arguments[0], "-C", repository, *arguments[1:]],
         stage=arguments[0],
     )
@@ -90,8 +90,8 @@ async def assess(context: RunContext, tools: Tools, runner: AgentRunner) -> dict
     source: Path = context.work / "context.json"
     edges: Path = context.work / "edges.json"
     scope: list[str] = ["--epic", epic]
-    planned = _command(context, tools, ["assess-plan", *scope, "--out", str(plan)])
-    _command(context, tools, ["assess-context", *scope, "--out", str(source)])
+    planned = await _command(context, tools, ["assess-plan", *scope, "--out", str(plan)])
+    await _command(context, tools, ["assess-context", *scope, "--out", str(source)])
     await _judge(
         context,
         runner,
@@ -99,11 +99,11 @@ async def assess(context: RunContext, tools: Tools, runner: AgentRunner) -> dict
         (source, edges, "epic-edge-proposal.schema.json"),
         request=f"Assess the Epic-to-Epic edges touching {epic} from the supplied context and recorded item judgments",
     )
-    validated = _command(context, tools, ["validate", "--edges", str(edges), *scope])
+    validated = await _command(context, tools, ["validate", "--edges", str(edges), *scope])
     if validated.get("ok") is not True:
         return {"ok": False, "stage": "validate", "plan": planned, "validation": validated, "edgesFile": str(edges)}
     flags: list[str] = [] if context.args.get("apply", True) is True else ["--dry-run"]
-    applied = _command(
+    applied = await _command(
         context,
         tools,
         [
@@ -148,7 +148,7 @@ async def _judge_scores(
 
     """
     source: Path = context.work / f"judge-input-{level}.json"
-    given = _command(context, tools, ["judge-input", "--plan", str(plan), "--level", level, "--out", str(source)])
+    given = await _command(context, tools, ["judge-input", "--plan", str(plan), "--level", level, "--out", str(source)])
     summary: dict[str, JsonValue] = json_object(given.get("summary", {}))
     jobs: list[tuple[str, list[str]]] = _score_jobs(summary, level)
     outcomes: list[list[str]] = await run_together(
@@ -272,7 +272,7 @@ async def score(context: RunContext, tools: Tools, runner: AgentRunner) -> dict[
     only: list[str] = check_type(context.args.get("only", []), list[str])
     if only:
         flags.extend(["--only", ",".join(only)])
-    planned = _command(context, tools, ["score-plan", *flags, "--out", str(plan)])
+    planned = await _command(context, tools, ["score-plan", *flags, "--out", str(plan)])
     summary: dict[str, JsonValue] = json_object(planned.get("summary", {}))
     failures: list[str] = []
     sessions: dict[str, JsonValue] = {}
@@ -281,7 +281,7 @@ async def score(context: RunContext, tools: Tools, runner: AgentRunner) -> dict[
         failures.extend(failed)
         sessions[level] = {"sessions": count, "failed": list(failed)}
     dry: list[str] = ["--dry-run"] if context.args.get("dryRun") is True else []
-    recorded = _command(
+    recorded = await _command(
         context,
         tools,
         [
@@ -297,7 +297,7 @@ async def score(context: RunContext, tools: Tools, runner: AgentRunner) -> dict[
             str(context.work / "record.json"),
         ],
     )
-    scored = _command(context, tools, ["score", *dry, "--out", str(context.work / "score.json")])
+    scored = await _command(context, tools, ["score", *dry, "--out", str(context.work / "score.json")])
     return {
         "ok": True,
         "plan": planned,

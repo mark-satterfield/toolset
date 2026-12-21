@@ -29,7 +29,7 @@ import gitutils
 from typeguard import check_type
 
 from orchestrator.core.handback_contract import OTHER_CAUSE
-from orchestrator.core.journal_steps import Completion, NewStep, StepGroup, StepRun, value_artifact
+from orchestrator.core.journal_steps import Completion, NewStep, ScriptHandler, StepGroup, StepRun, value_artifact
 from orchestrator.core.models import StepError
 from orchestrator.flows.build_sessions import OutputContract, reasoned
 from orchestrator.flows.build_state import CONTRACTS, artifact_document, new_step, workspace_of
@@ -374,5 +374,5 @@ def _guidance(name: str, kind: str, tasks: list[str]) -> str:
     return "; ".join(how[task] if kind == SYSTEM_TESTS else f"{how[task]} (it {PURPOSE[task]})" for task in tasks)
 
 
-HANDLERS: Final = {STAGE: entry_points, PLAN: plan, WORK: work}
+HANDLERS: Final[dict[str, ScriptHandler]] = {STAGE: entry_points, PLAN: plan, WORK: work}
 """The build script keys this module handles."""

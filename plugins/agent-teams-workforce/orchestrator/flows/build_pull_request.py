@@ -24,7 +24,7 @@ from typeguard import check_type
 from orchestrator.core import step_journal
 from orchestrator.core.handback_contract import COMMIT, OTHER_CAUSE
 from orchestrator.core.io import JsonValue, json_object
-from orchestrator.core.journal_steps import Completion, StepGroup, StepRun, value_artifact
+from orchestrator.core.journal_steps import Completion, ScriptHandler, StepGroup, StepRun, value_artifact
 from orchestrator.core.models import StepError
 from orchestrator.flows import build_carried, build_release, release_proof
 from orchestrator.flows.build_sessions import latest
@@ -70,7 +70,7 @@ def first_step() -> NewStep:
     return new_step(STAGE, "Land the Task in develop through its own pull request")
 
 
-def _adds_nothing(run: StepRun, workspace: Workspace) -> bool:
+async def _adds_nothing(run: StepRun, workspace: Workspace) -> bool:
     """Tell whether the integration branch already holds everything the Task's branch would add.
 
     Returns:
@@ -78,24 +78,24 @@ def _adds_nothing(run: StepRun, workspace: Workspace) -> bool:
 
     """
     onto: str = f"origin/{workspace.default_branch}"
-    merged: CommandResult = run.tools.command(
+    merged: CommandResult = await run.tools.command(
         ["git", "merge-tree", "--write-tree", onto, "HEAD"],
         stage=STAGE,
         cwd=workspace.tree,
         check=False,
     )
-    current: str = run.tools.git(workspace.tree, ["rev-parse", f"{onto}^{{tree}}"], stage=STAGE).stdout.strip()
+    current: str = (await run.tools.git(workspace.tree, ["rev-parse", f"{onto}^{{tree}}"], stage=STAGE)).stdout.strip()
     return merged.exit == 0 and merged.stdout.split("\n", 1)[0].strip() == current
 
 
-def _standing(run: StepRun, workspace: Workspace) -> str | None:
+async def _standing(run: StepRun, workspace: Workspace) -> str | None:
     """Find the open or merged pull request of the Task's branch into the integration branch.
 
     Returns:
         Its URL, or None when there is none, or only closed ones.
 
     """
-    rows: list[dict[str, JsonValue]] = build_release.github(
+    rows: list[dict[str, JsonValue]] = await build_release.github(
         run.tools,
         build_release.repository_of(run),
         run.step["script"],
@@ -109,7 +109,7 @@ def _standing(run: StepRun, workspace: Workspace) -> str | None:
     return found.get(build_release.OPEN) or found.get(build_release.MERGED)
 
 
-def pull_request(run: StepRun) -> Completion:
+async def pull_request(run: StepRun) -> Completion:
     """Open the Task's pull request, or continue with the one that already stands.
 
     Args:
@@ -121,13 +121,13 @@ def pull_request(run: StepRun) -> Completion:
 
     """
     workspace: Workspace = workspace_of(run)
-    standing: str | None = _standing(run, workspace)
+    standing: str | None = await _standing(run, workspace)
     if standing is not None:
         return _wait_for({"url": standing})
-    run.tools.git(workspace.tree, ["fetch", "origin"], stage=STAGE)
-    if _adds_nothing(run, workspace):
+    await run.tools.git(workspace.tree, ["fetch", "origin"], stage=STAGE)
+    if await _adds_nothing(run, workspace):
         return _wait_for({"nothingToMerge": True})
-    return _wait_for({"url": _opened(run, workspace)})
+    return _wait_for({"url": await _opened(run, workspace)})
 
 
 def _wait_for(recorded: dict[str, JsonValue]) -> Completion:
@@ -135,7 +135,7 @@ def _wait_for(recorded: dict[str, JsonValue]) -> Completion:
     return Completion(artifacts=(value_artifact(PULL_REQUEST, recorded),), add=(StepGroup((waiting_step,)),))
 
 
-def _opened(run: StepRun, workspace: Workspace) -> str:
+async def _opened(run: StepRun, workspace: Workspace) -> str:
     """Open the Task's pull request with the project's command.
 
     Whatever the command's exit status, GitHub decides whether the pull request exists, so a command
@@ -150,28 +150,28 @@ def _opened(run: StepRun, workspace: Workspace) -> str:
 
     """
     remote: str = f"origin/{workspace.branch}"
-    known: CommandResult = run.tools.command(
+    known: CommandResult = await run.tools.command(
         ["git", "rev-parse", "--verify", "--quiet", f"refs/remotes/{remote}"],
         stage=STAGE,
         cwd=workspace.tree,
         check=False,
     )
     if known.exit == 0:
-        run.tools.git(workspace.tree, ["merge", "--ff-only", remote], stage=STAGE)
+        await run.tools.git(workspace.tree, ["merge", "--ff-only", remote], stage=STAGE)
     bead: dict[str, JsonValue] = argument_object(run, "bead")
     title: str = f"feat(build): {run.bead} {check_type(bead.get('title') or run.bead, str)}"
     body: str = f"Builds Task {run.bead} on its own branch {workspace.branch}, cut from {workspace.default_branch}."
-    opened: CommandResult = run.tools.command(
+    opened: CommandResult = await run.tools.command(
         [
             check_type(run.context.args["prCommand"], str),
             *("--title", title, "--body", body, "--base", workspace.default_branch),
         ],
         stage=STAGE,
         cwd=workspace.tree,
-        timeout=build_release.PULL_REQUEST_SECONDS,
+        time_limit=build_release.PULL_REQUEST_SECONDS,
         check=False,
     )
-    standing: str | None = _standing(run, workspace)
+    standing: str | None = await _standing(run, workspace)
     if standing is None:
         printed: str = (opened.stdout + opened.stderr).strip()
         reason: str = (
@@ -180,7 +180,7 @@ def _opened(run: StepRun, workspace: Workspace) -> str:
         raise StepError(STAGE, OTHER_CAUSE, (reason,))
     unattended: str | None = build_release.UNATTENDED.get(opened.exit)
     if unattended is not None:
-        build_carried.record_tooling(
+        await build_carried.record_tooling(
             run,
             "the pull request command",
             f"{unattended}: {opened.stderr.strip()}",
@@ -205,7 +205,7 @@ def _closes(run: StepRun) -> list[str]:
     ]
 
 
-def merge_wait(run: StepRun) -> Completion:
+async def merge_wait(run: StepRun) -> Completion:
     """Record how the Task landed in the integration branch, then remove its worktree and branches.
 
     Args:
@@ -224,9 +224,9 @@ def merge_wait(run: StepRun) -> Completion:
     recorded: dict[str, JsonValue] = json_object(latest(run, PULL_REQUEST))
     url: JsonValue = recorded.get("url")
     if not isinstance(url, str):
-        return _landed(run, value_artifact(OUTCOME, NOTHING_TO_MERGE))
+        return await _landed(run, value_artifact(OUTCOME, NOTHING_TO_MERGE))
     repository: Path = build_release.repository_of(run)
-    pull: dict[str, JsonValue] = build_release.viewed(run.tools, repository, url, MERGE_WAIT_STAGE)
+    pull: dict[str, JsonValue] = await build_release.viewed(run.tools, repository, url, MERGE_WAIT_STAGE)
     if pull["state"] != build_release.MERGED:
         if len(_closes(run)) >= REOPENS:
             reason: str = f"{url} was closed without merging after it was opened again once; whoever closed it decides"
@@ -235,22 +235,22 @@ def merge_wait(run: StepRun) -> Completion:
         return Completion(artifacts=(value_artifact(CLOSED, url),), add=(StepGroup((again,)),))
     base: str = check_type(latest(run, "defaultBranch"), str)
     merge: str = str(json_object(pull.get("mergeCommit") or {}).get("oid") or "")
-    run.tools.git(repository, ["fetch", "origin"], stage=MERGE_WAIT_STAGE)
-    history: frozenset[str] = release_proof.first_parents(run.tools, repository, base, MERGE_WAIT_STAGE)
+    await run.tools.git(repository, ["fetch", "origin"], stage=MERGE_WAIT_STAGE)
+    history: frozenset[str] = await release_proof.first_parents(run.tools, repository, base, MERGE_WAIT_STAGE)
     if pull["baseRefName"] != base or COMMIT.fullmatch(merge) is None or merge not in history:
         reason = f"{url} merged as {merge!r} into {pull['baseRefName']}, which is not on {base}'s history"
         raise StepError(MERGE_WAIT_STAGE, OTHER_CAUSE, (reason,))
-    return _landed(run, value_artifact(OUTCOME, MERGED), value_artifact(MERGE_COMMIT, merge))
+    return await _landed(run, value_artifact(OUTCOME, MERGED), value_artifact(MERGE_COMMIT, merge))
 
 
-def _landed(run: StepRun, *recorded: ValueArtifact) -> Completion:
+async def _landed(run: StepRun, *recorded: ValueArtifact) -> Completion:
     """Remove the Task worktree and its branches, and plan a release Task's release.
 
     Returns:
         The landing records, what could not be removed, and the release's first step for a release Task.
 
     """
-    left: list[str] = _removed(run)
+    left: list[str] = await _removed(run)
     following: tuple[NewStep, ...] = (build_release.first_step(),) if build_release.package_of(run.context) else ()
     return Completion(
         artifacts=(*recorded, *((value_artifact(CLEANUP, list(left)),) if left else ())),
@@ -258,7 +258,7 @@ def _landed(run: StepRun, *recorded: ValueArtifact) -> Completion:
     )
 
 
-def _removed(run: StepRun) -> list[str]:
+async def _removed(run: StepRun) -> list[str]:
     """Remove the Task worktree with its local and remote branch.
 
     A merged pull request's worktree is removed by ``gitutils cleanup-merged-pr``, which skips a
@@ -275,7 +275,7 @@ def _removed(run: StepRun) -> list[str]:
         return []
     url: JsonValue = json_object(latest(run, PULL_REQUEST)).get("url")
     if isinstance(url, str):
-        cleaned: dict[str, JsonValue] = git_operation(
+        cleaned: dict[str, JsonValue] = await git_operation(
             run.tools,
             MERGE_WAIT_STAGE,
             ["cleanup-merged-pr", "--worktree", str(workspace.tree)],
@@ -285,7 +285,7 @@ def _removed(run: StepRun) -> list[str]:
         ["worktree", "remove", "--force", str(workspace.tree)],
         ["branch", "-D", workspace.branch],
     ]
-    pushed: CommandResult = run.tools.command(
+    pushed: CommandResult = await run.tools.command(
         ["git", "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{workspace.branch}"],
         stage=MERGE_WAIT_STAGE,
         cwd=repository,
@@ -293,18 +293,18 @@ def _removed(run: StepRun) -> list[str]:
     )
     if pushed.exit == 0:
         commands.append(["push", "origin", "--delete", workspace.branch])
-    failures: list[str | None] = [_failed(run.tools, repository, arguments) for arguments in commands]
+    failures: list[str | None] = [await _failed(run.tools, repository, arguments) for arguments in commands]
     return [failure for failure in failures if failure is not None]
 
 
-def _failed(tools: Tools, repository: Path, arguments: list[str]) -> str | None:
+async def _failed(tools: Tools, repository: Path, arguments: list[str]) -> str | None:
     """Run one git command in the repository.
 
     Returns:
         Why it failed, or None when it succeeded.
 
     """
-    done: CommandResult = tools.command(["git", *arguments], stage=MERGE_WAIT_STAGE, cwd=repository, check=False)
+    done: CommandResult = await tools.command(["git", *arguments], stage=MERGE_WAIT_STAGE, cwd=repository, check=False)
     if not done.exit:
         return None
     return f"git {' '.join(arguments)} exited {done.exit}: {done.stderr.strip()}"
@@ -340,5 +340,5 @@ async def waiting(context: RunContext, journal: Journal) -> Handback | None:
     return await build_release.open_wait(context, journal, wait)
 
 
-HANDLERS: Final = {STAGE: pull_request, MERGE_WAIT_STAGE: merge_wait}
+HANDLERS: Final[dict[str, ScriptHandler]] = {STAGE: pull_request, MERGE_WAIT_STAGE: merge_wait}
 """The build script keys this module handles."""

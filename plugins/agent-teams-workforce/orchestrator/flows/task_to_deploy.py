@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Final, NoReturn
 
 from typeguard import check_type
 
-from orchestrator.core import item_loop, pipeline_steps, step_journal
+from orchestrator.core import pipeline_steps, step_journal
 from orchestrator.core.agents import AgentRunner
 from orchestrator.core.findings import record_for_run
 from orchestrator.core.handback_contract import OTHER_CAUSE
@@ -22,6 +22,7 @@ from orchestrator.core.journal_run import JournalRunner, bring_to_code, require_
 from orchestrator.core.journal_steps import (
     Completion,
     NewStep,
+    ScriptHandler,
     StepGroup,
     StepRun,
     directory_artifact,
@@ -200,21 +201,21 @@ SUITE_JUDGMENT: Final = (
 )
 
 
-def _upgraded_first(run: StepRun, *then: NewStep) -> Completion | None:
+async def _upgraded_first(run: StepRun, *then: NewStep) -> Completion | None:
     """Plan the package upgrade, then the given steps, when a lock file is behind a proved release the Task needs.
 
     Returns:
         The proved releases with the upgrade and the steps after it, or None when no lock file is behind.
 
     """
-    planned: Completion = build_packages.planned(run)
+    planned: Completion = await build_packages.planned(run)
     if not planned.add:
         return None
     upgrade: tuple[NewStep, ...] = tuple(step for group in planned.add for step in group.steps)
     return Completion(artifacts=planned.artifacts, add=(StepGroup((*upgrade, *then)),))
 
 
-def _suite(run: StepRun, name: str, *, fresh: bool = False) -> dict[str, JsonValue]:
+async def _suite(run: StepRun, name: str, *, fresh: bool = False) -> dict[str, JsonValue]:
     """Run the declared suite directly and retain its full output, or reuse identical accepted evidence.
 
     A passing accepted result stands for this run only when the accepted execution policy marks the
@@ -226,16 +227,16 @@ def _suite(run: StepRun, name: str, *, fresh: bool = False) -> dict[str, JsonVal
 
     """
     command: str = check_type(latest(run, "suiteCommand"), str)
-    key: dict[str, JsonValue] = build_policy.evidence_key(run, command)
+    key: dict[str, JsonValue] = await build_policy.evidence_key(run, command)
     reused, why = build_policy.reusable_suite(run, key, fresh=fresh)
     if reused is not None:
         return reused
     evidence: Path = run.context.work / "build" / str(run.step["id"]) / f"{name}.json"
-    document: dict[str, JsonValue] = _ran(run, command, evidence, run.step["script"])
+    document: dict[str, JsonValue] = await _ran(run, command, evidence, run.step["script"])
     return {**document, "evidenceKey": key, "reuseRefused": why}
 
 
-def _ran(run: StepRun, command: str, evidence: Path, stage: str) -> dict[str, JsonValue]:
+async def _ran(run: StepRun, command: str, evidence: Path, stage: str) -> dict[str, JsonValue]:
     """Run the suite command, or record that the system test repository declares no ``test`` task yet.
 
     Returns:
@@ -246,7 +247,7 @@ def _ran(run: StepRun, command: str, evidence: Path, stage: str) -> dict[str, Js
     tree: Path = _workspace(run).tree
     if command == SYSTEM_TEST_COMMAND and _system_tests(run) and declared_task(tree, build_delivery.TEST) is None:
         return noted_suite(command, evidence, f"{NO_TEST_TASK}: {tree} declares no `test` task").document()
-    return run_suite(run.tools, tree, command, evidence, stage).document()
+    return (await run_suite(run.tools, tree, command, evidence, stage)).document()
 
 
 def _suite_artifacts(name: str, suite: dict[str, JsonValue], stage: str) -> tuple[ValueArtifact, ...]:
@@ -259,7 +260,7 @@ def _suite_artifacts(name: str, suite: dict[str, JsonValue], stage: str) -> tupl
     return (value_artifact(name, suite), build_policy.suite_decision(suite, stage))
 
 
-def _verified(
+async def _verified(
     run: StepRun,
     suite: dict[str, JsonValue],
     stage: str,
@@ -273,7 +274,7 @@ def _verified(
     """
     if suite.get("exitCode") != 0:
         return suite, None
-    checks: build_checks.Checks = build_checks.run_checks(run, stage)
+    checks: build_checks.Checks = await build_checks.run_checks(run, stage)
     return (suite if checks.failure is None else checks.failure), checks
 
 
@@ -319,7 +320,7 @@ def _owned_route(review: dict[str, JsonValue]) -> str:
     return first if route in WAITING_ROUTES and first is not None else route
 
 
-def _diagnosed(run: StepRun, again: str) -> Completion:
+async def _diagnosed(run: StepRun, again: str) -> Completion:
     """Diagnose a failure that waits for producers or the environment, while this dispatch has diagnoses left.
 
     ``StepError`` propagates from :func:`_spend` when this dispatch already made as many diagnoses
@@ -331,7 +332,7 @@ def _diagnosed(run: StepRun, again: str) -> Completion:
     """
     if _count(run, "build:prerequisites-diagnosed") >= build_rounds():
         _spend(again, latest_suite(run))
-    return build_prerequisites.diagnose(run, again)
+    return await build_prerequisites.diagnose(run, again)
 
 
 def _reported_conflicts(run: StepRun) -> list[JsonValue]:
@@ -378,7 +379,12 @@ def _spec_conflicts(run: StepRun, suite: dict[str, JsonValue], authority: str) -
     return Completion(artifacts=(file_artifact(IMPLEMENTATION_CONFLICTS, path),), add=(StepGroup((spec,)),))
 
 
-def _check_routed(run: StepRun, suite: dict[str, JsonValue], check_again: str, authority: str) -> Completion | None:
+async def _check_routed(
+    run: StepRun,
+    suite: dict[str, JsonValue],
+    check_again: str,
+    authority: str,
+) -> Completion | None:
     """Route a check failing on a passing suite without asking the suite judge, where no judgment is needed.
 
     Findings the implementers or the refactoring reported as forced by the specification go to
@@ -401,7 +407,7 @@ def _check_routed(run: StepRun, suite: dict[str, JsonValue], check_again: str, a
     if conflicts is not None:
         return conflicts
     if suite.get("check") in build_checks.LINT_KINDS:
-        return build_lint_fix.route(run, suite, check_again)
+        return await build_lint_fix.route(run, suite, check_again)
     coverage: Completion | None = _coverage_routed(run, suite, check_again)
     return coverage if coverage is not None else _assembly_routed(run, suite)
 
@@ -518,7 +524,7 @@ def _judgment_instruction(suite: dict[str, JsonValue]) -> str:
     )
 
 
-def _workspace_step(run: StepRun) -> Completion:
+async def _workspace_step(run: StepRun) -> Completion:
     """Cut or reuse the Task's own worktree and branch from develop and verify them.
 
     The tree's environment is prepared by build:baseline's install, which runs before any step that
@@ -532,8 +538,8 @@ def _workspace_step(run: StepRun) -> Completion:
     """
     bead: dict[str, JsonValue] = _object(run, "bead")
     repository: Path = Path(check_type(bead["repoPath"], str))
-    build_held.hold_for_repository(run, repository, str(run.bead))
-    workspace: Workspace = provision(run.tools, repository, str(run.bead))
+    await build_held.hold_for_repository(run, repository, str(run.bead))
+    workspace: Workspace = await provision(run.tools, repository, str(run.bead))
     additions: list[NewStep] = []
     if bead.get("cdsDesignSource") in {"bundle", "cds"}:
         additions.append(_new("build:design-source", "Carry the Task's recorded UI design source"))
@@ -550,7 +556,7 @@ def _workspace_step(run: StepRun) -> Completion:
     )
 
 
-def _baseline(run: StepRun) -> Completion:
+async def _baseline(run: StepRun) -> Completion:
     """Record the existing suite before changing tests, then select subject-specific test writers.
 
     Returns:
@@ -559,10 +565,10 @@ def _baseline(run: StepRun) -> Completion:
     """
     if latest(run, "baseline") is None:
         again: NewStep = _new(run.step["script"], "Measure the baseline with the proved packages", dict(run.params()))
-        upgraded: Completion | None = _upgraded_first(run, again)
+        upgraded: Completion | None = await _upgraded_first(run, again)
         if upgraded is not None:
             return upgraded
-    setup: Completion | None = _install(run)
+    setup: Completion | None = await _install(run)
     if setup is not None:
         return setup
     supplied: JsonValue = latest(run, "suiteCommand") or run.context.args.get("suiteCommand", "")
@@ -575,10 +581,10 @@ def _baseline(run: StepRun) -> Completion:
             "Resolve conflicting or unstructured repository test declarations into the suite-command contract",
             followups=(_new("build:baseline-resolved", "Record the resolved suite declaration and baseline"),),
         )
-    return _baseline_command(run, command)
+    return await _baseline_command(run, command)
 
 
-def _install(run: StepRun) -> Completion | None:
+async def _install(run: StepRun) -> Completion | None:
     """Run the repository's declared install task before measuring the baseline.
 
     The tree is prepared the way the repository declares: its Taskfile's ``install`` task, when it
@@ -595,23 +601,21 @@ def _install(run: StepRun) -> Completion | None:
     if install is None:
         return None
     output: Path = _setup_attempt(run)
-    document: dict[str, JsonValue] = run_suite(run.tools, tree, install, output, "build:baseline").document()
+    document: dict[str, JsonValue] = (await run_suite(run.tools, tree, install, output, "build:baseline")).document()
     if document.get("exitCode") == 0:
         return None
     observation: dict[str, JsonValue] = {"source": "install", "setupPath": str(output), "result": document}
-    if build_prerequisites.exhausted(run, "build:baseline"):
-        item_loop.wait(
-            record_for_run(
-                run,
-                check_type(json_object(_object(run, "bead")["story"])["id"], str),
-                kind="prerequisite-carried",
-                detail="the repository's install task fails on inputs already diagnosed; "
-                "the baseline is measured without it",
-                evidence=(str(output),),
-            ),
+    if await build_prerequisites.exhausted(run, "build:baseline"):
+        await record_for_run(
+            run,
+            check_type(json_object(_object(run, "bead")["story"])["id"], str),
+            kind="prerequisite-carried",
+            detail="the repository's install task fails on inputs already diagnosed; "
+            "the baseline is measured without it",
+            evidence=(str(output),),
         )
         return None
-    planned: Completion = build_prerequisites.diagnose(run, "build:baseline", observation)
+    planned: Completion = await build_prerequisites.diagnose(run, "build:baseline", observation)
     return Completion(
         artifacts=(*planned.artifacts, value_artifact("setupFailure", observation)),
         add=planned.add,
@@ -646,27 +650,27 @@ def _kept_baseline(run: StepRun) -> dict[str, JsonValue] | None:
     return {**held.value, "reusedFrom": held.step}
 
 
-def _measured_baseline(run: StepRun, command: str) -> dict[str, JsonValue]:
+async def _measured_baseline(run: StepRun, command: str) -> dict[str, JsonValue]:
     """Measure the suite before the Task's change.
 
     Returns:
         The baseline suite result with its evidence key.
 
     """
-    key: dict[str, JsonValue] = build_policy.evidence_key(run, command)
+    key: dict[str, JsonValue] = await build_policy.evidence_key(run, command)
     evidence: Path = run.context.work / "build" / str(run.step["id"]) / "baseline.json"
-    measured: dict[str, JsonValue] = _ran(run, command, evidence, "build:baseline")
+    measured: dict[str, JsonValue] = await _ran(run, command, evidence, "build:baseline")
     return {**measured, "evidenceKey": key}
 
 
-def _baseline_command(run: StepRun, command: str) -> Completion:
+async def _baseline_command(run: StepRun, command: str) -> Completion:
     """Run a known declaration and plan the suite work.
 
     Returns:
         Baseline and specialist-selection steps.
 
     """
-    baseline: dict[str, JsonValue] = _kept_baseline(run) or _measured_baseline(run, command)
+    baseline: dict[str, JsonValue] = _kept_baseline(run) or await _measured_baseline(run, command)
     recorded: tuple[ValueArtifact, ...] = (
         value_artifact("suiteCommand", command),
         value_artifact("baseline", baseline),
@@ -746,17 +750,17 @@ def _after(view: AcceptedView, later: AcceptedArtifact, earlier: AcceptedArtifac
     return view.boundary.index(later.step) > view.boundary.index(earlier.step)
 
 
-def _resolved_baseline(run: StepRun) -> Completion:
+async def _resolved_baseline(run: StepRun) -> Completion:
     """Run a declaration selected through a genuine configuration judgment.
 
     Returns:
         Baseline and test-selection work.
 
     """
-    return _baseline_command(run, check_type(_document(run, "suiteDeclaration")["command"], str))
+    return await _baseline_command(run, check_type(_document(run, "suiteDeclaration")["command"], str))
 
 
-def _plan_tests(run: StepRun) -> Completion:
+async def _plan_tests(run: StepRun) -> Completion:
     """Schedule the selected test writers, not a code-based fixed roster.
 
     The test design lead selects; the test strategy decider is brought in only for a strategy
@@ -796,7 +800,7 @@ def _plan_tests(run: StepRun) -> Completion:
     writers: frozenset[str] = _test_rule(run)[0]
     agents: list[str] = [agent for agent in selected if step_journal.agent_name(agent) in writers]
     if not agents and run.params().get("required") is True:
-        return _carry_unowned_tests(run)
+        return await _carry_unowned_tests(run)
     correction: JsonValue = run.params().get(CORRECTION_PARAM)
     repair: dict[str, JsonValue] = {CORRECTION_PARAM: correction} if isinstance(correction, str) else {}
     coverage: JsonValue = run.params().get(COVERAGE_EVIDENCE)
@@ -808,7 +812,7 @@ def _plan_tests(run: StepRun) -> Completion:
     return Completion(add=(StepGroup((*children, _new("build:red-check", "Run the suite after test work"))),))
 
 
-def _carry_unowned_tests(run: StepRun) -> Completion:
+async def _carry_unowned_tests(run: StepRun) -> Completion:
     """Carry the code review's test-owned findings the test lead gave to no specialist.
 
     The lead's empty selection with its rationale is a judgment that no test specialist can make
@@ -825,11 +829,11 @@ def _carry_unowned_tests(run: StepRun) -> Completion:
     tests: list[JsonValue] = [finding for finding in required if json_object(finding).get("owner") == "tests"]
     rationale: str = check_type(_document(run, TEST_SELECTION)["rationale"], str)
     reason: str = f"no test specialist was selected to correct it: {rationale}"
-    carried: tuple[ValueArtifact, ...] = (build_carried.carry(run, "codeReview", tests, reason),) if tests else ()
-    return Completion(artifacts=(*carried, value_artifact(TESTS_UNOWNED, _unowned_identity(run))))
+    carried: tuple[ValueArtifact, ...] = (await build_carried.carry(run, "codeReview", tests, reason),) if tests else ()
+    return Completion(artifacts=(*carried, value_artifact(TESTS_UNOWNED, await _unowned_identity(run))))
 
 
-def _unowned_identity(run: StepRun) -> dict[str, JsonValue]:
+async def _unowned_identity(run: StepRun) -> dict[str, JsonValue]:
     """Identify the content and requirements an empty test selection was judged on.
 
     Returns:
@@ -837,7 +841,7 @@ def _unowned_identity(run: StepRun) -> dict[str, JsonValue]:
 
     """
     sources: list[JsonValue] = [*sorted(task_sources(run))]
-    return {"tree": build_policy.content_tree(run), "sources": sources}
+    return {"tree": await build_policy.content_tree(run), "sources": sources}
 
 
 def _tests(run: StepRun) -> Completion:
@@ -906,7 +910,7 @@ def _tests_request(run: StepRun) -> str:
     )
 
 
-def _tests_authored(run: StepRun) -> Completion:
+async def _tests_authored(run: StepRun) -> Completion:
     """Accept legitimate test-author updates, and hand lint findings in its test files back to their writer once.
 
     The repository's lint task runs on the tree the writer left. Findings in the test files the writer
@@ -918,11 +922,11 @@ def _tests_authored(run: StepRun) -> Completion:
         its test files fail the lint task.
 
     """
-    printed: ValueArtifact = value_artifact("testPrint", _test_fingerprint(run))
+    printed: ValueArtifact = value_artifact("testPrint", await _test_fingerprint(run))
     agent: JsonValue = run.params().get("testAgent")
     if not isinstance(agent, str) or run.params().get(LINT_RETRIED) is True:
         return Completion(artifacts=(printed,))
-    failed: dict[str, JsonValue] | None = build_checks.run_lint(run, "tests-authored")
+    failed: dict[str, JsonValue] | None = await build_checks.run_lint(run, "tests-authored")
     if failed is None or failed.get("unrunnable") is True or not _in_test_files(run, failed):
         return Completion(artifacts=(printed,))
     handed: NewStep = _new(
@@ -961,7 +965,7 @@ def _relative(tree: Path, name: str) -> str:
     return path.as_posix().removeprefix("./")
 
 
-def _red_check(run: StepRun) -> Completion:
+async def _red_check(run: StepRun) -> Completion:
     """Accept passing tests as evidence and preserve failing-suite evidence for implementation.
 
     Once implementers have worked on the Task, a passing suite also runs the deterministic checks, and
@@ -972,10 +976,10 @@ def _red_check(run: StepRun) -> Completion:
         the suite judgment of a failing suite.
 
     """
-    executed: dict[str, JsonValue] = _suite(run, "tests")
-    fingerprint: dict[str, JsonValue] = _test_fingerprint(run)
+    executed: dict[str, JsonValue] = await _suite(run, "tests")
+    fingerprint: dict[str, JsonValue] = await _test_fingerprint(run)
     implemented: bool = latest(run, "implementers") is not None
-    suite, checks = _verified(run, executed, "red-check") if implemented else (executed, None)
+    suite, checks = await _verified(run, executed, "red-check") if implemented else (executed, None)
     recorded: tuple[ValueArtifact, ...] = (
         value_artifact("redRun", suite),
         build_policy.suite_decision(executed, "red-check"),
@@ -984,7 +988,9 @@ def _red_check(run: StepRun) -> Completion:
     )
     if suite["exitCode"] == 0:
         return Completion(artifacts=recorded)
-    routed: Completion | None = _check_routed(run, suite, "build:red-check", "redRun") if checks is not None else None
+    routed: Completion | None = (
+        await _check_routed(run, suite, "build:red-check", "redRun") if checks is not None else None
+    )
     if routed is not None:
         return Completion(artifacts=(*recorded, *routed.artifacts), add=routed.add)
     judgment: Completion = (
@@ -1031,7 +1037,7 @@ def _judgment(run: StepRun, suite: dict[str, JsonValue], *again: NewStep) -> Com
     )
 
 
-def _test_fingerprint(run: StepRun) -> dict[str, JsonValue]:
+async def _test_fingerprint(run: StepRun) -> dict[str, JsonValue]:
     """Fingerprint the suite files authored by every test specialist, including missing files.
 
     Returns:
@@ -1044,7 +1050,7 @@ def _test_fingerprint(run: StepRun) -> dict[str, JsonValue]:
         if step["id"] == run.step["id"]:
             break
         paths.update(_step_test_files(step))
-    return git_operation(
+    return await git_operation(
         run.tools,
         run.step["script"],
         ["hash-files", "--tree", str(_workspace(run).tree), *sorted(paths)],
@@ -1068,7 +1074,7 @@ def _step_test_files(step: Step) -> list[str]:
     ]
 
 
-def _legacy_upstream_review(run: StepRun, review: dict[str, JsonValue], again: str) -> Completion | None:
+async def _legacy_upstream_review(run: StepRun, review: dict[str, JsonValue], again: str) -> Completion | None:
     """Reclassify one legacy implementation verdict with accepted missing-producer evidence.
 
     Returns:
@@ -1095,14 +1101,12 @@ def _legacy_upstream_review(run: StepRun, review: dict[str, JsonValue], again: s
         for step in accepted_steps(run)
         for artifact in step["artifacts"]
     ):
-        item_loop.wait(
-            record_for_run(
-                run,
-                str(run.bead),
-                kind="contract-finding",
-                detail="the legacy upstream evidence was already reclassified; the implementation route stands",
-                evidence=tuple(str(json_object(row).get("evidence")) for row in missing),
-            ),
+        await record_for_run(
+            run,
+            str(run.bead),
+            kind="contract-finding",
+            detail="the legacy upstream evidence was already reclassified; the implementation route stands",
+            evidence=tuple(str(json_object(row).get("evidence")) for row in missing),
         )
         return None
     planned: Completion = reasoned(
@@ -1121,7 +1125,7 @@ def _legacy_upstream_review(run: StepRun, review: dict[str, JsonValue], again: s
     )
 
 
-def _suite_reviewed(run: StepRun) -> Completion:
+async def _suite_reviewed(run: StepRun) -> Completion:
     """Repair poor tests before interpreting their failure as missing product behavior.
 
     A judgment whose groups name failures this Task owns sends those first (:func:`_owned_route`).
@@ -1135,7 +1139,7 @@ def _suite_reviewed(run: StepRun) -> Completion:
     route: str = _owned_route(review)
     if route == "pass":
         return _passed_review(run, review)
-    legacy: Completion | None = _legacy_upstream_review(run, review, SUITE_REVIEWED)
+    legacy: Completion | None = await _legacy_upstream_review(run, review, SUITE_REVIEWED)
     if legacy is not None:
         return legacy
     if route == "implementation":
@@ -1143,11 +1147,11 @@ def _suite_reviewed(run: StepRun) -> Completion:
             return Completion(add=(StepGroup((_new("build:plan-code", "Correct the validated product failure"),)),))
         return Completion()
     if route in WAITING_ROUTES:
-        return _diagnosed(run, SUITE_REVIEWED)
-    return _suite_repair(run, review)
+        return await _diagnosed(run, SUITE_REVIEWED)
+    return await _suite_repair(run, review)
 
 
-def _suite_repair(run: StepRun, review: dict[str, JsonValue]) -> Completion:
+async def _suite_repair(run: StepRun, review: dict[str, JsonValue]) -> Completion:
     """Give the suite judgment's test defects to the test writers, while repair rounds shrink the failing tests.
 
     ``StepError`` propagates from :func:`_spend` when the repair rounds are spent.
@@ -1161,7 +1165,7 @@ def _suite_repair(run: StepRun, review: dict[str, JsonValue]) -> Completion:
     if _count(run, SUITE_REVIEWED, "suiteCorrection") >= build_rounds() - 1:
         _spend(SUITE_REVIEWED, suite)
     ids: list[str] = failure_ids(suite)[1]
-    stopped: Completion | None = _repair_stalled(run, ids, suite)
+    stopped: Completion | None = await _repair_stalled(run, ids, suite)
     if stopped is not None:
         return stopped
     repair: NewStep = _new("build:plan-tests", "Repair the suite's test defects", {CORRECTION_PARAM: SUITE_REVIEW})
@@ -1171,7 +1175,7 @@ def _suite_repair(run: StepRun, review: dict[str, JsonValue]) -> Completion:
     )
 
 
-def _repair_stalled(run: StepRun, ids: list[str], suite: dict[str, JsonValue]) -> Completion | None:
+async def _repair_stalled(run: StepRun, ids: list[str], suite: dict[str, JsonValue]) -> Completion | None:
     """Stop test repair whose last round of this dispatch did not shrink the failing tests.
 
     Returns:
@@ -1185,10 +1189,10 @@ def _repair_stalled(run: StepRun, ids: list[str], suite: dict[str, JsonValue]) -
     before: list[str] = check_type(json_object(held.value).get("failingIds", []), list[str])
     if not before or not ids or build_findings.shrank(before, ids):
         return None
-    return _stalled(run, SUITE_REVIEWED, suite, (str(suite.get("evidence")),))
+    return await _stalled(run, SUITE_REVIEWED, suite, (str(suite.get("evidence")),))
 
 
-def _stalled(run: StepRun, again: str, suite: dict[str, JsonValue], evidence: tuple[str, ...]) -> Completion:
+async def _stalled(run: StepRun, again: str, suite: dict[str, JsonValue], evidence: tuple[str, ...]) -> Completion:
     """Hold a Task whose correction round left the same failures, or more, until its inputs change.
 
     The finding names the failures; the held suite runs again in a later dispatch and is judged
@@ -1203,16 +1207,16 @@ def _stalled(run: StepRun, again: str, suite: dict[str, JsonValue], evidence: tu
         f"correction rounds no longer reduce the {label} ({', '.join(ids) or 'none named'}): the Task waits until "
         "its specification, its inputs or the plugin's specialists change"
     )
-    return build_held.stop(
+    return await build_held.stop(
         run,
         again,
-        (build_prerequisite_round.story_of(run), NO_PROGRESS, detail),
+        (await build_prerequisite_round.story_of(run), NO_PROGRESS, detail),
         evidence,
-        build_prerequisite_round.problem_fingerprint(run, again, suite)[0],
+        (await build_prerequisite_round.problem_fingerprint(run, again, suite))[0],
     )
 
 
-def _select_implementers(run: StepRun) -> Completion:
+async def _select_implementers(run: StepRun) -> Completion:
     """Review architecture and code quality unless every deterministic check passes.
 
     The first review of a Task is left out when the deterministic checks that stand in for it all
@@ -1225,12 +1229,14 @@ def _select_implementers(run: StepRun) -> Completion:
 
     """
     suite: dict[str, JsonValue] = latest_suite(run)
-    reason: str | None = None if latest(run, "codeReview") is not None else build_gate.passed(run, suite, "code-review")
+    reason: str | None = (
+        None if latest(run, "codeReview") is not None else await build_gate.passed(run, suite, "code-review")
+    )
     if reason is not None:
         return Completion(
             artifacts=(
                 value_artifact("greenRun", suite),
-                value_artifact(CODE_REVIEW_TREE, build_policy.content_tree(run)),
+                value_artifact(CODE_REVIEW_TREE, await build_policy.content_tree(run)),
                 build_policy.Decision("code-review", "omit", reason).artifact(),
             ),
         )
@@ -1266,7 +1272,7 @@ def _passed_review(run: StepRun, review: dict[str, JsonValue]) -> Completion:
     return Completion()
 
 
-def _review_ownership(run: StepRun, findings: list[JsonValue]) -> Completion | None:
+async def _review_ownership(run: StepRun, findings: list[JsonValue]) -> Completion | None:
     """Obtain one current ownership judgment for legacy unclassified findings.
 
     A fresh judgment that still names no owner for a finding is recorded as a ``contract-finding``
@@ -1278,21 +1284,19 @@ def _review_ownership(run: StepRun, findings: list[JsonValue]) -> Completion | N
     """
     if all(json_object(finding).get("owner") for finding in findings):
         return None
-    tree: str = build_policy.content_tree(run)
+    tree: str = await build_policy.content_tree(run)
     if latest(run, "reviewOwnershipRequested") == tree:
         unowned: list[str] = [
             check_type(json_object(finding).get("detail", ""), str)
             for finding in findings
             if not json_object(finding).get("owner")
         ]
-        item_loop.wait(
-            record_for_run(
-                run,
-                str(run.bead),
-                kind="contract-finding",
-                detail="code review named no owner for these findings; they are carried as the contract's",
-                evidence=tuple(unowned),
-            ),
+        await record_for_run(
+            run,
+            str(run.bead),
+            kind="contract-finding",
+            detail="code review named no owner for these findings; they are carried as the contract's",
+            evidence=tuple(unowned),
         )
         return None
     return Completion(
@@ -1305,17 +1309,17 @@ def _review_ownership(run: StepRun, findings: list[JsonValue]) -> Completion | N
     )
 
 
-def _review_reported(run: StepRun) -> Completion | None:
+async def _review_reported(run: StepRun) -> Completion | None:
     """Diagnose the missing work a code review reports.
 
     Returns:
         The diagnosis; None when the review can be acted on.
 
     """
-    return build_prerequisites.reported(run, build_reported.RECHECK)
+    return await build_prerequisites.reported(run, build_reported.RECHECK)
 
 
-def _code_reviewed(run: StepRun) -> Completion:
+async def _code_reviewed(run: StepRun) -> Completion:
     """Keep working on review findings even when the tests pass, and never stop on a finding.
 
     Implementation, test and documentation findings go to their specialists. Contract and tooling
@@ -1332,24 +1336,24 @@ def _code_reviewed(run: StepRun) -> Completion:
     review: dict[str, JsonValue] = _document(run, "codeReview")
     suite: dict[str, JsonValue] = latest_suite(run)
     required: list[JsonValue] = build_carried.required(check_type(review["findings"], list[JsonValue]))
-    first: Completion | None = _review_ownership(run, required) or _review_reported(run)
+    first: Completion | None = await _review_ownership(run, required) or await _review_reported(run)
     if first is not None:
         return first
     required = build_carried.contract_unless_owned(required)
-    reviewed: ValueArtifact = value_artifact(CODE_REVIEW_TREE, build_policy.content_tree(run))
+    reviewed: ValueArtifact = value_artifact(CODE_REVIEW_TREE, await build_policy.content_tree(run))
     carried: list[JsonValue] = build_carried.owned_elsewhere(required)
     tests: list[JsonValue] = [finding for finding in required if json_object(finding)["owner"] == "tests"]
     documents: list[JsonValue] = build_carried.documentation(required)
     work: list[JsonValue] = [finding for finding in required if json_object(finding)["owner"] == "implementation"]
     opened, shrinking = _review_open(run, len(tests) + len(documents) + len(work))
-    if tests and shrinking and _test_rounds_left(run):
+    if tests and shrinking and await _test_rounds_left(run):
         return _with(_review_test_correction(run, review), opened)
     if documents and shrinking and _started_with(run, "build:code-reviewed", REVIEW_DOCUMENTS) < build_rounds():
         return _with(_review_documentation_correction(run, review), opened)
     carried.extend((*tests, *documents, *(() if shrinking else work)))
     work = work if shrinking else []
     recorded: tuple[ValueArtifact, ...] = (
-        (build_carried.carry(run, "codeReview", carried, CARRY_REASON),) if carried else ()
+        (await build_carried.carry(run, "codeReview", carried, CARRY_REASON),) if carried else ()
     )
     if suite.get("exitCode") == 0 and not work and (review["approved"] is True or carried):
         return Completion(artifacts=(value_artifact("greenRun", suite), reviewed, opened, *recorded))
@@ -1376,7 +1380,7 @@ def _review_open(run: StepRun, remaining: int) -> tuple[ValueArtifact, bool]:
     return value_artifact(REVIEW_OPEN, remaining), not isinstance(previous, int) or remaining < previous
 
 
-def _test_rounds_left(run: StepRun) -> bool:
+async def _test_rounds_left(run: StepRun) -> bool:
     """Tell whether the review's test findings may go to the test writers once more in this dispatch.
 
     Returns:
@@ -1384,7 +1388,7 @@ def _test_rounds_left(run: StepRun) -> bool:
         allowance is not spent.
 
     """
-    unowned: bool = latest(run, TESTS_UNOWNED) == _unowned_identity(run)
+    unowned: bool = latest(run, TESTS_UNOWNED) == await _unowned_identity(run)
     return not unowned and _count(run, "build:code-reviewed", "reviewTestCorrection") < build_rounds()
 
 
@@ -1434,7 +1438,7 @@ def _review_documentation_correction(run: StepRun, review: dict[str, JsonValue])
     return Completion(artifacts=(*selected.artifacts, value_artifact(REVIEW_DOCUMENTS, review)), add=selected.add)
 
 
-def _plan_code(run: StepRun) -> Completion:
+async def _plan_code(run: StepRun) -> Completion:
     """Schedule selected implementers followed by factual suite verification.
 
     Returns:
@@ -1448,7 +1452,7 @@ def _plan_code(run: StepRun) -> Completion:
         else check_type(latest(run, "implementers"), list[str])
     )
     if not agents:
-        return _empty_selection(run, selection)
+        return await _empty_selection(run, selection)
     failed: JsonValue = run.params().get(FAILED_CHECK)
     named: dict[str, JsonValue] = {FAILED_CHECK: failed} if isinstance(failed, dict) else {}
     additions: tuple[NewStep, ...] = tuple(
@@ -1461,7 +1465,7 @@ def _plan_code(run: StepRun) -> Completion:
     )
 
 
-def _empty_selection(run: StepRun, selection: JsonValue) -> Completion:
+async def _empty_selection(run: StepRun, selection: JsonValue) -> Completion:
     """Reassess an empty selection once when the recorded repository state changed.
 
     Returns:
@@ -1473,7 +1477,7 @@ def _empty_selection(run: StepRun, selection: JsonValue) -> Completion:
     review: dict[str, JsonValue] = _document(run, "codeReview")
     findings: list[JsonValue] = check_type(review["findings"], list[JsonValue])
     required: list[JsonValue] = [finding for finding in findings if json_object(finding)["severity"] != "note"]
-    ownership: Completion | None = _review_ownership(run, required)
+    ownership: Completion | None = await _review_ownership(run, required)
     if ownership is not None:
         return ownership
     required = build_carried.contract_unless_owned(required)
@@ -1486,7 +1490,7 @@ def _empty_selection(run: StepRun, selection: JsonValue) -> Completion:
             "the earlier empty selection was made before the latest suite judgment or code review",
             followups=(_new("build:plan-code", "Plan the selected code specialists and suite check"),),
         )
-    fingerprint: dict[str, JsonValue] = _test_fingerprint(run)
+    fingerprint: dict[str, JsonValue] = await _test_fingerprint(run)
     prior: JsonValue = latest(run, "testPrint")
     changed: bool = isinstance(prior, dict) and prior.get("treeDigest") != fingerprint["treeDigest"]
     recovered: bool = latest(run, "implementationRecovery") == fingerprint["treeDigest"]
@@ -1501,11 +1505,11 @@ def _empty_selection(run: StepRun, selection: JsonValue) -> Completion:
     )
     suite: dict[str, JsonValue] = latest_suite(run)
     if suite.get("exitCode") == 0:
-        return _carry_unowned_implementation(run, suite, required, rationale)
-    return _reselect(run, suite, rationale)
+        return await _carry_unowned_implementation(run, suite, required, rationale)
+    return await _reselect(run, suite, rationale)
 
 
-def _reselect(run: StepRun, suite: dict[str, JsonValue], rationale: tuple[str, ...]) -> Completion:
+async def _reselect(run: StepRun, suite: dict[str, JsonValue], rationale: tuple[str, ...]) -> Completion:
     """Have the implementation lead select implementers for a failing suite an empty selection left uncorrected.
 
     Returns:
@@ -1519,7 +1523,7 @@ def _reselect(run: StepRun, suite: dict[str, JsonValue], rationale: tuple[str, .
     if _started_with(run, "build:plan-code", EMPTY_SELECTION) >= 1:
         label, ids = failure_ids(suite)
         work: str = f"the {label} {', '.join(ids) or suite.get('evidence')} ({' '.join(rationale)})"
-        build_waits.roster_held(run, "implementation-lead", work)
+        await build_waits.roster_held(run, "implementation-lead", work)
     selected: Completion = reasoned(
         run,
         "implementation-lead",
@@ -1549,7 +1553,7 @@ def _started_with(run: StepRun, key: str, outcome: str) -> int:
     )
 
 
-def _judged(
+async def _judged(
     run: StepRun,
     suite: dict[str, JsonValue],
     outcome: str,
@@ -1575,7 +1579,7 @@ def _judged(
     stage: str = check_type(run.step["script"], str)
     recorded: tuple[ValueArtifact, ...] = _suite_artifacts("greenRun", suite, stage.removeprefix("build:"))
     routed: Completion | None = (
-        _check_routed(run, suite, check_again, "greenRun") if isinstance(suite.get("check"), str) else None
+        await _check_routed(run, suite, check_again, "greenRun") if isinstance(suite.get("check"), str) else None
     )
     if routed is not None:
         return _with(routed, *recorded)
@@ -1588,7 +1592,7 @@ def _judged(
     )
 
 
-def _carry_unowned_implementation(
+async def _carry_unowned_implementation(
     run: StepRun,
     suite: dict[str, JsonValue],
     required: list[JsonValue],
@@ -1605,8 +1609,8 @@ def _carry_unowned_implementation(
     """
     work: list[JsonValue] = [finding for finding in required if json_object(finding).get("owner") == "implementation"]
     reason: str = " ".join(("no implementation specialist was selected to correct it", *rationale))
-    carried: tuple[ValueArtifact, ...] = (build_carried.carry(run, "codeReview", work, reason),) if work else ()
-    reviewed: ValueArtifact = value_artifact(CODE_REVIEW_TREE, build_policy.content_tree(run))
+    carried: tuple[ValueArtifact, ...] = (await build_carried.carry(run, "codeReview", work, reason),) if work else ()
+    reviewed: ValueArtifact = value_artifact(CODE_REVIEW_TREE, await build_policy.content_tree(run))
     return Completion(artifacts=(value_artifact("greenRun", suite), reviewed, *carried))
 
 
@@ -1624,15 +1628,15 @@ def _selection_outdated(run: StepRun) -> bool:
     return selected is not None and any(places.get(name, -1) > selected for name in ("suiteReview", "codeReview"))
 
 
-def _implementation_recheck(run: StepRun) -> Completion:
+async def _implementation_recheck(run: StepRun) -> Completion:
     """Append current suite evidence and independent review after a repository change.
 
     Returns:
         Accepted state facts and a fresh review followed by normal specialist selection.
 
     """
-    fingerprint: dict[str, JsonValue] = _test_fingerprint(run)
-    suite: dict[str, JsonValue] = _suite(run, "implementation-recheck")
+    fingerprint: dict[str, JsonValue] = await _test_fingerprint(run)
+    suite: dict[str, JsonValue] = await _suite(run, "implementation-recheck")
     return Completion(
         artifacts=(
             value_artifact("implementationRecovery", fingerprint["treeDigest"]),
@@ -1672,7 +1676,7 @@ def _implement(run: StepRun) -> Completion:
     )
 
 
-def _audit_reviewed(run: StepRun) -> Completion:
+async def _audit_reviewed(run: StepRun) -> Completion:
     """Take an audit once the missing work it reports is diagnosed.
 
     Returns:
@@ -1680,11 +1684,13 @@ def _audit_reviewed(run: StepRun) -> Completion:
 
     """
     again: str = check_type(run.params()["again"], str)
-    missing: Completion | None = build_prerequisites.reported(run, again) if again in build_reported.REPORTS else None
-    return audit_reviewed(run) if missing is None else missing
+    missing: Completion | None = (
+        await build_prerequisites.reported(run, again) if again in build_reported.REPORTS else None
+    )
+    return await audit_reviewed(run) if missing is None else missing
 
 
-def _green_check(run: StepRun) -> Completion:
+async def _green_check(run: StepRun) -> Completion:
     """Use actual suite and deterministic check exits and bounded correction work, not an agent's success assertion.
 
     A deterministic check that fails on a passing suite goes to ``build:hook-spec`` when the
@@ -1698,15 +1704,15 @@ def _green_check(run: StepRun) -> Completion:
         files the implementation changed.
 
     """
-    fingerprint: dict[str, JsonValue] = _test_fingerprint(run)
+    fingerprint: dict[str, JsonValue] = await _test_fingerprint(run)
     previous: JsonValue = latest(run, "testPrint")
     if isinstance(previous, dict) and previous.get("files") != fingerprint["files"]:
         return _rule_changed_tests(run, previous, fingerprint)
-    missing: Completion | None = build_prerequisites.reported(run, build_reported.PLAN_CODE)
+    missing: Completion | None = await build_prerequisites.reported(run, build_reported.PLAN_CODE)
     if missing is not None:
         return missing
-    executed: dict[str, JsonValue] = _suite(run, "green")
-    suite, checks = _verified(run, executed, "green-check")
+    executed: dict[str, JsonValue] = await _suite(run, "green")
+    suite, checks = await _verified(run, executed, "green-check")
     artifacts = (
         value_artifact("greenRun", suite),
         build_policy.suite_decision(executed, "green-check"),
@@ -1716,9 +1722,9 @@ def _green_check(run: StepRun) -> Completion:
     if suite["exitCode"] == 0:
         return Completion(artifacts=artifacts)
     routed: Completion | None = (
-        _check_routed(run, suite, "build:green-check", "greenRun") if checks is not None else None
+        await _check_routed(run, suite, "build:green-check", "greenRun") if checks is not None else None
     )
-    planned: Completion = routed or _without_progress(run, suite) or _judgment(run, suite)
+    planned: Completion = routed or await _without_progress(run, suite) or _judgment(run, suite)
     return _with(planned, *artifacts)
 
 
@@ -1733,7 +1739,7 @@ def _made_in_dispatch(run: StepRun, step_id: str) -> bool:
     return bool(found) and in_dispatch(run, found[0])
 
 
-def _without_progress(run: StepRun, suite: dict[str, JsonValue]) -> Completion | None:
+async def _without_progress(run: StepRun, suite: dict[str, JsonValue]) -> Completion | None:
     """Hold the Task when a correction round of this dispatch left the same failures, or more.
 
     The failures are compared with the previous green run of this dispatch, whatever the round
@@ -1751,7 +1757,7 @@ def _without_progress(run: StepRun, suite: dict[str, JsonValue]) -> Completion |
         return None
     if _owned_route(_document(run, SUITE_REVIEW)) not in OWNED_ROUTES or not _no_progress(previous, suite):
         return None
-    return _stalled(run, GREEN_REVIEWED, suite, (str(previous.get("evidence")), str(suite.get("evidence"))))
+    return await _stalled(run, GREEN_REVIEWED, suite, (str(previous.get("evidence")), str(suite.get("evidence"))))
 
 
 def _no_progress(previous: dict[str, JsonValue], suite: dict[str, JsonValue]) -> bool:
@@ -1807,7 +1813,7 @@ def _rule_changed_tests(
     )
 
 
-def _green_reviewed(run: StepRun) -> Completion:
+async def _green_reviewed(run: StepRun) -> Completion:
     """Give valid product failures to implementers and poor tests back to their authors.
 
     Returns:
@@ -1823,11 +1829,11 @@ def _green_reviewed(run: StepRun) -> Completion:
     route: str = _owned_route(review)
     if route == "pass":
         return _passed_review(run, review)
-    legacy: Completion | None = _legacy_upstream_review(run, review, GREEN_REVIEWED)
+    legacy: Completion | None = await _legacy_upstream_review(run, review, GREEN_REVIEWED)
     if legacy is not None:
         return legacy
     if route in WAITING_ROUTES:
-        return _diagnosed(run, GREEN_REVIEWED)
+        return await _diagnosed(run, GREEN_REVIEWED)
     failed: dict[str, JsonValue] = latest_suite(run)
     if _count(run, "build:green-check", "greenRun") >= build_rounds():
         _spend(GREEN_REVIEWED, failed)
@@ -1897,17 +1903,17 @@ def _check_selection(run: StepRun, failed: dict[str, JsonValue]) -> Completion:
     )
 
 
-def _prerequisites_rediagnose(run: StepRun) -> Completion:
+async def _prerequisites_rediagnose(run: StepRun) -> Completion:
     """Diagnose once more a failure whose earlier diagnosis named no exact missing work or text.
 
     Returns:
         One diagnosis of the observably changed Task graph.
 
     """
-    return build_prerequisites.diagnose(run, check_type(run.params()["again"], str))
+    return await build_prerequisites.diagnose(run, check_type(run.params()["again"], str))
 
 
-def _prerequisites_suite(run: StepRun) -> Completion:
+async def _prerequisites_suite(run: StepRun) -> Completion:
     """Rerun the exact recorded suite and append an independent assessment.
 
     Returns:
@@ -1916,13 +1922,13 @@ def _prerequisites_suite(run: StepRun) -> Completion:
 
     """
     again: str = check_type(run.params()["again"], str)
-    fingerprint: dict[str, JsonValue] = _test_fingerprint(run)
+    fingerprint: dict[str, JsonValue] = await _test_fingerprint(run)
     previous: JsonValue = latest(run, "testPrint")
     if again == "build:green-reviewed" and isinstance(previous, dict) and previous.get("files") != fingerprint["files"]:
         return _rule_changed_tests(run, previous, fingerprint)
-    build_held.before_suite(run, again)
-    suite: dict[str, JsonValue] = _suite(run, "prerequisites", fresh=True)
-    build_held.hold_if_unchanged(run, again, suite, latest_suite(run))
+    await build_held.before_suite(run, again)
+    suite: dict[str, JsonValue] = await _suite(run, "prerequisites", fresh=True)
+    await build_held.hold_if_unchanged(run, again, suite, latest_suite(run))
     return Completion(
         artifacts=(
             *_suite_artifacts("greenRun" if again == "build:green-reviewed" else "redRun", suite, "prerequisites"),
@@ -1962,7 +1968,7 @@ def _prerequisites_assess(run: StepRun) -> Completion:
     )
 
 
-def _refactoring(run: StepRun) -> build_policy.Decision:
+async def _refactoring(run: StepRun) -> build_policy.Decision:
     """Decide whether the refactoring opportunity still needs a session.
 
     The accepted execution policy may omit it with its reason. Otherwise an accepted code review of
@@ -1984,30 +1990,30 @@ def _refactoring(run: StepRun) -> build_policy.Decision:
     document: dict[str, JsonValue] = _document(run, "codeReview")
     findings: list[JsonValue] = check_type(document["findings"], list[JsonValue])
     clean: bool = document["approved"] is True and all(json_object(item)["severity"] == "note" for item in findings)
-    if not clean or tree.value != build_policy.content_tree(run):
+    if not clean or tree.value != await build_policy.content_tree(run):
         return decision
     reason: str = "the accepted code review of this exact tree approved it with no improvement worth making"
     return build_policy.Decision("refactor", "reuse", reason, reused_from=review.step)
 
 
-def _snapshot(run: StepRun) -> Completion:
+async def _snapshot(run: StepRun) -> Completion:
     """Keep a recoverable Green tree before refactoring code or tests.
 
     Returns:
         The existing git utility's complete snapshot, or the decision that no refactoring session runs.
 
     """
-    decision: build_policy.Decision = _refactoring(run)
+    decision: build_policy.Decision = await _refactoring(run)
     if decision.action != "run":
         return Completion(artifacts=(decision.artifact(),))
     workspace: Workspace = _workspace(run)
     try:
-        checkpoint(run.tools, workspace, _message(run, f"feat(build): checkpoint {run.bead}"))
+        await checkpoint(run.tools, workspace, _message(run, f"feat(build): checkpoint {run.bead}"))
     except HookConfigurationError as blocked:
-        build_hooks.configuration_held(run, blocked)
+        await build_hooks.configuration_held(run, blocked)
     except HookFailureError as failure:
-        return build_hooks.correction(run, failure)
-    snapshot: dict[str, JsonValue] = git_operation(
+        return await build_hooks.correction(run, failure)
+    snapshot: dict[str, JsonValue] = await git_operation(
         run.tools,
         "build:refactor-snapshot",
         ["snapshot", "--tree", str(workspace.tree)],
@@ -2015,7 +2021,7 @@ def _snapshot(run: StepRun) -> Completion:
     return Completion(artifacts=(value_artifact("refactorSnapshot", check_type(snapshot["tree"], str)),))
 
 
-def _refactor(run: StepRun) -> Completion:
+async def _refactor(run: StepRun) -> Completion:
     """Consider worthwhile architecture, code and suite improvements.
 
     Returns:
@@ -2023,7 +2029,7 @@ def _refactor(run: StepRun) -> Completion:
         or the decision that the opportunity is already satisfied.
 
     """
-    decision: build_policy.Decision = _refactoring(run)
+    decision: build_policy.Decision = await _refactoring(run)
     if decision.action != "run":
         return Completion(artifacts=(decision.artifact(),))
     return reasoned(
@@ -2034,7 +2040,7 @@ def _refactor(run: StepRun) -> Completion:
     )
 
 
-def _refactor_check(run: StepRun) -> Completion:
+async def _refactor_check(run: StepRun) -> Completion:
     """Keep successful refactoring and restore a regressing refactor to its Green snapshot.
 
     Missing work the refactoring reports is taken by this step again, after the suite is judged and
@@ -2047,14 +2053,14 @@ def _refactor_check(run: StepRun) -> Completion:
 
     """
     if run.params().get(build_reported.JUDGED_PARAM) is True:
-        return build_prerequisites.reported(run, build_reported.REFACTOR) or Completion()
+        return await build_prerequisites.reported(run, build_reported.REFACTOR) or Completion()
     recorded: tuple[ValueArtifact, ...]
     additions: tuple[StepGroup, ...] = ()
     if latest(run, "refactorSnapshot") is None or latest(run, build_reported.REFACTOR_WORK) is None:
-        recorded = (_refactoring(run).artifact(),)
+        recorded = ((await _refactoring(run)).artifact(),)
     else:
-        executed: dict[str, JsonValue] = _suite(run, "refactor")
-        suite, checks = _verified(run, executed, "refactor-check")
+        executed: dict[str, JsonValue] = await _suite(run, "refactor")
+        suite, checks = await _verified(run, executed, "refactor-check")
         recorded = (
             value_artifact("refactorRun", suite),
             build_policy.suite_decision(executed, "refactor-check"),
@@ -2075,7 +2081,7 @@ def _refactor_check(run: StepRun) -> Completion:
     return Completion(artifacts=recorded, add=additions)
 
 
-def _restore(run: StepRun) -> Completion:
+async def _restore(run: StepRun) -> Completion:
     """Put the Task worktree back at its Green snapshot, keeping the refactoring's documentation edits, then verify.
 
     Returns:
@@ -2090,7 +2096,7 @@ def _restore(run: StepRun) -> Completion:
     """
     stage: str = run.step["script"]
     snapshot: str = check_type(latest(run, "refactorSnapshot"), str)
-    restored: dict[str, JsonValue] = git_operation(
+    restored: dict[str, JsonValue] = await git_operation(
         run.tools,
         stage,
         ["restore", "--tree", str(_workspace(run).tree), "--to", snapshot],
@@ -2098,9 +2104,9 @@ def _restore(run: StepRun) -> Completion:
     if restored.get("restored") is not True:
         reason: str = f"the Green snapshot {snapshot} could not be restored: {restored.get('remaining')}"
         raise StepError(stage, OTHER_CAUSE, (reason,))
-    suite, checks = _verified(run, _suite(run, "restored"), "refactor-restore")
+    suite, checks = await _verified(run, await _suite(run, "restored"), "refactor-restore")
     if suite["exitCode"] != 0:
-        judged: Completion = _judged(run, suite, "restoreFailure", (), "build:green-check")
+        judged: Completion = await _judged(run, suite, "restoreFailure", (), "build:green-check")
         return Completion(artifacts=(value_artifact("refactorRestore", restored), *judged.artifacts), add=judged.add)
     return Completion(
         artifacts=(
@@ -2111,7 +2117,7 @@ def _restore(run: StepRun) -> Completion:
     )
 
 
-def _final_review_covers(run: StepRun) -> bool:
+async def _final_review_covers(run: StepRun) -> bool:
     """Tell whether an accepted, approved final review covers the current tree.
 
     The presence of a final review alone is not enough: it covers the tree its enforcing check
@@ -2132,10 +2138,10 @@ def _final_review_covers(run: StepRun) -> bool:
     tree: AcceptedArtifact | None = view.artifact(FINAL_REVIEW_TREE)
     if review is None or tree is None or not _after(view, tree, review):
         return False
-    return tree.value == build_policy.content_tree(run)
+    return tree.value == await build_policy.content_tree(run)
 
 
-def _final_suite(run: StepRun) -> Completion:
+async def _final_suite(run: StepRun) -> Completion:
     """Require the complete repository suite and its deterministic checks to pass before the Task can commit.
 
     The final review is left out when the final suite passes and the other deterministic checks
@@ -2150,11 +2156,11 @@ def _final_suite(run: StepRun) -> Completion:
         again (:func:`_judged`).
 
     """
-    missing: Completion | None = build_prerequisites.reported(run, build_reported.FINAL_SUITE)
+    missing: Completion | None = await build_prerequisites.reported(run, build_reported.FINAL_SUITE)
     if missing is not None:
         return missing
-    if not _final_review_covers(run):
-        unreviewed: Completion | None = _final_suite_unreviewed(run)
+    if not await _final_review_covers(run):
+        unreviewed: Completion | None = await _final_suite_unreviewed(run)
         if unreviewed is not None:
             return unreviewed
         return reasoned(
@@ -2171,9 +2177,9 @@ def _final_suite(run: StepRun) -> Completion:
                 _new("build:final-suite-checked", "Run the final suite after independent code review"),
             ),
         )
-    suite, checks = _verified(run, _suite(run, "final"), "final-suite")
+    suite, checks = await _verified(run, await _suite(run, "final"), "final-suite")
     if suite["exitCode"] != 0:
-        return _judged(
+        return await _judged(
             run,
             suite,
             "finalFailure",
@@ -2183,7 +2189,7 @@ def _final_suite(run: StepRun) -> Completion:
     return Completion(artifacts=(*_suite_artifacts("finalRun", suite, "final-suite"), *_checked(checks)))
 
 
-def _final_suite_unreviewed(run: StepRun) -> Completion | None:
+async def _final_suite_unreviewed(run: StepRun) -> Completion | None:
     """Run the final suite first, and stand it in for the final review when every check passes.
 
     Returns:
@@ -2192,16 +2198,16 @@ def _final_suite_unreviewed(run: StepRun) -> Completion | None:
         decide, so the final review runs.
 
     """
-    suite, checks = _verified(run, _suite(run, "final"), "final-suite")
+    suite, checks = await _verified(run, await _suite(run, "final"), "final-suite")
     if suite["exitCode"] != 0:
-        return _judged(
+        return await _judged(
             run,
             suite,
             "finalFailure",
             (_new("build:final-suite", "Run the suite a final time after the correction"),),
             "build:final-suite",
         )
-    reason: str | None = build_gate.passed(run, suite, "final-review", checks)
+    reason: str | None = await build_gate.passed(run, suite, "final-review", checks)
     if reason is None:
         return None
     return Completion(
@@ -2230,7 +2236,7 @@ def _final_review(run: StepRun) -> Completion:
     )
 
 
-def _final_review_checked(run: StepRun) -> Completion:
+async def _final_review_checked(run: StepRun) -> Completion:
     """Correct the final review's findings within the allowance, and never stop on a finding.
 
     Findings owned by the contract or the tooling are carried at once; implementation, test and
@@ -2244,18 +2250,18 @@ def _final_review_checked(run: StepRun) -> Completion:
     review: dict[str, JsonValue] = _document(run, "finalCodeReview")
     required: list[JsonValue] = build_carried.required(check_type(review["findings"], list[JsonValue]))
     work: list[JsonValue] = build_carried.owned_here(required)
-    missing: Completion | None = build_prerequisites.reported(run, build_reported.FINAL_REVIEW)
+    missing: Completion | None = await build_prerequisites.reported(run, build_reported.FINAL_REVIEW)
     if missing is not None:
         return missing
-    covered: ValueArtifact = value_artifact(FINAL_REVIEW_TREE, build_policy.content_tree(run))
+    covered: ValueArtifact = value_artifact(FINAL_REVIEW_TREE, await build_policy.content_tree(run))
     if not work and (review["approved"] is True or required):
         recorded: tuple[ValueArtifact, ...] = (
-            (build_carried.carry(run, "finalCodeReview", required, CARRY_REASON),) if required else ()
+            (await build_carried.carry(run, "finalCodeReview", required, CARRY_REASON),) if required else ()
         )
         return Completion(artifacts=(covered, *recorded))
     if _count(run, "build:final-review-checked", "finalReviewCorrection") >= build_rounds() - 1:
         spent: tuple[ValueArtifact, ...] = (
-            (build_carried.carry(run, "finalCodeReview", required, CARRY_REASON),) if required else ()
+            (await build_carried.carry(run, "finalCodeReview", required, CARRY_REASON),) if required else ()
         )
         return Completion(artifacts=(covered, *spent))
     return Completion(
@@ -2283,7 +2289,7 @@ def _message(run: StepRun, subject: str) -> str:
     return f"{subject}\n\n{gitrefs.TASK_TRAILER}: {run.bead}"
 
 
-def _commit(run: StepRun) -> Completion:
+async def _commit(run: StepRun) -> Completion:
     """Use normal repository hooks when committing the completed Task, then correct the matrix from its code.
 
     Returns:
@@ -2297,24 +2303,24 @@ def _commit(run: StepRun) -> Completion:
         _new(build_reported.FINAL_SUITE, "Test the Task as it will be committed"),
         _new("build:commit", "Commit the Task its final suite passed"),
     )
-    upgraded: Completion | None = _upgraded_first(run, *again)
+    upgraded: Completion | None = await _upgraded_first(run, *again)
     if upgraded is not None:
         return upgraded
     if build_reported.reported_since_final_suite(run):
         return Completion(add=(StepGroup(again),))
-    packages: Completion = build_packages.planned(run)
+    packages: Completion = await build_packages.planned(run)
     bead: dict[str, JsonValue] = _object(run, "bead")
     title: str = check_type(bead.get("title") or run.bead, str)
     try:
-        commit: str = checkpoint(run.tools, _workspace(run), _message(run, f"feat(build): {run.bead} {title}"))
+        commit: str = await checkpoint(run.tools, _workspace(run), _message(run, f"feat(build): {run.bead} {title}"))
     except HookConfigurationError as blocked:
-        build_hooks.configuration_held(run, blocked)
+        await build_hooks.configuration_held(run, blocked)
     except HookFailureError as failure:
-        return build_hooks.correction(run, failure)
+        return await build_hooks.correction(run, failure)
     return Completion(
         artifacts=(
             value_artifact("commit", commit),
-            *build_checks.template_pass(run, commit),
+            *await build_checks.template_pass(run, commit),
             value_artifact("executionSummary", build_policy.summary(run)),
             *packages.artifacts,
         ),
@@ -2337,7 +2343,7 @@ def _registry() -> Registry:
     registry: Registry = Registry()
     attach_reviews(registry)
     attach(registry, PLUGIN)
-    handlers = {
+    handlers: dict[str, ScriptHandler] = {
         "build:workspace": _workspace_step,
         "build:execution-policy": build_policy.author,
         "build:execution-policy-checked": build_policy.checked,

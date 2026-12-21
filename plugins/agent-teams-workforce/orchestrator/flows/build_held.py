@@ -17,7 +17,6 @@ import beadgraph
 import gitutils
 from matrixstore import matrix_path, read_matrix
 
-from orchestrator.core import item_loop
 from orchestrator.core.findings import record_for_run
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.journal_steps import Completion, StepRun
@@ -49,7 +48,7 @@ SUITE_HELD: Final = "its suite fails for a cause this Task cannot change"
 SUITES: Final = frozenset({"redRun", "greenRun"})
 
 
-def stop(
+async def stop(
     run: StepRun,
     again: str,
     finding: tuple[str, FindingKind, str],
@@ -71,7 +70,7 @@ def stop(
 
     """
     owner, kind, detail = finding
-    item_loop.wait(record_for_run(run, owner, kind=kind, detail=detail, evidence=tuple(evidence)))
+    await record_for_run(run, owner, kind=kind, detail=detail, evidence=tuple(evidence))
     return _held_suite(run, again, {"again": again, HELD_PARAM: fingerprint})
 
 
@@ -96,7 +95,7 @@ def _held_suite(run: StepRun, again: str, params: dict[str, JsonValue]) -> Compl
     return Completion(add=(build_prerequisite_round.round_group(run, (held,), again),))
 
 
-def before_suite(run: StepRun, again: str) -> None:
+async def before_suite(run: StepRun, again: str) -> None:
     """Hold a held suite run whose failure this dispatch already measured, while its inputs are unchanged.
 
     ``TaskHeldError`` propagates from :func:`hold_if_same_inputs`; otherwise the suite runs now.
@@ -113,10 +112,15 @@ def before_suite(run: StepRun, again: str) -> None:
         for step in accepted_steps(run)
     )
     if measured:
-        hold_if_same_inputs(run, again, run.params()[HELD_PARAM], SUITE_HELD)
+        await hold_if_same_inputs(run, again, run.params()[HELD_PARAM], SUITE_HELD)
 
 
-def hold_if_unchanged(run: StepRun, again: str, suite: dict[str, JsonValue], previous: dict[str, JsonValue]) -> None:
+async def hold_if_unchanged(
+    run: StepRun,
+    again: str,
+    suite: dict[str, JsonValue],
+    previous: dict[str, JsonValue],
+) -> None:
     """Hold a held Task whose suite fails as before on unchanged inputs, before any agent judges it.
 
     Args:
@@ -128,10 +132,10 @@ def hold_if_unchanged(run: StepRun, again: str, suite: dict[str, JsonValue], pre
     """
     same: bool = all(suite.get(name) == previous.get(name) for name in ("exitCode", "failing"))
     if HELD_PARAM in run.params() and suite.get("exitCode") != 0 and same:
-        hold_if_same_inputs(run, again, run.params()[HELD_PARAM], SUITE_HELD)
+        await hold_if_same_inputs(run, again, run.params()[HELD_PARAM], SUITE_HELD)
 
 
-def hold_if_same_inputs(run: StepRun, again: str, held: JsonValue, reason: str) -> None:
+async def hold_if_same_inputs(run: StepRun, again: str, held: JsonValue, reason: str) -> None:
     """Hold the Task until one of its inputs changes, if none has.
 
     What ends the hold is read before the inputs are compared, so no change falls between the two.
@@ -147,16 +151,14 @@ def hold_if_same_inputs(run: StepRun, again: str, held: JsonValue, reason: str) 
 
     """
     tree: Path = workspace_of(run).tree
-    graph: beadgraph.Graph = item_loop.wait(
-        run.tools.beads(
-            run.step["script"],
-            beadgraph.load,
-            run.ports.beads,
-            with_description=True,
-        ),
+    graph: beadgraph.Graph = await run.tools.beads(
+        run.step["script"],
+        beadgraph.load,
+        run.ports.beads,
+        with_description=True,
     )
     inputs: HoldInputs = build_waits.hold_inputs(graph, str(run.bead), tree)
-    if build_prerequisite_round.problem_fingerprint(run, again)[0] != held:
+    if (await build_prerequisite_round.problem_fingerprint(run, again))[0] != held:
         return
     headline: str = f"{run.bead} waits: {reason}, and nothing changed"
     cause: StepError = StepError(run.step["script"], OTHER_CAUSE, (headline, str(latest(run, "prerequisiteDiagnosis"))))
@@ -168,7 +170,7 @@ def hold_if_same_inputs(run: StepRun, again: str, held: JsonValue, reason: str) 
     )
 
 
-def hold_for_repository(run: StepRun, repository: Path, task: str) -> None:
+async def hold_for_repository(run: StepRun, repository: Path, task: str) -> None:
     """Finish the creation of the Task's repository before its worktree exists, or hold the Task.
 
     A repository whose creation is unfinished gets one attempt here (``repository_creation``). A
@@ -184,20 +186,18 @@ def hold_for_repository(run: StepRun, repository: Path, task: str) -> None:
 
     """
     stage: str = run.step["script"]
-    if not repository_creation.unfinished(repository_creation.inventory_row(run.tools, repository.name)):
+    if not repository_creation.unfinished(await repository_creation.inventory_row(run.tools, repository.name)):
         return
-    matrix: Matrix = run.tools.portfolio_read(stage, read_matrix, matrix_path(None, os.environ))
-    graph: beadgraph.Graph = item_loop.wait(
-        run.tools.beads(
-            stage,
-            beadgraph.load,
-            run.ports.beads,
-            with_description=True,
-        ),
+    matrix: Matrix = await run.tools.portfolio_read(stage, read_matrix, matrix_path(None, os.environ))
+    graph: beadgraph.Graph = await run.tools.beads(
+        stage,
+        beadgraph.load,
+        run.ports.beads,
+        with_description=True,
     )
     tree: Path = Path(gitutils.planned_path(str(repository), build_workspace.tree_name(repository, task), None))
     inputs: HoldInputs = build_waits.hold_inputs(graph, str(run.bead), tree)
-    creation: repository_creation.Creation | None = repository_creation.attempt_for(run, matrix, repository.name)
+    creation: repository_creation.Creation | None = await repository_creation.attempt_for(run, matrix, repository.name)
     if creation is None or creation.error is None:
         return
     headline: str = f"{run.bead} waits: the creation of {repository.name} is unfinished: {creation.error}"

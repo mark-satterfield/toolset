@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from pathlib import Path
@@ -19,7 +20,15 @@ from orchestrator.core import step_journal
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.io import JsonValue, json_object, write_json
 from orchestrator.core.journal_registry import Registry
-from orchestrator.core.journal_steps import Completion, NewStep, StepGroup, StepRun, file_artifact, value_artifact
+from orchestrator.core.journal_steps import (
+    Completion,
+    NewStep,
+    ScriptHandler,
+    StepGroup,
+    StepRun,
+    file_artifact,
+    value_artifact,
+)
 from orchestrator.core.models import RunContext, StepError
 from orchestrator.core.plan_contract import StepId
 from orchestrator.flows.build_sessions import OutputContract, attach, latest, reasoned
@@ -96,24 +105,30 @@ def _root(run: StepRun) -> Path:
     return Path(check_type(_args(run)["archPath"], str)).resolve()
 
 
-def _ds(run: StepRun, tail: list[str]) -> dict[str, JsonValue]:
+async def _ds(run: StepRun, tail: list[str]) -> dict[str, JsonValue]:
     """Execute an architecture portfolio operation directly.
 
     Returns:
         Its checked JSON object.
 
     """
-    return depscore(run.tools, run.step.get("script", "built-version"), _args(run), tail)
+    return await depscore(run.tools, run.step.get("script", "built-version"), _args(run), tail)
 
 
-def _commit(run: StepRun, files: list[str], action: str) -> None:
+async def _commit(run: StepRun, files: list[str], action: str) -> None:
     """Commit and push the architecture files this step accepted, and nothing else in the vault.
 
     The commit message is ``docs(architecture): <action> of Story <bead>``.
     """
     if files:
         message = f"docs(architecture): {action} of Story {run.context.bead}"
-        run.tools.portfolio(str(run.step.get("script", "built-version")), commit_paths, _root(run), files, message)
+        await run.tools.portfolio(
+            str(run.step.get("script", "built-version")),
+            commit_paths,
+            _root(run),
+            files,
+            message,
+        )
 
 
 def _strings(value: JsonValue) -> list[str]:
@@ -146,7 +161,7 @@ def _next(key: str) -> NewStep:
     return NewStep({"description": key, "purpose": "Validate the accepted architecture result", "script": key})
 
 
-def _snapshot(run: StepRun, name: str, against: list[str]) -> tuple[Path, dict[str, JsonValue]]:
+async def _snapshot(run: StepRun, name: str, against: list[str]) -> tuple[Path, dict[str, JsonValue]]:
     """Save a measured architecture tree with one difference per earlier snapshot.
 
     Returns:
@@ -158,7 +173,7 @@ def _snapshot(run: StepRun, name: str, against: list[str]) -> tuple[Path, dict[s
     """
     path = run.context.work / "built-version" / str(run.step["id"]) / f"{name}.json"
     tail = ["arch-snapshot", "--arch-root", str(_root(run)), "--save", str(path)]
-    compared = _ds(run, [*tail, *(word for saved in against for word in ("--against", saved))])
+    compared = await _ds(run, [*tail, *(word for saved in against for word in ("--against", saved))])
     if len(check_type(compared.get("diffs") or [], list[JsonValue])) != len(against):
         msg = "architecture snapshot omitted a requested comparison"
         raise ValueError(msg)
@@ -179,7 +194,7 @@ def _changed(run: StepRun, snapshot: dict[str, JsonValue], index: int = 0) -> di
     }
 
 
-def _guard(run: StepRun) -> None:
+async def _guard(run: StepRun) -> None:
     """Restore section 2 and fail whenever its content or git state changed.
 
     Raises:
@@ -187,11 +202,11 @@ def _guard(run: StepRun) -> None:
 
     """
     before = _object(run, "constraintsBefore")
-    after = _ds(run, ["arch-constraints", "--arch-root", str(_root(run))])
+    after = await _ds(run, ["arch-constraints", "--arch-root", str(_root(run))])
     if all(before.get(key) == after.get(key) for key in ("exists", "digest", "gitStatus")):
         return
     kept = check_type(before["kept"], str)
-    _ds(run, ["arch-constraints-restore", "--arch-root", str(_root(run)), "--kept", kept])
+    await _ds(run, ["arch-constraints-restore", "--arch-root", str(_root(run)), "--kept", kept])
     msg = "constraints-written"
     raise StepError(msg, OTHER_CAUSE, ("section 2 changed; its saved version was restored",))
 
@@ -273,15 +288,15 @@ def _correction_owner(run: StepRun, reported: list[str]) -> Callable[[str], bool
     return lambda path: _under(path, effective) and Path(path).resolve().parent in folders
 
 
-def _start(run: StepRun) -> Completion:
+async def _start(run: StepRun) -> Completion:
     """Keep constraints and fingerprint the architecture before any session writes.
 
     Returns:
         The protected constraints and initial tree artifacts.
 
     """
-    before = _ds(run, ["arch-constraints", "--arch-root", str(_root(run)), "--keep"])
-    tree, _ = _snapshot(run, "tree-start", [])
+    before = await _ds(run, ["arch-constraints", "--arch-root", str(_root(run)), "--keep"])
+    tree, _ = await _snapshot(run, "tree-start", [])
     return Completion(artifacts=(value_artifact("constraintsBefore", before), file_artifact("treeStart", tree)))
 
 
@@ -302,7 +317,7 @@ def _story_scopes(requests: list[tuple[str, list[str]]]) -> list[StoryScope]:
     return [story_scope(matrix, stack, ids) for stack, ids in built]
 
 
-def _compare(run: StepRun) -> Completion:
+async def _compare(run: StepRun) -> Completion:
     """Read the Story's recorded build scope and launch its architecture comparison.
 
     Returns:
@@ -313,7 +328,7 @@ def _compare(run: StepRun) -> Completion:
 
     """
     matrix = str(PLUGIN / "bin" / "atw-matrix")
-    built = command(run.tools, "built:scope", [matrix, "built", "--story", run.context.bead])
+    built = await command(run.tools, "built:scope", [matrix, "built", "--story", run.context.bead])
     stacks = check_type(built["stacks"], list[dict[str, JsonValue]])
     entries = check_type(built["entries"], list[dict[str, JsonValue]])
     if not stacks and not entries:
@@ -324,7 +339,7 @@ def _compare(run: StepRun) -> Completion:
     requests: list[tuple[str, list[str]]] = [
         (check_type(stack["id"], str), [check_type(row["id"], str) for row in (entries or [stack])]) for stack in stacks
     ]
-    scopes: list[StoryScope] = run.tools.portfolio_read("built:scope", _story_scopes, requests)
+    scopes: list[StoryScope] = await run.tools.portfolio_read("built:scope", _story_scopes, requests)
     request = (
         f"Compare deployed Story {run.context.bead} in {run.context.args['repoPath']}, the checkout of develop "
         f"that was deployed, with effective "
@@ -346,7 +361,7 @@ def _compare(run: StepRun) -> Completion:
     return Completion(artifacts=(*planned.artifacts, value_artifact(MATRIX_QUERIES, queries)), add=planned.add)
 
 
-def _accept_comparison(run: StepRun) -> Completion:
+async def _accept_comparison(run: StepRun) -> Completion:
     """Measure comparison writes and require complete in-review built views.
 
     Returns:
@@ -356,8 +371,8 @@ def _accept_comparison(run: StepRun) -> Completion:
         StepError: Measured writes or built view states violate the comparison contract.
 
     """
-    _guard(run)
-    saved, snapshot = _snapshot(run, "tree-compared", [check_type(latest(run, "treeStart"), str)])
+    await _guard(run)
+    saved, snapshot = await _snapshot(run, "tree-compared", [check_type(latest(run, "treeStart"), str)])
     built = (_root(run) / "built",)
     measured, concurrent = _split(_changed(run, snapshot), lambda path: _under(path, built))
     differences = check_type(latest(run, "differences") or [], list[dict[str, JsonValue]])
@@ -374,12 +389,12 @@ def _accept_comparison(run: StepRun) -> Completion:
         msg = "compare"
         raise StepError(msg, OTHER_CAUSE, ("comparison must record both differences and built views",))
     if files:
-        state = _ds(run, ["arch-state", "--arch-root", str(_root(run)), "--arch-files", ",".join(files)])
+        state = await _ds(run, ["arch-state", "--arch-root", str(_root(run)), "--arch-files", ",".join(files)])
         bad_states = any(value != "in-review" for value in json_object(state["states"]).values())
         if state.get("refused") or state.get("failed") or bad_states:
             msg = "compare"
             raise StepError(msg, OTHER_CAUSE, (f"built views must be in-review: {state}",))
-    _commit(run, [*files, *measured["deleted"]], "record the in-review built views")
+    await _commit(run, [*files, *measured["deleted"]], "record the in-review built views")
     additions = (addition("deploy:built-correct", {"findings": []}), addition("deploy:built-review")) if files else ()
     artifacts = (
         value_artifact("differences", list(differences)),
@@ -412,7 +427,7 @@ def _correct(run: StepRun) -> Completion:
     )
 
 
-def _accept_correction(run: StepRun) -> Completion:
+async def _accept_correction(run: StepRun) -> Completion:
     """Accept the maintainer's reported changes and the measured changes in the folders it works in.
 
     Measured changes elsewhere were written by other sessions (for example an elaboration's
@@ -429,13 +444,13 @@ def _accept_correction(run: StepRun) -> Completion:
         StepError: Corrections change constraints.
 
     """
-    _guard(run)
+    await _guard(run)
     earlier = _object(run, "architectureUpdate")
     against = [check_type(latest(run, "treeCompared"), str)]
     previous = latest(run, "treeLast")
     if previous:
         against.append(check_type(previous, str))
-    saved, snapshot = _snapshot(run, "tree-last", against)
+    saved, snapshot = await _snapshot(run, "tree-last", against)
     reported = {key: _strings(earlier.get(key)) + _strings(latest(run, key)) for key in REPORTED_KEYS}
     own = _correction_owner(run, [path for paths in reported.values() for path in paths])
     measured, concurrent = _split(_changed(run, snapshot), own)
@@ -453,12 +468,12 @@ def _accept_correction(run: StepRun) -> Completion:
     touched = [path for key in ("changedFiles", "createdFiles", "deletedFiles") for path in _strings(update[key])]
     _inside(_effective(run), touched)
     constraints = _root(run) / "arc42" / "02-architecture-constraints"
-    if any(Path(path).resolve().is_relative_to(constraints) for path in touched):
+    if any([(await asyncio.to_thread(Path(path).resolve)).is_relative_to(constraints) for path in touched]):
         msg = "constraints-written"
         raise StepError(msg, OTHER_CAUSE, ("correction reports writing section 2",))
     since_last = _split(_changed(run, snapshot, 1), own)[0] if previous else {}
     changed_since = [path for paths in since_last.values() for path in paths]
-    _commit(run, touched, "correct the architecture to the built views")
+    await _commit(run, touched, "correct the architecture to the built views")
     return Completion(
         artifacts=(
             value_artifact("architectureUpdate", update),
@@ -551,7 +566,7 @@ def _carried(run: StepRun) -> list[dict[str, JsonValue]]:
     return check_type(latest(run, CARRIED_FINDINGS) or [], list[dict[str, JsonValue]])
 
 
-def _accept_review(run: StepRun) -> Completion:
+async def _accept_review(run: StepRun) -> Completion:
     """Reject omitted review coverage, bound repeated correction passes and carry what is left.
 
     When the correction rounds are spent and findings remain, the latest correction stands: the
@@ -562,7 +577,7 @@ def _accept_review(run: StepRun) -> Completion:
         Review artifact and the next correction or approval steps.
 
     """
-    _guard(run)
+    await _guard(run)
     update = _object(run, "architectureUpdate")
     touched = set(_strings(update.get("changedFiles")) + _strings(update.get("createdFiles")))
     findings = check_type(latest(run, "findings") or [], list[dict[str, JsonValue]])
@@ -600,7 +615,7 @@ def _accept_review(run: StepRun) -> Completion:
     )
 
 
-def _approve(run: StepRun) -> Completion:
+async def _approve(run: StepRun) -> Completion:
     """Promote only independently reviewed effective architecture files.
 
     A file the review did not cover is left unpromoted without failing when the review carried
@@ -613,13 +628,13 @@ def _approve(run: StepRun) -> Completion:
         StepError: Promotion refuses an invalid file or an unreviewed file that is not carried.
 
     """
-    _guard(run)
+    await _guard(run)
     update = _object(run, "architectureUpdate")
     files = sorted(set(_strings(update.get("changedFiles")) + _strings(update.get("createdFiles"))))
     review = _object(run, "conformance")
     if not files:
         return Completion(artifacts=(value_artifact("approval", {"promoted": 0, "unchanged": 0}),))
-    result = _ds(
+    result = await _ds(
         run,
         [
             "arch-approve",
@@ -631,16 +646,16 @@ def _approve(run: StepRun) -> Completion:
             ",".join(_strings(review.get("reviewedFiles"))),
         ],
     )
-    carried = {str(Path(check_type(row.get("file"), str)).resolve()) for row in _carried(run)}
+    carried = {str(await asyncio.to_thread(Path(check_type(row.get("file"), str)).resolve)) for row in _carried(run)}
     uncarried = [path for path in _strings(result.get("unreviewed")) if path not in carried]
     if uncarried or result.get("refused") or result.get("failed"):
         msg = "approve"
         raise StepError(msg, OTHER_CAUSE, (f"architecture promotion refused: {result}",))
-    _commit(run, files, "set effective the reviewed correction")
+    await _commit(run, files, "set effective the reviewed correction")
     return Completion(artifacts=(value_artifact("approval", json_object(result["summary"])),))
 
 
-def _remove(run: StepRun) -> Completion:
+async def _remove(run: StepRun) -> Completion:
     """Remove a built view only when both maintainer and reviewer say it now matches.
 
     When the review carried findings, the built views left unmatched are kept and carried with
@@ -658,7 +673,7 @@ def _remove(run: StepRun) -> Completion:
     reviewed = set(_strings(_object(run, "conformance").get("matchedBuiltViews")))
     removable = [path for path in built if path in matched & reviewed]
     if removable:
-        _ds(
+        await _ds(
             run,
             [
                 "arch-built-remove",
@@ -693,7 +708,7 @@ async def run(context: RunContext) -> dict[str, JsonValue]:
     """
     args = arguments(context, "BuiltVersionArgs")
     registry = Registry()
-    handlers = {
+    handlers: dict[str, ScriptHandler] = {
         "deploy:built-snapshot": _start,
         "deploy:built-compare": _compare,
         "built:accept-comparison": _accept_comparison,

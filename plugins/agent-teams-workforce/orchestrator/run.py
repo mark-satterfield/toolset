@@ -22,7 +22,6 @@ from typing import TYPE_CHECKING, Final
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from orchestrator.core import item_loop
 from orchestrator.core.io import work_directory
 from orchestrator.core.item_args import KEYS, item_arguments
 from orchestrator.core.item_outcome import clean_up, from_exception
@@ -105,7 +104,6 @@ async def run_item(flow: str, bead: str) -> Handback:
 
     """
     loop: asyncio.AbstractEventLoop = asyncio.get_running_loop()
-    item_loop.bind(loop)
     task: asyncio.Task[Handback] | None = asyncio.current_task()
     if task is not None:
         for number in STOP_SIGNALS:

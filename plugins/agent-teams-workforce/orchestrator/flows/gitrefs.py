@@ -18,7 +18,7 @@ TASK_TRAILER: Final = "Atw-Task"
 """The commit trailer that names the Task a build commit belongs to."""
 
 
-def is_ancestor(tools: Tools, tree: Path, commit: str, of: str) -> bool:
+async def is_ancestor(tools: Tools, tree: Path, commit: str, of: str) -> bool:
     """Tell whether one commit is another or an ancestor of it.
 
     Returns:
@@ -28,7 +28,7 @@ def is_ancestor(tools: Tools, tree: Path, commit: str, of: str) -> bool:
         StepError: Git could not compare them.
 
     """
-    compared: CommandResult = tools.command(
+    compared: CommandResult = await tools.command(
         ["git", "merge-base", "--is-ancestor", commit, of],
         stage=STAGE,
         cwd=tree,
@@ -39,7 +39,7 @@ def is_ancestor(tools: Tools, tree: Path, commit: str, of: str) -> bool:
     return compared.exit == 0
 
 
-def product_paths(tools: Tools, tree: Path) -> tuple[str, ...]:
+async def product_paths(tools: Tools, tree: Path) -> tuple[str, ...]:
     """List a worktree's uncommitted product paths.
 
     Returns:
@@ -49,7 +49,7 @@ def product_paths(tools: Tools, tree: Path) -> tuple[str, ...]:
         StepError: The checkpoint refuses to say who owns a path.
 
     """
-    changed: ToolingPaths = classify_tooling_paths(tools, tree)
+    changed: ToolingPaths = await classify_tooling_paths(tools, tree)
     if changed.refused:
         raise StepError(STAGE, OTHER_CAUSE, changed.refused)
     return changed.product

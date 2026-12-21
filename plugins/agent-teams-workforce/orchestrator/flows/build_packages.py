@@ -14,11 +14,6 @@ from __future__ import annotations
 import tomllib
 from typing import TYPE_CHECKING, Final, NoReturn
 
-from orchestrator.core import (
-    item_loop,
-    portfolio_bootstrap,  # ruff: ignore[unused-import] - Install shared contract paths.
-)
-
 # isort: split
 import beadgraph
 from bead_metadata import KEY_REPO_PATH
@@ -26,7 +21,7 @@ from typeguard import check_type
 
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.io import json_object
-from orchestrator.core.journal_steps import Completion, NewStep, StepGroup, StepRun, value_artifact
+from orchestrator.core.journal_steps import Completion, NewStep, ScriptHandler, StepGroup, StepRun, value_artifact
 from orchestrator.core.models import StepError
 from orchestrator.flows import build_hooks, release_proof
 from orchestrator.flows.build_sessions import OutputContract, latest, reasoned
@@ -60,7 +55,7 @@ def repository_of(graph: beadgraph.Graph, bead: beadgraph.Bead) -> str:
     return "" if story is None else story.metadata.get(KEY_REPO_PATH, "")
 
 
-def releases(run: StepRun) -> list[PackageRelease]:
+async def releases(run: StepRun) -> list[PackageRelease]:
     """Read the proved releases a Task depends on directly, made by other repositories.
 
     Returns:
@@ -68,22 +63,20 @@ def releases(run: StepRun) -> list[PackageRelease]:
         that closed before the ``releases_package`` key existed never gets the key.
 
     """
-    return list(_releasing(run).values())
+    return list((await _releasing(run)).values())
 
 
-def _releasing(run: StepRun) -> dict[str, PackageRelease]:
+async def _releasing(run: StepRun) -> dict[str, PackageRelease]:
     """Read the proved releases a Task depends on directly, made by other repositories, by their release Task.
 
     Returns:
         Each closed blocker that has a proof, and its proof.
 
     """
-    graph: beadgraph.Graph = item_loop.wait(
-        run.tools.beads(
-            str(run.step["script"]),
-            beadgraph.load,
-            run.ports.beads,
-        ),
+    graph: beadgraph.Graph = await run.tools.beads(
+        str(run.step["script"]),
+        beadgraph.load,
+        run.ports.beads,
     )
     own: str = repository_of(graph, graph.beads[str(run.bead)])
     blockers: list[beadgraph.Bead] = [
@@ -97,17 +90,19 @@ def _releasing(run: StepRun) -> dict[str, PackageRelease]:
     return {task: proof for task, proof in proofs.items() if proof is not None}
 
 
-def _locked(tools: Tools, tree: Path) -> list[tuple[str, dict[str, JsonValue]]]:
+async def _locked(tools: Tools, tree: Path) -> list[tuple[str, dict[str, JsonValue]]]:
     """Read every package each lock file of a worktree resolves.
 
     Returns:
         The lock file's path and the package's entry, one row per entry.
 
     """
-    listed: str = tools.git(
-        tree,
-        ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", LOCK_FILE, f"**/{LOCK_FILE}"],
-        stage=STAGE,
+    listed: str = (
+        await tools.git(
+            tree,
+            ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", LOCK_FILE, f"**/{LOCK_FILE}"],
+            stage=STAGE,
+        )
     ).stdout
     paths: list[str] = sorted({name for name in listed.split("\0") if name and (tree / name).is_file()})
     return [
@@ -137,7 +132,7 @@ def _unmet(entry: dict[str, JsonValue], proof: PackageRelease) -> str | None:
     return None if held is not None and proved is not None and held >= proved else f"is {version}"
 
 
-def behind(tools: Tools, tree: Path, proofs: list[PackageRelease]) -> list[str]:
+async def behind(tools: Tools, tree: Path, proofs: list[PackageRelease]) -> list[str]:
     """Name each locked package that is not at least its proved version, from a package index.
 
     Args:
@@ -149,7 +144,7 @@ def behind(tools: Tools, tree: Path, proofs: list[PackageRelease]) -> list[str]:
         One line per package and lock file.
 
     """
-    locked: list[tuple[str, dict[str, JsonValue]]] = _locked(tools, tree) if proofs else []
+    locked: list[tuple[str, dict[str, JsonValue]]] = await _locked(tools, tree) if proofs else []
     return [
         f"{path}: {proof['distribution']} {reason}; its proved version is {proof['version']}"
         for proof in proofs
@@ -158,7 +153,7 @@ def behind(tools: Tools, tree: Path, proofs: list[PackageRelease]) -> list[str]:
     ]
 
 
-def planned(run: StepRun) -> Completion:
+async def planned(run: StepRun) -> Completion:
     """Record the proved releases a Task depends on, and plan the upgrade when a lock file is behind one.
 
     Args:
@@ -168,17 +163,17 @@ def planned(run: StepRun) -> Completion:
         The releases and the planned upgrade; empty when there are none.
 
     """
-    proofs: list[PackageRelease] = releases(run)
+    proofs: list[PackageRelease] = await releases(run)
     if not proofs:
         return Completion()
     recorded = value_artifact(AVAILABLE, [json_object(proof) for proof in proofs])
-    if not behind(run.tools, workspace_of(run).tree, proofs):
+    if not await behind(run.tools, workspace_of(run).tree, proofs):
         return Completion(artifacts=(recorded,))
     upgrade: NewStep = new_step(STAGE, "Use the proved versions of the packages this Task's producers released")
     return Completion(artifacts=(recorded,), add=(StepGroup((upgrade,)),))
 
 
-def upgrade(run: StepRun) -> Completion:
+async def upgrade(run: StepRun) -> Completion:
     """Have the lock files upgraded to the proved versions, and check the result.
 
     Args:
@@ -192,16 +187,16 @@ def upgrade(run: StepRun) -> Completion:
         the package index has to serve.
 
     """
-    released: dict[str, PackageRelease] = _releasing(run)
+    released: dict[str, PackageRelease] = await _releasing(run)
     proofs: list[PackageRelease] = list(released.values())
-    wrong: list[str] = behind(run.tools, workspace_of(run).tree, proofs)
+    wrong: list[str] = await behind(run.tools, workspace_of(run).tree, proofs)
     if not wrong:
         return Completion(artifacts=(value_artifact(AVAILABLE, [json_object(proof) for proof in proofs]),))
     sessions: int = count_in_dispatch(run, STAGE, WORK)
     handed: JsonValue = latest(run, BEHIND)
     earlier: set[str] = set(check_type(handed, list[str])) if sessions and isinstance(handed, list) else set()
     if sessions and (not set(wrong) < earlier or sessions >= build_rounds()):
-        _held(run, wrong, released)
+        await _held(run, wrong, released)
     planned: Completion = reasoned(
         run,
         UPGRADER,
@@ -218,7 +213,7 @@ def upgrade(run: StepRun) -> Completion:
     return Completion(artifacts=(value_artifact(BEHIND, list(wrong)), *planned.artifacts), add=planned.add)
 
 
-def _held(run: StepRun, wrong: list[str], released: dict[str, PackageRelease]) -> NoReturn:
+async def _held(run: StepRun, wrong: list[str], released: dict[str, PackageRelease]) -> NoReturn:
     """Hold the Task whose lock files stay behind the proved versions, naming each package's release Task.
 
     A package still behind after its session usually means the package index does not serve the
@@ -234,8 +229,8 @@ def _held(run: StepRun, wrong: list[str], released: dict[str, PackageRelease]) -
         f"{run.bead} is stopped until its worktree changes: {'; '.join(wrong)}; the package index must serve "
         f"{', '.join(owners)}"
     )
-    build_hooks.hold(run, "prerequisite-carried", StepError(STAGE, OTHER_CAUSE, tuple(wrong)), headline)
+    await build_hooks.hold(run, "prerequisite-carried", StepError(STAGE, OTHER_CAUSE, tuple(wrong)), headline)
 
 
-HANDLERS: Final = {STAGE: upgrade}
+HANDLERS: Final[dict[str, ScriptHandler]] = {STAGE: upgrade}
 """The build script keys this module handles."""

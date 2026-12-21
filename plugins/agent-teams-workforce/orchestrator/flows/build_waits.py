@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Final, NoReturn
 
 import beadgraph
 
-from orchestrator.core import held_inputs, item_loop
+from orchestrator.core import held_inputs
 from orchestrator.core.findings import record_for_run
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.models import StepError
@@ -84,7 +84,7 @@ def wait_for(run: StepRun, graph: beadgraph.Graph, reasons: Mapping[str, str]) -
     )
 
 
-def roster_held(run: StepRun, selector: str, detail: str) -> NoReturn:
+async def roster_held(run: StepRun, selector: str, detail: str) -> NoReturn:
     """Hold the Task whose selector named no specialist after it was asked for at least one.
 
     No specialist in the roster covers the work, so the roster's owner must act: a ``roster-finding``
@@ -100,13 +100,11 @@ def roster_held(run: StepRun, selector: str, detail: str) -> NoReturn:
         TaskHeldError: Always.
 
     """
-    graph: beadgraph.Graph = item_loop.wait(
-        run.tools.beads(
-            run.step["script"],
-            beadgraph.load,
-            run.ports.beads,
-            with_description=True,
-        ),
+    graph: beadgraph.Graph = await run.tools.beads(
+        run.step["script"],
+        beadgraph.load,
+        run.ports.beads,
+        with_description=True,
     )
     tree: Path = workspace_of(run).tree
     held: HoldInputs = hold_inputs(graph, str(run.bead), tree)
@@ -121,7 +119,7 @@ def roster_held(run: StepRun, selector: str, detail: str) -> NoReturn:
         f"{run.bead} is stopped until the agent roster changes: {selector} selected no specialist after it was "
         f"asked to select at least one, so no agent in {ROSTER} covers {detail}"
     )
-    item_loop.wait(record_for_run(run, str(run.bead), kind="roster-finding", detail=headline, evidence=(str(ROSTER),)))
+    await record_for_run(run, str(run.bead), kind="roster-finding", detail=headline, evidence=(str(ROSTER),))
     raise build_hooks.TaskHeldError(
         headline,
         StepError(run.step["script"], OTHER_CAUSE, (headline,)),
@@ -130,7 +128,7 @@ def roster_held(run: StepRun, selector: str, detail: str) -> NoReturn:
     )
 
 
-def parameters_held(run: StepRun, headline: str, parameters: ParameterHold) -> NoReturn:
+async def parameters_held(run: StepRun, headline: str, parameters: ParameterHold) -> NoReturn:
     """Hold the Task until the SSM parameters its repository's deploy reads stand somewhere else.
 
     The hold also names what ends every other hold with inputs; the driver ends it when the state of
@@ -146,13 +144,11 @@ def parameters_held(run: StepRun, headline: str, parameters: ParameterHold) -> N
         TaskHeldError: Always.
 
     """
-    graph: beadgraph.Graph = item_loop.wait(
-        run.tools.beads(
-            run.step["script"],
-            beadgraph.load,
-            run.ports.beads,
-            with_description=True,
-        ),
+    graph: beadgraph.Graph = await run.tools.beads(
+        run.step["script"],
+        beadgraph.load,
+        run.ports.beads,
+        with_description=True,
     )
     tree: Path = workspace_of(run).tree
     held: HoldInputs = hold_inputs(graph, str(run.bead), tree)

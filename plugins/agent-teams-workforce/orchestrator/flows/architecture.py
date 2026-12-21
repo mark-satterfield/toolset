@@ -81,7 +81,7 @@ from matrixwrite import apply_changes, apply_design_change, changed_since, link,
 from specialist_catalog import agent_names
 from vaultgit import commit_paths
 
-from orchestrator.core import item_loop, step_journal
+from orchestrator.core import step_journal
 from orchestrator.core.agents import check_files, strict_json
 from orchestrator.core.findings import record_for_run, record_recommendation
 from orchestrator.core.io import json_object
@@ -833,9 +833,7 @@ def result_check(run: StepRun) -> Callable[[Path], dict[str, JsonValue]]:
         except ArchitectureWorkError as invalid:
             problems = [
                 str(invalid),
-                *run.tools.portfolio(
-                    run.inputs.stage,
-                    _invalid_result_problems,
+                *_invalid_result_problems(
                     str(run.bead),
                     arch,
                     document,
@@ -844,9 +842,7 @@ def result_check(run: StepRun) -> Callable[[Path], dict[str, JsonValue]]:
             ]
         else:
             problems = [
-                *run.tools.portfolio(
-                    run.inputs.stage,
-                    _decision_problems,
+                *_decision_problems(
                     str(run.bead),
                     arch,
                     result,
@@ -928,7 +924,7 @@ def _ui_recommendation_problems(recommendations: Sequence[SpecialistRecommendati
     ]
 
 
-def _owner_bundles(run: StepRun) -> Path:
+async def _owner_bundles(run: StepRun) -> Path:
     """List the cds bundles the owner supplied, as spec authoring lists them for the UI design source choice.
 
     Returns:
@@ -938,12 +934,12 @@ def _owner_bundles(run: StepRun) -> Path:
     """
     packages: JsonValue = design_system(run).get(KEYS.DS_PACKAGES_DIR)
     listed: dict[str, JsonValue] = json_object(
-        run.tools.portfolio(UI_BUNDLES, cdsbundles.list_bundles, packages if isinstance(packages, str) else None),
+        await run.tools.portfolio(UI_BUNDLES, cdsbundles.list_bundles, packages if isinstance(packages, str) else None),
     )
     return write_contract(architecture_folder(run.context.work) / BUNDLES_FILE, listed, UI_BUNDLES_SCHEMA)
 
 
-def _analyze(run: StepRun, context: ArchitectureContext, prd: Path) -> AgentLaunch:
+async def _analyze(run: StepRun, context: ArchitectureContext, prd: Path) -> AgentLaunch:
     """Build the session of the architect's Analyze step.
 
     The output is the first round of requests, one per specialist; the state file is written
@@ -970,24 +966,25 @@ def _analyze(run: StepRun, context: ArchitectureContext, prd: Path) -> AgentLaun
         outcome="The state file, then one request per specialist this Epic needs.",
         accept=accept,
         add_dirs=(architecture_folder(run.context.work),),
-        files=(*_handed_files(run, context, prd, EXAMPLE_STATE, EXAMPLE_ROUND), (UI_BUNDLE_LIST, _owner_bundles(run))),
+        files=(
+            *_handed_files(run, context, prd, EXAMPLE_STATE, EXAMPLE_ROUND),
+            (UI_BUNDLE_LIST, await _owner_bundles(run)),
+        ),
         hand_inputs=False,
     )
 
 
-def _carry(run: StepRun, detail: str, *evidence: str) -> None:
+async def _carry(run: StepRun, detail: str, *evidence: str) -> None:
     """Record a problem an architecture step found after its corrections as a finding for the Epic, and go on.
 
     The step's output is accepted as it stands; the problem is an ``architecture-check-carried``
     finding (``core.findings``), never a failure of the Epic.
     """
-    item_loop.wait(
-        record_for_run(run, str(run.bead), kind="architecture-check-carried", detail=detail, evidence=evidence),
-    )
+    await record_for_run(run, str(run.bead), kind="architecture-check-carried", detail=detail, evidence=evidence)
 
 
 @agent_step(ARCHITECT)
-def architect(run: StepRun) -> AgentLaunch:
+async def architect(run: StepRun) -> AgentLaunch:
     """Build the session of any step the solutions architect performs, always a fresh session.
 
     The Analyze step writes the first round of requests (:func:`_analyze`). Every other step (a
@@ -1014,24 +1011,24 @@ def architect(run: StepRun) -> AgentLaunch:
     """
     context: ArchitectureContext = read_context(run)
     prd: Path = journal_file(run, LABEL_PRD)
-    pack_file(run)
+    await pack_file(run)
     if run.step["description"] == ANALYZE_DESCRIPTION:
-        return _analyze(run, context, prd)
+        return await _analyze(run, context, prd)
     number: int = round_of(run)
     arch: Path = Path(context["architectureRoot"])
 
-    def accept(accepted: StepRun, output: Path) -> Completion:
+    async def accept(accepted: StepRun, output: Path) -> Completion:
         result: ArchitectureResult = checked_file(accepted, output, validate_architecture_result)
         open_requests: list[AgentRequest] = [entry for entry in result["requests"] if not answered(entry, arch)]
         if open_requests and number >= MAX_ROUNDS:
-            _carry(
+            await _carry(
                 accepted,
                 f"the architect's result still requests work of {[entry['agent'] for entry in open_requests]} after "
                 f"{MAX_ROUNDS} rounds; the requests are carried and the architecture goes on to its documents",
                 str(output),
             )
             open_requests = []
-        recorded: Recorded = accepted.tools.portfolio(
+        recorded: Recorded = await accepted.tools.portfolio(
             accepted.inputs.stage,
             _record_result,
             str(accepted.bead),
@@ -1039,7 +1036,7 @@ def architect(run: StepRun) -> AgentLaunch:
             architecture_folder(accepted.context.work) / CHANGE_FILE,
         )
         if recorded.problems:
-            _carry(
+            await _carry(
                 accepted,
                 f"the matrix does not hold what the architecture result {output} and its change file state",
                 *recorded.problems,
@@ -1051,7 +1048,7 @@ def architect(run: StepRun) -> AgentLaunch:
             else write_steps(arch, Path(context["helpersFolder"]), result)
         )
         for entry in result["specialistRecommendations"]:
-            item_loop.wait(record_recommendation(accepted.ports.beads, str(accepted.bead), _recommendation(entry)))
+            await record_recommendation(accepted.ports.beads, str(accepted.bead), _recommendation(entry))
         return Completion(
             add=follows,
             artifacts=(
@@ -1383,7 +1380,7 @@ def _trd_problems(
 
 
 @agent_step(TRD_AUTHOR)
-def trd_author(run: StepRun) -> AgentLaunch:
+async def trd_author(run: StepRun) -> AgentLaunch:
     """Build the session of the TRD author: the one TRD write after the decisions, or a correction.
 
     The TRD write runs once, when the architecture check passes and before the promotion: the
@@ -1405,10 +1402,10 @@ def trd_author(run: StepRun) -> AgentLaunch:
     name: str
     asked: Path
     request: TrdRequest
-    pack: Path = pack_file(run)
+    pack: Path = await pack_file(run)
     complete: bool = run.step["description"] == WRITE_DESCRIPTION
     if complete:
-        name, asked = LABEL_REQUEST, write_request(run)
+        name, asked = LABEL_REQUEST, await write_request(run)
         request = checked_file(run, asked, validate_trd_request)
     else:
         name, asked = _saved_request(run, LABEL_REQUEST)
@@ -1429,9 +1426,9 @@ def trd_author(run: StepRun) -> AgentLaunch:
             raise ArchitectureWorkError("\n".join(problems))
         return answer
 
-    def accept(accepted: StepRun, output: Path) -> Completion:
+    async def accept(accepted: StepRun, output: Path) -> Completion:
         answer: TrdAnswer = checked_file(accepted, output, validate_trd_answer)
-        recorded: Recorded = accepted.tools.portfolio(
+        recorded: Recorded = await accepted.tools.portfolio(
             accepted.inputs.stage,
             _record_trd,
             str(accepted.bead),
@@ -1439,7 +1436,7 @@ def trd_author(run: StepRun) -> AgentLaunch:
             answer,
         )
         if recorded.problems:
-            _carry(
+            await _carry(
                 accepted,
                 f"the matrix does not hold the technical requirements of {asked} and {output}",
                 *recorded.problems,
@@ -1604,7 +1601,7 @@ def maintainer(run: StepRun) -> AgentLaunch:
     arch: Path = Path(context["architectureRoot"])
     rendered: Path = Path(context["helpersFolder"]) / "diagrams" / run.step["id"][:ID_LENGTH]
 
-    def check(path: Path) -> dict[str, JsonValue]:
+    async def check(path: Path) -> dict[str, JsonValue]:
         document: dict[str, JsonValue] = strict_json(path)
         problems: list[str] = []
         written: WriteResult = _NOTHING_WRITTEN
@@ -1613,28 +1610,34 @@ def maintainer(run: StepRun) -> AgentLaunch:
         except ArchitectureWorkError as invalid:
             problems.append(str(invalid))
         paths: list[str] = written_paths(arch, request, written)
-        problems.extend(syntax_problems(run, arch, paths, rendered))
+        problems.extend(await syntax_problems(run, arch, paths, rendered))
         skipped: list[str] = _texts(document.get("notApplied"), "entry")
         problems.extend(_home_check(arch, request, skipped, paths))
         if problems:
             raise ArchitectureWorkError("\n".join(problems))
         return document
 
-    def accept(accepted: StepRun, output: Path) -> Completion:
+    async def accept(accepted: StepRun, output: Path) -> Completion:
         written: WriteResult = checked_file(accepted, output, validate_write_result)
         paths: list[str] = written_paths(arch, request, written)
         if paths:
-            accepted.tools.portfolio(accepted.inputs.stage, _sync, arch, paths)
-            accepted.tools.portfolio(
+            await accepted.tools.portfolio(accepted.inputs.stage, _sync, arch, paths)
+            await accepted.tools.portfolio(
                 accepted.inputs.stage,
                 commit_paths,
                 arch,
                 [arch / relative for relative in paths],
                 f"docs(architecture): write the in-review architecture of {accepted.bead} from {asked.name}",
             )
-        recorded: Recorded = accepted.tools.portfolio(accepted.inputs.stage, _record_homes, arch, request, written)
+        recorded: Recorded = await accepted.tools.portfolio(
+            accepted.inputs.stage,
+            _record_homes,
+            arch,
+            request,
+            written,
+        )
         if recorded.problems:
-            _carry(
+            await _carry(
                 accepted,
                 f"the matrix does not hold the headings {output} states the facts of {asked} under",
                 *recorded.problems,

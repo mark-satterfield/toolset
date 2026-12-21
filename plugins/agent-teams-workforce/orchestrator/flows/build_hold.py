@@ -12,13 +12,12 @@ what the Task has in its own worktree (:func:`work`).
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import importlib
 import json
 import sys
 import tempfile
-from concurrent.futures import ThreadPoolExecutor
-from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, TypedDict
 
@@ -67,7 +66,7 @@ class State(TypedDict):
     error: str
 
 
-def _uncommitted(tools: Tools, tree: Path) -> list[str]:
+async def _uncommitted(tools: Tools, tree: Path) -> list[str]:
     """Read the Task's uncommitted product work in its own worktree.
 
     Returns:
@@ -75,7 +74,7 @@ def _uncommitted(tools: Tools, tree: Path) -> list[str]:
         then each path whose owner the checkpoint refuses to assign.
 
     """
-    changed: ToolingPaths = classify_tooling_paths(tools, tree)
+    changed: ToolingPaths = await classify_tooling_paths(tools, tree)
     contents: list[str] = [
         f"{path} {hashlib.sha256((tree / path).read_bytes()).hexdigest() if (tree / path).is_file() else ''}"
         for path in changed.product
@@ -83,7 +82,7 @@ def _uncommitted(tools: Tools, tree: Path) -> list[str]:
     return [*contents, *changed.refused]
 
 
-def work(tools: Tools, held: Held) -> str:
+async def work(tools: Tools, held: Held) -> str:
     """Fingerprint a held Task's own work in its own worktree.
 
     Args:
@@ -95,18 +94,18 @@ def work(tools: Tools, held: Held) -> str:
 
     """
     tree: Path = Path(held["tree"])
-    if not tree.is_dir():
+    if not (await asyncio.to_thread(tree.is_dir)):
         return NO_WORKTREE
     refs: list[str] = ["for-each-ref", "--format=%(refname) %(objectname)", *held["refs"]]
     found: list[object] = [
-        _uncommitted(tools, tree),
-        tools.git(tree, ["rev-parse", "HEAD"], stage=STAGE).stdout.strip(),
-        tools.git(tree, refs, stage=STAGE).stdout if held["refs"] else "",
+        await _uncommitted(tools, tree),
+        (await tools.git(tree, ["rev-parse", "HEAD"], stage=STAGE)).stdout.strip(),
+        (await tools.git(tree, refs, stage=STAGE)).stdout if held["refs"] else "",
     ]
     return hashlib.sha256(json.dumps(found).encode()).hexdigest()
 
 
-def state(tools: Tools, held: Held) -> State:
+async def state(tools: Tools, held: Held) -> State:
     """Read one hold.
 
     Args:
@@ -123,11 +122,27 @@ def state(tools: Tools, held: Held) -> State:
         graph: beadgraph.Graph = beadgraph.Graph(beads=beads, source="the driver", records=held["beads"])
         return {
             "inputs": held_inputs.held_state(graph, inputs["task"], inputs["tasks"], inputs["files"]),
-            "work": work(tools, held),
+            "work": await work(tools, held),
             "error": "",
         }
     except (StepError, beadgraph.GraphError, OSError, KeyError, ValueError, TypeError, TypeCheckError) as error:
         return {"inputs": None, "work": None, "error": f"{type(error).__name__}: {error}"}
+
+
+async def _states(tools: Tools, holds: list[Held]) -> list[State]:
+    """Read every hold, at most ``WORKERS`` at once.
+
+    Returns:
+        The states, in the order of the holds.
+
+    """
+    slots: asyncio.Semaphore = asyncio.Semaphore(WORKERS)
+
+    async def one(held: Held) -> State:
+        async with slots:
+            return await state(tools, held)
+
+    return list(await asyncio.gather(*(one(held) for held in holds)))
 
 
 def main() -> int:
@@ -142,8 +157,8 @@ def main() -> int:
         Request,
         collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS,
     )
-    with tempfile.TemporaryDirectory() as evidence, ThreadPoolExecutor(WORKERS) as pool:
-        states: list[State] = list(pool.map(partial(state, Tools(Path(evidence))), request["holds"]))
+    with tempfile.TemporaryDirectory() as evidence:
+        states: list[State] = asyncio.run(_states(Tools(Path(evidence)), request["holds"]))
     sys.stdout.write(json.dumps({"states": states}) + "\n")
     return 0
 

@@ -22,7 +22,6 @@ from typing import TYPE_CHECKING, Final
 
 from typeguard import check_type
 
-from orchestrator.core import item_loop
 from orchestrator.core.findings import record_for_run
 from orchestrator.core.io import JsonValue, json_object
 from orchestrator.core.journal_steps import value_artifact
@@ -111,7 +110,7 @@ def repository_of(run: StepRun) -> str:
     return Path(check_type(bead["repoPath"], str)).name
 
 
-def record_tooling(run: StepRun, subject: str, problem: str, evidence: Sequence[str]) -> str:
+async def record_tooling(run: StepRun, subject: str, problem: str, evidence: Sequence[str]) -> str:
     """Record, once per Task, that the repository's tooling needs a change only its owner makes.
 
     Args:
@@ -125,11 +124,11 @@ def record_tooling(run: StepRun, subject: str, problem: str, evidence: Sequence[
 
     """
     detail: str = f"{repository_of(run)}: {subject}: {problem}"
-    item_loop.wait(record_for_run(run, str(run.bead), kind=TOOLING_FINDING, detail=detail, evidence=evidence))
+    await record_for_run(run, str(run.bead), kind=TOOLING_FINDING, detail=detail, evidence=evidence)
     return detail
 
 
-def carry(run: StepRun, review: str, findings: list[JsonValue], reason: str) -> ValueArtifact:
+async def carry(run: StepRun, review: str, findings: list[JsonValue], reason: str) -> ValueArtifact:
     """Record review findings the build carries instead of correcting.
 
     Each finding the tooling owns is also recorded as a tooling finding (:func:`record_tooling`).
@@ -146,7 +145,7 @@ def carry(run: StepRun, review: str, findings: list[JsonValue], reason: str) -> 
     """
     for tooling in (json_object(finding) for finding in findings if json_object(finding).get("owner") == TOOLING):
         located: str = ":".join(str(tooling[key]) for key in ("file", "line") if key in tooling)
-        record_tooling(run, review, f"{located} {tooling.get('detail')}".strip(), (located or review,))
+        await record_tooling(run, review, f"{located} {tooling.get('detail')}".strip(), (located or review,))
     entries: list[JsonValue] = []
     finding: JsonValue
     for finding in findings:

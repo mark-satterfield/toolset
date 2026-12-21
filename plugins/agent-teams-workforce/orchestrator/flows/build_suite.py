@@ -130,7 +130,7 @@ def noted_suite(command: str, evidence: Path, note: str) -> SuiteResult:
     return SuiteResult(command, 0, note, "", evidence)
 
 
-def run_suite(tools: Tools, tree: Path, command: str, evidence: Path, stage: str) -> SuiteResult:
+async def run_suite(tools: Tools, tree: Path, command: str, evidence: Path, stage: str) -> SuiteResult:
     """Execute the exact declared shell command with no model session or output relay.
 
     Args:
@@ -157,11 +157,11 @@ def run_suite(tools: Tools, tree: Path, command: str, evidence: Path, stage: str
     if not command.strip() or not tree.is_absolute() or not evidence.is_absolute():
         message = "suite command must be declared and paths must be absolute"
         raise ValueError(message)
-    result: CommandResult = tools.command(
+    result: CommandResult = await tools.command(
         ["/bin/sh", "-c", command],
         stage=stage,
         cwd=tree,
-        timeout=env.seconds(env.Var.SUITE_TIMEOUT),
+        time_limit=env.seconds(env.Var.SUITE_TIMEOUT),
         check=False,
     )
     write_json(evidence, json_object(result.to_json()))

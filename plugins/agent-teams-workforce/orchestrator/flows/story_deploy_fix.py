@@ -208,14 +208,14 @@ def _cdk(run: StepRun) -> Completion:
     )
 
 
-def _workspace(run: StepRun, tree: Path) -> Workspace:
+async def _workspace(run: StepRun, tree: Path) -> Workspace:
     """Read the deploy fix worktree's branch and its repository's integration branch.
 
     Returns:
         The workspace; an argument that names a branch counts first.
 
     """
-    facts = git_operation(run.tools, run.step["script"], ["facts", "--path", str(tree), "--repo", str(tree)])
+    facts = await git_operation(run.tools, run.step["script"], ["facts", "--path", str(tree), "--repo", str(tree)])
     branch, default = (
         check_type(run.context.args.get(name) or facts[name], str) for name in ("branch", "defaultBranch")
     )
@@ -259,7 +259,7 @@ def _cause(run: StepRun) -> JsonValue:
     return latest(run, "cause") or latest(run, "fixCause") or ""
 
 
-def _verify(run: StepRun) -> Completion:
+async def _verify(run: StepRun) -> Completion:
     """Act on the fixer's resolution: measure and test its change, rerun its command, or name who must act.
 
     Returns:
@@ -272,10 +272,10 @@ def _verify(run: StepRun) -> Completion:
     resolution: str = _resolution(run)
     shared: tuple[JsonValue, ...] = (resolution, _cause(run))
     if resolution == RERUN:
-        return _rerun(run, tree, shared)
+        return await _rerun(run, tree, shared)
     if resolution == OUTSIDE:
         return _resolved(shared, ("fixOwner", check_type(latest(run, "owner") or "", str)))
-    return _changed(run, tree, shared)
+    return await _changed(run, tree, shared)
 
 
 def _resolved(shared: tuple[JsonValue, ...], *rest: tuple[str, JsonValue]) -> Completion:
@@ -289,7 +289,7 @@ def _resolved(shared: tuple[JsonValue, ...], *rest: tuple[str, JsonValue]) -> Co
     )
 
 
-def _rerun(run: StepRun, tree: Path, shared: tuple[JsonValue, ...]) -> Completion:
+async def _rerun(run: StepRun, tree: Path, shared: tuple[JsonValue, ...]) -> Completion:
     """Run the command the fixer says shows the failure no longer occurs.
 
     Returns:
@@ -301,14 +301,14 @@ def _rerun(run: StepRun, tree: Path, shared: tuple[JsonValue, ...]) -> Completio
     """
     evidence: dict[str, JsonValue] = json_object(latest(run, "rerunEvidence"))
     command: str = check_type(evidence["command"], str)
-    result: SuiteResult = run_suite(run.tools, tree, command, run.context.work / "deploy-fix-rerun.json", VERIFY)
+    result: SuiteResult = await run_suite(run.tools, tree, command, run.context.work / "deploy-fix-rerun.json", VERIFY)
     if result.exit_code != 0:
         stated: str = f"the rerun command `{command}` exited {result.exit_code}, so the failure still occurs"
         raise StepError(VERIFY, OTHER_CAUSE, (stated, str(result.evidence), _tail(result)))
     return _resolved(shared, ("fixRerun", {"command": command, "exitCode": result.exit_code}))
 
 
-def _changed(run: StepRun, tree: Path, shared: tuple[JsonValue, ...]) -> Completion:
+async def _changed(run: StepRun, tree: Path, shared: tuple[JsonValue, ...]) -> Completion:
     """Measure the fix's change and run the test commands the fixer and cdk-stack-author name.
 
     Returns:
@@ -320,11 +320,11 @@ def _changed(run: StepRun, tree: Path, shared: tuple[JsonValue, ...]) -> Complet
 
     """
     msg: str = "no-change"
-    status = run.tools.git(tree, ["status", "--porcelain=v1", "-z", "--untracked-files=all"], stage=VERIFY)
+    status = await run.tools.git(tree, ["status", "--porcelain=v1", "-z", "--untracked-files=all"], stage=VERIFY)
     changed: list[JsonValue] = list(_changed_paths(status.stdout))
     if not changed:
         raise StepError(msg, OTHER_CAUSE, ("deployment fixer reported resolution changed and changed no file",))
-    if not classify_tooling_paths(run.tools, tree).product:
+    if not (await classify_tooling_paths(run.tools, tree)).product:
         raise StepError(
             VERIFY,
             OTHER_CAUSE,
@@ -347,7 +347,7 @@ def _changed(run: StepRun, tree: Path, shared: tuple[JsonValue, ...]) -> Complet
     )
     test: str = " && ".join(dict.fromkeys(command for command in commands if command))
     if test:
-        result = run_suite(run.tools, tree, test, run.context.work / "deploy-fix-tests.json", VERIFY)
+        result = await run_suite(run.tools, tree, test, run.context.work / "deploy-fix-tests.json", VERIFY)
         if result.exit_code != 0:
             stated: str = f"the test command `{test}` exited {result.exit_code}; the fix must pass it"
             raise StepError(VERIFY, OTHER_CAUSE, (stated, str(result.evidence), _tail(result)))
@@ -383,7 +383,7 @@ def _unaddressed(run: StepRun) -> list[str]:
     ]
 
 
-def _committed(run: StepRun, tree: Path) -> str:
+async def _committed(run: StepRun, tree: Path) -> str:
     """Commit the fix through the repository's hooks.
 
     Returns:
@@ -391,10 +391,14 @@ def _committed(run: StepRun, tree: Path) -> str:
 
     """
     cause = check_type(latest(run, "fixCause") or "deployment failure", str)
-    return checkpoint(run.tools, _workspace(run, tree), f"fix the deploy of Story {run.context.bead}: {cause[:160]}")
+    return await checkpoint(
+        run.tools,
+        await _workspace(run, tree),
+        f"fix the deploy of Story {run.context.bead}: {cause[:160]}",
+    )
 
 
-def _commit(run: StepRun) -> Completion:
+async def _commit(run: StepRun) -> Completion:
     """Commit a changed fix; a fix of any other resolution has nothing to commit.
 
     Hooks that only fixed files commit again at once, with their fixes staged. Hooks that cannot run get
@@ -412,12 +416,12 @@ def _commit(run: StepRun) -> Completion:
         return Completion(artifacts=())
     tree = Path(check_type(run.context.args["repoPath"], str))
     try:
-        commit: str = _committed(run, tree)
+        commit: str = await _committed(run, tree)
     except HookAutoFixedError:
-        commit = _committed(run, tree)
+        commit = await _committed(run, tree)
     except HookUnrunnableError:
-        build_hooks.run_repair(run, hooks=True, tree=tree)
-        commit = _committed(run, tree)
+        await build_hooks.run_repair(run, hooks=True, tree=tree)
+        commit = await _committed(run, tree)
     except HookRejectionError as rejection:
         evidence: str = rejection.evidence[-1]
         found: tuple[build_findings.Finding, ...] = build_findings.parse_hooks(

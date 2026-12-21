@@ -50,6 +50,7 @@ its own template check on that same commit and environment.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import shlex
 import sys
@@ -59,7 +60,6 @@ from typing import TYPE_CHECKING, Final
 
 from typeguard import check_type
 
-from orchestrator.core import item_loop
 from orchestrator.core.handback_contract import LANE_WIDE_CAUSE, OTHER_CAUSE, ParameterHold
 from orchestrator.core.io import JsonValue, json_object
 from orchestrator.core.journal_steps import value_artifact
@@ -161,18 +161,18 @@ def infrastructure(run: StepRun) -> bool:
     return bead.get("type") in types or bool(set(labels) & set(infrastructure_labels))
 
 
-def _malformed(run: StepRun, declaration: Path, problem: str) -> tuple[str]:
+async def _malformed(run: StepRun, declaration: Path, problem: str) -> tuple[str]:
     """Record a malformed checks declaration as a tooling finding.
 
     Returns:
         The step failure's evidence: the problem.
 
     """
-    build_carried.record_tooling(run, str(CHECKS_JSON), problem, (str(declaration),))
+    await build_carried.record_tooling(run, str(CHECKS_JSON), problem, (str(declaration),))
     return (problem,)
 
 
-def cdk_apps(run: StepRun, tree: Path) -> list[Path]:
+async def cdk_apps(run: StepRun, tree: Path) -> list[Path]:
     """Name the ``cdk.json`` of every CDK app the repository declares.
 
     Args:
@@ -189,26 +189,28 @@ def cdk_apps(run: StepRun, tree: Path) -> list[Path]:
 
     """
     declaration: Path = tree / CHECKS_JSON
-    if not declaration.is_file():
+    if not (await asyncio.to_thread(declaration.is_file)):
         return [tree / CDK_JSON] if (tree / CDK_JSON).is_file() else []
     try:
-        declared: object = json_object(json.loads(declaration.read_text(encoding="utf-8"))).get(CDK_APPS_KEY)
+        declared: object = json_object(
+            json.loads(await asyncio.to_thread(declaration.read_text, encoding="utf-8")),
+        ).get(CDK_APPS_KEY)
     except (json.JSONDecodeError, TypeError) as error:
         stage: str = str(run.step["script"])
         raise StepError(
             stage,
             OTHER_CAUSE,
-            _malformed(run, declaration, f"{declaration} is not a JSON object: {error}"),
+            await _malformed(run, declaration, f"{declaration} is not a JSON object: {error}"),
         ) from error
     if declared is None:
         return [tree / CDK_JSON] if (tree / CDK_JSON).is_file() else []
     if not isinstance(declared, list) or not all(isinstance(app, str) for app in declared):
         problem: str = f"{declaration}: {CDK_APPS_KEY} is not a list of cdk.json paths"
-        raise StepError(str(run.step["script"]), OTHER_CAUSE, _malformed(run, declaration, problem))
+        raise StepError(str(run.step["script"]), OTHER_CAUSE, await _malformed(run, declaration, problem))
     return [tree / app for app in declared if isinstance(app, str)]
 
 
-def _hooks(run: StepRun, tree: Path) -> list[Check]:
+async def _hooks(run: StepRun, tree: Path) -> list[Check]:
     """Plan the commit hooks on the Task's changed product paths.
 
     Returns:
@@ -219,14 +221,18 @@ def _hooks(run: StepRun, tree: Path) -> list[Check]:
     """
     if not (tree / HOOK_CONFIGURATION).is_file():
         return []
-    changed: str = run.tools.git(
-        tree,
-        ["status", "--porcelain=v1", "--", f":(literal){HOOK_CONFIGURATION}"],
-        stage=CHECKPOINT_STAGE,
+    changed: str = (
+        await run.tools.git(
+            tree,
+            ["status", "--porcelain=v1", "--", f":(literal){HOOK_CONFIGURATION}"],
+            stage=CHECKPOINT_STAGE,
+        )
     ).stdout
     if changed.strip():
         return []
-    paths: list[str] = [path for path in classify_tooling_paths(run.tools, tree).product if (tree / path).is_file()]
+    paths: list[str] = [
+        path for path in (await classify_tooling_paths(run.tools, tree)).product if (tree / path).is_file()
+    ]
     if not paths:
         return []
     return [Check(HOOKS_CHECK, f"pre-commit run --files {shlex.join(paths)}", tree)]
@@ -305,7 +311,7 @@ def _notes(name: str, tree: Path, stage: str, planned: list[Check]) -> tuple[str
     return (build_coverage.NO_TASK,) if _measured(name, tree, stage) and not gate else ()
 
 
-def _planned(run: StepRun, stage: str, apps: list[Path], environment: str) -> list[Check]:
+async def _planned(run: StepRun, stage: str, apps: list[Path], environment: str) -> list[Check]:
     """Plan the deterministic checks of the current worktree.
 
     Returns:
@@ -322,7 +328,7 @@ def _planned(run: StepRun, stage: str, apps: list[Path], environment: str) -> li
     tree: Path = workspace_of(run).tree
     lint: str | None = declared_task(tree, LINT_TASK)
     planned: list[Check] = [Check(LINT_CHECK, lint, tree)] if lint is not None else []
-    planned.extend(_hooks(run, tree))
+    planned.extend(await _hooks(run, tree))
     name: str = build_delivery.repository_name(tree, str(run.step["script"]))
     planned.extend(_delivery(name, tree))
     if apps and not environment:
@@ -342,7 +348,21 @@ def _planned(run: StepRun, stage: str, apps: list[Path], environment: str) -> li
     return planned
 
 
-def _executed(run: StepRun, stage: str, index: int, check: Check) -> SuiteResult:
+async def _first_failed(run: StepRun, stage: str, planned: list[Check]) -> tuple[Check, SuiteResult] | None:
+    """Run the planned checks in order until one fails.
+
+    Returns:
+        The first check that failed with its result, or None when every check passed.
+
+    """
+    for index, check in enumerate(planned):
+        result: SuiteResult = await _executed(run, stage, index, check)
+        if result.exit_code != 0:
+            return check, result
+    return None
+
+
+async def _executed(run: StepRun, stage: str, index: int, check: Check) -> SuiteResult:
     """Run one deterministic check through the suite runner, keeping its full output as evidence.
 
     A hooks check whose every failed hook only changed the files it checked runs once more on the
@@ -353,7 +373,7 @@ def _executed(run: StepRun, stage: str, index: int, check: Check) -> SuiteResult
 
     """
     folder: Path = run.context.work / "build" / str(run.step["id"])
-    ran: SuiteResult = run_suite(
+    ran: SuiteResult = await run_suite(
         run.tools,
         check.folder,
         check.command,
@@ -368,7 +388,7 @@ def _executed(run: StepRun, stage: str, index: int, check: Check) -> SuiteResult
     if ran.exit_code == 0 or not blocks or not all(block.auto_fixed for block in blocks):
         return ran
     again: Path = folder / f"{stage}-{check.kind}-{index}-again.json"
-    return run_suite(run.tools, check.folder, check.command, again, str(run.step["script"]))
+    return await run_suite(run.tools, check.folder, check.command, again, str(run.step["script"]))
 
 
 def findings_of(check: str, result: SuiteResult) -> tuple[build_findings.Finding, ...]:
@@ -409,7 +429,7 @@ def _failure(
     }
 
 
-def parameter_wait(run: StepRun, stage: str, apps: list[Path]) -> None:
+async def parameter_wait(run: StepRun, stage: str, apps: list[Path]) -> None:
     """Run the SSM check (``story_deploy.ssm_check.build_wait``) on the Task's worktree.
 
     The reads are the deploy's: the stacks of the root CDK app, synthesized by this stage's synth
@@ -429,7 +449,7 @@ def parameter_wait(run: StepRun, stage: str, apps: list[Path]) -> None:
     tree: Path = workspace_of(run).tree
     root: Path = tree / CDK_JSON
     assembly: Path | None = _assemblies(run, stage) / str(apps.index(root)) if root in apps else None
-    deploy: str | None = None if root.is_file() else declared_task(tree, build_delivery.DEPLOY)
+    deploy: str | None = None if (await asyncio.to_thread(root.is_file)) else declared_task(tree, build_delivery.DEPLOY)
     commands: tuple[str, ...] = (deploy,) if deploy is not None else ()
     if assembly is None and not commands:
         return
@@ -441,9 +461,7 @@ def parameter_wait(run: StepRun, stage: str, apps: list[Path]) -> None:
         commands,
     )
     try:
-        wait: ssm_check.ParameterWait | None = item_loop.wait(
-            ssm_check.build_wait(run.ports.aws, run.ports.beads, source),
-        )
+        wait: ssm_check.ParameterWait | None = await ssm_check.build_wait(run.ports.aws, run.ports.beads, source)
     except ssm_check.SsmCheckError as error:
         raise StepError(script, OTHER_CAUSE, (str(error),)) from error
     if wait is None:
@@ -453,7 +471,7 @@ def parameter_wait(run: StepRun, stage: str, apps: list[Path]) -> None:
         "producers": list(wait.producers),
         "state": " ".join(wait.stories),
     }
-    build_waits.parameters_held(run, wait.headline, held)
+    await build_waits.parameters_held(run, wait.headline, held)
 
 
 def _reused(prior: JsonValue, identity: dict[str, JsonValue]) -> Checks | None:
@@ -470,7 +488,7 @@ def _reused(prior: JsonValue, identity: dict[str, JsonValue]) -> Checks | None:
     return Checks(identity, tuple(commands), prior.get("lintDeclared") is True, None, tuple(notes))
 
 
-def run_checks(run: StepRun, stage: str) -> Checks:
+async def run_checks(run: StepRun, stage: str) -> Checks:
     """Run the deterministic checks on the current content tree, or reuse the ones that passed on it.
 
     Args:
@@ -489,7 +507,7 @@ def run_checks(run: StepRun, stage: str) -> Checks:
     name: str = build_delivery.repository_name(tree, str(run.step["script"]))
     needed: tuple[str, ...] = build_delivery.required(name, tree)
     identity: dict[str, JsonValue] = {
-        "tree": build_policy.content_tree(run),
+        "tree": await build_policy.content_tree(run),
         "environment": environment,
         "delivery": list(needed),
         "coverage": stage == build_coverage.STAGE,
@@ -497,18 +515,14 @@ def run_checks(run: StepRun, stage: str) -> Checks:
     reused: Checks | None = _reused(latest(run, CHECKS), identity)
     if reused is not None:
         return reused
-    apps: list[Path] = cdk_apps(run, tree)
-    planned: list[Check] = _planned(run, stage, apps, environment)
-    outcomes = ((check, _executed(run, stage, index, check)) for index, check in enumerate(planned))
-    failed: tuple[Check, SuiteResult] | None = next(
-        ((check, result) for check, result in outcomes if result.exit_code != 0),
-        None,
-    )
+    apps: list[Path] = await cdk_apps(run, tree)
+    planned: list[Check] = await _planned(run, stage, apps, environment)
+    failed: tuple[Check, SuiteResult] | None = await _first_failed(run, stage, planned)
     lint_declared: bool = any(check.kind == LINT_CHECK for check in planned)
     passed: tuple[str, ...] = tuple(check.command for check in planned)
     if failed is None:
         if stage != RELEASE_STAGE:
-            parameter_wait(run, stage, apps)
+            await parameter_wait(run, stage, apps)
         return Checks(identity, passed, lint_declared, None, _notes(name, tree, stage, planned))
     failure: dict[str, JsonValue] = _failure(run, stage, failed, identity["tree"])
     if failed[0].kind.startswith(build_delivery.CHECK_PREFIX):
@@ -534,7 +548,7 @@ def _template_identity(prior: JsonValue) -> dict[str, JsonValue] | None:
     return identity if ran else None
 
 
-def template_pass(run: StepRun, commit: str) -> tuple[ValueArtifact, ...]:
+async def template_pass(run: StepRun, commit: str) -> tuple[ValueArtifact, ...]:
     """Record the commit the template check passed on, with the synth environment it ran for.
 
     Args:
@@ -550,13 +564,15 @@ def template_pass(run: StepRun, commit: str) -> tuple[ValueArtifact, ...]:
     if identity is None:
         return ()
     tree: Path = workspace_of(run).tree
-    committed: str = run.tools.git(tree, ["rev-parse", f"{commit}^{{tree}}"], stage=CHECKPOINT_STAGE).stdout.strip()
+    committed: str = (
+        await run.tools.git(tree, ["rev-parse", f"{commit}^{{tree}}"], stage=CHECKPOINT_STAGE)
+    ).stdout.strip()
     if identity.get("tree") != committed:
         return ()
     return (value_artifact(TEMPLATE_PASSED, {"commit": commit, "environment": identity.get("environment")}),)
 
 
-def run_lint(run: StepRun, stage: str) -> dict[str, JsonValue] | None:
+async def run_lint(run: StepRun, stage: str) -> dict[str, JsonValue] | None:
     """Run only the repository's declared lint task on the current worktree.
 
     Args:
@@ -573,7 +589,7 @@ def run_lint(run: StepRun, stage: str) -> dict[str, JsonValue] | None:
     if lint is None:
         return None
     check: Check = Check(LINT_CHECK, lint, tree)
-    result: SuiteResult = _executed(run, stage, 0, check)
+    result: SuiteResult = await _executed(run, stage, 0, check)
     if result.exit_code == 0:
         return None
-    return _failure(run, stage, (check, result), build_policy.content_tree(run))
+    return _failure(run, stage, (check, result), await build_policy.content_tree(run))

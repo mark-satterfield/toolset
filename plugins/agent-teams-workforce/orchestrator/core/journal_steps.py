@@ -40,7 +40,7 @@ from orchestrator.core.plan_contract import (
 from . import step_journal
 from .agents import AgentRunner
 from .handback_contract import OTHER_CAUSE
-from .models import OutputRepair, OutputValidator, RunContext, StepError
+from .models import OutputRepair, OutputValidator, RunContext, SessionCheck, StepError
 from .tools import Tools
 
 if TYPE_CHECKING:
@@ -454,9 +454,25 @@ class Completion:
         return any(group.where == UNDER_THIS for group in self.add)
 
 
-type ScriptHandler = Callable[[StepRun], Completion] | Callable[[StepRun], Coroutine[object, object, Completion]]
-"""A step's code: a coroutine function, awaited on the item's loop, or a function run on a worker thread."""
-type AcceptFunction = Callable[[StepRun, Path], Completion]
+type ScriptHandler = Callable[[StepRun], Completion | Coroutine[object, object, Completion]]
+"""A step's code, called on the item's loop: a coroutine function when it awaits a port, a command
+or a file read on the executor, else a plain function that only computes."""
+type AcceptFunction = Callable[[StepRun, Path], Completion | Coroutine[object, object, Completion]]
+
+
+async def settled[T](value: T | Coroutine[object, object, T]) -> T:
+    """Return what a step function returned, awaiting it when the function is a coroutine function.
+
+    Args:
+        value: The function's return value.
+
+    Returns:
+        The value, or what the coroutine it is returns.
+
+    """
+    if isinstance(value, Coroutine):
+        return await value
+    return value
 
 
 @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
@@ -489,7 +505,7 @@ class AgentLaunch:
     """
 
     output: Path
-    validate: Path | OutputValidator
+    validate: Path | OutputValidator | SessionCheck
     outcome: str
     accept: AcceptFunction
     add_dirs: tuple[Path, ...] = ()
@@ -504,4 +520,4 @@ class AgentLaunch:
     repair: OutputRepair | None = None
 
 
-type AgentBuilder = Callable[[StepRun], AgentLaunch]
+type AgentBuilder = Callable[[StepRun], AgentLaunch | Coroutine[object, object, AgentLaunch]]

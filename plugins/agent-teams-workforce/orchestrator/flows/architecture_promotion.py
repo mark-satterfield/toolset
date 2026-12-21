@@ -31,7 +31,7 @@ from matrixtraverse import architecture_review_scope, epic_id
 from matrixwrite import approve
 from vaultgit import commit_paths
 
-from orchestrator.core import item_loop, step_journal
+from orchestrator.core import step_journal
 from orchestrator.core.findings import record_for_run
 from orchestrator.core.io import write_json
 from orchestrator.core.journal_registry import script_step
@@ -222,7 +222,7 @@ def _corrected(run: StepRun) -> list[str]:
 
 
 @script_step(PROMOTE)
-def promote(run: StepRun) -> Completion:
+async def promote(run: StepRun) -> Completion:
     """Promote what the Epic reviewed, file the review log, mirror both in the matrix, and commit.
 
     The documents set effective and committed are exactly those this Epic's document maintainers
@@ -238,7 +238,7 @@ def promote(run: StepRun) -> Completion:
     context: ArchitectureContext = read_context(run)
     arch: Path = Path(context["architectureRoot"])
     documents: list[str] = written_documents(run)
-    promoted: Promoted = run.tools.portfolio(
+    promoted: Promoted = await run.tools.portfolio(
         PROMOTE,
         _promote,
         str(run.bead),
@@ -257,8 +257,8 @@ def promote(run: StepRun) -> Completion:
     }
     write_json(path, record)
     artifacts: list[Artifact] = [file_artifact(PROMOTED, path)]
-    vault: Path = run.tools.portfolio(PROMOTE, vault_root, arch)
-    made: str | None = run.tools.portfolio(
+    vault: Path = await run.tools.portfolio(PROMOTE, vault_root, arch)
+    made: str | None = await run.tools.portfolio(
         PROMOTE,
         commit_paths,
         vault,
@@ -268,14 +268,12 @@ def promote(run: StepRun) -> Completion:
     if made is not None:
         artifacts.append(value_artifact(VAULT_COMMIT, made))
     if promoted.not_effective:
-        item_loop.wait(
-            record_for_run(
-                run,
-                str(run.bead),
-                kind="architecture-check-carried",
-                detail=f"the matrix does not show {len(promoted.not_effective)} promoted documents as effective; "
-                f"see {path}",
-                evidence=promoted.not_effective,
-            ),
+        await record_for_run(
+            run,
+            str(run.bead),
+            kind="architecture-check-carried",
+            detail=f"the matrix does not show {len(promoted.not_effective)} promoted documents as effective; "
+            f"see {path}",
+            evidence=promoted.not_effective,
         )
     return Completion(artifacts=tuple(artifacts))
