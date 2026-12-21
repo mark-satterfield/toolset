@@ -27,11 +27,11 @@ from orchestrator.core.io import work_directory
 from orchestrator.core.item_args import KEYS, item_arguments
 from orchestrator.core.item_outcome import clean_up, from_exception
 from orchestrator.core.models import RunContext
+from orchestrator.core.step_context import StepContext, live_ports
 from orchestrator.flows.prd_to_spec import run as elaborate
 from orchestrator.flows.task_to_deploy import run as build_task
 
 from atw import env  # isort: skip - the orchestrator package import above puts lib/ and the skill scripts on sys.path
-from atw.adapters.bd import BdCli  # isort: skip
 from atw.contracts import Handback, write_handback  # isort: skip
 from atw.log import setup_item_logging  # isort: skip
 from composites_contract import PRD_TO_SPEC, TASK_TO_DEPLOY  # isort: skip
@@ -64,11 +64,11 @@ def parser() -> argparse.ArgumentParser:
 
 
 async def _context(flow: str, bead: str) -> RunContext:
-    control: Path = env.path(env.Var.CONTROL_REPO)
+    ports: StepContext = live_ports(env.path(env.Var.CONTROL_REPO))
     work: Path = work_directory(env.path(env.Var.WORK_ROOT), bead)
-    args: dict[str, JsonValue] = await item_arguments(BdCli(cwd=control), flow, bead)
+    args: dict[str, JsonValue] = await item_arguments(ports.beads, flow, bead)
     run_id: JsonValue = args[KEYS.KEY_EXECUTION_ID]
-    return RunContext(bead, flow, args, work, str(run_id))
+    return RunContext(bead, flow, args, work, str(run_id), ports=ports)
 
 
 async def _run_flow(context: RunContext) -> Handback:

@@ -117,7 +117,6 @@ from orchestrator.flows.elaboration_files import (
     WARNINGS,
     WORK,
     Repository,
-    control_repository,
     objects,
     project_root,
     repository,
@@ -1712,13 +1711,12 @@ async def story_bead(run: StepRun) -> Completion:
     held: Repository = repository(run.inputs)
     enter_phase(run.context, run.agents.emit, SPEC_AUTHORING_PHASE, STORY_WRITE, held.path)
     files: hierarchy.StoryFiles = story_files(run.inputs)
-    control: Path = control_repository()
 
     async def attempt() -> dict[str, JsonValue]:
         records: list[dict[str, JsonValue]] = await run.tools.beads(
             STORY_WRITE,
             beadgraph.children,
-            beadgraph.bd_port(control),
+            run.ports.beads,
             run.bead,
             "story",
         )
@@ -1732,7 +1730,7 @@ async def story_bead(run: StepRun) -> Completion:
                 await run.tools.beads(
                     STORY_WRITE,
                     beadgraph.children,
-                    beadgraph.bd_port(control),
+                    run.ports.beads,
                     matching.id,
                     "task",
                 ),
@@ -1742,7 +1740,7 @@ async def story_bead(run: StepRun) -> Completion:
             source="bd list --parent",
             records=records,
         )
-        writer: beadgraph.Writer = beadgraph.Writer(beadgraph.bd_port(control))
+        writer: beadgraph.Writer = beadgraph.Writer(run.ports.beads)
         return json_object(
             await run.tools.beads(
                 STORY_WRITE,

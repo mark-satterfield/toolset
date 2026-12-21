@@ -29,7 +29,6 @@ from typeguard import check_type
 
 from orchestrator.core.io import JsonValue, json_object, write_json
 from orchestrator.core.journal_steps import Completion, StepRun, value_artifact
-from orchestrator.core.tool_locks import control_repo
 from orchestrator.flows import (
     build_held,
     build_packages,
@@ -276,7 +275,7 @@ def _apply(run: StepRun, diagnosis: dict[str, JsonValue], again: str) -> Complet
         run.tools.beads(
             run.step["script"],
             beadgraph.load,
-            beadgraph.bd_port(control_repo()),
+            run.ports.beads,
             with_description=True,
         ),
     )

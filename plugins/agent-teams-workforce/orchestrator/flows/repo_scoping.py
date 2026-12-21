@@ -105,7 +105,6 @@ from orchestrator.flows.elaboration_files import (
     ARTIFACT_REPOSITORIES,
     ARTIFACT_SPAN,
     SPEC_CONTEXT,
-    control_repository,
 )
 from orchestrator.flows.elaboration_support import REPO_SCOPING_PHASE, enter_phase
 from orchestrator.flows.repo_placement import forbidden
@@ -1165,7 +1164,7 @@ def _read_story_builds(run: StepRun) -> tuple[Matrix, list[DeltaItem], list[str]
         run.tools.beads(
             SPAN,
             beadgraph.load,
-            beadgraph.bd_port(control_repository()),
+            run.ports.beads,
         ),
     )
     tasks: list[TaskBead] = run.tools.portfolio_read(SPAN, tasks_of, graph)

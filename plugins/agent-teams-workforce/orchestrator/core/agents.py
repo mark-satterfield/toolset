@@ -943,6 +943,7 @@ class AgentRunner:
             return failed
         item_loop.wait(
             record_finding(
+                self.context.ports.beads,
                 self.context.bead,
                 self.context.bead,
                 stage=step.stage,

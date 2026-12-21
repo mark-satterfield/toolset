@@ -1051,7 +1051,7 @@ def architect(run: StepRun) -> AgentLaunch:
             else write_steps(arch, Path(context["helpersFolder"]), result)
         )
         for entry in result["specialistRecommendations"]:
-            item_loop.wait(record_recommendation(str(accepted.bead), _recommendation(entry)))
+            item_loop.wait(record_recommendation(accepted.ports.beads, str(accepted.bead), _recommendation(entry)))
         return Completion(
             add=follows,
             artifacts=(

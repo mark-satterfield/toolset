@@ -13,7 +13,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
-import beadgraph
 from bead_metadata import SPEC_ASPECT_KIND, artifact_key
 from typeguard import check_type
 from vaultgit import commit_paths
@@ -165,7 +164,7 @@ async def file_in_vault(run: StepRun) -> Completion:
     metadata: dict[str, dict[str, str]] = {}
     for filing in filings:
         metadata.setdefault(filing.bead, {})[filing.key] = _recorded(filing.destination, root)
-    port = beadgraph.bd_port(Path(check_type(run.context.args[KEYS.KEY_BEADS_REPO_PATH], str)))
+    port = run.ports.beads
     for bead, pairs in metadata.items():
         await run.tools.beads(FINISH_PHASE, port.update, bead, BeadChange(set_metadata=pairs))
     if filings:

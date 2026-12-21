@@ -26,6 +26,7 @@ from .io import JsonValue, write_json
 from atw import env
 
 from orchestrator.core.plan_contract import STEP_ID_PATTERN, StepId
+from orchestrator.core.step_context import StepContext, live_ports
 
 type ValidationResult = dict[str, JsonValue] | tuple[list[str], list[str]] | None
 type OutputValidator = Callable[[Path], ValidationResult]
@@ -415,6 +416,7 @@ class RunContext:
 
     ``started`` is when the dispatch began, in journal date-time form: a bounded correction counts
     only the rounds this dispatch made, so a dispatch after a failed one has its full allowance.
+    ``ports`` are the dispatch's ports to the outside world (``step_context``).
     """
 
     bead: str
@@ -430,6 +432,7 @@ class RunContext:
         default_factory=session_slots,
     )
     started: str = field(default_factory=dispatch_moment)
+    ports: StepContext = field(default_factory=live_ports)
     _sessions_lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
 
     def note_session(self, row: Session) -> None:
@@ -458,6 +461,7 @@ class RunContext:
         check_type(self.sessions, list[Session], collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
         check_type(self.cleanup, list[Callable[[], None]], collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
         check_type(self.model_policy, ModelPolicy, collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
+        check_type(self.ports, StepContext)
         check_type(
             self.session_slots,
             threading.BoundedSemaphore,

@@ -19,7 +19,6 @@ from orchestrator.core import held_inputs, item_loop
 from orchestrator.core.findings import record_for_run
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.models import StepError
-from orchestrator.core.tool_locks import control_repo
 from orchestrator.core.tools import env_path
 from orchestrator.flows import build_hooks
 from orchestrator.flows.build_state import PLUGIN, workspace_of
@@ -105,7 +104,7 @@ def roster_held(run: StepRun, selector: str, detail: str) -> NoReturn:
         run.tools.beads(
             run.step["script"],
             beadgraph.load,
-            beadgraph.bd_port(control_repo()),
+            run.ports.beads,
             with_description=True,
         ),
     )
@@ -151,7 +150,7 @@ def parameters_held(run: StepRun, headline: str, parameters: ParameterHold) -> N
         run.tools.beads(
             run.step["script"],
             beadgraph.load,
-            beadgraph.bd_port(control_repo()),
+            run.ports.beads,
             with_description=True,
         ),
     )

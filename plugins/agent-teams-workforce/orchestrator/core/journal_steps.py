@@ -18,7 +18,7 @@ from __future__ import annotations
 from collections.abc import Callable, Coroutine, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final, Literal
+from typing import TYPE_CHECKING, Final, Literal
 
 from typeguard import CollectionCheckStrategy, typechecked
 
@@ -42,6 +42,9 @@ from .agents import AgentRunner
 from .handback_contract import OTHER_CAUSE
 from .models import OutputRepair, OutputValidator, RunContext, StepError
 from .tools import Tools
+
+if TYPE_CHECKING:
+    from .step_context import StepContext
 
 type Where = Literal["after", "under-self", "under"]
 AFTER_THIS: Final[Literal["after"]] = "after"
@@ -261,6 +264,11 @@ class StepRun:
     agents: AgentRunner
     inputs: StepInputs
     saved: StepInputs
+
+    @property
+    def ports(self) -> StepContext:
+        """The dispatch's ports to bd, git, claude, cdk, AWS and GitHub."""
+        return self.context.ports
 
     @typechecked(collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
     def journal(self) -> Journal:

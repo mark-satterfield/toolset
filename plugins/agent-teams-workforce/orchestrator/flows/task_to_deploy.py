@@ -111,7 +111,6 @@ from orchestrator.flows.build_workspace import (
 )
 
 from atw import env  # isort: skip - the orchestrator package puts lib/ on sys.path
-from atw.adapters.bd import BdCli  # isort: skip
 from atw.contracts import Handback  # isort: skip
 
 if TYPE_CHECKING:
@@ -2411,7 +2410,7 @@ async def run(context: RunContext) -> Handback:
     agents: AgentRunner = AgentRunner(context)
     tools: Tools = Tools(context.work / "build-evidence")
     progress: ProgressRun = await ProgressRun.open(
-        BdCli(cwd=env.path(env.Var.CONTROL_REPO)),
+        context.ports.beads,
         _identity(context),
         FlowPlan(context.flow, [], partial(_next_planned, context)),
     )

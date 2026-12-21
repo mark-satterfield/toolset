@@ -38,7 +38,7 @@ from orchestrator.core.io import JsonValue, json_object
 from orchestrator.core.models import OWNERSHIP_REPLANS, OwnershipChangedError, ScopeChangedError, StepError
 from orchestrator.core.plan_contract import KIND_VALUE
 from orchestrator.flows.architecture_files import read_context, read_result
-from orchestrator.flows.elaboration_files import ARTIFACT_ELEMENTS, control_repository, span_files
+from orchestrator.flows.elaboration_files import ARTIFACT_ELEMENTS, span_files
 from orchestrator.flows.repo_scoping import can_build, story_build_entries
 
 if TYPE_CHECKING:
@@ -122,7 +122,7 @@ def refuse_ownership_drift(run: StepRun, stage: str) -> None:
         run.tools.beads(
             stage,
             beadgraph.load,
-            beadgraph.bd_port(control_repository()),
+            run.ports.beads,
         ),
     )
     tasks: list[TaskBead] = run.tools.portfolio_read(stage, tasks_of, graph)

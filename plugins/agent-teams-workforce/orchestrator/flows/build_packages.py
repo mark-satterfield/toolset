@@ -28,7 +28,6 @@ from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.io import json_object
 from orchestrator.core.journal_steps import Completion, NewStep, StepGroup, StepRun, value_artifact
 from orchestrator.core.models import StepError
-from orchestrator.core.tool_locks import control_repo
 from orchestrator.flows import build_hooks, release_proof
 from orchestrator.flows.build_sessions import OutputContract, latest, reasoned
 from orchestrator.flows.build_state import CONTRACTS, build_rounds, count_in_dispatch, new_step, workspace_of
@@ -83,7 +82,7 @@ def _releasing(run: StepRun) -> dict[str, PackageRelease]:
         run.tools.beads(
             str(run.step["script"]),
             beadgraph.load,
-            beadgraph.bd_port(control_repo()),
+            run.ports.beads,
         ),
     )
     own: str = repository_of(graph, graph.beads[str(run.bead)])

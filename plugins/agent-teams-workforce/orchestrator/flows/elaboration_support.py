@@ -45,7 +45,6 @@ from orchestrator.core.handback_contract import (
     phase_event,
 )
 from orchestrator.core.io import JsonValue, json_object
-from orchestrator.core.item_args import KEYS, ArgumentKeys
 from orchestrator.core.models import RunContext, WaitMeter, session_cap, wait_meter
 from orchestrator.core.tools import Tools
 
@@ -305,11 +304,9 @@ async def lifecycle(  # ruff: ignore[non-pep695-generic-function] - Typeguard re
     ):
         raise TypeError(_ARGUMENT_ERROR)
 
-    dispatch: ArgumentKeys = KEYS
-
     async def attempt() -> R:
         writer: beadgraph.Writer = beadgraph.Writer(
-            beadgraph.bd_port(Path(check_type(context.args[dispatch.KEY_BEADS_REPO_PATH], str))),
+            context.ports.beads,
         )
         graph: beadgraph.Graph = await tools.beads(stage, beadgraph.load, writer.beads)
         return await tools.beads(stage, operation, graph, writer, context.bead, *args, **kwargs)
@@ -325,11 +322,10 @@ async def epic_judgment(context: RunContext, tools: Tools, stage: str) -> Starte
         ``elaboration.start``'s result: ``ok`` with the Epic's values, or a named refusal.
 
     """
-    dispatch: ArgumentKeys = KEYS
 
     async def attempt() -> Started | Refused:
         writer: beadgraph.Writer = beadgraph.Writer(
-            beadgraph.bd_port(Path(check_type(context.args[dispatch.KEY_BEADS_REPO_PATH], str))),
+            context.ports.beads,
         )
         graph: beadgraph.Graph = await tools.beads(stage, beadgraph.load, writer.beads)
         return elaboration.start(graph, writer, context.bead)

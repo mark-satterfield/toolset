@@ -259,8 +259,14 @@ The dispatch result (the handback, section 4.4) is assembled from the journal's 
 `matrixsync`, `matrixreview`, `matrixquery`, `beadgraph`, `beadwrite`,
 `hierarchy`, `elaboration`, `cdsbundles`, `specui`, `archstate`).
 Subprocess, argv list, no shell, with a timeout, for executables: `bd` (through the
-`atw.ports.Beads` port, `atw.adapters.bd.BdCli`, that `beadgraph.bd_port` makes), `git`, `gh`, `uv run <plugin>/skills/polyrepo-repo/scripts/polyrepo.py <cmd>
+`atw.ports.Beads` port), `git`, `gh`, `uv run <plugin>/skills/polyrepo-repo/scripts/polyrepo.py <cmd>
 --json`, `cdk` (`core/tools.py` `Tools.command`, `git`, `polyrepo`, `cdk`).
+
+**Ports.** `run.py` builds one `core/step_context.py` `StepContext` (`live_ports`: the `Beads`,
+`Git`, `ClaudeSessions`, `Cdk`, `Aws` and `GitHub` adapters of `lib/atw/adapters/`, `bd` in
+`ATW_CONTROL_REPO`) and hands it to the flow in `RunContext.ports`; every step reads it as
+`StepRun.ports`, and the findings functions take the beads port from their caller. No step builds
+an adapter of its own.
 
 **Reasons.**
 - `depscore.py` is the command line over these modules for the workflows and the owner; calling it
@@ -774,7 +780,7 @@ defined once, in `core/handback_contract.py`.
 `error`, `hint` and `schema_version` and it exits 1 for every error (section 0). So the facts are
 made at the call site, the `atw.ports.Beads` port's `bd` adapter (`lib/atw/adapters/bd.py`
 `BdCli`), which every `bd` call of the orchestrator and of the owner-run portfolio commands goes
-through (`beadgraph.bd_port`); `beadgraph.Writer` and the `beadwrite` package call it as
+through (the step's `StepRun.ports.beads`; `beadgraph.bd_port` for the portfolio commands); `beadgraph.Writer` and the `beadwrite` package call it as
 coroutines, and an orchestrator step awaits one through `Tools.beads` (section 2.2):
 
 - **Concurrent `bd` calls; no lock.** Every `bd` database of the pipeline is served by the shared

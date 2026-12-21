@@ -7,7 +7,6 @@ needs from the repositories' steps it reads from the artifacts the steps its inp
 from __future__ import annotations
 
 import json
-from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 import beadgraph
@@ -17,7 +16,6 @@ from typeguard import check_type
 
 from orchestrator.core.findings import record_for_run
 from orchestrator.core.io import JsonValue, json_object
-from orchestrator.core.item_args import KEYS
 from orchestrator.core.journal_registry import removed, script_step
 from orchestrator.core.journal_steps import Completion, StepRun, value_artifact
 from orchestrator.flows.elaboration_files import (
@@ -131,8 +129,7 @@ async def apply_done_rule(run: StepRun) -> Completion:
 
     """
     enter_phase(run.context, run.agents.emit, FINISH_PHASE, DONE_RULE_STEP)
-    repo: Path = Path(check_type(run.context.args[KEYS.KEY_BEADS_REPO_PATH], str))
-    graph: beadgraph.Graph = await run.tools.beads(FINISH_PHASE, beadgraph.load, beadgraph.bd_port(repo))
+    graph: beadgraph.Graph = await run.tools.beads(FINISH_PHASE, beadgraph.load, run.ports.beads)
     empty: list[str] = run.tools.portfolio_read(FINISH_PHASE, beadwrite.stories_without_tasks, graph, str(run.bead))
     for story_id in empty:
         await record_for_run(

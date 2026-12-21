@@ -102,7 +102,6 @@ from orchestrator.flows.repo_scoping import (
 from atw import env  # isort: skip - the orchestrator package puts lib/ on sys.path
 
 # isort: split
-from atw.adapters.bd import BdCli
 from atw.contracts import Handback
 
 from orchestrator.core.plan_contract import (
@@ -431,7 +430,7 @@ class _Elaboration:
         )
         plans: list[StepPlan] = outermost_steps()
         progress: ProgressRun = await ProgressRun.open(
-            BdCli(cwd=env.path(env.Var.CONTROL_REPO)),
+            self.context.ports.beads,
             identity,
             FlowPlan(self.context.flow, plans),
         )

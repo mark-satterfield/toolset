@@ -388,7 +388,7 @@ def _mark_trd(context: RunContext, tools: Tools, output: Path) -> str:
     """
     digest: str = hashlib.sha256(output.read_bytes()).hexdigest()
     relative: str = str(output.resolve().relative_to(env_path(env.Var.PROJECT_ROOT)))
-    beads: Beads = beadgraph.bd_port(env_path(env.Var.CONTROL_REPO))
+    beads: Beads = context.ports.beads
 
     def mark() -> None:
         epic: Bead = item_loop.wait(tools.beads(TRD_PHASE, beads.show, context.bead))

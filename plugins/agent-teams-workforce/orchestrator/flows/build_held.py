@@ -22,7 +22,6 @@ from orchestrator.core.findings import record_for_run
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.journal_steps import Completion, StepRun
 from orchestrator.core.models import StepError
-from orchestrator.core.tool_locks import control_repo
 from orchestrator.flows import (
     build_hooks,
     build_prerequisite_round,
@@ -152,7 +151,7 @@ def hold_if_same_inputs(run: StepRun, again: str, held: JsonValue, reason: str) 
         run.tools.beads(
             run.step["script"],
             beadgraph.load,
-            beadgraph.bd_port(control_repo()),
+            run.ports.beads,
             with_description=True,
         ),
     )
@@ -192,7 +191,7 @@ def hold_for_repository(run: StepRun, repository: Path, task: str) -> None:
         run.tools.beads(
             stage,
             beadgraph.load,
-            beadgraph.bd_port(control_repo()),
+            run.ports.beads,
             with_description=True,
         ),
     )

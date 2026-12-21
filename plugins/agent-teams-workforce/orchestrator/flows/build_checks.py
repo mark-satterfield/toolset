@@ -57,7 +57,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
-import beadgraph
 from typeguard import check_type
 
 from orchestrator.core import item_loop
@@ -65,7 +64,6 @@ from orchestrator.core.handback_contract import LANE_WIDE_CAUSE, OTHER_CAUSE, Pa
 from orchestrator.core.io import JsonValue, json_object
 from orchestrator.core.journal_steps import value_artifact
 from orchestrator.core.models import StepError
-from orchestrator.core.tool_locks import control_repo
 from orchestrator.flows import (
     build_carried,
     build_coverage,
@@ -81,7 +79,6 @@ from orchestrator.flows.build_workspace import CHECKPOINT_STAGE, HOOK_CONFIGURAT
 from orchestrator.flows.story_deploy import ssm_check
 
 from atw import env  # isort: skip - the orchestrator package puts lib/ on sys.path
-from atw.adapters.aws import AwsCli  # isort: skip
 
 if TYPE_CHECKING:
     from orchestrator.core.journal_steps import StepRun
@@ -445,7 +442,7 @@ def parameter_wait(run: StepRun, stage: str, apps: list[Path]) -> None:
     )
     try:
         wait: ssm_check.ParameterWait | None = item_loop.wait(
-            ssm_check.build_wait(AwsCli(), beadgraph.bd_port(control_repo()), source),
+            ssm_check.build_wait(run.ports.aws, run.ports.beads, source),
         )
     except ssm_check.SsmCheckError as error:
         raise StepError(script, OTHER_CAUSE, (str(error),)) from error

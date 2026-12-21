@@ -90,7 +90,6 @@ from orchestrator.flows.elaboration_files import (
     UI_SOURCES,
     WORK,
     Repository,
-    control_repository,
     objects,
     project_root,
     repository,
@@ -274,7 +273,7 @@ def _write_context(run: StepRun, held: Repository, story_id: str, existing: list
         run.tools.beads(
             TASK_CONTEXT,
             beadgraph.load,
-            beadgraph.bd_port(control_repository()),
+            run.ports.beads,
         ),
     )
     story: StoryPlan = StoryPlan(str(run.bead), held.path, held.slug, held.frontend, matrix, every)
@@ -315,14 +314,13 @@ def context(run: StepRun) -> Completion:
     enter_phase(run.context, run.agents.emit, TASK_DECOMPOSITION_PHASE, TASK_CONTEXT, held.path)
     refuse_ownership_drift(run, TASK_CONTEXT)
     story: str = check_type(json_object(run.inputs.value(STORY))["id"], str)
-    control: Path = control_repository()
 
     def read() -> list[dict[str, JsonValue]]:
         return item_loop.wait(
             run.tools.beads(
                 TASK_CONTEXT,
                 beadgraph.children,
-                beadgraph.bd_port(control),
+                run.ports.beads,
                 story,
                 "task",
             ),
@@ -951,10 +949,9 @@ def _write_tasks(run: StepRun, stage: str, keys: list[str] | None) -> Completion
     enter_phase(run.context, run.agents.emit, TASK_DECOMPOSITION_PHASE, stage, held.path)
     refuse_stale_tasks(run)
     files: hierarchy.StoryFiles = story_files(run.inputs)
-    control: Path = control_repository()
 
     def attempt() -> dict[str, JsonValue]:
-        writer: beadgraph.Writer = beadgraph.Writer(beadgraph.bd_port(control))
+        writer: beadgraph.Writer = beadgraph.Writer(run.ports.beads)
         refuse_ownership_drift(run, stage)
         return json_object(
             item_loop.wait(
@@ -1017,13 +1014,12 @@ async def retire(run: StepRun) -> Completion:
     enter_phase(run.context, run.agents.emit, TASK_DECOMPOSITION_PHASE, TASK_RETIRE, held.path)
     refuse_stale_tasks(run)
     files: hierarchy.StoryFiles = story_files(run.inputs)
-    control: Path = control_repository()
 
     writers: list[beadgraph.Writer] = []
 
     async def attempt() -> dict[str, JsonValue]:
-        graph: beadgraph.Graph = await run.tools.beads(TASK_RETIRE, beadgraph.load, beadgraph.bd_port(control))
-        writer: beadgraph.Writer = beadgraph.Writer(beadgraph.bd_port(control), skip_cycles=True)
+        graph: beadgraph.Graph = await run.tools.beads(TASK_RETIRE, beadgraph.load, run.ports.beads)
+        writer: beadgraph.Writer = beadgraph.Writer(run.ports.beads, skip_cycles=True)
         writers.append(writer)
         return json_object(
             await run.tools.beads(
@@ -1055,12 +1051,11 @@ async def story_task_edges(run: StepRun) -> Completion:
     enter_phase(run.context, run.agents.emit, TASK_DECOMPOSITION_PHASE, STORY_TASK_EDGES, held.path)
     refuse_stale_tasks(run)
     files: hierarchy.StoryFiles = story_files(run.inputs)
-    control: Path = control_repository()
 
     writers: list[beadgraph.Writer] = []
 
     async def attempt() -> dict[str, JsonValue]:
-        writer: beadgraph.Writer = beadgraph.Writer(beadgraph.bd_port(control), skip_cycles=True)
+        writer: beadgraph.Writer = beadgraph.Writer(run.ports.beads, skip_cycles=True)
         writers.append(writer)
         return json_object(
             await run.tools.beads(

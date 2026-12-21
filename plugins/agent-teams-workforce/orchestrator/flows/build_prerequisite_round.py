@@ -29,7 +29,6 @@ from typeguard import check_type
 from orchestrator.core import held_inputs, step_journal
 from orchestrator.core.findings import record_for_run
 from orchestrator.core.journal_steps import UNDER_CONTAINER, Completion, NewStep, StepGroup, StepRun, value_artifact
-from orchestrator.core.tool_locks import control_repo
 from orchestrator.core.tools import env_path
 from orchestrator.flows import build_reported
 from orchestrator.flows.build_sessions import OutputContract, accepted_steps, latest, latest_suite, reasoned
@@ -97,7 +96,7 @@ def problem_fingerprint(
         run.tools.beads(
             run.step["script"],
             beadgraph.load,
-            beadgraph.bd_port(control_repo()),
+            run.ports.beads,
             with_description=True,
         ),
     )
@@ -146,7 +145,7 @@ def story_of(run: StepRun) -> str:
         run.tools.beads(
             run.step["script"],
             beadgraph.load,
-            beadgraph.bd_port(control_repo()),
+            run.ports.beads,
         ),
     )
     held: beadgraph.Bead | None = graph.beads.get(str(run.bead))

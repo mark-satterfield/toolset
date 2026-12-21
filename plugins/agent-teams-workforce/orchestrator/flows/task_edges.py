@@ -34,7 +34,6 @@ from orchestrator.core.agents import strict_json
 from orchestrator.core.findings import record_skipped_cycles
 from orchestrator.core.handback_contract import OTHER_CAUSE, warning_note
 from orchestrator.core.io import JsonValue, json_object, write_json
-from orchestrator.core.item_args import KEYS
 from orchestrator.core.journal_registry import agent_step, script_step
 from orchestrator.core.journal_steps import (
     AgentLaunch,
@@ -253,7 +252,6 @@ async def write(run: StepRun) -> Completion:
         parse_task_deps(accepted)
     except TaskDepsError as exc:
         raise run.tools.failure(EDGE_WRITE, OTHER_CAUSE, {"taskDeps": str(mapped), "error": str(exc)}) from None
-    repo: Path = Path(check_type(run.context.args[KEYS.KEY_BEADS_REPO_PATH], str))
 
     def progress(detail: str) -> None:
         enter_phase(run.context, run.agents.emit, TASK_EDGES_PHASE, f"{EDGE_WRITE}: {detail}")
@@ -261,9 +259,9 @@ async def write(run: StepRun) -> Completion:
     writers: list[beadgraph.Writer] = []
 
     async def attempt() -> dict[str, JsonValue]:
-        graph: beadgraph.Graph = await run.tools.beads(EDGE_WRITE, beadgraph.load, beadgraph.bd_port(repo))
+        graph: beadgraph.Graph = await run.tools.beads(EDGE_WRITE, beadgraph.load, run.ports.beads)
         progress(f"read {len(graph.beads)} beads")
-        writer: beadgraph.Writer = beadgraph.Writer(beadgraph.bd_port(repo), skip_cycles=True)
+        writer: beadgraph.Writer = beadgraph.Writer(run.ports.beads, skip_cycles=True)
         writers.append(writer)
         return json_object(
             await run.tools.beads(
