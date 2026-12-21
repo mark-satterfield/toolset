@@ -28,12 +28,13 @@ from orchestrator.core.item_outcome import clean_up, from_exception
 from orchestrator.core.models import RunContext
 from orchestrator.core.step_context import StepContext, live_ports
 from orchestrator.flows.prd_to_spec import run as elaborate
+from orchestrator.flows.story_deploy.flow import run as deploy_story
 from orchestrator.flows.task_to_deploy import run as build_task
 
 from atw import env  # isort: skip - the orchestrator package import above puts lib/ and the skill scripts on sys.path
 from atw.contracts import Handback, write_handback  # isort: skip
 from atw.log import setup_item_logging  # isort: skip
-from composites_contract import PRD_TO_SPEC, TASK_TO_DEPLOY  # isort: skip
+from composites_contract import PRD_TO_SPEC, STORY_DEPLOY, TASK_TO_DEPLOY  # isort: skip
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Coroutine
@@ -43,6 +44,7 @@ if TYPE_CHECKING:
 FLOWS: Final[dict[str, Callable[[RunContext], Coroutine[object, object, Handback]]]] = {
     PRD_TO_SPEC: elaborate,
     TASK_TO_DEPLOY: build_task,
+    STORY_DEPLOY: deploy_story,
 }
 STOP_SIGNALS: Final = (signal.SIGTERM, signal.SIGINT)
 _LOGGER: logging.Logger = logging.getLogger(__name__)

@@ -71,8 +71,9 @@ Facts about Claude Code were taken from tools on 2026-10-09, not from memory:
 **Decision.** The orchestrator is a Python package in the plugin, `<orch>/`, with `run.py` as its
 entry point. The SDLC process (`sdlc.py`) selects work and starts the orchestrator as the item
 process of each claimed bead: `run.py <flow> --bead <id> --handback <path>`. There is no arguments
-file: `core/item_args.py` builds the arguments the flow reads from the bead, its Story and Epic, and
-the `ATW_*` environment.
+file: `core/item_args.py` builds the arguments the flow reads from the bead, its Story and Epic, a
+Story's child Tasks (for `story-deploy`), and the `ATW_*` environment (`story-deploy` needs
+`ATW_AWS_PROFILE` and `ATW_DEPLOY_ENV`).
 
 `<python>` is the driver's own interpreter (`sys.executable`), so the orchestrator imports the same
 installed `jsonschema` and `yaml` the portfolio scripts use; no `uv`, no new dependency.
@@ -84,7 +85,7 @@ Layout:
 | `<orch>/run.py` | argument parsing, the flow registry, handback writing, signal handling, the top-level handler of section 6.7 |
 | `<orch>/core/` | the step journal (`step_journal.py`) and its runner (`journal_run.py`, `journal_steps.py`, `journal_changes.py`), the registry of step code (`journal_registry.py`), the session runner and launcher (`agents.py`, `agent_context.py`, `agent_process.py`, `frontmatter.py`), the tools layer for `bd`, git, `gh`, `polyrepo.py` and `cdk` (`tools.py`, `tool_locks.py`), the section 2 guard (`constraints.py`), the event writer (`events.py`), the handback contract and classification (`handback_contract.py`, `handback.py`) and the run record (`manifest.py`) |
 | `<orch>/flows/` | the steps of the Epic's journal: `prd_to_spec.py` (the dispatch and the open-run step), `architecture.py`, `architecture_check.py`, `architecture_ruling.py`, `architecture_promotion.py`, `architecture_earlier.py`, `architecture_files.py`, `trd_steps.py`, `trd_authoring.py`, `repo_scoping.py`, `repo_placement.py`, `spec_authoring.py`, `spec_authoring_ui.py`, `spec_review.py`, `task_decomposition.py`, `task_edges.py`, `elaboration_steps.py`, `elaboration_files.py`, `elaboration_support.py`, `elaboration_result.py` |
-| `<orch>/flows/story_deploy/` | the Story deploy, moving in from the control repository: `ssm_check.py` (the SSM parameters a deploy reads that AWS dev lacks, their producers from the matrix and the producers' Stories not yet deployed; the build runs it too) and `deploy_plan.py` (what a deploy command's dry run publishes and reads) |
+| `<orch>/flows/story_deploy/` | the Story deploy, moving in from the control repository: `flow.py` (the `story-deploy` flow: the deploy pipeline's up-front plan rebuilt from the Story's progress, run step by step; a step's code is registered in `flow.registry`, and a step with no code fails the attempt), `ssm_check.py` (the SSM parameters a deploy reads that AWS dev lacks, their producers from the matrix and the producers' Stories not yet deployed; the build runs it too) and `deploy_plan.py` (what a deploy command's dry run publishes and reads) |
 | `<orch>/specs/`, `<orch>/measurements/`, `<orch>/DESIGN.md` | documents |
 
 There is no brief template folder: a brief is built in code from facts only (section 2.3).
@@ -506,7 +507,7 @@ are `environment`; every other failure is `work`.
 The arguments the orchestrator reads are built in one place, `orchestrator/core/item_args.py`
 (`KEYS` names them, `item_arguments` builds them from the bead and the environment). The handback
 `run.py` writes is the slim one of `lib/atw/contracts.py`. Each flow returns its own outcome
-(`prd_to_spec.run`, `task_to_deploy.run`); `core/item_outcome.py` maps the failure that ended a flow
+(`prd_to_spec.run`, `task_to_deploy.run`, `story_deploy.flow.run`); `core/item_outcome.py` maps the failure that ended a flow
 onto one.
 
 ### 4.5 Cost attribution and the run unit (QUESTIONS 21)

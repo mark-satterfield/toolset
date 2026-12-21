@@ -2,11 +2,13 @@
 
 The SDLC process starts ``run.py <flow> --bead <id> --handback <path>`` and passes no arguments
 file. This module rebuilds the arguments a flow reads in ``RunContext.args`` from the bead, its
-Story and Epic ancestors, and the ``ATW_*`` environment, with the keys the flows already read.
+Story and Epic ancestors, a Story's child Tasks, and the ``ATW_*`` environment, with the keys the
+flows already read.
 """
 
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -14,11 +16,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 import beads_contract
+import strictschema
 from atw import env
 from atw.beads.epic_cli import vault_root
-from atw.beads.model import KEY_PRD_PATH, KEY_REPO_PATH
+from atw.beads.model import BUILD_TYPES, KEY_ELAB_KEY, KEY_PRD_PATH, KEY_REPO_PATH
 from atw.log import utc_stamp
-from composites_contract import PRD_TO_SPEC, TASK_TO_DEPLOY
+from composites_contract import PRD_TO_SPEC, STORY_DEPLOY, TASK_TO_DEPLOY
 from infra_vocabulary import INFRA_VOCABULARY, INFRA_VOCABULARY_ARG
 
 from orchestrator.core.io import JsonValue, json_object
@@ -35,6 +38,12 @@ PRD_FOLDER: Final = "prds"
 MOCKS_DIR_ENV: Final = "CUSTOMIZABLE_DESIGN_SYSTEM_MOCKS_DIR"
 SHELLS_DIR_ENV: Final = "CUSTOMIZABLE_DESIGN_SYSTEM_SHELLS_DIR"
 CREATE_MARKER: Final = "polyrepo-create"
+STORY_KEY_PREFIX: Final = "story:"
+"""The prefix of a Story's ``elab_key``; the rest is the Story's slug."""
+DEPLOY_SCHEMA: Final = (
+    Path(__file__).resolve().parents[2] / "skills" / "artifact-handoff" / "schemas" / "story-deploy-args.schema.json"
+)
+DEPLOY_INPUT_DEF: Final = "StoryDeployInput"
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,6 +60,13 @@ class ArgumentKeys:
     KEY_FABLE_UNTIL: str = "fableUntil"
     KEY_BEAD: str = "bead"
     KEY_PR_COMMAND: str = "prCommand"
+    KEY_STORY: str = "story"
+    KEY_REPO_PATH: str = KEY_REPO_PATH
+    KEY_EPIC_ID: str = "epicId"
+    KEY_STORY_SLUG: str = "storySlug"
+    KEY_TASKS: str = "tasks"
+    KEY_AWS_PROFILE: str = "awsProfile"
+    KEY_DEPLOY_ENV: str = "deployEnv"
     PRD_ID: str = "id"
     PRD_TITLE: str = "title"
     PRD_PATH: str = "path"
@@ -66,7 +82,7 @@ class ArgumentKeys:
 
 
 KEYS: Final = ArgumentKeys()
-FLOWS: Final[frozenset[str]] = frozenset({PRD_TO_SPEC, TASK_TO_DEPLOY})
+FLOWS: Final[frozenset[str]] = frozenset({PRD_TO_SPEC, TASK_TO_DEPLOY, STORY_DEPLOY})
 """The flows whose arguments this module builds: the ones a lane starts as an item process."""
 
 
@@ -284,12 +300,77 @@ def build_arguments(task: Bead, chain: list[Bead]) -> dict[str, JsonValue]:
     return args
 
 
+def _required(var: env.Var, meaning: str) -> str:
+    value: str | None = env.get(var)
+    if value is None:
+        message: str = f"{var.value} is not set; it is {meaning}"
+        raise ItemArgumentsError(message)
+    return value
+
+
+def deploy_arguments(story: Bead, chain: list[Bead], children: list[Bead]) -> dict[str, JsonValue]:
+    """Build the arguments of ``story-deploy`` for a Story.
+
+    Args:
+        story: The Story bead.
+        chain: Its ancestors, nearest first.
+        children: Its child beads, in any status.
+
+    Returns:
+        The story-deploy input (``story``, ``repoPath``, ``epicId``, ``storySlug``, ``tasks``: the
+        child Task and infrastructure beads sorted by id), checked against its schema, with
+        ``awsProfile``, ``deployEnv`` and ``executionId``.
+
+    Raises:
+        ItemArgumentsError: The bead is not a Story, its ``repoPath`` names no usable checkout, or
+            ``ATW_AWS_PROFILE`` or ``ATW_DEPLOY_ENV`` is not set.
+
+    """
+    if story.type != STORY_TYPE:
+        message: str = f"{STORY_DEPLOY} works on a Story; {story.id} is a {story.type}"
+        raise ItemArgumentsError(message)
+    checkout: str | None = story_checkout(story)
+    if checkout is None:
+        message = (
+            f"the {KEY_REPO_PATH} of {story.id}, {story.meta(KEY_REPO_PATH)!r}, names no repository on disk "
+            "with a first commit"
+        )
+        raise ItemArgumentsError(message)
+    epic: Bead | None = _first(chain, EPIC_TYPE)
+    key: str = story.meta(KEY_ELAB_KEY).strip()
+    tasks: list[JsonValue] = [
+        {"id": child.id, "title": child.title}
+        for child in sorted(children, key=lambda bead: bead.id)
+        if child.type in BUILD_TYPES
+    ]
+    deploy_input: dict[str, JsonValue] = {
+        KEYS.KEY_STORY: {"id": story.id, "title": story.title},
+        KEYS.KEY_REPO_PATH: checkout,
+        KEYS.KEY_EPIC_ID: epic.id if epic is not None else "",
+        KEYS.KEY_STORY_SLUG: key.removeprefix(STORY_KEY_PREFIX) if key.startswith(STORY_KEY_PREFIX) else "",
+        KEYS.KEY_TASKS: tasks,
+    }
+    schema: JsonValue = json.loads(DEPLOY_SCHEMA.read_text(encoding="utf-8"))
+    definitions: JsonValue = json_object(schema)["$defs"]
+    strictschema.validate(
+        deploy_input,
+        {"$defs": definitions, "$ref": f"#/$defs/{DEPLOY_INPUT_DEF}"},
+        location=DEPLOY_SCHEMA,
+    )
+    return {
+        **deploy_input,
+        KEYS.KEY_AWS_PROFILE: _required(env.Var.AWS_PROFILE, "the AWS profile every cdk and aws command runs under"),
+        KEYS.KEY_DEPLOY_ENV: _required(env.Var.DEPLOY_ENV, "the environment the deploy targets"),
+        KEYS.KEY_EXECUTION_ID: execution_id(),
+    }
+
+
 async def item_arguments(beads: Beads, flow: str, bead_id: str) -> dict[str, JsonValue]:
     """Read the bead and build the arguments of one flow.
 
     Args:
         beads: The beads port.
-        flow: ``prd-to-spec`` or ``task-to-deploy``.
+        flow: ``prd-to-spec``, ``task-to-deploy`` or ``story-deploy``.
         bead_id: The bead the flow works on.
 
     Returns:
@@ -304,5 +385,8 @@ async def item_arguments(beads: Beads, flow: str, bead_id: str) -> dict[str, Jso
         return elaboration_arguments(bead)
     if flow == TASK_TO_DEPLOY:
         return build_arguments(bead, await ancestors(beads, bead))
+    if flow == STORY_DEPLOY:
+        children: list[Bead] = await beads.list(parent=bead.id, include_closed=True, brief=True)
+        return deploy_arguments(bead, await ancestors(beads, bead), children)
     message: str = f"{flow!r} is not a flow an item process runs: {sorted(FLOWS)}"
     raise ItemArgumentsError(message)
