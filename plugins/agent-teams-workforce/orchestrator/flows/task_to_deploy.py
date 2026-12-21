@@ -2420,7 +2420,7 @@ async def run(context: RunContext) -> Handback:
         step_journal.update_journal(progress.path, _drop_retired)
     require_handled(step_journal.read_journal(progress.path), runner.registry)
     while True:
-        held: Handback | None = _waiting(context, step_journal.read_journal(progress.path), tools)
+        held: Handback | None = await _waiting(context, step_journal.read_journal(progress.path))
         if held is not None:
             return held
         ran: Handback | bool = await _run_next(runner)
@@ -2488,15 +2488,15 @@ def _next_planned(context: RunContext, journal: Journal) -> bool:
     return True
 
 
-def _waiting(context: RunContext, journal: Journal, tools: Tools) -> Handback | None:
+async def _waiting(context: RunContext, journal: Journal) -> Handback | None:
     """Give the build slot back while the plan's next step waits for a pull request.
 
     Returns:
         The handback of a wait for the Task's or its release's pull request; None when the next step can run.
 
     """
-    task: Handback | None = build_pull_request.waiting(context, journal, tools)
-    return task if task is not None else build_release.waiting(context, journal, tools)
+    task: Handback | None = await build_pull_request.waiting(context, journal)
+    return task if task is not None else await build_release.waiting(context, journal)
 
 
 def _built(context: RunContext, journal: Journal) -> Handback:

@@ -69,9 +69,14 @@ from orchestrator.flows.build_workspace import (
     git_operation,
 )
 
-from atw.contracts import Handback  # isort: skip - the orchestrator package puts lib/ on sys.path
+from atw.adapters.github import GitHubError  # isort: skip - the orchestrator package puts lib/ on sys.path
+from atw.contracts import Handback  # isort: skip
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from atw.ports import PullRequestState
+
     from orchestrator.core.journal_steps import NewStep
     from orchestrator.core.models import RunContext
     from orchestrator.core.plan_contract import Journal, ValueArtifact
@@ -813,19 +818,18 @@ def merge_wait(run: StepRun) -> Completion:
     return Completion(artifacts=(value_artifact(MERGE, merge),), add=(StepGroup((following,)),))
 
 
-def waiting(context: RunContext, journal: Journal, tools: Tools) -> Handback | None:
+async def waiting(context: RunContext, journal: Journal) -> Handback | None:
     """Give the build slot back while the release's pull request is open.
 
     Args:
         context: The dispatch context.
         journal: The journal.
-        tools: The command boundary.
 
     Returns:
         ``again`` with reason ``pull-request``, or None when the build goes on.
 
     """
-    return open_wait(context, journal, tools, OpenWait(MERGE_WAIT_STAGE, PULL_REQUEST, "release pull request"))
+    return await open_wait(context, journal, OpenWait(MERGE_WAIT_STAGE, PULL_REQUEST, "release pull request"))
 
 
 class OpenWait(NamedTuple):
@@ -839,22 +843,21 @@ class OpenWait(NamedTuple):
     """How the headline names the pull request."""
 
 
-def open_wait(
-    context: RunContext,
-    journal: Journal,
-    tools: Tools,
-    wait: OpenWait,
-) -> Handback | None:
+async def open_wait(context: RunContext, journal: Journal, wait: OpenWait) -> Handback | None:
     """Give the build slot back while the journal's next step waits for a pull request GitHub reports open.
+
+    The state is read through the dispatch's ``GitHub`` port.
 
     Args:
         context: The dispatch context.
         journal: The journal.
-        tools: The command boundary.
         wait: The merge-wait step and the artifact that records the pull request.
 
     Returns:
         ``again`` with reason ``pull-request`` and the pull request's URL, or None when the build goes on.
+
+    Raises:
+        StepError: GitHub could not be read (cause ``network``, transient).
 
     """
     following = step_journal.next_step(journal)
@@ -870,8 +873,11 @@ def open_wait(
     url: JsonValue = json_object(held[-1]).get("url") if held else None
     if not isinstance(url, str):
         return None
-    repository: Path = Path(check_type(json_object(context.args["bead"])["repoPath"], str))
-    if viewed(tools, repository, url, wait.stage)["state"] != OPEN:
+    try:
+        states: Mapping[str, PullRequestState] = await context.ports.github.pull_request_states([url])
+    except GitHubError as error:
+        raise StepError(wait.stage, NETWORK_CAUSE, (f"GitHub could not be read: {error}",)) from error
+    if states[url] != "open":
         return None
     return Handback(
         outcome="again",

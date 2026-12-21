@@ -325,20 +325,19 @@ def landed(journal: Journal) -> bool:
     )
 
 
-def waiting(context: RunContext, journal: Journal, tools: Tools) -> Handback | None:
+async def waiting(context: RunContext, journal: Journal) -> Handback | None:
     """Give the build slot back while the Task's pull request is open.
 
     Args:
         context: The dispatch context.
         journal: The journal.
-        tools: The command boundary.
 
     Returns:
         ``again`` with reason ``pull-request``, or None when the build goes on.
 
     """
     wait: build_release.OpenWait = build_release.OpenWait(MERGE_WAIT_STAGE, PULL_REQUEST, "pull request")
-    return build_release.open_wait(context, journal, tools, wait)
+    return await build_release.open_wait(context, journal, wait)
 
 
 HANDLERS: Final = {STAGE: pull_request, MERGE_WAIT_STAGE: merge_wait}
