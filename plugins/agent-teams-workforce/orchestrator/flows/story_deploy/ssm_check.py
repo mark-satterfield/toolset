@@ -359,17 +359,28 @@ async def waiting_stories(beads: Beads, repositories: Sequence[str]) -> dict[str
     return {repository: sorted(ids) for repository, ids in found.items()}
 
 
-async def build_wait(aws: Aws, beads: Beads, source: DeployReads) -> ParameterWait | None:
-    """Run the SSM check for a Task's build, without deploying anything.
+@dataclass(frozen=True)
+class DeployCheck:
+    """What the SSM check found for one deploy."""
+
+    read: tuple[str, ...]
+    """Every parameter the deploy reads."""
+    wait: ParameterWait | None
+    """The parameters other repositories' Stories not deployed yet will publish; None when there are none."""
+    missing: tuple[str, ...]
+    """The other parameters AWS dev lacks: nothing that is still to deploy publishes them."""
+
+
+async def deploy_check(aws: Aws, beads: Beads, source: DeployReads) -> DeployCheck:
+    """Run the SSM check of a deploy's reads, without deploying anything.
 
     Args:
         aws: The AWS reads.
         beads: The beads database.
-        source: The Task's worktree and where its deploy's reads come from.
+        source: The checkout and where its deploy's reads come from.
 
     Returns:
-        None when the build waits for nothing; otherwise the parameters it waits for, their
-        producers and those producers' Stories not yet deployed.
+        What the deploy reads, what it waits for, and what is missing that nothing will publish.
 
     Raises:
         SsmCheckError: No AWS profile is set, or the assembly, a dry run, AWS dev or the matrix
@@ -385,25 +396,44 @@ async def build_wait(aws: Aws, beads: Beads, source: DeployReads) -> ParameterWa
         if source.assembly is not None
         else await plan_reads(source.tree, source.commands, profile)
     )
+    read: tuple[str, ...] = tuple(
+        sorted(qualified(name, region) for name, regions in reads.items() for region in regions),
+    )
     missing: list[str] = await missing_parameters(aws, reads, profile) if reads else []
     if not missing:
-        return None
+        return DeployCheck(read=read, wait=None, missing=())
     producers, _ = producers_of(await read_matrix(), missing, source.repository)
     stories: dict[str, list[str]] = await waiting_stories(beads, sorted(producers))
     waited: list[str] = sorted(parameter for parameter in missing if _waits_for(parameter, producers, stories))
+    rest: tuple[str, ...] = tuple(sorted(set(missing) - set(waited)))
     if not waited:
-        return None
+        return DeployCheck(read=read, wait=None, missing=rest)
     named_producers: list[str] = sorted(name for name, published in producers.items() if set(published) & set(waited))
     clauses: list[str] = [
         f"{', '.join(producers[name])} from {name}, whose Stories {', '.join(stories[name])} are not deployed yet"
         for name in named_producers
     ]
-    return ParameterWait(
+    wait: ParameterWait = ParameterWait(
         parameters=tuple(waited),
         producers=tuple(named_producers),
         stories=tuple(sorted({story for name in named_producers for story in stories[name]})),
         headline=f"waits for SSM parameter(s) AWS dev does not hold: {'; '.join(clauses)}",
     )
+    return DeployCheck(read=read, wait=wait, missing=rest)
+
+
+async def build_wait(aws: Aws, beads: Beads, source: DeployReads) -> ParameterWait | None:
+    """Run the SSM check for a Task's build, without deploying anything.
+
+    Every missing parameter that no Story still to deploy publishes is the Story deploy's to resolve,
+    so the build does not wait for it.
+
+    Returns:
+        None when the build waits for nothing; otherwise the parameters it waits for, their
+        producers and those producers' Stories not yet deployed.
+
+    """
+    return (await deploy_check(aws, beads, source)).wait
 
 
 def _waits_for(parameter: str, producers: Mapping[str, Sequence[str]], stories: Mapping[str, Sequence[str]]) -> bool:

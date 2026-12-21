@@ -203,6 +203,8 @@ class SynthResult:
     ok: bool
     assembly: Path
     stacks: tuple[str, ...] = ()
+    output: str = ""
+    """What the command printed, stdout then stderr, without terminal escape sequences."""
 
 
 @dataclass(frozen=True)
@@ -212,13 +214,34 @@ class DeployResult:
     ok: bool
     stacks: tuple[str, ...] = ()
     outputs: Mapping[str, str] = field(default_factory=dict)
+    exit_code: int = 0
+    output: str = ""
+    """What the command printed, stdout then stderr, without terminal escape sequences."""
+
+
+@dataclass(frozen=True)
+class StackState:
+    """A CloudFormation stack's status and the reason CloudFormation gives for it."""
+
+    status: str
+    reason: str = ""
+
+
+@dataclass(frozen=True)
+class StackEvent:
+    """One event of a stack: a resource's status change, newest first in what ``stack_events`` returns."""
+
+    logical_id: str
+    resource_type: str
+    status: str
+    reason: str
 
 
 class Cdk(Protocol):
     """The AWS CDK CLI, always ``npx --yes aws-cdk@latest``."""
 
-    async def synth(self, app_dir: Path, *, profile: str) -> SynthResult:
-        """Synthesize the app."""
+    async def synth(self, app_dir: Path, *, profile: str, context: Mapping[str, str] | None = None) -> SynthResult:
+        """Synthesize the app, with ``--context`` values."""
         ...
 
     async def deploy(
@@ -228,8 +251,9 @@ class Cdk(Protocol):
         *,
         profile: str,
         tags: Mapping[str, str],
+        context: Mapping[str, str] | None = None,
     ) -> DeployResult:
-        """Deploy stacks with tags."""
+        """Deploy stacks with tags and ``--context`` values; every stack of the app when ``stacks`` is empty."""
         ...
 
 
@@ -248,6 +272,14 @@ class Aws(Protocol):
         region: str | None = None,
     ) -> Mapping[str, bool]:
         """Return, for each SSM parameter name, whether it exists in the region (the profile's when None)."""
+        ...
+
+    async def stack_state(self, stack: str, *, profile: str, region: str | None = None) -> StackState | None:
+        """Return a stack's status and reason in the region (the profile's when None); None when there is no stack."""
+        ...
+
+    async def stack_events(self, stack: str, *, profile: str, region: str | None = None) -> list[StackEvent]:
+        """Return every event of a stack, newest first; empty when the stack does not exist."""
         ...
 
 

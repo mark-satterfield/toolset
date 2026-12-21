@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Final
 
 from atw import env
 from atw.command import CommandResult, run_command
+from atw.ports import StackEvent, StackState
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -22,15 +23,46 @@ class AwsError(RuntimeError):
     """An AWS CLI call failed."""
 
 
+def _first_stack(document: object) -> dict[str, object]:
+    """Read the one stack ``describe-stacks`` returned.
+
+    Returns:
+        Its record; empty when there is none.
+
+    """
+    stacks: object = document.get("Stacks", []) if isinstance(document, dict) else []
+    first: object = stacks[0] if isinstance(stacks, list) and stacks else {}
+    return {str(key): value for key, value in first.items()} if isinstance(first, dict) else {}
+
+
+def _event(row: object) -> StackEvent | None:
+    """Read one ``describe-stack-events`` row.
+
+    Returns:
+        The event; None for a row that is not an object.
+
+    """
+    if not isinstance(row, dict):
+        return None
+    return StackEvent(
+        logical_id=str(row.get("LogicalResourceId") or ""),
+        resource_type=str(row.get("ResourceType") or ""),
+        status=str(row.get("ResourceStatus") or ""),
+        reason=str(row.get("ResourceStatusReason") or ""),
+    )
+
+
 async def _aws(
     executable: str,
     arguments: Sequence[str],
     *,
     profile: str,
     ok_missing: bool = False,
+    region: str | None = None,
 ) -> object | None:
     ok_codes: frozenset[int] = frozenset({0, 254}) if ok_missing else frozenset({0})
-    argv: list[str] = [executable, *arguments, "--profile", profile, "--output", "json"]
+    argv: list[str] = [executable, *arguments, "--profile", profile, *(["--region", region] if region else [])]
+    argv += ["--output", "json"]
     result: CommandResult = await run_command(
         argv,
         time_limit=env.seconds(env.Var.GIT_TIMEOUT),
@@ -66,9 +98,7 @@ class AwsCli:
         )
         if not isinstance(document, dict):
             return None
-        stacks: object = document.get("Stacks", [])
-        first: object = stacks[0] if isinstance(stacks, list) and stacks else {}
-        tags: object = first.get("Tags", []) if isinstance(first, dict) else []
+        tags: object = _first_stack(document).get("Tags", [])
         return {
             str(tag["Key"]): str(tag["Value"])
             for tag in (tags if isinstance(tags, list) else [])
@@ -108,3 +138,42 @@ class AwsCli:
                 if isinstance(item, dict)
             }
         return {name: name in found for name in names}
+
+    async def stack_state(self, stack: str, *, profile: str, region: str | None = None) -> StackState | None:
+        """Read a stack's status and the reason CloudFormation gives for it.
+
+        Returns:
+            The state, or None when the stack does not exist.
+
+        """
+        document: object | None = await _aws(
+            self.executable,
+            ["cloudformation", "describe-stacks", "--stack-name", stack],
+            profile=profile,
+            ok_missing=True,
+            region=region,
+        )
+        if not isinstance(document, dict):
+            return None
+        first: dict[str, object] = _first_stack(document)
+        return StackState(
+            status=str(first.get("StackStatus") or "UNKNOWN"),
+            reason=str(first.get("StackStatusReason") or ""),
+        )
+
+    async def stack_events(self, stack: str, *, profile: str, region: str | None = None) -> list[StackEvent]:
+        """Read every event of a stack; the AWS CLI reads every page.
+
+        Returns:
+            The events, newest first; empty when the stack does not exist.
+
+        """
+        document: object | None = await _aws(
+            self.executable,
+            ["cloudformation", "describe-stack-events", "--stack-name", stack],
+            profile=profile,
+            ok_missing=True,
+            region=region,
+        )
+        rows: object = document.get("StackEvents", []) if isinstance(document, dict) else []
+        return [event for row in (rows if isinstance(rows, list) else []) if (event := _event(row)) is not None]

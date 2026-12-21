@@ -573,12 +573,15 @@
           "runBy": "driver",
           "reads": ["mechanism"],
           "records": [
-            {"name": "worktree", "kind": "directory", "holds": "the deploy's fresh detached checkout of origin/develop, <repository>/.worktrees/deploy-<story id>, made after a fetch and replacing a stale one"}
+            {"name": "worktree", "kind": "directory", "holds": "the deploy's fresh detached checkout of origin/develop, <repository>/.worktrees/deploy-<story id>, made after a fetch and replacing a stale one"},
+            {"name": "deployFailure", "kind": "value", "holds": "{ step, output, earlierFixes }, recorded only when the mechanism is no-deploy-task: output is its statement of the deploy task the repository needs"},
+            {"name": "failedHead", "kind": "value", "holds": "the checkout's develop commit, recorded with deployFailure"}
           ],
           "adds": [
-            {"kinds": ["deploy:synth"], "when": "the repository deploys to AWS"}
+            {"kinds": ["deploy:synth"], "when": "the repository deploys to AWS"},
+            {"kinds": ["deploy:fix", "deploy:synth"], "when": "the mechanism is no-deploy-task: a fix round whose fixer adds the standard deploy task, then the synth of the fixed checkout"}
           ],
-          "waits": "Before the checkout every Task of the Story must have landed: its build:merge-wait step recorded a mergeCommit on origin/develop's first-parent history, or the outcome nothing-to-merge. Nothing checks the ancestry of the Tasks' own commits or their trailers, because the fleet squash-merges. While a Task has neither record, the Story is handed back, no failure, and checked again on its next dispatch"
+          "waits": "Before the checkout every Task of the Story must have landed on develop: its status is built, deployed or closed, which its build sets once its pull request merged or it had nothing to merge. While a Task has not landed, the Story is handed back again, reason backoff, no failure"
         },
         "deploy:synth": {
           "description": "Synthesize the CDK app or plan `task deploy` in the checkout of develop",
@@ -593,9 +596,9 @@
           ],
           "adds": [
             {"kinds": ["deploy:ssm-check"], "when": "the synth or the plan succeeded"},
-            {"kinds": ["deploy:fix", "deploy:synth"], "when": "the synth failed: after the fix the step runs again"}
+            {"kinds": ["deploy:fix", "deploy:synth"], "when": "the synth failed: after the fix round the step runs again"}
           ],
-          "limit": "A failure is identified by its signature: the step and the sorted logicalId and reason of each failed resource, else its first error. A new signature is progress and its fix runs; a signature a fix of this dispatch already targeted gets one more fix, told that the earlier fix's cause was wrong. Once two fixes of this dispatch targeted the same signature, or this dispatch ran six fixes, the step records the failure and its steps, and the Story is handed back stopped-until-changed, no failure, with a deploy-stopped finding, until the fix step's inputs change"
+          "limit": "A failure is identified by its signature: the step and the sorted logicalId and reason of each failed resource, else its first error, with times, identifiers and counts removed. Each failure starts a fix round, a container step deploy:fix-<n> that holds deploy:fix, followed by deploy:synth, and the fixer is told what the Story's earlier fixes did. A signature a fix of this attempt already targeted gets one more fix, told that the earlier fix's cause was wrong. Once two fixes of this attempt targeted the same signature, or this attempt ran six fixes, the step records a deploy-stopped finding on the Story and the attempt fails; the next attempt has the whole allowance again"
         },
         "deploy:ssm-check": {
           "description": "Check that the SSM parameters the deploy reads exist",
@@ -603,16 +606,18 @@
           "runBy": "driver",
           "reads": ["worktree", "assembly", "commandReads"],
           "records": [
-            {"name": "ssmParameters", "kind": "value", "holds": "the parameter names the stacks read, all present, a list of strings"}
+            {"name": "ssmParameters", "kind": "value", "holds": "the parameter names the stacks read, all present, a list of strings"},
+            {"name": "deployFailure", "kind": "value", "holds": "{ step, output, earlierFixes }, recorded only when a parameter is missing that nothing still to deploy publishes"},
+            {"name": "failedHead", "kind": "value", "holds": "the checkout's develop commit, recorded with deployFailure"}
           ],
           "adds": [
-            {"kinds": ["deploy:deploy"], "when": "every parameter exists and the deploy lock was held since the synth"},
-            {"kinds": ["deploy:synth"], "when": "every parameter exists, but the deploy lock was released since the synth, so another Story may have deployed"}
+            {"kinds": ["deploy:deploy"], "when": "every parameter exists"},
+            {"kinds": ["deploy:fix", "deploy:synth"], "when": "a parameter is missing that no other repository's Story still to deploy publishes: the Story's own code must provide it or stop reading it, so the step fails into a fix round"}
           ],
-          "waits": "a parameter the stacks read does not exist yet while its producer can still publish it. A parameter no other repository's stack publishes in the matrix is the Story's own code to fix: the step fails into the Story's deploy fix. A producer whose deploy failed, or that deployed and verified yet AWS dev lacks a parameter the matrix says it publishes, is fixed by the deploy lane in the producer's repository: the deploy-failure fixer runs on a branch of the producer cut from its develop, under the producer's deploy lock and a Story deploy's fix allowance, and a changed fix is shipped as a pull request to the producer's develop; the Story is handed back waiting-for-producer-fix, no failure, until the producer's develop changes. A spent allowance records a deploy-stopped priority failure"
+          "waits": "A parameter the deploy reads does not exist yet while another repository publishes it (its stacks in the matrix) and every such repository has a Story not deployed yet: the Story is handed back again, reason backoff, no failure, until those Stories deploy; the deploy lane ranks a Story that blocks a Story of another repository first"
         },
         "deploy:deploy": {
-          "description": "Deploy to AWS dev with cdk, or by `task deploy` when the checkout has no root cdk.json",
+          "description": "Deploy to AWS dev with cdk, every stack tagged DeployedCommit, or by `task deploy` when the checkout has no root cdk.json",
           "purpose": "The Story's Tasks are built and its repository can be deployed",
           "runBy": "driver",
           "reads": ["worktree", "mechanism", "assembly"],
@@ -620,8 +625,7 @@
             {"name": "deployOutput", "kind": "value", "holds": "{ exitCode, tail }: the exit status of the deploy and the last part of its output; absent when nothing was deployed because the app is synthesized again first"}
           ],
           "adds": [
-            {"kinds": ["deploy:verify"], "when": "the deploy ran"},
-            {"kinds": ["deploy:synth"], "when": "the deploy lock was released since the synth, so another Story may have deployed; nothing is deployed"}
+            {"kinds": ["deploy:verify"], "when": "the deploy ran, whatever its exit status"}
           ]
         },
         "deploy:verify": {
@@ -635,9 +639,9 @@
             {"name": "failedHead", "kind": "value", "holds": "the checkout's develop commit that failed, recorded with deployFailure"}
           ],
           "adds": [
-            {"kinds": ["deploy:fix", "deploy:synth"], "when": "the deploy, its verification or its deployed tests failed: after the fix the app is synthesized again"}
+            {"kinds": ["deploy:fix", "deploy:synth"], "when": "the deploy, its verification or its deployed tests failed: after the fix round the app is synthesized again"}
           ],
-          "limit": "A failure is identified by its signature: the step and the sorted logicalId and reason of each failed resource, else its first error. A new signature is progress and its fix runs; a signature a fix of this dispatch already targeted gets one more fix, told that the earlier fix's cause was wrong. Once two fixes of this dispatch targeted the same signature, or this dispatch ran six fixes, the step records the failure and its steps, and the Story is handed back stopped-until-changed, no failure, with a deploy-stopped finding, until the fix step's inputs change"
+          "limit": "A failure is identified by its signature: the step and the sorted logicalId and reason of each failed resource, else its first error, with times, identifiers and counts removed. Each failure starts a fix round, a container step deploy:fix-<n> that holds deploy:fix, followed by deploy:synth, and the fixer is told what the Story's earlier fixes did. A signature a fix of this attempt already targeted gets one more fix, told that the earlier fix's cause was wrong. Once two fixes of this attempt targeted the same signature, or this attempt ran six fixes, the step records a deploy-stopped finding on the Story and the attempt fails; the next attempt has the whole allowance again"
         },
         "deploy:fix": {
           "description": "Fix the failed deploy on the deploy fix's own branch",
@@ -646,15 +650,14 @@
           "params": ["failure"],
           "reads": ["worktree", "deployFailure", "failedHead", "fix", "fixResolution", "fixCause", "fixOwner"],
           "records": [
-            {"name": "fix", "kind": "value", "holds": "{ cause, resolution, changedFiles, testsPassed, commit, rerun, signature }: what the story-deploy-fix workflow returned, and the signature of the failure it addressed; for a fix settled in code, its cause (changed, upstream, recovered or stale), with the missing names for upstream, and deletedStacks and deletedOrphans for recovered and stale"},
-            {"name": "fixWorktree", "kind": "directory", "holds": "the deploy fix's own worktree, <repository>/.worktrees/deploy-fix-<repository>-<develop head>-<n>, cut from origin/develop; a worktree left by an earlier dispatch of the same fix is used as it is"},
+            {"name": "fix", "kind": "value", "holds": "{ cause, resolution, changedFiles, testsPassed, commit, rerun, signature }: what the story-deploy-fix steps returned, and the signature of the failure it addressed"},
+            {"name": "fixWorktree", "kind": "directory", "holds": "the deploy fix's own worktree, <repository>/.worktrees/deploy-fix-<repository>-<develop head>-<n>, cut from the develop commit the deploy failed on; a worktree an earlier attempt of the same fix left is used as it is"},
             {"name": "fixBranch", "kind": "value", "holds": "the deploy fix's own branch, deploy-fix/<repository>-<develop head>-<n>, a string"}
           ],
           "adds": [
             {"kinds": ["deploy:fix-pull-request", "deploy:fix-merge-wait"], "when": "the resolution is changed: the fix is committed on its own branch"}
           ],
-          "limit": "The fixer's resolution decides what follows: changed and rerun complete the step and the deploy runs again; where the specification requires what AWS refuses, the fixer changes the code to what AWS accepts (changed) and states the departure, which the Story's deploy records in the architecture; outside with owner pipeline holds the Story, no failure, until the pipeline's template check or its code changes; outside with any other owner (aws-dev, or a repository the fix cannot change) stops the Story until its inputs change, with a deploy-stopped finding naming the owner and the cause; a fix that changed nothing or stalled stops it the same way. Stack recovery's refusals go the same way with no agent: a resource name another stack owns, or an orphan a retaining removal policy leaves behind again, is the repository's design, which the deploy fix changes in the deploy fix's own worktree; a blocking resource of a type recovery does not clear, or with no literal name, stops the Story with a finding naming the stackrecovery.KINDS entry it lacks",
-          "waits": "The Story is handed back, no failure, while it is stopped or held and the fix step's inputs are unchanged; the next dispatch settles the step with no agent when the code changed"
+          "limit": "The fixer's resolution decides what follows: changed commits the fix on its own branch and adds deploy:fix-pull-request and deploy:fix-merge-wait in the fix round; rerun completes the step and the synth after the round runs again; where the specification requires what AWS refuses, the fixer changes the code to what AWS accepts (changed) and states the departure, which the Story's deploy records in the architecture. Any other resolution (outside, aws-dev, pipeline) records a deploy-stopped finding naming the owner and the cause, and the attempt fails; a fix that stalled fails the attempt the same way"
         },
         "deploy:fix-author": {
           "description": "Diagnose the failure with deploy-failure-fixer, which fixes in the worktree whatever lies outside the CDK app and names a cause in the CDK app for cdk-stack-author",
@@ -696,7 +699,7 @@
             {"name": "fixOwner", "kind": "value", "holds": "for outside: the repository that must change, pipeline, or aws-dev"}
           ],
           "adds": [],
-          "limit": "It fails with no-change when a changed fix changed no file; it fails when a failed resource is addressed neither by the fixer nor by the CDK fix, when the CDK fix names a test it proves wrong, when the tests the fixer and cdk-stack-author name fail, or when the rerun command exits other than 0. A failure here or in the commit goes back to the fixer once in the dispatch with the failure; a second failure ends the fix as fix-stalled unless the commit hooks' findings shrank"
+          "limit": "It fails with no-change when a changed fix changed no file; it fails when a failed resource is addressed neither by the fixer nor by the CDK fix, when the CDK fix names a test it proves wrong, when the tests the fixer and cdk-stack-author name fail, or when the rerun command exits other than 0. A failure here or in the commit goes back to the fixer once in the attempt with the failure; a second failure ends the fix as fix-stalled unless the commit hooks' findings shrank"
         },
         "deploy:fix-commit": {
           "description": "Commit the fix on the deploy fix's own branch",
@@ -716,7 +719,7 @@
           "runBy": "driver",
           "reads": ["fixWorktree", "fixBranch", "fix"],
           "records": [
-            {"name": "fixPullRequest", "kind": "value", "holds": "the pull request URL, a string"}
+            {"name": "fixPullRequest", "kind": "value", "holds": "{ url }: the pull request of the fix branch into develop"}
           ],
           "adds": [],
           "limit": "GitHub is read first for a pull request with the fix's branch as its head, so one branch never has two. skillspoke-pr runs in the fix's worktree with base develop: it pushes the branch, arms GitHub auto-merge and starts the shepherd. A pull request opened with auto-merge not armed (exit 3) or with no shepherd started (exit 4) is recorded as a tooling-finding for the Story"
@@ -734,8 +737,8 @@
           "adds": [
             {"kinds": ["deploy:fix-pull-request", "deploy:fix-merge-wait"], "when": "the pull request was closed without merging for the first time: it is opened again"}
           ],
-          "waits": "While the pull request is open the Story is handed back at waiting-for-pull-request with prUrl, no failure, and holds neither a deploy slot nor the deploy lock",
-          "limit": "A pull request closed without merging a second time stops the Story with a deploy-stopped finding until develop changes. After the merge the fix's worktree and its local and remote branch are removed, unless the shepherd's cleanup already removed them"
+          "waits": "While GitHub reports the pull request open the Story is handed back again, reason pull-request, with prUrl, no failure; the pull request watcher dispatches it again once the pull request merged or closed",
+          "limit": "A pull request closed without merging a second time fails the attempt. After the merge the fix's worktree and its local branch are removed, and develop is checked out fresh for the synth after the fix round"
         },
         "deploy:built-version": {
           "description": "Record what the Story built against the effective architecture",
@@ -882,11 +885,11 @@
           "runBy": "driver",
           "reads": ["worktree", "matrixVerified"],
           "records": [
-            {"name": "closed", "kind": "value", "holds": "true: the Story's status is set to deployed"},
+            {"name": "closed", "kind": "value", "holds": "true: the deploy is done; the deploy lane sets the Story's status to deployed when the attempt ends"},
             {"name": "matrixVerified", "kind": "value", "holds": "{ commit, entries, unmatched }: completed architecture items and features; commit is the develop commit the checkout held"}
           ],
           "adds": [],
-          "limit": "Completing removes the shared-infrastructure priority record the Story wrote; a priority record whose Story's journal is gone is removed when it is read"
+          "limit": "The deploy's checkout of develop is removed after the matrix records the verified mark"
         }
       }
     }

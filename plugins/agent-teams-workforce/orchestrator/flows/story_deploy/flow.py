@@ -4,8 +4,10 @@ The plan is the deploy pipeline's up-front steps (``pipeline-steps.json``, ``dep
 from the Story's ``run_progress`` and the completion records of its done steps
 (``core/progress_run.py``). The runner runs the first step that is not done until none is left.
 A step that waits for something outside the Story raises ``StepWaitError``, which hands the Story
-back ``again`` with reason ``backoff``. Each step's code is registered in :func:`registry`; a step
-with no code fails the attempt with the step it names.
+back ``again`` with reason ``backoff``; a fix round's open pull request hands it back with reason
+``pull-request`` until GitHub reports it merged or closed. Each step's code is registered in
+:func:`registry`, one module per part of the deploy: ``workspace``, ``synth``, ``deploy``,
+``failure`` and ``fix`` (the fix rounds) and ``closing``.
 """
 
 from __future__ import annotations
@@ -24,12 +26,14 @@ from orchestrator.core.plan_contract import BEAD_TYPE_STORY, PIPELINE_DEPLOY
 from orchestrator.core.progress_plan import Identity
 from orchestrator.core.progress_run import FlowPlan, ProgressRun
 from orchestrator.core.tools import Tools
+from orchestrator.flows.story_deploy import closing, deploy, fix, plan, synth, workspace
 
 from atw import env  # isort: skip - the orchestrator package puts lib/ on sys.path
 from atw.contracts import Handback  # isort: skip
 
 if TYPE_CHECKING:
     from orchestrator.core.io import JsonValue
+    from orchestrator.core.journal_steps import ScriptHandler
     from orchestrator.core.plan_contract import StepPlan
 
 EVIDENCE_DIR: Final = "deploy-evidence"
@@ -42,7 +46,24 @@ def registry() -> Registry:
         A registry isolated from elaboration and the build.
 
     """
-    return Registry()
+    code: Registry = Registry()
+    handlers: dict[str, ScriptHandler] = {
+        plan.KIND_MECHANISM: closing.mechanism,
+        plan.KIND_WORKSPACE: workspace.workspace,
+        plan.KIND_SYNTH: synth.synth,
+        plan.KIND_SSM_CHECK: synth.ssm_check_step,
+        plan.KIND_DEPLOY: deploy.deploy,
+        plan.KIND_VERIFY: deploy.verify,
+        plan.KIND_FIX: fix.fix_step,
+        plan.KIND_FIX_PULL_REQUEST: fix.pull_request,
+        plan.KIND_FIX_MERGE_WAIT: fix.merge_wait,
+        plan.KIND_BUILT_VERSION: closing.built,
+        plan.KIND_MARK_VERIFIED: closing.mark_verified,
+        plan.KIND_CLOSE: closing.close,
+    }
+    for key, handler in handlers.items():
+        code.script_step(key)(handler)
+    return code
 
 
 def _identity(context: RunContext) -> Identity:
@@ -67,13 +88,17 @@ def _identity(context: RunContext) -> Identity:
     )
 
 
-async def _run_next(runner: JournalRunner) -> Handback | bool:
+async def _run_next(context: RunContext, runner: JournalRunner) -> Handback | bool:
     """Run the plan's next step, or hand the Story back when the step cannot go on yet.
 
     Returns:
-        ``again`` with reason ``backoff`` for a step that waits, else whether a step ran.
+        ``again`` with reason ``pull-request`` while the next step waits for an open fix pull
+        request, ``again`` with reason ``backoff`` for a step that waits, else whether a step ran.
 
     """
+    held: Handback | None = await fix.waiting(context, step_journal.read_journal(runner.path))
+    if held is not None:
+        return held
     try:
         return await runner.run_next()
     except StepWaitError as waiting:
@@ -110,7 +135,7 @@ async def run(context: RunContext) -> Handback:
     bring_to_code(progress.path, plans, code)
     require_handled(step_journal.read_journal(progress.path), code)
     while True:
-        ran: Handback | bool = await _run_next(runner)
+        ran: Handback | bool = await _run_next(context, runner)
         if isinstance(ran, Handback):
             return ran
         if not ran:
