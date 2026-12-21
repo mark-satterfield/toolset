@@ -8,7 +8,9 @@ that publishes a package. A failure starts a fix round (:mod:`failure`).
 
 ``deploy:ssm-check`` asks AWS dev for the SSM parameters the deploy reads. While a missing one is
 published by another repository whose Story is not deployed yet, the Story waits. Any other missing
-parameter is the Story's own code to fix, so it fails into a fix round.
+parameter is the Story's own code to fix, so it fails into a fix round. It then asks for the
+CloudFormation exports the assembly imports from outside itself (:mod:`export_check`); while one is
+missing, the Story waits for the deploy that creates it.
 """
 
 from __future__ import annotations
@@ -19,7 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 import declaredtasks
-from typeguard import check_type
+from typeguard import TypeCheckError, check_type
 
 from orchestrator.core.handback_contract import OTHER_CAUSE
 from orchestrator.core.journal_steps import Completion, StepGroup, directory_artifact, value_artifact
@@ -27,7 +29,7 @@ from orchestrator.core.models import StepError, StepWaitError
 from orchestrator.flows import build_delivery
 from orchestrator.flows.build_sessions import latest
 from orchestrator.flows.deploy_support import PLUGIN
-from orchestrator.flows.story_deploy import checkout, deploy_plan, failure, plan, ssm_check
+from orchestrator.flows.story_deploy import checkout, deploy_plan, export_check, failure, plan, ssm_check
 
 from atw import env  # isort: skip - the orchestrator package puts lib/ on sys.path
 
@@ -169,7 +171,27 @@ async def ssm_check_step(run: StepRun) -> Completion:
             "or stop reading it"
         )
         return await failure.failed_here(run, plan.STEP_DEPLOY, output)
+    if source.assembly is not None:
+        await _exports_held(run, source.assembly)
     return Completion(
         artifacts=(value_artifact(plan.ARTIFACT_SSM_PARAMETERS, list(checked.read)),),
         add=(StepGroup((plan.step(plan.KIND_DEPLOY),)),),
     )
+
+
+async def _exports_held(run: StepRun, assembly: Path) -> None:
+    """Check that AWS dev holds every CloudFormation export the assembly imports from outside itself.
+
+    Raises:
+        StepWaitError: An imported export is missing; another repository's deploy creates it.
+        StepError: The assembly or AWS dev's exports could not be read.
+
+    """
+    try:
+        needed: ssm_check.Reads = export_check.imports(ssm_check.stacks_in(assembly))
+        missing: list[str] = await export_check.missing_exports(run.ports.aws, needed, checkout.profile())
+    except (ssm_check.SsmCheckError, OSError, ValueError, TypeCheckError) as error:
+        raise StepError(run.step["description"], OTHER_CAUSE, (str(error),)) from error
+    if missing:
+        headline: str = f"{run.bead} waits for CloudFormation export(s) AWS dev does not hold: {', '.join(missing)}"
+        raise StepWaitError(run.step["description"], headline)

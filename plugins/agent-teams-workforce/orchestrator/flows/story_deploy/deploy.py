@@ -1,9 +1,11 @@
 """``deploy:deploy`` and ``deploy:verify``: deploy the checkout to AWS dev and prove the deploy worked.
 
 ``deploy:deploy`` deploys every stack of the root CDK app through the ``Cdk`` port, each tagged
-``DeployedCommit`` with the develop commit it holds, or runs the recorded deploy commands with
-``ENV=<environment>`` when there is no root ``cdk.json``. ``deploy:verify`` waits until no stack of
-the assembly is in progress, counts the deploy only when every stack is created or updated, then
+``DeployedCommit`` with the develop commit it holds, after stack recovery (:mod:`stack_recovery`)
+has cleared any stack CloudFormation must clear first; with no root ``cdk.json`` it runs the
+recorded deploy commands with ``ENV=<environment>``. ``deploy:verify`` waits until no stack of
+the assembly is in progress, counts the deploy only when every stack is created or updated and
+holds the deployed commit in its ``DeployedCommit`` tag, then
 runs the repository's deployment validation tests (``task test:deployment``) when its Taskfile
 declares them. A failure records each resource CloudFormation failed in the stack's latest operation
 and starts a fix round (:mod:`failure`).
@@ -24,16 +26,19 @@ from typeguard import check_type
 from orchestrator.core.io import JsonValue, json_object
 from orchestrator.core.journal_steps import Completion, StepGroup, value_artifact
 from orchestrator.flows.build_sessions import latest
-from orchestrator.flows.story_deploy import checkout, failure, plan, ssm_check
+from orchestrator.flows.story_deploy import checkout, failure, plan, settle, ssm_check
 from orchestrator.flows.story_deploy.synth import CDK_APP
 
 from atw import env  # isort: skip - the orchestrator package puts lib/ on sys.path
 from atw.adapters.cdk import DEPLOY_SECONDS  # isort: skip
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from atw.ports import Aws, DeployResult, StackEvent, StackState
 
     from orchestrator.core.journal_steps import StepRun
+    from orchestrator.core.plan_contract import Artifact
     from orchestrator.core.tools import CommandResult
 
 DEPLOYED_COMMIT_TAG: Final = "DeployedCommit"
@@ -81,15 +86,19 @@ async def _commands(run: StepRun, tree: Path, commands: tuple[str, ...]) -> tupl
 
 
 async def deploy(run: StepRun) -> Completion:
-    """Deploy the checkout to AWS dev.
+    """Deploy the checkout to AWS dev, after clearing the stacks CloudFormation must clear first.
 
     Returns:
         ``deployOutput`` and ``deploy:verify``, whatever the deploy's exit status.
 
     """
     tree: Path = checkout.worktree(run)
+    recovered: tuple[Artifact, ...] = ()
+    recorded: dict[str, JsonValue] = {}
     if (tree / CDK_APP).is_file():
+        _, recovered = await settle.recover(run)
         tags: dict[str, str] = {DEPLOYED_COMMIT_TAG: await checkout.head(run, tree)}
+        recorded[plan.DEPLOYED_COMMIT] = tags[DEPLOYED_COMMIT_TAG]
         done: DeployResult = await run.ports.cdk.deploy(
             tree,
             (),
@@ -100,9 +109,9 @@ async def deploy(run: StepRun) -> Completion:
         exit_code, output = done.exit_code, done.output
     else:
         exit_code, output = await _commands(run, tree, await checkout.commands(run, tree))
-    recorded: dict[str, JsonValue] = {plan.DEPLOY_EXIT_CODE: exit_code, plan.DEPLOY_TAIL: failure.tail(output)}
+    recorded |= {plan.DEPLOY_EXIT_CODE: exit_code, plan.DEPLOY_TAIL: failure.tail(output)}
     return Completion(
-        artifacts=(value_artifact(plan.ARTIFACT_DEPLOY_OUTPUT, recorded),),
+        artifacts=(*recovered, value_artifact(plan.ARTIFACT_DEPLOY_OUTPUT, recorded)),
         add=(StepGroup((plan.step(plan.KIND_VERIFY),)),),
     )
 
@@ -191,6 +200,32 @@ async def _deployed_tests(run: StepRun, tree: Path) -> CommandResult | None:
     )
 
 
+async def _mistagged(aws: Aws, stacks: list[ssm_check.Stack], deployed: dict[str, JsonValue]) -> str:
+    """Read each stack's ``DeployedCommit`` tag back and compare it with the commit the deploy tagged.
+
+    Returns:
+        One line per stack that holds another commit; empty when every stack holds the deployed one,
+        or the deploy ran commands that tag nothing.
+
+    """
+    expected: JsonValue = deployed.get(plan.DEPLOYED_COMMIT)
+    if not isinstance(expected, str):
+        return ""
+    tags: list[Mapping[str, str] | None] = list(
+        await asyncio.gather(
+            *(aws.stack_tags(stack.name, profile=checkout.profile(), region=stack.region) for stack in stacks),
+        ),
+    )
+    held: dict[str, str] = {
+        stack.name: (found or {}).get(DEPLOYED_COMMIT_TAG, "no tag") for stack, found in zip(stacks, tags, strict=True)
+    }
+    return "\n".join(
+        f"the stack {name} holds {DEPLOYED_COMMIT_TAG} {commit}, not the deployed commit {expected}"
+        for name, commit in held.items()
+        if commit != expected
+    )
+
+
 async def verify(run: StepRun) -> Completion:
     """Prove the deploy: every stack created or updated, and the deployment validation tests passed.
 
@@ -208,6 +243,10 @@ async def verify(run: StepRun) -> Completion:
     unverified: list[ssm_check.Stack] = [
         stack for stack, state in settled if state is None or state.status not in VERIFIED_STATUSES
     ]
+    if deployed.get(plan.DEPLOY_EXIT_CODE) == 0 and not unverified:
+        mistagged: str = await _mistagged(run.ports.aws, [stack for stack, _ in settled], deployed)
+        if mistagged:
+            return await failure.failed_here(run, plan.STEP_VERIFY, mistagged, stacks=stacks)
     if deployed.get(plan.DEPLOY_EXIT_CODE) != 0 or unverified:
         failures: list[JsonValue] = [
             row for stack in unverified for row in await _resource_failures(run.ports.aws, stack)

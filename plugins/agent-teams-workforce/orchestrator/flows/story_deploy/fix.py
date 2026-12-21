@@ -1,6 +1,7 @@
 """A fix round's steps: ``deploy:fix``, ``deploy:fix-pull-request`` and ``deploy:fix-merge-wait``.
 
-``deploy:fix`` cuts the fix's own branch, ``deploy-fix/<repository>-<develop head>-<n>``, from the
+``deploy:fix`` first settles the failure without an agent where its cause is known (:mod:`settle`).
+Otherwise it cuts the fix's own branch, ``deploy-fix/<repository>-<develop head>-<n>``, from the
 develop commit the deploy failed on, in a worktree of its own, and runs the story-deploy-fix steps
 under it (``story_deploy_fix``). What the fix resolved decides what follows:
 
@@ -25,7 +26,7 @@ from orchestrator.core.journal_steps import Completion, StepGroup, directory_art
 from orchestrator.core.models import StepError
 from orchestrator.flows import build_carried, build_hooks, build_release, release_proof, story_deploy_fix
 from orchestrator.flows.build_sessions import accepted_steps, latest
-from orchestrator.flows.story_deploy import checkout, failure, plan
+from orchestrator.flows.story_deploy import checkout, failure, plan, settle
 
 from atw import env  # isort: skip - the orchestrator package puts lib/ on sys.path
 
@@ -79,7 +80,7 @@ async def _remove(run: StepRun, fix: plan.FixBranch) -> None:
     await run.tools.command(["git", "branch", "-D", fix.branch], stage=stage, cwd=fix.repo, check=False)
 
 
-def _fix_context(run: StepRun, fix: plan.FixBranch) -> RunContext:
+def _fix_context(run: StepRun, fix: plan.FixBranch, failed: dict[str, JsonValue]) -> RunContext:
     """Build the story-deploy-fix arguments: the Story, the fix's worktree and branch, the failure, this step.
 
     Returns:
@@ -91,7 +92,7 @@ def _fix_context(run: StepRun, fix: plan.FixBranch) -> RunContext:
         "repoPath": str(fix.tree),
         "branch": fix.branch,
         "defaultBranch": plan.INTEGRATION_BRANCH,
-        "failure": run.params()[plan.PARAM_FAILURE],
+        "failure": failed,
         "journal": {"path": str(run.journal_path), "run": run.context.run_id, "step": str(run.step["id"])},
     }
     return dataclasses.replace(run.context, args=args)
@@ -104,9 +105,12 @@ async def fix_step(run: StepRun) -> Completion:
         The fix record, and for a committed fix its worktree, branch, pull request and merge wait.
 
     """
+    settled: Completion | dict[str, JsonValue] = await settle.without_agent(run)
+    if isinstance(settled, Completion):
+        return settled
     fix: plan.FixBranch = _fix_branch(run)
     await _cut(run, fix)
-    result: dict[str, JsonValue] = await story_deploy_fix.run(_fix_context(run, fix))
+    result: dict[str, JsonValue] = await story_deploy_fix.run(_fix_context(run, fix, settled))
     resolution: str = str(result.get("resolution"))
     record: dict[str, JsonValue] = {
         "cause": result.get("cause"),

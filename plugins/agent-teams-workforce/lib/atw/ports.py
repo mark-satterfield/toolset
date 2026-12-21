@@ -237,6 +237,15 @@ class StackEvent:
     reason: str
 
 
+@dataclass(frozen=True)
+class ChangeSetRejection:
+    """A resource CloudFormation's early validation refused on a stack's newest failed change set."""
+
+    logical_id: str
+    resource_type: str
+    reason: str
+
+
 class Cdk(Protocol):
     """The AWS CDK CLI, always ``npx --yes aws-cdk@latest``."""
 
@@ -258,9 +267,12 @@ class Cdk(Protocol):
 
 
 class Aws(Protocol):
-    """The AWS reads a flow needs."""
+    """The AWS calls a flow makes: reads, and the deletions of a deploy's stack recovery.
 
-    async def stack_tags(self, stack: str, *, profile: str) -> Mapping[str, str] | None:
+    ``region`` is the region a call runs in; the profile's own when None.
+    """
+
+    async def stack_tags(self, stack: str, *, profile: str, region: str | None = None) -> Mapping[str, str] | None:
         """Return a stack's tags, or None when the stack does not exist."""
         ...
 
@@ -271,15 +283,64 @@ class Aws(Protocol):
         profile: str,
         region: str | None = None,
     ) -> Mapping[str, bool]:
-        """Return, for each SSM parameter name, whether it exists in the region (the profile's when None)."""
+        """Return, for each SSM parameter name, whether it exists in the region."""
         ...
 
     async def stack_state(self, stack: str, *, profile: str, region: str | None = None) -> StackState | None:
-        """Return a stack's status and reason in the region (the profile's when None); None when there is no stack."""
+        """Return a stack's status and reason; None when there is no stack."""
         ...
 
     async def stack_events(self, stack: str, *, profile: str, region: str | None = None) -> list[StackEvent]:
         """Return every event of a stack, newest first; empty when the stack does not exist."""
+        ...
+
+    async def account(self, *, profile: str) -> str:
+        """Return the id of the AWS account the profile reaches."""
+        ...
+
+    async def exports(self, *, profile: str, region: str | None = None) -> frozenset[str]:
+        """Return the names of the CloudFormation exports the region holds."""
+        ...
+
+    async def stack_owner(self, physical_id: str, *, profile: str, region: str | None = None) -> str | None:
+        """Return the name of the stack that owns a physical resource; None when no stack owns it."""
+        ...
+
+    async def stack_resource(self, stack: str, logical_id: str, *, profile: str, region: str | None = None) -> str:
+        """Return the physical id of a stack's resource."""
+        ...
+
+    async def change_set_rejections(
+        self,
+        stack: str,
+        *,
+        profile: str,
+        region: str | None = None,
+    ) -> list[ChangeSetRejection]:
+        """Return what early validation refused on the stack's newest failed change set; empty when it has none."""
+        ...
+
+    async def delete_stack(self, stack: str, *, profile: str, region: str | None = None) -> None:
+        """Delete a stack and wait until CloudFormation finished deleting it."""
+        ...
+
+    async def orphan_id(self, resource_type: str, name: str, *, profile: str, region: str | None = None) -> str | None:
+        """Return the physical id of the resource of a type and name; None when there is none."""
+        ...
+
+    async def delete_orphan(
+        self,
+        resource_type: str,
+        physical_id: str,
+        *,
+        profile: str,
+        region: str | None = None,
+    ) -> None:
+        """Delete a resource no stack owns and wait until its name can be used again."""
+        ...
+
+    async def release(self, resource_type: str, physical_id: str, *, profile: str, region: str | None = None) -> None:
+        """Release a stack's current resource so its replacement can be created; wait until it is gone."""
         ...
 
 

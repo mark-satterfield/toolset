@@ -58,9 +58,12 @@ ARTIFACT_FIX_CLOSED: Final = "fixPullRequestClosed"
 ARTIFACT_BUILT: Final = "built"
 ARTIFACT_MATRIX_VERIFIED: Final = "matrixVerified"
 ARTIFACT_CLOSED: Final = "closed"
+ARTIFACT_CLEARED: Final = "clearedOrphans"
+"""The names of the orphans and released resources the Story's deploy cleared, each cleared once only."""
 PARAM_FAILURE: Final = "failure"
 DEPLOY_EXIT_CODE: Final = "exitCode"
 DEPLOY_TAIL: Final = "tail"
+DEPLOYED_COMMIT: Final = "deployedCommit"
 
 STEP_SYNTH: Final = "synth"
 STEP_DEPLOY: Final = "deploy"
@@ -78,6 +81,9 @@ SAME_FAILURE_FIXES: Final = 2
 EARLIER_FIXES_HELD: Final = 10
 """How many of the newest earlier fixes a fixer is told about."""
 FIX_SIGNATURE: Final = "signature"
+FIX_CAUSE: Final = "cause"
+FIX_DELETED_STACKS: Final = "deletedStacks"
+FIX_DELETED_ORPHANS: Final = "deletedOrphans"
 
 _VARYING: Final = re.compile(
     r"\b\d{4}-\d{2}-\d{2}[T ][\d:.]+Z?|\b[0-9a-f]{7,64}\b|\b(?:si|atw|session|run|da|ex|wf)[-_][\w.-]*\d[\w.-]*|\d+",
@@ -224,7 +230,7 @@ def _steady(text: str) -> str:
 
 
 def _changed(fix: Mapping[str, JsonValue]) -> list[str]:
-    changed: JsonValue = fix.get("changedFiles") or fix.get("deletedStacks")
+    changed: JsonValue = fix.get("changedFiles") or fix.get(FIX_DELETED_STACKS)
     return [str(item) for item in changed] if isinstance(changed, list) else []
 
 

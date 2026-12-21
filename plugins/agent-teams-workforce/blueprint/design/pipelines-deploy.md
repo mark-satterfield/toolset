@@ -98,8 +98,9 @@ flowchart TD
     what -->|"no"| merge2(("merge"))
     what -->|"yes"| synth["deploy:synth: cdk synth and the template check, or the dry run of task deploy - section 3"]
     synth --> ssm["deploy:ssm-check: does AWS dev hold every SSM parameter the deploy reads? - section 2"]
-    ssm -->|"a parameter another repository's undeployed Story publishes"| waitP(["again, reason backoff, until that Story deploys"])
-    ssm -->|"all present"| dep["deploy:deploy: cdk deploy --all, tagged DeployedCommit, or task deploy"]
+    ssm -->|"a parameter another repository's undeployed Story publishes"| waitP(["again, reason backoff, until the producer's deploy creates it"])
+    ssm -->|"an export the assembly imports is missing"| waitP
+    ssm -->|"all present"| dep["deploy:deploy: stack recovery, then cdk deploy --all, tagged DeployedCommit, or task deploy"]
     dep --> works{"deploy:verify: every stack complete and the deployment validation tests passing?"}
     works -->|"yes"| merge2
     synth -->|"failed"| round
@@ -116,7 +117,7 @@ Notes on the diagram:
 
 - A script runs `cdk deploy`, and an agent works only on a failure, because running a named command
   needs no reasoning. Every `cdk` command goes through the `Cdk` port (`atw.adapters.cdk.CdkCli`,
-  `npx --yes aws-cdk@latest`) and every AWS read through the `Aws` port (`atw.adapters.aws.AwsCli`).
+  `npx --yes aws-cdk@latest`) and every AWS call, read or deletion, through the `Aws` port (`atw.adapters.aws.AwsCli`).
 - A repository deploys when `develop` holds a root `cdk.json`, or a Taskfile that declares the
   standard `deploy` task, because the repository's own files are the one source of how it deploys.
   Whether it publishes a package plays no part. A checkout with no root `cdk.json`, for example a
@@ -159,9 +160,10 @@ Notes on the diagram:
 
 **Subject:** what the deploy checks and reads before `cdk deploy` runs.
 **Scope:** from the Story taken to the deploy starting.
-**Purpose:** the checkout, and the SSM parameters the deploy needs from other repositories.
+**Purpose:** the checkout, and the SSM parameters and CloudFormation exports the deploy needs from
+other repositories.
 **Boundary:** the deploy itself is section 3.
-**Sources:** `orchestrator/flows/story_deploy/workspace.py`, `checkout.py` and `ssm_check.py`; the deploy lane's rank
+**Sources:** `orchestrator/flows/story_deploy/workspace.py`, `checkout.py`, `ssm_check.py` and `export_check.py`; the deploy lane's rank
 (`DeployRank`).
 
 A deployment replaces a repository's stacks with the ones the deployed code defines, so a resource
@@ -182,6 +184,13 @@ AWS dev which exist (`Aws.ssm_parameters_exist`), in each stack's own region.
   still lacks it) is the Story's own code to fix: the step records it as a failure of the deploy and
   starts a fix round (section 4). The deploy never fixes another repository.
 
+With every parameter present, the step reads the CloudFormation exports the assembly's stacks
+import by a literal name (`Fn::ImportValue`), leaving out those another stack of the same assembly
+declares, because this deploy creates them. It asks AWS dev for each region's exports
+(`Aws.exports`). While one is missing, the Story is handed back `again` with reason `backoff`: the
+matrix records no producer of an export, so the Story waits for the deploy of whichever repository
+creates it.
+
 The template check runs on every synth (section 3), because the deploy has no record of the build's
 own run of it on this commit.
 
@@ -192,7 +201,7 @@ own run of it on this commit.
 passing.
 **Purpose:** each command, what it records, and what a failure starts.
 **Boundary:** a failure's fix is section 4.
-**Sources:** `orchestrator/flows/story_deploy/synth.py` and `deploy.py`; the `Cdk` and `Aws` ports
+**Sources:** `orchestrator/flows/story_deploy/synth.py`, `deploy.py` and `stack_recovery.py`; the `Cdk` and `Aws` ports
 (`lib/atw/ports.py`).
 
 ```mermaid
@@ -204,9 +213,10 @@ flowchart TD
     app -->|"no"| dry["task deploy --dry for each recorded command; a command that publishes is refused"]
     tc --> ssm["deploy:ssm-check - section 2"]
     dry --> ssm
-    ssm --> dep["Cdk.deploy --all, every stack tagged DeployedCommit; or task deploy under the deploy's AWS profile"]
+    ssm --> rec["stack recovery: clear what CloudFormation must clear before it deploys again"]
+    rec --> dep["Cdk.deploy --all, every stack tagged DeployedCommit; or task deploy under the deploy's AWS profile"]
     dep --> settle["Aws.stack_state of each stack of the assembly until none is in progress"]
-    settle --> ok{"exit 0 and every stack CREATE_COMPLETE or UPDATE_COMPLETE?"}
+    settle --> ok{"exit 0, every stack CREATE_COMPLETE or UPDATE_COMPLETE and tagged with the deployed commit?"}
     ok -->|"yes"| tests["task test:deployment, when declared"]
     ok -->|"no"| fail["deployFailure with the stacks and the resources the latest operation failed"]
     tests -->|"exit 0"| done(["stacks recorded"])
@@ -223,13 +233,35 @@ Notes on the diagram:
   checks the assembly for what AWS rejects only at deploy time (for example the text of an EC2
   security group). Exit 1 is a finding of the Story's code and starts a fix round; any other failure
   of the check fails the attempt, because the check itself is broken.
+- Before a CDK deploy, stack recovery (`stack_recovery.py`) clears what CloudFormation must clear
+  first, through the `Aws` port, and only once the deploy's profile is shown to reach the account of
+  the `dev` profile:
+  - a stack in `ROLLBACK_COMPLETE`, `ROLLBACK_FAILED`, `CREATE_FAILED` or `DELETE_FAILED` is deleted
+    (`Aws.delete_stack`), after each resource of it that failed because its name was taken has that
+    name cleared;
+  - a name conflict CloudFormation's early validation reported on the stack's newest failed change
+    set (`Aws.change_set_rejections`) has that name cleared; the stack stays;
+  - a stack in `UPDATE_ROLLBACK_COMPLETE` whose replacement of a Route 53 Resolver query logging
+    association was refused while the current one stood has the current one released
+    (`Aws.release`); the stack stays.
+
+  A name is cleared (`Aws.delete_orphan`) only when the stack's own template gives the resource that
+  literal name, the type is one recovery clears (`stack_recovery.NAME_PROPERTIES`: SQS queue,
+  DynamoDB table, log group, SSM parameter, Lambda function) and no stack owns the existing resource
+  (`Aws.stack_owner`). Each cleared name is recorded in `clearedOrphans`, and a name that blocks the
+  Story's deploy again after it was cleared once is refused. What recovery refuses is left for the
+  failure that follows (section 4).
 - The deploy runs `cdk deploy --all --require-approval never` with `--tags DeployedCommit=<commit>`,
-  so each stack carries the develop commit it was deployed from (`Aws.stack_tags` reads it back), and
-  records `deployOutput` (`{ exitCode, tail }`), whatever its exit status.
+  so each stack carries the develop commit it was deployed from, and records `deployOutput`
+  (`{ deployedCommit, exitCode, tail }`), whatever its exit status. The CDK CLI compares a stack's
+  tags as well as its template before it skips an unchanged stack, so a new commit always updates the
+  tag.
 - `deploy:verify` waits for every stack of the assembly to leave its `*_IN_PROGRESS` status, polling
   from 5 to 60 seconds for at most 30 minutes. The deploy counts only when the command exited 0 and
-  every stack is `CREATE_COMPLETE` or `UPDATE_COMPLETE` (`story_deploy_args.VERIFIED_STATUSES`); with
-  no root `cdk.json` the exit status of `task deploy` decides.
+  every stack is `CREATE_COMPLETE` or `UPDATE_COMPLETE` (`story_deploy_args.VERIFIED_STATUSES`) and
+  holds the deployed commit in its `DeployedCommit` tag, read back through `Aws.stack_tags`; a stack
+  that holds another commit is a failure of the step `verify`. With no root `cdk.json` the exit
+  status of `task deploy` decides.
 - A failure records `deployFailure` (`{ step, output, stacks, resourceFailures, earlierFixes }`,
   `story-deploy-args.schema.json`, `DeployFailure`) and `failedHead`, the develop commit that failed.
   `resourceFailures` are the resources each failed stack's latest operation failed, read from its
@@ -245,7 +277,7 @@ test.
 **Scope:** from the failure recorded to the deploy running again, or the attempt failing.
 **Purpose:** the fix round, its limits, and how each resolution continues.
 **Boundary:** how a pull request is opened, shepherded and merged is `git-conventions.md` (section 6).
-**Sources:** `orchestrator/flows/story_deploy/failure.py`, `fix.py` and `plan.py`, and
+**Sources:** `orchestrator/flows/story_deploy/failure.py`, `fix.py`, `settle.py`, `stack_recovery.py` and `plan.py`, and
 `orchestrator/flows/story_deploy_fix.py`, whose steps run under `deploy:fix`.
 
 ```mermaid
@@ -270,6 +302,9 @@ sequenceDiagram
     else
         S->>R: deployFailure with earlierFixes; fix round, then deploy:synth
         R->>F: deploy:fix with the failure
+        opt the cause is known: develop moved, missing upstream, recovered or stale
+            F->>F: settled with no agent; the synth after the round deploys again
+        end
         F-)G: worktree on deploy-fix/repository-head-n, cut from the failed commit
         F->>FX: diagnose and fix
         opt a CDK cause
@@ -326,9 +361,24 @@ Notes on the diagram:
 - Once merged, the merge commit must be on `develop`'s first-parent history; the fix's worktree and
   local branch are removed and `develop` is checked out fresh, so the synth after the round deploys
   the fix with everything else on `develop`.
-- A failed stack that CloudFormation cannot update until it is cleared (for example one left in
-  `ROLLBACK_COMPLETE`) is the fixer's to resolve as `outside` with owner `aws-dev`; the deploy does not
-  delete stacks.
+- Before its fixer starts, `deploy:fix` settles the failure with no agent where its cause is known
+  (`settle.py`), and the synth after the round deploys again. A settled fix is recorded as a `fix`
+  with its `cause` and counts against the attempt's limits like any other:
+  - `changed`: `develop` moved past the failed commit; it is checked out fresh;
+  - `upstream`: the failed output names an SSM parameter (`Unable to fetch parameters [...]`) or an
+    export (`No export named ... found`) missing upstream; the SSM check after the round waits for it
+    or fails it into the next round;
+  - `recovered`: stack recovery (section 3) deleted a stack or cleared a name, with
+    `deletedStacks` and `deletedOrphans`;
+  - `stale`: a stack the failure recorded stands differently in AWS dev now.
+
+  A failed synth, a deploy by `task deploy`, and a failure that follows a fix that only deleted
+  stacks go to the fixer. A `deploy:fix` whose fixer already started in an earlier attempt goes on
+  with the fixer. What recovery refused because the resource's type is not one it clears, or because
+  the template gives it no literal name, is a gap in the recovery: the attempt fails with a
+  `deploy-stopped` finding naming the missing `stack_recovery.NAME_PROPERTIES` entry. A name another
+  stack owns, or one that blocks again after it was cleared once, is the repository's design: the
+  fixer is given the failure with what the design must change added to its output.
 
 ## 5. What the deploy finds wrong in the architecture
 

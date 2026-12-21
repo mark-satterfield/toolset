@@ -601,7 +601,7 @@
           "limit": "A failure is identified by its signature: the step and the sorted logicalId and reason of each failed resource, else its first error, with times, identifiers and counts removed. Each failure starts a fix round, a container step deploy:fix-<n> that holds deploy:fix, followed by deploy:synth, and the fixer is told what the Story's earlier fixes did. A signature a fix of this attempt already targeted gets one more fix, told that the earlier fix's cause was wrong. Once two fixes of this attempt targeted the same signature, or this attempt ran six fixes, the step records a deploy-stopped finding on the Story and the attempt fails; the next attempt has the whole allowance again"
         },
         "deploy:ssm-check": {
-          "description": "Check that the SSM parameters the deploy reads exist",
+          "description": "Check that the SSM parameters the deploy reads and the CloudFormation exports it imports exist",
           "purpose": "A deploy that reads a parameter another repository's deploy writes cannot run before that parameter exists",
           "runBy": "driver",
           "reads": ["worktree", "assembly", "commandReads"],
@@ -611,26 +611,27 @@
             {"name": "failedHead", "kind": "value", "holds": "the checkout's develop commit, recorded with deployFailure"}
           ],
           "adds": [
-            {"kinds": ["deploy:deploy"], "when": "every parameter exists"},
+            {"kinds": ["deploy:deploy"], "when": "every parameter and every imported export exists"},
             {"kinds": ["deploy:fix", "deploy:synth"], "when": "a parameter is missing that no other repository's Story still to deploy publishes: the Story's own code must provide it or stop reading it, so the step fails into a fix round"}
           ],
-          "waits": "A parameter the deploy reads does not exist yet while another repository publishes it (its stacks in the matrix) and every such repository has a Story not deployed yet: the Story is handed back again, reason backoff, no failure, until those Stories deploy; the deploy lane ranks a Story that blocks a Story of another repository first"
+          "waits": "A parameter the deploy reads does not exist yet while another repository publishes it (its stacks in the matrix) and every such repository has a Story not deployed yet: the Story is handed back again, reason backoff, no failure, until those Stories deploy; the deploy lane ranks a Story that blocks a Story of another repository first. An export the assembly's stacks import by a literal name, that no stack of the same assembly declares, and that AWS dev does not hold is waited for the same way: the matrix records no producer of an export, so the Story waits for the deploy that creates it"
         },
         "deploy:deploy": {
-          "description": "Deploy to AWS dev with cdk, every stack tagged DeployedCommit, or by `task deploy` when the checkout has no root cdk.json",
+          "description": "Clear the stacks CloudFormation must clear first, then deploy to AWS dev with cdk, every stack tagged DeployedCommit, or by `task deploy` when the checkout has no root cdk.json",
           "purpose": "The Story's Tasks are built and its repository can be deployed",
           "runBy": "driver",
           "reads": ["worktree", "mechanism", "assembly"],
           "records": [
-            {"name": "deployOutput", "kind": "value", "holds": "{ exitCode, tail }: the exit status of the deploy and the last part of its output; absent when nothing was deployed because the app is synthesized again first"}
+            {"name": "clearedOrphans", "kind": "value", "holds": "every name the Story's stack recovery cleared, this time and before, a list of strings; recorded only when this recovery cleared one"},
+            {"name": "deployOutput", "kind": "value", "holds": "{ deployedCommit, exitCode, tail }: the commit every stack was tagged with (a CDK deploy only), the exit status of the deploy and the last part of its output"}
           ],
           "adds": [
             {"kinds": ["deploy:verify"], "when": "the deploy ran, whatever its exit status"}
           ]
         },
         "deploy:verify": {
-          "description": "Verify that every stack reached a completed status and the deployment validation tests pass",
-          "purpose": "The deploy counts only when CloudFormation reports every stack created or updated, or `task deploy` exited 0, and the repository's deployment validation tests, `task test:deployment ENV=<environment>`, pass against AWS dev",
+          "description": "Verify that every stack reached a completed status and holds the deployed commit, and the deployment validation tests pass",
+          "purpose": "The deploy counts only when CloudFormation reports every stack created or updated with the deployed commit in its DeployedCommit tag, or `task deploy` exited 0, and the repository's deployment validation tests, `task test:deployment ENV=<environment>`, pass against AWS dev",
           "runBy": "driver",
           "reads": ["worktree", "assembly", "deployOutput"],
           "records": [
@@ -648,16 +649,18 @@
           "purpose": "A synth, deploy or verification of the Story failed",
           "runBy": "driver",
           "params": ["failure"],
-          "reads": ["worktree", "deployFailure", "failedHead", "fix", "fixResolution", "fixCause", "fixOwner"],
+          "reads": ["worktree", "assembly", "deployFailure", "failedHead", "fix", "fixResolution", "fixCause", "fixOwner", "clearedOrphans"],
           "records": [
-            {"name": "fix", "kind": "value", "holds": "{ cause, resolution, changedFiles, testsPassed, commit, rerun, signature }: what the story-deploy-fix steps returned, and the signature of the failure it addressed"},
+            {"name": "fix", "kind": "value", "holds": "{ cause, resolution, changedFiles, testsPassed, commit, rerun, signature }: what the story-deploy-fix steps returned, and the signature of the failure it addressed; for a fix settled with no agent { cause, signature } with cause changed, upstream (and missing), recovered or stale (and deletedStacks, deletedOrphans)"},
+            {"name": "worktree", "kind": "directory", "holds": "a fresh checkout of develop, recorded only when the fix is settled because develop moved past the failed commit"},
+            {"name": "clearedOrphans", "kind": "value", "holds": "every name the Story's stack recovery cleared, recorded only when the settled recovery cleared one"},
             {"name": "fixWorktree", "kind": "directory", "holds": "the deploy fix's own worktree, <repository>/.worktrees/deploy-fix-<repository>-<develop head>-<n>, cut from the develop commit the deploy failed on; a worktree an earlier attempt of the same fix left is used as it is"},
             {"name": "fixBranch", "kind": "value", "holds": "the deploy fix's own branch, deploy-fix/<repository>-<develop head>-<n>, a string"}
           ],
           "adds": [
             {"kinds": ["deploy:fix-pull-request", "deploy:fix-merge-wait"], "when": "the resolution is changed: the fix is committed on its own branch"}
           ],
-          "limit": "The fixer's resolution decides what follows: changed commits the fix on its own branch and adds deploy:fix-pull-request and deploy:fix-merge-wait in the fix round; rerun completes the step and the synth after the round runs again; where the specification requires what AWS refuses, the fixer changes the code to what AWS accepts (changed) and states the departure, which the Story's deploy records in the architecture. Any other resolution (outside, aws-dev, pipeline) records a deploy-stopped finding naming the owner and the cause, and the attempt fails; a fix that stalled fails the attempt the same way"
+          "limit": "Before the fixer starts, the failure is settled with no agent where its cause is known: develop moved past the failed commit (changed, checked out fresh), the output names an SSM parameter or export missing upstream (upstream), stack recovery deleted a stack or cleared a name (recovered), or a recorded stack stands differently now (stale); the synth after the round deploys again, and a settled fix counts against the attempt's limits. A failed synth, a `task deploy` deploy, a failure after a fix that only deleted stacks, and a fix whose fixer already started go to the fixer. What recovery refused for want of an entry in stack_recovery.NAME_PROPERTIES records a deploy-stopped finding and the attempt fails; a name another stack owns, or one that blocks again after it was cleared once, goes to the fixer with what the repository's design must change. The fixer's resolution decides what follows: changed commits the fix on its own branch and adds deploy:fix-pull-request and deploy:fix-merge-wait in the fix round; rerun completes the step and the synth after the round runs again; where the specification requires what AWS refuses, the fixer changes the code to what AWS accepts (changed) and states the departure, which the Story's deploy records in the architecture. Any other resolution (outside, aws-dev, pipeline) records a deploy-stopped finding naming the owner and the cause, and the attempt fails; a fix that stalled fails the attempt the same way"
         },
         "deploy:fix-author": {
           "description": "Diagnose the failure with deploy-failure-fixer, which fixes in the worktree whatever lies outside the CDK app and names a cause in the CDK app for cdk-stack-author",
